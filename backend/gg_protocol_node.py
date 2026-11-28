@@ -235,20 +235,21 @@ class OwnedProtocolNode(OwnedNativeRPC):
         finally:self._lock.release()
 
     def _work_epoch_predecessor_observed(self,height,epoch_start_ns,timeout):
-        """Check one local predecessor as a wake hint for a full proof read."""
+        """Return the predecessor's epoch match, or None if it is unavailable."""
         deadline=time.monotonic()+timeout
-        if not self._lock.acquire(timeout=timeout):return False
+        if not self._lock.acquire(timeout=timeout):return None
         try:
             self._check_start()
             remaining=deadline-time.monotonic()
-            if remaining<=0:return False
+            if remaining<=0:return None
             expected=str(height-1)
             try:
                 commit=self._rpc('commit',{'height':expected},timeout=remaining)
-                return (commit.get('canonical') is True
-                        and commit['signed_header']['header']['height']==expected
-                        and certificate_time_ns(commit)>=epoch_start_ns)
-            except (OSError,ValueError,KeyError,TypeError,AttributeError):return False
+                if commit.get('canonical') is not True or commit['signed_header']['header']['height']!=expected:
+                    return None
+                return certificate_time_ns(commit)>=epoch_start_ns
+            except (OSError,http.client.HTTPException,ValueError,KeyError,TypeError,AttributeError):
+                return None
         finally:self._lock.release()
 
     def _verified_work_epoch_advanced(self,previous_height,epoch_start_ns):

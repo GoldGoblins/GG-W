@@ -263,8 +263,10 @@ class PoolStaleWorkTests(unittest.TestCase):
         self.controller.owner=SimpleNamespace(_lock=self.profile._lock,_db=self.db,descriptor=lambda:{'public_keys':[public_key(300).pubkey().hex(),self.key]})
         self.controller.pools={'Pool':self.book};self.controller._relay_policy={'pool':'Pool','producer_slot':0,'share_target':'f'*64}
         session=object();self.controller._relay_session=session;self.change('selected-head');before=self.book._head['events']
-        with self.assertRaisesRegex(ValueError,'^GG_POOL_JOB_STALE$'):
+        with patch.object(self.controller,'_fill_drain',wraps=self.controller._fill_drain) as drain, \
+                self.assertRaisesRegex(ValueError,'^GG_POOL_JOB_STALE$'):
             self.controller._relay_request(self.node,self.worker.pubkey().hex(),{'method':'pool_job','payout_account':public_key(401).pubkey().hex()},session)
+        drain.assert_called_once_with(self.key,check=ANY,registry_proof=self.live)
         self.assertEqual(self.book._head['events'],before)
 
     def test_finite_worker_retries_only_dedicated_stale_and_stops_on_invalid_work(self):

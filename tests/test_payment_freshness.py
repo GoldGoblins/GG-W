@@ -259,6 +259,32 @@ class PaymentFreshnessTests(unittest.TestCase):
         payments._await_work_retry(node,outcome,cancel,payments.time.monotonic()+10,Mock())
         node._work_head_observation.assert_called_once()
 
+    def test_epoch_retry_rechecks_unavailable_predecessor_at_the_same_head(self):
+        from backend.gg_protocol_node import OwnedProtocolNode
+
+        node=OwnedProtocolNode.__new__(OwnedProtocolNode)
+        node._lock=threading.RLock()
+        node._check_start=Mock()
+        node._work_head_observation=Mock(return_value={
+            'catching_up':False,'latest_block_height':'22',
+            'latest_block_time':'1970-01-01T00:00:11Z'})
+        predecessor={'canonical':True,'signed_header':{'header':{
+            'height':'21','time':'1970-01-01T00:00:10Z'}}}
+        node._rpc=Mock(side_effect=[TimeoutError(),{**predecessor,'canonical':False},predecessor])
+        cancel=SimpleNamespace(wait=Mock(return_value=False))
+        outcome={'reason':'EPOCH_HEADROOM','next_epoch_start_ns':10_000_000_000,
+            'wait_after_certificate_height':20}
+
+        payments._await_work_retry(node,outcome,cancel,payments.time.monotonic()+1,Mock())
+
+        self.assertEqual(node._work_head_observation.call_count,3)
+        self.assertEqual([call.args for call in node._rpc.call_args_list],
+            [('commit',{'height':'21'})]*3)
+        self.assertEqual(cancel.wait.call_count,2)
+        node._rpc=Mock(return_value={**predecessor,'signed_header':{'header':{
+            'height':'21','time':'1970-01-01T00:00:09Z'}}})
+        self.assertIs(node._work_epoch_predecessor_observed(22,10_000_000_000,.05),False)
+
     def test_verified_post_rollover_state_wakes_without_another_native_head(self):
         from backend.gg_protocol_node import OwnedProtocolNode
         node=OwnedProtocolNode.__new__(OwnedProtocolNode)

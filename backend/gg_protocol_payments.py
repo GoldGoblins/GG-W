@@ -22,7 +22,7 @@ from backend.platform_files import is_link,secure_open,set_private_mode
 
 JOURNAL_WALLET_FIELDS={'genesis_hash','address'}
 COMMANDS={
-    'protocol.payment_prepare':{'profile','recipient','amount_atomic','payments_path','batch_number','queue_for_mining','producer_slot','recover_retained','sign_only'},
+    'protocol.payment_prepare':{'profile','recipient','amount_atomic','payments_path','batch_number','queue_for_mining','producer_slot','recover_retained','queued_transaction_id','sign_only'},
     'protocol.payment_confirm':{'review_id'},
     'protocol.payment_cancel_review':{'review_id'},
     'protocol.payment_status':{'profile','transaction_id','search_history'}|JOURNAL_WALLET_FIELDS,
@@ -457,6 +457,8 @@ def _cancelled(account,node,record,*,check):
 
 
 def prepare(controller,args):
+    if 'queued_transaction_id' in args:
+        return _prepare_queued_payment(controller,args)
     sign_only='sign_only' in args
     if sign_only and (args['sign_only'] is not True or set(args)!={'profile','payments_path','sign_only'}):
         raise ValueError('GG_PAYMENT_BATCH_ARGUMENTS')
@@ -613,6 +615,106 @@ def _check_recovery_idle(controller,key,account):
         raise ValueError('GG_PAYMENT_TRANSFER_RUNNING')
 
 
+def _queued_payment_context(controller,node,account,producer,identifier,check):
+    """Recheck one exact original at the current certified account nonce."""
+    proof=_sender_witness(node,account,packet=_fresh(controller,node))
+    check()
+    with account._lock:
+        account.remember_account(proof,verifier=(node.binary,node._stamp))
+        if not account._account['financial_account_exists']:
+            raise ValueError('GG_PAYMENT_QUEUED_HEAD_CHANGED')
+        nonce=account._nonce(account._account)
+        original=account._indexed_payment_original(nonce)
+        if original is None:raise ValueError('GG_PAYMENT_QUEUED_HEAD_CHANGED')
+        raw,digest,_,_,batch=original
+        journal=account._body['payment_submissions'][digest]
+        attempt=journal.get('creator_attempt')
+        if journal['state']!='ATTEMPTED' or attempt is None or nonce<int(attempt['until']):
+            raise ValueError('GG_PAYMENT_QUEUED_HEAD_CHANGED')
+        key=attempt['key']
+        if key not in controller.owner.descriptor()['public_keys'][1:]:
+            raise ValueError('GG_PAYMENT_QUEUED_PRODUCER_REQUIRED')
+        values=account._pending_payments(authenticated=True,creator=key,nonce_limit=nonce+1)
+        if values is None or len(values)!=1:raise ValueError('GG_PAYMENT_QUEUED_HEAD_CHANGED')
+        row=values.rows(0,1)[0]
+        record=_record(account,row,batch,raw)
+        if record['transaction_id']!=identifier:raise ValueError('GG_PAYMENT_QUEUED_HEAD_CHANGED')
+
+    _check_recovery_idle(controller,key,account)
+    producer.reconcile(key,check=check)
+    pending=producer.pending_broadcasts(key)
+    block=None
+    if pending:
+        if len(pending)!=1 or pending[0][1]!='UNSENT':
+            raise ValueError('GG_PAYMENT_LOCAL_PRODUCER_BUSY')
+        block=pending[0][0]
+        _,core=producer._verified_original(block,check=check)
+        if core['body']['producer_key']!=key or core['body']['payments']!=[row]:
+            raise ValueError('GG_PAYMENT_LOCAL_PRODUCER_BUSY')
+    check()
+    return (key,block,record['document_hash'],record['nonce']),values,record
+
+
+def _prepare_queued_payment(controller,args):
+    from backend.gg_protocol_node import OwnedProtocolNode
+
+    identifier=args['queued_transaction_id']
+    if set(args)!={'profile','queued_transaction_id'} or type(identifier) is not str or not wire.HASH.fullmatch(identifier):
+        raise ValueError('GG_PAYMENT_BATCH_ARGUMENTS')
+    account,node=_account(controller,args['profile'])
+    if type(node) is not OwnedProtocolNode:raise ValueError('GG_PAYMENT_BATCH_FULL_NODE_REQUIRED')
+    controller.dispatch('protocol.producer_open',{})
+    producer=controller.producer
+    epoch=node._node
+    deadline=time.monotonic()+30
+    def check():
+        if (time.monotonic()>=deadline or not _source_active(controller,node,epoch) or controller.producer is not producer
+                or controller.accounts.get(account.name) is not account):
+            raise ValueError('GG_PAYMENT_SOURCE_CHANGED')
+
+    with controller._producer_work_scope(node,check,cancel=controller._cancel):
+        binding,_,record=_queued_payment_context(controller,node,account,producer,identifier,check)
+        prepared,_=_tables(controller)
+        for old in [key for key,row in prepared.items() if row['profile']==account.name]:prepared.pop(old)
+        if len(prepared)>=16:raise ValueError('GG_PAYMENT_REVIEW_LIMIT')
+        review_id=secrets.token_hex(16)
+        prepared[review_id]={'profile':account.name,'account':account,'node':node,'epoch':epoch,'producer':producer,
+            'queued_transaction_id':identifier,'binding':binding,'created_at':time.monotonic()}
+    return {**_public(record),'state':'REVIEW','review_id':review_id,'signed_original':True,
+        'queued_original':True,'payment_authorized':False}
+
+
+def _confirm_queued_payment(controller,request):
+    node,account,producer=request['node'],request['account'],request['producer']
+    deadline=time.monotonic()+30
+    def check_source():
+        if (not _source_active(controller,node,request['epoch']) or controller.producer is not producer
+                or controller.accounts.get(account.name) is not account):
+            raise ValueError('GG_PAYMENT_SOURCE_CHANGED')
+
+    def check():
+        if time.monotonic()>=deadline:raise ValueError('GG_PAYMENT_WORK_STOPPED')
+        check_source()
+
+    identifier=request['queued_transaction_id']
+    with controller._producer_work_scope(node,check,cancel=controller._cancel):
+        binding,values,record=_queued_payment_context(controller,node,account,producer,identifier,check)
+        if binding!=request['binding']:raise ValueError('GG_PAYMENT_QUEUED_HEAD_CHANGED')
+        key,block,_,_=binding
+        if block is None:block=producer.produce(key,values,check=check)['block']
+        check()
+        record.update(block=block,index=0,state='SENDING')
+        _hint(account,identifier,record)
+        _,records=_tables(controller)
+        records[identifier]=record
+        worker=threading.Thread(target=_regular_send,args=(controller,node,account,record,key),
+            kwargs={'check_source':check_source},name='GG-payment-once',daemon=True)
+        record['_local_worker']=worker
+        controller._transfers[account.name]=worker
+        worker.start()
+    return _public(record)
+
+
 def _confirm_retained_recovery(controller,request):
     node,account,producer=request['node'],request['account'],request['producer']
     key,pending=request['producer_key'],request['pending']
@@ -671,11 +773,15 @@ def _epoch_work_retry_status(node,outcome,crossed,deadline,check,*,probe_seconds
     # independent SDK read once it indicates the successor is available.
     if outcome['reason']=='CERTIFIED_EPOCH_ADVANCE_PENDING':crossed=previous
     if crossed is not None:return height>crossed,crossed
-    probe_timeout=min(.2,probe_seconds,deadline-time.monotonic())
-    if height>previous+1 and probe_timeout>0:
+    if height>previous+1:
+        probe_timeout=min(.2,probe_seconds,deadline-time.monotonic())
+        if probe_timeout<=0:return False,None
         predecessor_ready=node._work_epoch_predecessor_observed(height,epoch_start,probe_timeout)
         check()
-        if predecessor_ready:return True,height
+        # A skipped header may already be in the new epoch. An unavailable
+        # predecessor must not force another successor that is already present.
+        if predecessor_ready is None:return False,None
+        return predecessor_ready,height
     return False,height
 
 
@@ -706,12 +812,13 @@ def _await_work_retry(node,outcome,cancel,deadline,check,*,poll_seconds=.05):
         if cancel.wait(min(.25,poll_seconds,max(0,until-time.monotonic()))):return
 
 
-def _regular_send(controller,node,account,record,key):
+def _regular_send(controller,node,account,record,key,*,check_source=None):
     deadline=time.monotonic()+90;epoch=node._node
     def check():
         if (time.monotonic()>=deadline or controller._cancel.is_set()
                 or controller.node is not node or node._node is not epoch):
             raise ValueError('GG_PAYMENT_WORK_STOPPED')
+        if check_source is not None:check_source()
         node._check_start()
     try:
         work_ready=False
@@ -770,6 +877,8 @@ def confirm(controller,args):
         raise ValueError('GG_PAYMENT_SOURCE_CHANGED')
     if request.get('recover_retained'):
         return _confirm_retained_recovery(controller,request)
+    if 'queued_transaction_id' in request:
+        return _confirm_queued_payment(controller,request)
     def check():
         if controller._cancel.is_set() or controller.node is not node or node._node is not request['epoch']:
             raise ValueError('GG_PAYMENT_SOURCE_CHANGED')

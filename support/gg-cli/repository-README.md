@@ -50,6 +50,18 @@ styrningsförslag och egna röster med nätverkets befintliga kvorumregler.
 Vanliga fullnoder kan dela signerade producentcertifierade anslutningsfiler.
 Desktop använder samma kommandon och verifieringsregler.
 
+### Patch notes · 2026-11-28 · Betalningskö och arbetsfönster
+
+- Noden kan kontrollera en tillfälligt otillgänglig epokföregångare igen på
+  samma certifikathöjd. Nya betalningsbatcher dimensioneras efter det
+  verifierade arbetsfönstret vid lokal produktion och poolproduktion.
+- En redan signerad betalning som står näst i kön kan granskas med
+  `protocol.payment_prepare` och argumenten `profile` och
+  `queued_transaction_id`. Granska originalet och bekräfta med
+  `protocol.payment_confirm` och det returnerade `review_id` i samma körande
+  tjänst. Walletsignaturen bevaras. Om sändningssvaret saknas kan du följa
+  upp med `protocol.payment_status` och verifierade kvitton.
+
 ### Ändringar i den här uppdateringen
 
 - Betalningar från skyddade konton granskas före bekräftelse. Light skickar

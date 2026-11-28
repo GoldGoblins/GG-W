@@ -175,6 +175,96 @@ class ExactSubmissionWaitTests(unittest.TestCase):
         self.assertEqual([(row['nonce'],row['state']) for row in rows],
             [('3','SIGNED_QUEUED'),('2','UNRESOLVED'),('1','UNRESOLVED')])
 
+    def _queued_original(self):
+        pin=self.fixture.pin
+        sender=self.account.public_address()
+        self.fixture.record.update(sequence='1',rank='1',head=self.identifier)
+        self.fixture.packet['state']['height']=20
+        self.fixture.packet['signed_header']['header']['height']='21'
+        self.engine.reconcile(self.key)
+        self.assertEqual(self.engine.pending_broadcasts(self.key),())
+        packet=policy_packet(pin,sender,height=19,nonce=1,balance=10**12)
+        outputs=[{'recipient':public_key(901).pubkey().hex(),'amount_atomic':str(index)} for index in (1,2,3)]
+        raw=accounts.AccountProfile.sign(self.account,self.account.review(outputs,packet))
+        payments=wire.decode_payment_document(raw,pin)
+        self.account.claim_creator_payment_prefix(self.key,payments[:1])
+        self.creator_claim.reset_mock()
+        self.account_packet=policy_packet(pin,sender,height=20,nonce=2,balance=10**12)
+        return raw,payments,{'profile':self.account.name,
+            'queued_transaction_id':wire.intent_id(producer.pack(payments[1]))}
+
+    def test_exact_queued_payment_uses_one_post_even_if_its_response_is_lost(self):
+        raw,payments,args=self._queued_original()
+        rpc=self.node._rpc
+        def response_lost(method,request,*,before_post):
+            rpc(method,request,before_post=before_post)
+            self.assertEqual(self.engine.pending_broadcasts(self.key),((result['block'],'ATTEMPTED'),))
+            self.assertEqual(self.account.payment_submission_status(raw,include_creator_queue=True)['creator_queue'],(3,4))
+            raise OSError('fixture lost the response after POST')
+
+        def stage(key,values,*,check):
+            return producer.ProtocolProducer.produce(self.engine,key,values,check=check)
+
+        with patch.object(runtime.payments,'_fresh',return_value=self.fixture.packet), \
+                patch.object(self.engine,'produce',side_effect=stage) as produce, \
+                patch.object(self.node,'_rpc',side_effect=response_lost), \
+                patch.object(runtime.payments.threading,'Thread') as thread:
+            with self.assertRaisesRegex(ValueError,'^GG_PAYMENT_QUEUED_HEAD_CHANGED$'):
+                self.runtime.dispatch('protocol.payment_prepare',{**args,
+                    'queued_transaction_id':wire.intent_id(producer.pack(payments[2]))})
+            review=self.runtime.dispatch('protocol.payment_prepare',args)
+            self.assertEqual((review['transaction_id'],review['nonce'],review['amount_atomic']),
+                (args['queued_transaction_id'],'2','2'))
+            self.assertTrue(review['signed_original'])
+            self.assertFalse(review['payment_authorized'])
+            produce.assert_not_called();thread.assert_not_called()
+            self.assertEqual(self.fixture.calls,[])
+            confirmation={'review_id':review['review_id']}
+            result=self.runtime.dispatch('protocol.payment_confirm',confirmation)
+            produce.assert_called_once()
+            thread.return_value.start.assert_called_once()
+            self.assertEqual(result['state'],'SENDING')
+            self.assertFalse(result['payments_executed_asserted'])
+            self.assertEqual(producer.unpack(self.engine.original(result['block']))['body']['payments'],payments[1:2])
+            options=thread.call_args.kwargs
+            options['target'](*options['args'],**options['kwargs'])
+            thread.return_value.is_alive.return_value=False
+            self.assertEqual(len(self.fixture.calls),1)
+            with self.assertRaisesRegex(ValueError,'^GG_PAYMENT_REVIEW_REQUIRED$'):
+                self.runtime.dispatch('protocol.payment_confirm',confirmation)
+            with self.assertRaisesRegex(ValueError,'^GG_PAYMENT_QUEUED_HEAD_CHANGED$'):
+                self.runtime.dispatch('protocol.payment_prepare',args)
+
+        self.assertEqual(self.account.original('2'),raw)
+        self.assertEqual(self.account.batch_count(),2)
+        self.creator_claim.assert_called_once_with(sha256(raw).hexdigest(),self.key,3)
+        self.account.sign.assert_not_called()
+
+    def test_queued_payment_reuses_the_exact_unsent_core_after_wallet_reopen(self):
+        raw,payments,args=self._queued_original()
+        block=producer.ProtocolProducer.produce(self.engine,self.key,payments[1:2])['block']
+        original=self.engine.original(block)
+        self.account.close()
+        self.account=accounts.AccountProfile.open('ExactOwner')
+        self.fixture.profiles.append(self.account)
+        self.runtime.accounts['ExactOwner']=self.account
+
+        with patch.object(runtime.payments,'_fresh',return_value=self.fixture.packet), \
+                patch.object(runtime.payments.threading,'Thread') as thread:
+            review=self.runtime.dispatch('protocol.payment_prepare',args)
+            result=self.runtime.dispatch('protocol.payment_confirm',{'review_id':review['review_id']})
+            self.assertEqual(result['block'],block)
+            # No signing/transport in review or before the one-shot worker runs.
+            self.assertEqual(self.account.original('2'),raw)
+            self.assertEqual(self.engine.original(block),original)
+            self.assertEqual(self.engine.pending_broadcasts(self.key),((block,'UNSENT'),))
+            self.assertEqual(self.fixture.calls,[])
+            selected=thread.call_args.kwargs
+            self.runtime.accounts['ExactOwner']=None
+            selected['target'](*selected['args'],**selected['kwargs'])
+            self.assertEqual(self.fixture.calls,[])
+            self.assertEqual(self.engine.pending_broadcasts(self.key),((block,'UNSENT'),))
+
     def test_explicit_retained_review_binds_unlinked_attempt_and_submits_once(self):
         self.account.claim_payment_submission(self.raw)
         with self.assertRaisesRegex(ValueError,'ALREADY_ATTEMPTED'):

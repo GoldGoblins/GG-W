@@ -83,8 +83,8 @@
       "path": "README.md",
       "category": "entrypoints-and-guidance",
       "kind": "file",
-      "bytes": 128116,
-      "sha256": "1112940e63ef76c95e4874acaad8d188c78d20ed251594d13490de2220d35fe9",
+      "bytes": 128748,
+      "sha256": "69d214828a5dd38e1d3c9022fb5d30a5d9fb8b6c176a4613a5d482bc4271096a",
       "mode": "0o644"
     },
     {
@@ -92,7 +92,7 @@
       "category": "entrypoints-and-guidance",
       "kind": "file",
       "bytes": 760289,
-      "sha256": "9f77af13c9b0c926383f8b21204d1e384d2014ffd9e1128ef4a57c367fe6c5e7",
+      "sha256": "418bdcc71b2c1e12ccecb22f08fd753e70f15482af32cc9ce3a52afb5b88d8d7",
       "mode": "0o644"
     },
     {
@@ -3187,8 +3187,8 @@
       "path": "backend/gg_protocol_node.py",
       "category": "application-code",
       "kind": "file",
-      "bytes": 52966,
-      "sha256": "36fec9994e19441b451491311dd2fd2d1d3f58dd6d526ee3e7de47acb57be7d2",
+      "bytes": 53010,
+      "sha256": "b963c199b95a5dede0e3df70efef6fde3867c187a8c286d8f6d6d3ab77af59ce",
       "mode": "0o644"
     },
     {
@@ -3227,8 +3227,8 @@
       "path": "backend/gg_protocol_payments.py",
       "category": "application-code",
       "kind": "file",
-      "bytes": 66416,
-      "sha256": "2b653b722f0f11e24c64baeafb213d8da488d12448fc59dc184564fbd535966c",
+      "bytes": 72226,
+      "sha256": "e9aba967616a360cd9943049cc61d902b975604f885f69e49bbc79ea3504df29",
       "mode": "0o644"
     },
     {
@@ -3283,8 +3283,8 @@
       "path": "backend/gg_protocol_runtime.py",
       "category": "application-code",
       "kind": "file",
-      "bytes": 361434,
-      "sha256": "b1fb1f78e0fdf3d633085844c8be991de09ef213bd37fa848e23ab834f430da9",
+      "bytes": 362036,
+      "sha256": "0c9f50d9d4ee486729a27331df41d06f99058179a80cbc00737801155ce53f6c",
       "mode": "0o644"
     },
     {
@@ -18515,8 +18515,8 @@
       "path": "qml/components/ProtocolPaymentPopup.qml",
       "category": "interface",
       "kind": "file",
-      "bytes": 37386,
-      "sha256": "f296fc5234cc69d77436c3523f42922517eaed9889f899548b5d12eee624fb74",
+      "bytes": 38481,
+      "sha256": "13d79b9cbc4b20edddd8a9f250b9e5a3d7a596804a4969955d1f4705a46f24d7",
       "mode": "0o644"
     },
     {
@@ -20275,8 +20275,8 @@
       "path": "support/gg-cli/repository-README.md",
       "category": "shared-support",
       "kind": "file",
-      "bytes": 15745,
-      "sha256": "a1ba9260e8b2d96c57020f864629951d2472a37c760c1842ccc8d7bee47190b0",
+      "bytes": 16445,
+      "sha256": "37ac4a496cb91d5a6636c5ba840b4806dd46b64e86695ad6cbc2dd1e7a5f7452",
       "mode": "0o644"
     },
     {
@@ -27491,8 +27491,8 @@
       "path": "tests/test_payment_freshness.py",
       "category": "tests",
       "kind": "file",
-      "bytes": 35883,
-      "sha256": "ce4f46b393f4c47a1b282c0974fee45399723492e22b3c90e09c5081da9d9504",
+      "bytes": 37305,
+      "sha256": "f1364e21ce47cb9a9b961b39c85f1b4d7e091165ce84b19a12ca81a67184e63e",
       "mode": "0o644"
     },
     {
@@ -27683,8 +27683,8 @@
       "path": "tests/test_protocol_exact_submission_wait.py",
       "category": "tests",
       "kind": "file",
-      "bytes": 52561,
-      "sha256": "e8c3032fe28d0b89f6df8147dad3b38d9cdbb39deb85822beae28239455f6e89",
+      "bytes": 58196,
+      "sha256": "983cf3a64e332cd58a07f969f50872d02f753e6ba74929c7b62efaa1183ca093",
       "mode": "0o644"
     },
     {
@@ -27699,8 +27699,8 @@
       "path": "tests/test_protocol_inbox_drain.py",
       "category": "tests",
       "kind": "file",
-      "bytes": 86155,
-      "sha256": "066363ecf0b9c3d2e8bbab2a40c0ce04513ee373692ad3d7942021e0c2074071",
+      "bytes": 87642,
+      "sha256": "00b0d69cbaea5630f28622e357b4b0f9defe3399e2b7ccfd5fb0e3d2eec5c6e8",
       "mode": "0o644"
     },
     {
@@ -27803,8 +27803,8 @@
       "path": "tests/test_protocol_pool_stale.py",
       "category": "tests",
       "kind": "file",
-      "bytes": 20438,
-      "sha256": "e7f866357ba98a11d7a447cf70547ffb8b02f7e59ae34315cf1dfdfbdc3f623e",
+      "bytes": 20627,
+      "sha256": "1e5f9031f134eaf9baab915aec6c33ee78ae826d8ddef83d4c4283346ea9bf4f",
       "mode": "0o644"
     },
     {

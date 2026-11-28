@@ -164,6 +164,9 @@ Item {
             if(action==="nonce_cancel_review"&&!samePayment(result)){
                 finishError("GG_PROTOCOL_PARTICIPATION_ORIGINAL_CHANGED");return
             }
+            if(action==="prepare"&&result.queued_original===true&&!samePayment(result)){
+                finishError("GG_PAYMENT_QUEUED_HEAD_CHANGED");return
+            }
             review=result
             if(action==="prepare")transaction=null
             confirmRequested=false
@@ -282,6 +285,8 @@ Item {
         if(code==="GG_PROTOCOL_RECIPIENT_ABSENT")return "Mottagarkontot saknas på nätverket. Betalningen är spärrad."
         if(code==="GG_PROTOCOL_RECIPIENT_UNVERIFIABLE")return "Mottagaren kan inte verifieras just nu. Betalningen är spärrad."
         if(code==="GG_ACCOUNT_PENDING_ORIGINAL_REQUIRED")return "Ett tidigare signerat original väntar på utfall."
+        if(code==="GG_PAYMENT_QUEUED_HEAD_CHANGED")return "Betalningen är inte längre först bland producentens osända original. Uppdatera betalningshistoriken."
+        if(code==="GG_PAYMENT_QUEUED_PRODUCER_REQUIRED")return "Den här noden äger inte producenten som betalningskön är bunden till."
         if(code==="GG_PROTOCOL_PARTICIPATION_CANCELLATION_ALREADY_ATTEMPTED")return "Makuleringen har ett registrerat sändningsförsök. Kontrollera kvittot för utfallet."
         if(code==="GG_PROTOCOL_PARTICIPATION_ORIGINAL_CHANGED"||code==="GG_PROTOCOL_PARTICIPATION_ACCOUNT_CHANGED")return "Det väntande originalet har ändrats. Uppdatera betalningshistoriken."
         if(code==="GG_ACCOUNT_UNFUNDED"||code==="GG_ACCOUNT_INSUFFICIENT_FUNDS"||code==="GG_ACCOUNT_REVIEW_FUNDS")return "Det verifierade saldot räcker inte till beloppen och nätverksavgifterna."
@@ -396,6 +401,7 @@ Item {
                 Info{visible:!!root.review&&!root.cancellationReview;text:root.review?String(root.review.amount_atomic||"")+" atomer":""}
                 Info{visible:root.cancellationReview;text:visible?"Väntande betalning · nonce "+root.review.nonce:""}
                 Info{visible:root.cancellationReview;text:visible?"TX-hash · "+root.review.transaction_id:"";wrapMode:Text.WrapAnywhere}
+                Info{visible:!!root.review&&root.review.queued_original===true;text:visible?"TX-hash · "+root.review.transaction_id:"";wrapMode:Text.WrapAnywhere}
                 Info{visible:root.cancellationReview;text:"Kedjan avgör vilken åtgärd som förbrukar noncen. Följ utfallet via kvittot.";color:RuntimeTheme.GGTheme.muted}
                 Info{text:root.review?"Nätverksavgift · högst "+String(root.review.max_fee_atomic||"0")+" atomer":"";color:RuntimeTheme.GGTheme.muted}
                 Info{visible:!!root.review&&root.review.sign_only===true;text:visible?"Betalningarna sparas i walleten. Välj dem vid miningstart.":"";color:RuntimeTheme.GGTheme.muted}
@@ -429,6 +435,10 @@ Item {
                         &&root.transaction.cancellation_submission===undefined
                     enabled:visible&&root.ready&&!root.busy&&root.transaction.profile===root.selectedWallet.profile
                     onClicked:root.request("prepare",{profile:root.transaction.profile,batch_number:String(root.transaction.batch)})}
+                CryptoButton{objectName:"protocolPaymentReviewQueued";text:"Granska väntande betalning"
+                    visible:!root.historyOnly&&root.phase==="SIGNED_QUEUED"&&!root.review
+                    enabled:visible&&root.ready&&!root.busy&&root.transaction.profile===root.selectedWallet.profile
+                    onClicked:root.request("prepare",{profile:root.transaction.profile,queued_transaction_id:root.transaction.transaction_id})}
             }
             BusyIndicator{running:root.busy||root.pendingReceipt;visible:running;Layout.preferredWidth:28;Layout.preferredHeight:28}
             Info{visible:root.message.length>0;text:root.message;color:RuntimeTheme.GGTheme.warning}

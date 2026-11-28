@@ -2302,16 +2302,23 @@ class ProtocolRuntime:
                 core_limit=submission_wire_limit(period,rate,claim_reserve_ns=claim_reserve)
                 lengths=(authenticated.encoded_lengths() if authenticated is not None
                     else (len(pack(payment)) for payment in values[:window_count]))
-                if registry_proof is not None:
-                    # Size only new originals, using the certificate already
-                    # verified by producer reconciliation in this iteration.
+                timing_certificate=registry_proof
+                if timing_certificate is None and block_size>1 and type(node) is OwnedProtocolNode:
+                    # Reading the sender witness on an owned node normally
+                    # leaves an independently verified certificate for this
+                    # process. Multi-payment queues can size against it.
+                    epoch=getattr(node,'_node',None)
+                    if (epoch is not None and getattr(node,'_verified_native_epoch',None) is epoch
+                            and not getattr(node,'_fault','')):
+                        timing_certificate=node._packet
+                if timing_certificate is not None:
                     # Leave one poll interval for local staging; the miner
                     # still checks the actual time and envelope independently.
                     first_length=next(authenticated.encoded_lengths()) if authenticated is not None else len(pack(values[0]))
                     minimum=_CORE_ENVELOPE_RESERVE+4*((first_length+3)//3)
                     if minimum<=min(limit,core_limit):
                         staging_reserve=claim_reserve+int(_PRODUCER_POLL_SECONDS*1e9)
-                        live_window=assess_work_window(registry_proof,node.anchor,now_ns=time.time_ns(),submission=True,
+                        live_window=assess_work_window(timing_certificate,node.anchor,now_ns=time.time_ns(),submission=True,
                             submission_transport_ns=submission_wire_time_ns(minimum,rate),claim_reserve_ns=staging_reserve)
                         if not live_window['ready']:
                             # A full epoch is not a usable window. A durable core
@@ -3517,7 +3524,9 @@ class ProtocolRuntime:
                     if 'expected_pool' in request:
                         offer=pool_offer.issue(book,name,key,node.node_key);pool_offer.require_expected(offer,request['expected_pool'])
                     check=self._pool_request_check(node,session);check()
-                    self.producer.reconcile(key);self._schedule_inbox();self._fill_drain(key,check=check)
+                    certificate,_=self.producer.reconcile(key,check=check)
+                    self._schedule_inbox()
+                    self._fill_drain(key,check=check,registry_proof=certificate)
                     with self.owner._lock:pending=self.owner._db.execute('SELECT identifier FROM protocol_cores INDEXED BY protocol_active WHERE producer=? AND core IS NOT NULL ORDER BY sequence LIMIT 1',(key,)).fetchone()
                     with self._drain_lock:
                         if pending is None and key in self._drains:raise ValueError('GG_POOL_WAITING_FOR_CREATOR_QUEUE')

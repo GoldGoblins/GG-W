@@ -332,6 +332,18 @@ alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
 
+## Patch notes · 2026-11-28 · DAGoblin payment queue and work windows
+
+- A validator can recheck an unavailable epoch predecessor at the same
+  certified height. Work still depends on verified certificate context.
+- New multi-payment batches use the verified work window when selecting
+  their size for local and pool production. This reduces work started too
+  close to an epoch change.
+- Desktop can review one exact queued signed payment in the existing
+  payment dialog. Sending requires confirmation and keeps the wallet
+  signature. If the submission response is missing, the payment stays
+  unresolved for receipt lookup.
+
 ## Patch notes · 2026-11-28 · DAGoblin, wallet and Data Vault
 
 **DAGoblin TESTNET.** Desktop and GG-CLI share the payment, proof and receipt

@@ -22,6 +22,7 @@ from backend import gg_protocol_runtime as runtime, gg_protocol_inbox as inbox
 from backend import gg_protocol_producer as producer, gg_financial_protocol as protocol
 from backend import gg_financial_dag as financial, gg_financial_wire as wire
 from backend import gg_node_store as nodes, portable_wallet_vault as vault
+from backend.gg_native_resources import LiveWorkBudget
 from backend.gg_node_store import pack, unpack
 from backend.test_artifact_budget import ArtifactBudget
 from tests.test_durable_node_store import configuration
@@ -376,6 +377,32 @@ class InboxDrainTests(unittest.TestCase):
         self.assertEqual(self.controller._fill_drain(self.key)['state'],'WAITING_FOR_EXISTING_CREATOR_CORES')
         self.assertIsNone(self.entry._body['window'])
         self.engine.produce_batch.assert_not_called()
+
+    def test_new_window_uses_owned_sender_certificate_when_not_supplied_by_miner(self):
+        drain=self.schedule()
+        node=runtime.OwnedProtocolNode.__new__(runtime.OwnedProtocolNode)
+        node.anchor=self.pin
+        node._node={}
+        node._verified_native_epoch=node._node
+        node._fault=''
+        node.process_ready=lambda:True
+        node._packet={name:self.packet[name] for name in protocol.BASE}
+        node.account_witness=Mock(return_value=self.packet)
+        node.work_budget=LiveWorkBudget(None)
+        self.controller.node=node
+        closed={'ready':False,'reason':'EPOCH_HEADROOM','certificate_height':2,
+            'epoch_end_ns':10_000_000_000}
+        opened={'ready':True,'reason':'READY','epoch_headroom_ns':7_000_000_000}
+        with patch.object(runtime,'assess_work_window',side_effect=[closed,opened]) as assess:
+            wait=self.controller._fill_drain(self.key)
+            self.assertEqual(wait['reason'],'EPOCH_HEADROOM')
+            self.assertEqual(drain['issued'],{})
+            self.assertIsNone(self.entry._body['window'])
+            self.engine.produce_batch.assert_not_called()
+            result=self.controller._fill_drain(self.key)
+        self.assertEqual(result['state'],'DURABLE_SIGNED_CORE_WINDOW')
+        self.assertEqual([call.args[0] for call in assess.call_args_list],[node._packet,node._packet])
+        self.engine.produce_batch.assert_called_once()
 
     def test_new_complete_window_does_not_fetch_retired_original_between_blocks(self):
         drain=self.schedule()
