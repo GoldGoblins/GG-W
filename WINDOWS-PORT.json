@@ -20,7 +20,7 @@
     },
     "README.md": {
       "upstream_sha256": "1fa0f62e802aa8e200ac4de9147d20d5777b395dd14ba58299be28e2b9f50eae",
-      "windows_sha256": "118fb9a10ab9b45993893577ca322234780c75553d24fe2349745047666e62e3"
+      "windows_sha256": "cb3cb017fb502fccd1d9b8de32915638001efec1e90f5f64288d6bb36ed49095"
     },
     "backend/application_paths.py": {
       "upstream_sha256": "20ec0345b0b2415f2586b8e08a1df58efba42b8e818dfd45345f601a5d56a2c1",
@@ -2456,7 +2456,7 @@
     },
     "support/dagoblin/analyze.py": {
       "upstream_sha256": null,
-      "windows_sha256": "6ba3f0a2be9082c602b69fb1026992a3be289241b353095a57c996f2fc87649d"
+      "windows_sha256": "2dcafaea6ae35b9a85b7104c7e6189e28a47ebaf8297ff894c08b0c91d8d2efe"
     },
     "support/dagoblin/capacity.example.json": {
       "upstream_sha256": null,
@@ -2472,7 +2472,7 @@
     },
     "tests/test_dagoblin_analysis.py": {
       "upstream_sha256": null,
-      "windows_sha256": "2085bdb86f75a191ec3f70ae6e7cdb901223de047540a812c4dd8e86e2a0d841"
+      "windows_sha256": "4c96b4de8ba65a0350850bf65e498bfd8854f1e77a1c60be0fa285dd75a80b86"
     },
     "tests/test_gg_block_cadence.py": {
       "upstream_sha256": null,
@@ -2780,7 +2780,7 @@
     },
     "support/gg-cli/repository-README.md": {
       "upstream_sha256": null,
-      "windows_sha256": "1d535149bc7e05fd16cb75c157421a25331949675e9a59196a171d9574840413"
+      "windows_sha256": "21873e33edc236f1c9ee3a9bf0d1cd2e539750a503659b70125f959e784f9ade"
     },
     "support/gg-cli/repository.gitignore": {
       "upstream_sha256": null,

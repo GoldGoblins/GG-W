@@ -277,7 +277,11 @@ Item {
     }
     function errorText(code){
         if(code==="GG_PAYMENT_RECEIVER_PRODUCER_REVIEW_REQUIRED")return "Mottagarnodens producentkö behöver åtgärdas. Ingen betalning har signerats. Välj en annan betrodd anslutning."
-        if(code==="GG_PAYMENT_LOCAL_PRODUCER_BUSY")return "Producentkön är upptagen. Ingen betalning har signerats. Vänta tills kön är klar."
+        if(code==="GG_PAYMENT_LOCAL_PRODUCER_BUSY"){
+            if(phase==="SIGNED_QUEUED"||review&&review.queued_original===true)
+                return "Producenten har arbete reserverat. Det signerade originalet ligger kvar i kön."
+            return "Producentkön är upptagen. Ingen betalning har signerats. Vänta tills kön är klar."
+        }
         if(code==="GG_PROTOCOL_PRODUCER_NOT_REGISTERED")return "Registrera nodens första producentplats för att skicka en betalningsfil."
         if(code==="GG_PROTOCOL_STOP_MINING_BEFORE_EXACT_SUBMISSION")return "Stoppa pågående mining för att skicka den granskade betalningsfilen."
         if(code==="GG_ACCOUNT_PAYMENT_INTENT"||code==="GG_ACCOUNT_PAYMENT_COUNT"||code==="GG_PROTOCOL_PUBLIC_FILE")return "Välj en betalningsfil i JSON-format med mottagaradresser och atomära belopp."
@@ -293,7 +297,7 @@ Item {
         if(code==="GG_PAYMENT_BATCH_EXCEEDS_RESOURCE_BUDGET")return "Betalningsfilen ryms inte i nodens aktuella sändningsbudget. Välj en mindre omgång. Ingen betalning har signerats."
         if(code==="GG_PAYMENT_SIGNED_BATCH_EXCEEDS_RESOURCE_BUDGET")return "Det signerade originalet ligger kvar. Omgången kräver en större sändningsbudget."
         if(code==="GG_PAYMENT_EXISTING_ATTEMPT_READ_ONLY")return "Omgången kan bara kontrolleras via kvitton. Sändningstillståndet är redan förbrukat eller har ändrats."
-        if(code==="GG_PROTOCOL_CREATOR_DRAIN_ALREADY_ASSIGNED"||code==="GG_PAYMENT_LOCAL_PRODUCER_BUSY")return "Producenten har redan en aktiv kö eller ett block som inväntar kvitto."
+        if(code==="GG_PROTOCOL_CREATOR_DRAIN_ALREADY_ASSIGNED")return "Producenten har redan en aktiv kö eller ett block som inväntar kvitto."
         if(code==="GG_PAYMENT_PRODUCER_OR_RELAY_REQUIRED")return "Noden saknar en betalningsväg. Välj Light eller konfigurera en egen producent."
         if(code==="GG_PROTOCOL_PAYMENT_REVIEW_REQUIRED")return "Betalningsgranskningen gäller inte längre. Öppna en ny granskning."
         return "Åtgärden kunde inte genomföras. Kontrollera anslutningen och betalningshistoriken."
@@ -388,7 +392,13 @@ Item {
                 }
             }
             ColumnLayout{visible:!!root.review;Layout.fillWidth:true;spacing:8
-                Info{text:root.cancellationReview?"Granska makulering":root.review&&root.review.signed_original?"Granska signerad omgång":root.review&&root.review.batch_review?"Granska betalningsfilen":"Granska betalningen";font.bold:true}
+                Info{
+                    text:root.cancellationReview ? "Granska makulering"
+                        : root.review && root.review.queued_original ? "Granska väntande betalning"
+                        : root.review && root.review.signed_original ? "Granska signerad omgång"
+                        : root.review && root.review.batch_review ? "Granska betalningsfilen" : "Granska betalningen"
+                    font.bold:true
+                }
                 Info{text:"Från"}
                 Info{text:root.review?String(root.review.sender||""):"";wrapMode:Text.WrapAnywhere}
                 Info{visible:!!root.review&&!root.review.batch_review&&!root.cancellationReview;text:"Till"}

@@ -70,7 +70,9 @@ MESSAGES = {
     'GG_PROTOCOL_WORK_RENEWAL_DEADLINE':'Tidsgränsen för åtgärden nåddes. Kontrollera certifieringen före ett nytt sändningsförsök.',
     'GG_PROTOCOL_WORK_RENEWAL_STOPPED':'Engångsarbetet avbröts. Kontrollera certifieringen; inget återförsök sker automatiskt.',
     'GG_PAYMENT_RECEIVER_PRODUCER_REVIEW_REQUIRED':'Mottagarnodens producentkö behöver åtgärdas. Betalningen har inte signerats eller skickats. Välj en annan betrodd anslutning.',
-    'GG_PAYMENT_LOCAL_PRODUCER_BUSY':'Nodens producentkö är upptagen. Betalningen har inte signerats. Vänta tills kön är klar.',
+    'GG_PAYMENT_LOCAL_PRODUCER_BUSY':'Producenten har arbete reserverat. Kontrollera producentkön innan du granskar betalningen igen.',
+    'GG_PAYMENT_QUEUED_HEAD_CHANGED':'Betalningen är inte längre först bland producentens osända original. Läs betalningshistoriken igen.',
+    'GG_PAYMENT_QUEUED_PRODUCER_REQUIRED':'Noden äger inte producenten som det signerade originalet är bundet till.',
     'GG_PAYMENT_NETWORK_UNVERIFIED':'Aktuella nätverksbevis saknas. Kontrollera anslutningen; ingen ny betalning ska skickas som återhämtning.',
     'GG_PROTOCOL_NO_SAVED_NETWORK':'Ingen betrodd nätverkskonfiguration finns ännu.',
     'GG_PROTOCOL_CHOOSE_NETWORK':'Välj vilket nätverk du vill använda.',
@@ -186,17 +188,27 @@ def _send_payment(service,read,write):
     write('Till: '+str(review.get('recipient') or recipient))
     write('Belopp: '+str(review.get('amount_atomic',amount))+' atomer')
     write('Nätverksavgift: högst '+str(review.get('max_fee_atomic','Okänd'))+' atomer')
+    _confirm_payment_review(service,read,write,wallet['profile'],review)
+
+
+def _confirm_payment_review(service,read,write,profile,review,*,queued=False):
+    prompt=('Skicka det granskade signerade originalet? ja/nej: ' if queued
+        else 'Godkänn och skicka denna betalning? ja/nej: ')
     try:
-        confirmed=read('Godkänn och skicka denna betalning? ja/nej: ').strip().casefold() in ('ja','yes')
+        confirmed=read(prompt).strip().casefold() in ('ja','yes')
     except (EOFError,KeyboardInterrupt):
         try:service.dispatch('protocol.payment_cancel_review',{'review_id':review['review_id']})
         except Exception:pass
         raise
     if not confirmed:
         service.dispatch('protocol.payment_cancel_review',{'review_id':review['review_id']})
-        write('Betalningen avbröts före signering.')
+        write('Granskningen avbröts. Det signerade originalet ligger kvar i kön.' if queued
+            else 'Betalningen avbröts före signering.')
         return
     result=service.dispatch('protocol.payment_confirm',{'review_id':review['review_id']})
+    if queued and result.get('transaction_id')!=review['transaction_id']:
+        write('Utfallet för det signerade originalet är ännu okänt. Kontrollera kvittot i betalningshistoriken.')
+        return
     if _show_payment(result,write):return
     identifier=result.get('transaction_id')
     if not identifier or result.get('state') not in ('SENDING','RELAY_ACCEPTED','OUTCOME_PENDING'):return
@@ -204,13 +216,33 @@ def _send_payment(service,read,write):
     deadline=time.monotonic()+45
     while time.monotonic()<deadline:
         time.sleep(min(1.5,max(0,deadline-time.monotonic())))
-        value=service.dispatch('protocol.payment_status',{'profile':wallet['profile'],'transaction_id':identifier})
+        value=service.dispatch('protocol.payment_status',{'profile':profile,'transaction_id':identifier})
+        if queued and value.get('transaction_id')!=identifier:
+            _show_payment({'state':'UNRESOLVED'},write);return
         verified,_=_receipt_verified(value)
         if verified and value.get('state') in ('APPLIED','REJECTED','CANCELLED'):
             _show_payment(value,write);return
         if value.get('state') in ('SIGNED_UNSENT','SIGNED_QUEUED','UNRESOLVED'):
             _show_payment(value,write);return
     write('Kvittot är ännu inte verifierat. Välj Betalningar/kvitton för att kontrollera senare.')
+
+
+def _review_queued_payment(service,read,write,profile,original):
+    review=service.dispatch('protocol.payment_prepare',{
+        'profile':profile,'queued_transaction_id':original['transaction_id']})
+    if review.get('state')!='REVIEW' or not review.get('review_id'):
+        raise ValueError('GG_PROTOCOL_PAYMENT_REVIEW_REQUIRED')
+    if (review.get('queued_original') is not True or review.get('profile')!=profile
+            or review.get('transaction_id')!=original['transaction_id']
+            or str(review.get('nonce'))!=str(original['nonce'])):
+        service.dispatch('protocol.payment_cancel_review',{'review_id':review['review_id']})
+        raise ValueError('GG_PAYMENT_QUEUED_HEAD_CHANGED')
+    write('Granska väntande signerad betalning')
+    for label,field in (('Från','sender'),('Till','recipient'),('TX-hash','transaction_id'),('Nonce','nonce')):
+        write(label+' · '+str(review[field]))
+    write('Belopp · '+str(review['amount_atomic'])+' atomer')
+    write('Nätverksavgift · högst '+str(review['max_fee_atomic'])+' atomer')
+    _confirm_payment_review(service,read,write,profile,review,queued=True)
 
 
 def _start_testnet_validator(service, read, write):
@@ -256,6 +288,7 @@ def _payment_history(service,read,write):
         if cursor is not None:args['before_batch']=cursor
         page=service.dispatch('protocol.payment_history',args)
         rows=page.get('payments') or []
+        queued=None
         if cursor is None:
             pending=service.dispatch('protocol.payment_history',{'profile':wallet['profile'],'pending_only':True})
             original=pending.get('blocking_original')
@@ -265,6 +298,12 @@ def _payment_history(service,read,write):
                 blocking=pending.get('payments') or []
                 if blocking:
                     rows=blocking+[row for row in rows if row.get('transaction_id')!=blocking[0]['transaction_id']]
+                    candidate=blocking[0]
+                    if (original.get('kind')=='PAYMENT' and original.get('nonce') is not None
+                            and str(candidate.get('nonce'))==str(original['nonce'])
+                            and candidate.get('state')=='SIGNED_QUEUED' and candidate.get('transaction_id')
+                            and candidate.get('profile')==wallet['profile']):
+                        queued=candidate
         if not rows:
             write('Inga betalningsoriginal finns på den här sidan.')
             return
@@ -274,8 +313,13 @@ def _payment_history(service,read,write):
             write(str(index)+'. '+str(row.get('amount_atomic','?'))+' atomer → '+str(row.get('recipient') or '')
                   +' · '+str('I producentens kö' if state=='SIGNED_QUEUED' else state or 'Ej verifierat'))
         next_cursor=page.get('next_before_batch')
-        answer=read('Nummer för kvitto'+(' · n nästa sida' if next_cursor is not None else '')+' · Enter tillbaka: ').strip()
+        review_option=' · g granska väntande betalning' if queued is not None else ''
+        next_option=' · n nästa sida' if next_cursor is not None else ''
+        answer=read('Nummer för kvitto'+review_option+next_option+' · Enter tillbaka: ').strip()
         if not answer:return
+        if answer.casefold()=='g' and queued is not None:
+            _review_queued_payment(service,read,write,wallet['profile'],queued)
+            return
         if answer.casefold()=='n' and next_cursor is not None:
             cursor=next_cursor;continue
         if not answer.isascii() or not answer.isdigit() or not 1<=int(answer)<=len(rows):

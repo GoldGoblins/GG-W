@@ -128,6 +128,48 @@ class TerminalMenuTests(unittest.TestCase):
         self.assertIn('Anslut som Light',output.getvalue())
         self.assertEqual(service.closed,1)
 
+    def test_pending_queue_review_binds_exact_original_and_confirms_at_most_once(self):
+        original={'state':'SIGNED_QUEUED','profile':'Own','transaction_id':'a'*64,'nonce':'42',
+                  'sender':'0x'+'b'*64,'recipient':'0x'+'c'*64,'amount_atomic':'1','max_fee_atomic':'516'}
+        for decision in ('ja','nej','mismatch'):
+            with self.subTest(decision=decision):
+                service=MenuService()
+                service.state['own_financial_accounts']=[{'profile':'Own','address':original['sender']}]
+                dispatch_normal=service.dispatch
+                calls=[]
+
+                def dispatch(command,args):
+                    calls.append((command,args.copy()))
+                    if command=='protocol.payment_history':
+                        if args.get('pending_only'):
+                            return {'blocking_original':{'kind':'PAYMENT','nonce':'42','certificate_height':99},
+                                    'payments':[original]}
+                        return {'payments':[dict(original,transaction_id='d'*64,nonce='43')]}
+                    if command=='protocol.payment_prepare':
+                        tx='e'*64 if decision=='mismatch' else original['transaction_id']
+                        return dict(original,state='REVIEW',queued_original=True,review_id='review',transaction_id=tx)
+                    if command=='protocol.payment_confirm':
+                        return dict(original,state='OUTCOME_PENDING')
+                    if command=='protocol.payment_status':
+                        return dict(original,state='APPLIED',receipt={'certificate_height':100,'outcome':'APPLIED'})
+                    return dispatch_normal(command,args)
+
+                replies=['10','1','g']+([] if decision=='mismatch' else [decision])+['0']
+                with patch.object(service,'dispatch',side_effect=dispatch),patch.object(terminal_menu.time,'sleep'):
+                    _,output=self.run_menu(replies,service)
+                actions=calls[3:]
+                self.assertEqual(actions[0],('protocol.payment_prepare',{
+                    'profile':'Own','queued_transaction_id':original['transaction_id']}))
+                if decision=='ja':
+                    self.assertEqual(actions[1:],[('protocol.payment_confirm',{'review_id':'review'}),
+                        ('protocol.payment_status',{'profile':'Own','transaction_id':original['transaction_id']})])
+                    self.assertIn('TX-hash · '+original['transaction_id'],output)
+                    self.assertIn('Nonce · 42',output)
+                    self.assertIn('Betalningen är utförd · verifierat kvitto.',output)
+                else:
+                    self.assertEqual(actions[1:],[('protocol.payment_cancel_review',{'review_id':'review'})])
+                    self.assertNotIn('Betalningen är utförd · verifierat kvitto.',output)
+
     def test_connect_alias_uses_same_command_and_keeps_session_in_menu(self):
         service=MenuService()
         with redirect_stdout(io.StringIO()),patch('sys.stdin.isatty',return_value=True),patch('sys.stdout.isatty',return_value=True), \

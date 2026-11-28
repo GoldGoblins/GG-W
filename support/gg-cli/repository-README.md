@@ -50,6 +50,16 @@ styrningsförslag och egna röster med nätverkets befintliga kvorumregler.
 Vanliga fullnoder kan dela signerade producentcertifierade anslutningsfiler.
 Desktop använder samma kommandon och verifieringsregler.
 
+### Patch notes · 2026-11-28 · Signerade köbetalningar och SDK-historik
+
+- Öppna **Betalningar / kvitton** och tryck `g` för att granska nästa
+  signerade betalning i producentens kö. Sändningen kräver en bekräftelse
+  och kvittot följs upp med originalets transaktions-ID.
+- En vilande manuell Light-reläkö för en annan avsändare kan dela producent
+  med den lokala kön. Pågående arbete och signeringsreservationer har företräde.
+- Inkluderingsanalysen använder signerade SDK-headerfönster för att skilja
+  certifierade höjder utan betalningar från luckor i den observerade historiken.
+
 ### Patch notes · 2026-11-28 · Betalningskö och arbetsfönster
 
 - Noden kan kontrollera en tillfälligt otillgänglig epokföregångare igen på

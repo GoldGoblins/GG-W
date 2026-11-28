@@ -576,6 +576,7 @@ def certified_observation_window(
 _CERTIFIED_COUNTERS = ("certified_blocks", "certified_transactions", "rejected_transactions")
 _CHECKPOINT_IDENTITY = ("genesis_hash", "certificate_hash")
 _HASH = re.compile(r"[0-9a-f]{64}")
+_MAX_SDK_HEADERS_PER_PAGE = 128
 
 
 def _inclusion_checkpoint(value: Any, name: str) -> tuple[int, tuple[int, ...], int | None]:
@@ -587,6 +588,35 @@ def _inclusion_checkpoint(value: Any, name: str) -> tuple[int, tuple[int, ...], 
     counters = tuple(_integer(data[key], name + "." + key, zero=True) for key in _CERTIFIED_COUNTERS)
     state_time = _integer(data["certified_time_ns"], name + ".certified_time_ns") if "certified_time_ns" in data else None
     return height, counters, state_time
+
+
+def _merge_inclusion_sdk_headers(window, included, headers):
+    first, last = min(included), max(included)
+    if (type(window) is not list or len(window) != last - first + 1
+            or len(window) > _MAX_SDK_HEADERS_PER_PAGE):
+        raise ValueError("SDK window must cover its page's consecutive inclusion heights")
+    fields = {"height", "time_ns", "kind", "dag_blocks", "operations"}
+    previous_time = 0
+    for height, value in enumerate(window, first):
+        row = _mapping(value, "SDK window header", fields)
+        if (row.keys() != fields or type(row["height"]) is not int or row["height"] != height
+                or type(row["time_ns"]) is not str or re.fullmatch(r"[1-9][0-9]{0,18}", row["time_ns"]) is None
+                or any(type(row[field]) is not int or row[field] < 0 for field in ("dag_blocks", "operations"))):
+            raise ValueError("invalid SDK window header")
+        stamp, kind, blocks, operations = int(row["time_ns"]), row["kind"], row["dag_blocks"], row["operations"]
+        if stamp <= previous_time:
+            raise ValueError("SDK window header times must increase")
+        if height in included:
+            included_time, included_blocks = included[height]
+            if kind != "FINANCIAL_DAG" or stamp != included_time or blocks < included_blocks:
+                raise ValueError("SDK window does not match its included DAG blocks")
+        elif (blocks != 0 or kind not in ("EMPTY", "OPERATIONS_ONLY", "CUT")
+              or (operations > 0) != (kind == "OPERATIONS_ONLY")):
+            raise ValueError("invalid intervening SDK window header kind or counters")
+        detail = (stamp, kind, blocks, operations)
+        if headers.setdefault(height, detail) != detail:
+            raise ValueError("overlapping SDK window headers disagree")
+        previous_time = stamp
 
 
 def _inclusion_batches_from_pages(pages, start_position, end_height, start, end):
@@ -603,6 +633,7 @@ def _inclusion_batches_from_pages(pages, start_position, end_height, start, end)
     batches = []
     route_rows = []
     paid_producers = []
+    sdk_headers = {}
     wallets = pages[0].get("route_wallets") if pages and type(pages[0]) is dict else None
     if wallets is not None and (type(wallets) is not list or not 2 <= len(wallets) <= 5
             or any(type(key) is not str or not _HASH.fullmatch(key) for key in wallets)
@@ -616,6 +647,7 @@ def _inclusion_batches_from_pages(pages, start_position, end_height, start, end)
                 or data.get("route_wallets") != wallets
                 or type(data.get("blocks")) is not list or not 1 <= len(data["blocks"]) <= 16):
             raise ValueError("inclusion page does not match the verified end checkpoint")
+        included = {}
         for value in data["blocks"]:
             fields = {"index", "block", "height", "time_ns", "applied", "rejected"}
             if wallets is not None:
@@ -641,6 +673,7 @@ def _inclusion_batches_from_pages(pages, start_position, end_height, start, end)
             if batch["time_ns"] != stamp:
                 raise ValueError("inclusion blocks at one SDK height must have the same signed time")
             batch["blocks"] += 1
+            included[height] = (stamp, included.get(height, (stamp, 0))[1] + 1)
             applied = _integer(row["applied"], "applied", zero=True)
             if applied > 0:
                 paid_producers.append((stamp, producer))
@@ -656,7 +689,54 @@ def _inclusion_batches_from_pages(pages, start_position, end_height, start, end)
                         or sum(map(sum, matrix)) > applied):
                     raise ValueError("invalid certified applied payment routes")
                 route_rows.append((stamp, matrix))
-    return batches, wallets, route_rows, paid_producers
+        if "sdk_window" in data:
+            _merge_inclusion_sdk_headers(data["sdk_window"], included, sdk_headers)
+    for batch in batches:
+        detail = sdk_headers.get(batch["sdk_height"])
+        if detail is not None and (detail[:2] != (batch["time_ns"], "FINANCIAL_DAG")
+                                   or detail[2] < batch["blocks"]):
+            raise ValueError("SDK window does not match the combined DAG blocks")
+    return batches, wallets, route_rows, paid_producers, sdk_headers
+
+
+def _sdk_header_observation(headers, batches, earliest, latest, duration):
+    """Diagnose observed cadence without extending proof of paid activity."""
+    ordered = sorted(headers.items())
+    certain_end = earliest + duration
+    possible_end = latest + duration
+    certain = [(height, row[0]) for height, row in ordered if latest < row[0] <= certain_end]
+    intervals = (right_time - left_time
+                 for (left, left_time), (right, right_time) in zip(certain, certain[1:]) if right == left + 1)
+    possible_count = sum(earliest < row[0] <= possible_end for _, row in ordered)
+    before = max((height for height, row in ordered if row[0] <= earliest), default=None)
+    after = min((height for height, row in ordered if row[0] >= possible_end), default=None)
+    full_coverage = (before is not None and after is not None
+                     and sum(before <= height <= after for height in headers) == after - before + 1)
+
+    paid = [(row["sdk_height"], row["time_ns"]) for row in batches
+            if row["applied"] > 0 and latest < row["time_ns"] <= certain_end]
+    gap = max(zip(paid, paid[1:]), key=lambda pair: pair[1][1] - pair[0][1], default=None)
+    detail = None
+    if gap is not None:
+        (left, left_time), (right, right_time) = gap
+        intervening = [row for height, row in ordered if left < height < right]
+        detail = {
+            "from_paid_sdk_height": left, "through_paid_sdk_height": right,
+            "duration_ns": right_time - left_time,
+            "verified_empty_headers": sum(row[1] == "EMPTY" for row in intervening),
+            "verified_intervening_headers": len(intervening),
+            "unknown_intervening_heights": right - left - 1 - len(intervening),
+        }
+    return {
+        "basis": "CALLER_VERIFIED_SDK_WINDOWS_FROM_INCLUSION_PAGES",
+        "distinct_headers": len(headers),
+        "headers_certainly_in_window": len(certain),
+        "headers_with_uncertain_window_membership": possible_count - len(certain),
+        "unknown_heights_between_observed_headers": ordered[-1][0] - ordered[0][0] + 1 - len(headers),
+        "covers_all_possible_window_cuts": full_coverage,
+        "longest_verified_consecutive_header_interval_ns": max(intervals, default=None),
+        "longest_observed_internal_payment_gap": detail,
+    }
 
 
 def _inclusion_route_bounds(wallets, rows, earliest, latest, duration, complete):
@@ -715,8 +795,9 @@ def signed_inclusion_window(
                 or start_height == end_height and start_time != end_time)):
         raise ValueError("window or checkpoint boundaries are reversed")
     wallets = None
+    sdk_headers = {}
     if pages is not None:
-        batches, wallets, route_rows, paid_producers = _inclusion_batches_from_pages(
+        batches, wallets, route_rows, paid_producers, sdk_headers = _inclusion_batches_from_pages(
             pages, start_counts[0], end_height, start, end)
     if type(batches) is not list:
         raise ValueError("inclusion batches must be an array")
@@ -835,6 +916,9 @@ def signed_inclusion_window(
         result["producer_attribution"] = _paid_producer_bounds(paid_producers, earliest, latest, duration_ns, complete)
         if wallets is not None:
             result["payment_routes"] = _inclusion_route_bounds(wallets, route_rows, earliest, latest, duration_ns, complete)
+        if sdk_headers:
+            result["sdk_header_observation"] = _sdk_header_observation(
+                sdk_headers, batches, earliest, latest, duration_ns)
     return result
 
 

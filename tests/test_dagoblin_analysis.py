@@ -469,6 +469,80 @@ class SignedInclusionWindowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             a.signed_inclusion_window(**arguments, pages=[head])
 
+    def sdk_window_fixture(self):
+        start = dict(self.checkpoint(50, 8, 80, offset=0), genesis_hash='a'*64)
+        end = dict(self.checkpoint(55, 11, 111, offset=6*self.second),
+                   genesis_hash='a'*64, certificate_hash='b'*64)
+        common = dict(state='READY', source='LIVE', kind='inclusion', certificate_height=55,
+                      genesis_hash=end['genesis_hash'], certificate_hash=end['certificate_hash'])
+        first = dict(index='9', block='1'*64, height=50, time_ns=str(self.origin+self.second),
+                     applied=10, rejected=0)
+        second = dict(index='10', block='2'*64, height=54, time_ns=str(self.origin+5*self.second),
+                      applied=20, rejected=0)
+        third = dict(second, index='11', block='3'*64, applied=1)
+        headers = [dict(height=height, time_ns=str(self.origin+offset*self.second//2),
+                        kind=kind, dag_blocks=blocks, operations=operations)
+                   for height, offset, kind, blocks, operations in (
+                       (50, 2, 'FINANCIAL_DAG', 1, 0), (51, 3, 'EMPTY', 0, 0),
+                       (52, 5, 'OPERATIONS_ONLY', 0, 1), (53, 6, 'CUT', 0, 0),
+                       (54, 10, 'FINANCIAL_DAG', 2, 0))]
+        args = dict(window_seconds=5, start_utc_ns=[self.origin]*2, start=start, end=end)
+        pages = [dict(common, blocks=[first, second], sdk_window=headers),
+                 dict(common, blocks=[third], sdk_window=[dict(headers[-1])])]
+        return args, pages
+
+    def test_sdk_windows_diagnose_paid_gap_without_changing_payment_evidence(self):
+        args, pages = self.sdk_window_fixture()
+        legacy_pages = [{key: value for key, value in page.items() if key != 'sdk_window'} for page in pages]
+        legacy = a.signed_inclusion_window(**args, pages=legacy_pages)
+        result = a.signed_inclusion_window(**args, pages=pages)
+        cadence = result.pop('sdk_header_observation')
+        self.assertEqual(result, legacy)
+        self.assertEqual(cadence['distinct_headers'], 5)
+        self.assertFalse(cadence['covers_all_possible_window_cuts'])
+        self.assertEqual(cadence['longest_verified_consecutive_header_interval_ns'], 2*self.second)
+        self.assertEqual(cadence['longest_observed_internal_payment_gap'], {
+            'from_paid_sdk_height': 50, 'through_paid_sdk_height': 54, 'duration_ns': 4*self.second,
+            'verified_empty_headers': 1, 'verified_intervening_headers': 3, 'unknown_intervening_heights': 0,
+        })
+
+        bracketed_args = dict(args, start_utc_ns=[self.origin+1, self.origin+self.second])
+        bracketed = a.signed_inclusion_window(**bracketed_args, pages=pages)['sdk_header_observation']
+        self.assertEqual(bracketed['headers_with_uncertain_window_membership'], 1)
+        self.assertEqual(bracketed['headers_certainly_in_window'], 4)
+        self.assertIsNone(bracketed['longest_observed_internal_payment_gap'])
+
+        covered_args = dict(args, window_seconds=4, start_utc_ns=[self.origin+self.second]*2)
+        covered = a.signed_inclusion_window(**covered_args, pages=pages)['sdk_header_observation']
+        self.assertTrue(covered['covers_all_possible_window_cuts'])
+
+    def test_sdk_window_page_boundary_keeps_unobserved_heights_unknown(self):
+        args, (first, second) = self.sdk_window_fixture()
+        pages = [dict(first, blocks=first['blocks'][:1], sdk_window=first['sdk_window'][:1]),
+                 dict(second, blocks=[first['blocks'][1], *second['blocks']])]
+        cadence = a.signed_inclusion_window(**args, pages=pages)['sdk_header_observation']
+        self.assertEqual(cadence['distinct_headers'], 2)
+        self.assertEqual(cadence['unknown_heights_between_observed_headers'], 3)
+        self.assertIsNone(cadence['longest_verified_consecutive_header_interval_ns'])
+        self.assertEqual(cadence['longest_observed_internal_payment_gap']['verified_empty_headers'], 0)
+        self.assertEqual(cadence['longest_observed_internal_payment_gap']['unknown_intervening_heights'], 3)
+
+    def test_sdk_windows_reject_unbound_counts_kinds_times_and_overlaps(self):
+        args, (first, second) = self.sdk_window_fixture()
+        headers = first['sdk_window']
+        invalid = (
+            [dict(first, sdk_window=headers[:1]+headers[2:]), second],
+            [dict(first, sdk_window=[headers[0], dict(headers[1], height=52), *headers[2:]]), second],
+            [dict(first, sdk_window=[headers[0], dict(headers[1], operations=1), *headers[2:]]), second],
+            [dict(first, sdk_window=[dict(headers[0], time_ns=str(self.origin+1)), *headers[1:]]), second],
+            [first, dict(second, sdk_window=[dict(headers[-1], operations=1)])],
+            [dict(first, sdk_window=[*headers[:-1], dict(headers[-1], dag_blocks=1)]),
+             dict(second, sdk_window=[dict(headers[-1], dag_blocks=1)])],
+        )
+        for pages in invalid:
+            with self.subTest(pages=pages), self.assertRaisesRegex(ValueError, 'SDK window'):
+                a.signed_inclusion_window(**args, pages=pages)
+
     def test_five_wallet_routes_count_only_payments_certainly_inside_the_window(self):
         wallets=[character*64 for character in '12345']
         start=dict(self.checkpoint(50,8,80,offset=0),genesis_hash='a'*64)

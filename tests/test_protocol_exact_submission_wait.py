@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from backend import gg_financial_account as accounts,gg_financial_dag as financial
 from backend import gg_financial_wire as wire,gg_protocol_producer as producer
+from backend import gg_protocol_inbox as inbox
 from backend import gg_protocol_runtime as runtime
 from tests import test_protocol_broadcast_guard as broadcast_fixture
 from tests import test_protocol_work_renewal as renewal_fixture
@@ -193,8 +194,25 @@ class ExactSubmissionWaitTests(unittest.TestCase):
         return raw,payments,{'profile':self.account.name,
             'queued_transaction_id':wire.intent_id(producer.pack(payments[1]))}
 
+    def _manual_receiver_original(self):
+        relay_account=accounts.AccountProfile.create('RelaySender',label='Manual receiver fixture')
+        self.fixture.profiles.append(relay_account)
+        pin=self.fixture.pin
+        relay_account.bind(pin)
+        proof=policy_packet(pin,relay_account.public_address(),height=20,balance=10**12)
+        raw=relay_account.sign(relay_account.review([
+            {'recipient':self.account.public_address(),'amount_atomic':'1'}],proof))
+        book=self.runtime._inbox=inbox.ProtocolInbox(self.owner,pin)
+        self.runtime._relay_policy={'accept_accounts':True,'auto_forward':False,'producer_slot':0}
+        entry=book.accept(raw,self.key)
+        self.runtime._schedule_inbox()
+        self.assertEqual(self.runtime._drains[self.key]['state'],'DURABLE_RECEIVER_ORIGINALS')
+        return entry
+
     def test_exact_queued_payment_uses_one_post_even_if_its_response_is_lost(self):
         raw,payments,args=self._queued_original()
+        entry=self._manual_receiver_original()
+        receiver_before=deepcopy(entry._body)
         rpc=self.node._rpc
         def response_lost(method,request,*,before_post):
             rpc(method,request,before_post=before_post)
@@ -239,6 +257,44 @@ class ExactSubmissionWaitTests(unittest.TestCase):
         self.assertEqual(self.account.batch_count(),2)
         self.creator_claim.assert_called_once_with(sha256(raw).hexdigest(),self.key,3)
         self.account.sign.assert_not_called()
+        self.assertEqual(entry._body,receiver_before)
+        self.assertEqual(self.runtime._drains[self.key]['issued'],{})
+
+    def test_durable_receiver_window_blocks_queued_payment_even_after_confirmation(self):
+        raw,payments,args=self._queued_original()
+        entry=self._manual_receiver_original()
+        first=entry._body['first_nonce']
+        window={'floor_sequence':'1','first_nonce':first,'count':1,'size':1}
+        block=producer.ProtocolProducer.produce(self.engine,self.key,payments[1:2])['block']
+
+        with patch.object(runtime.payments,'_fresh',return_value=self.fixture.packet), \
+                patch.object(runtime.payments.threading,'Thread') as thread:
+            review=self.runtime.dispatch('protocol.payment_prepare',args)
+            entry.remember_window(window)
+            self.assertEqual(self.runtime._drains[self.key]['issued'],{})
+            with self.assertRaisesRegex(ValueError,'^GG_PAYMENT_LOCAL_PRODUCER_BUSY$'):
+                self.runtime.dispatch('protocol.payment_prepare',args)
+            self.runtime._drains.pop(self.key)
+            with self.assertRaisesRegex(ValueError,'^GG_PAYMENT_LOCAL_PRODUCER_BUSY$'):
+                self.runtime.dispatch('protocol.payment_confirm',{'review_id':review['review_id']})
+            thread.assert_not_called()
+
+            entry.remember_window(None)
+            self.runtime._schedule_inbox()
+            review=self.runtime.dispatch('protocol.payment_prepare',args)
+            result=self.runtime.dispatch('protocol.payment_confirm',{'review_id':review['review_id']})
+            self.assertEqual(result['block'],block)
+            entry.remember_window(window)
+            selected=thread.call_args.kwargs
+            selected['target'](*selected['args'],**selected['kwargs'])
+            self.assertEqual(self.runtime._payment_records[args['queued_transaction_id']]['error'],
+                'GG_PAYMENT_LOCAL_PRODUCER_BUSY')
+
+        self.assertEqual(self.fixture.calls,[])
+        self.assertEqual(self.engine.pending_broadcasts(self.key),((block,'UNSENT'),))
+        self.assertEqual(self.account.payment_submission_status(raw,include_creator_queue=True)['creator_queue'],(2,4))
+        self.creator_claim.assert_not_called()
+        self.assertEqual(entry._body['window'],window)
 
     def test_queued_payment_reuses_the_exact_unsent_core_after_wallet_reopen(self):
         raw,payments,args=self._queued_original()

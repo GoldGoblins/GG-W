@@ -83,8 +83,8 @@
       "path": "README.md",
       "category": "entrypoints-and-guidance",
       "kind": "file",
-      "bytes": 128748,
-      "sha256": "69d214828a5dd38e1d3c9022fb5d30a5d9fb8b6c176a4613a5d482bc4271096a",
+      "bytes": 129363,
+      "sha256": "cb3cb017fb502fccd1d9b8de32915638001efec1e90f5f64288d6bb36ed49095",
       "mode": "0o644"
     },
     {
@@ -92,7 +92,7 @@
       "category": "entrypoints-and-guidance",
       "kind": "file",
       "bytes": 760289,
-      "sha256": "418bdcc71b2c1e12ccecb22f08fd753e70f15482af32cc9ce3a52afb5b88d8d7",
+      "sha256": "298c8cf6e4c5559b0e869a512b2f106caf28ef2911949a3a075e67fe69abf116",
       "mode": "0o644"
     },
     {
@@ -100,7 +100,7 @@
       "category": "entrypoints-and-guidance",
       "kind": "file",
       "bytes": 1666359,
-      "sha256": "5ae57cc5e55668be50bf887b4af3726e295831e030030782f858e89bfdeeb18a",
+      "sha256": "8603886560df8a8ecaef6759f8eb9fc05683c45d9642ba3d5343dfb601c5efa8",
       "mode": "0o644"
     },
     {
@@ -3227,8 +3227,8 @@
       "path": "backend/gg_protocol_payments.py",
       "category": "application-code",
       "kind": "file",
-      "bytes": 72226,
-      "sha256": "e9aba967616a360cd9943049cc61d902b975604f885f69e49bbc79ea3504df29",
+      "bytes": 74065,
+      "sha256": "9b310d61697f609093b0a1d5ab796831d728bff536da64712dfa632058101f49",
       "mode": "0o644"
     },
     {
@@ -5107,8 +5107,8 @@
       "path": "backend/terminal_menu.py",
       "category": "application-code",
       "kind": "file",
-      "bytes": 77993,
-      "sha256": "b4b45fb484fd918fda7758ea4fbc5fcf6381b4606a497c30636a3853927a13e7",
+      "bytes": 80826,
+      "sha256": "0d2e66ad8a9aacced6a45a0701abf89fa07de6cf3b653f2b1aa2262d0c254270",
       "mode": "0o644"
     },
     {
@@ -18515,8 +18515,8 @@
       "path": "qml/components/ProtocolPaymentPopup.qml",
       "category": "interface",
       "kind": "file",
-      "bytes": 38481,
-      "sha256": "13d79b9cbc4b20edddd8a9f250b9e5a3d7a596804a4969955d1f4705a46f24d7",
+      "bytes": 38871,
+      "sha256": "a7ab3c38aaa9cdb6116ac51fd3a712d4cf9948e4196b81345a5ec45697d1a98c",
       "mode": "0o644"
     },
     {
@@ -20163,8 +20163,8 @@
       "path": "support/dagoblin/analyze.py",
       "category": "shared-support",
       "kind": "file",
-      "bytes": 74423,
-      "sha256": "c6c800cf14a89f5a09a6e06bf41af6d25f804fd977eac248e2d40a64e86515de",
+      "bytes": 79370,
+      "sha256": "2dcafaea6ae35b9a85b7104c7e6189e28a47ebaf8297ff894c08b0c91d8d2efe",
       "mode": "0o644"
     },
     {
@@ -20275,8 +20275,8 @@
       "path": "support/gg-cli/repository-README.md",
       "category": "shared-support",
       "kind": "file",
-      "bytes": 16445,
-      "sha256": "37ac4a496cb91d5a6636c5ba840b4806dd46b64e86695ad6cbc2dd1e7a5f7452",
+      "bytes": 17058,
+      "sha256": "21873e33edc236f1c9ee3a9bf0d1cd2e539750a503659b70125f959e784f9ade",
       "mode": "0o644"
     },
     {
@@ -23707,8 +23707,8 @@
       "path": "tests/test_dagoblin_analysis.py",
       "category": "tests",
       "kind": "file",
-      "bytes": 59717,
-      "sha256": "6b291b6d5a64f9bf807713fb80a9e1fa7bc09ba2641fc90d79e577d54e375c84",
+      "bytes": 64851,
+      "sha256": "4c96b4de8ba65a0350850bf65e498bfd8854f1e77a1c60be0fa285dd75a80b86",
       "mode": "0o644"
     },
     {
@@ -27683,8 +27683,8 @@
       "path": "tests/test_protocol_exact_submission_wait.py",
       "category": "tests",
       "kind": "file",
-      "bytes": 58196,
-      "sha256": "983cf3a64e332cd58a07f969f50872d02f753e6ba74929c7b62efaa1183ca093",
+      "bytes": 61474,
+      "sha256": "ad5f7f40e0468134ce0d05d326e7c897b5567cd0851071b8612c14785bcbac33",
       "mode": "0o644"
     },
     {
@@ -28411,8 +28411,8 @@
       "path": "tests/test_terminal_menu.py",
       "category": "tests",
       "kind": "file",
-      "bytes": 8876,
-      "sha256": "7cce3cb81b58a33b26df8b1c53639cd5d9542cae251ec3e501e575a3c5108854",
+      "bytes": 11770,
+      "sha256": "4c710421e63a4ea9fe3cb458ae3606aa340ec8ab37fc0b56145ffaa9be41e92f",
       "mode": "0o644"
     },
     {

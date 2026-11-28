@@ -332,6 +332,17 @@ alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
 
+## Patch notes · 2026-11-28 · DAGoblin queued payments and SDK history
+
+- Desktop can review a queued signed payment when an inactive Light relay
+  inbox for another sender shares the producer. Active work and signing
+  reservations still take priority.
+- In GG-CLI, open **Betalningar / kvitton** and press `g` to review the exact
+  signed payment at the front of the queue. Submission still requires
+  confirmation, and receipts refer to the original transaction ID.
+- The inclusion analyzer uses signed SDK header windows to distinguish
+  certified heights with no payments from gaps in the observed history.
+
 ## Patch notes · 2026-11-28 · DAGoblin payment queue and work windows
 
 - A validator can recheck an unavailable epoch predecessor at the same

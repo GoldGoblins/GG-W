@@ -606,12 +606,39 @@ def _prepare_retained_recovery(controller,args):
         'new_payment_signatures':False,'maximum_broadcasts':1,'payment_authorized':False}
 
 
-def _check_recovery_idle(controller,key,account):
+def _queued_receiver_available(controller,key,account,drain):
+    """Read the producer's receiver reservations under the work scope."""
+    from backend.gg_protocol_inbox import InboxEntry
+
+    book=controller._inbox
+    if book is None:return drain is None
+    sender=account.public_address()
+    if any(candidate._body['window'] is not None or candidate.public_address()==sender
+            for candidate in book.entries.values() if candidate._body['producer_key']==key):
+        return False
+    if drain is None:return True
+
+    policy=controller._relay_policy or {}
+    if (policy.get('accept_accounts') is not True or policy.get('auto_forward') is not False
+            or policy.get('pool') is not None or drain.get('state')!='DURABLE_RECEIVER_ORIGINALS'
+            or drain.get('issued')!={} or 'scoped_account' in drain or 'batch_number' in drain):
+        return False
+    slot=policy.get('producer_slot')
+    keys=controller.owner.descriptor()['public_keys'][1:]
+    if type(slot) is not int or not 0<=slot<len(keys) or keys[slot]!=key:return False
+    entry=controller._relayed_sources.get(drain.get('profile'))
+    return (type(entry) is InboxEntry and entry.book is book and entry._body['producer_key']==key
+            and book.entries.get(entry._body['document_hash']) is entry)
+
+
+def _check_recovery_idle(controller,key,account,*,queued=False,worker=None):
+    drain=controller._drains.get(key)
+    receiver_busy=not _queued_receiver_available(controller,key,account,drain) if queued else drain is not None
     if (controller._mine_thread is not None and controller._mine_thread.is_alive()
-            or key in controller._drains):
+            or receiver_busy):
         raise ValueError('GG_PAYMENT_LOCAL_PRODUCER_BUSY')
     transfer=controller._transfers.get(account.name)
-    if transfer is not None and transfer.is_alive():
+    if transfer is not None and transfer is not worker and transfer.is_alive():
         raise ValueError('GG_PAYMENT_TRANSFER_RUNNING')
 
 
@@ -640,7 +667,7 @@ def _queued_payment_context(controller,node,account,producer,identifier,check):
         record=_record(account,row,batch,raw)
         if record['transaction_id']!=identifier:raise ValueError('GG_PAYMENT_QUEUED_HEAD_CHANGED')
 
-    _check_recovery_idle(controller,key,account)
+    _check_recovery_idle(controller,key,account,queued=True)
     producer.reconcile(key,check=check)
     pending=producer.pending_broadcasts(key)
     block=None
@@ -707,8 +734,13 @@ def _confirm_queued_payment(controller,request):
         _hint(account,identifier,record)
         _,records=_tables(controller)
         records[identifier]=record
+        def check_work():
+            if controller._transfers.get(account.name) is not worker:
+                raise ValueError('GG_PAYMENT_SOURCE_CHANGED')
+            _check_recovery_idle(controller,key,account,queued=True,worker=worker)
+
         worker=threading.Thread(target=_regular_send,args=(controller,node,account,record,key),
-            kwargs={'check_source':check_source},name='GG-payment-once',daemon=True)
+            kwargs={'check_source':check_source,'check_work':check_work},name='GG-payment-once',daemon=True)
         record['_local_worker']=worker
         controller._transfers[account.name]=worker
         worker.start()
@@ -812,7 +844,7 @@ def _await_work_retry(node,outcome,cancel,deadline,check,*,poll_seconds=.05):
         if cancel.wait(min(.25,poll_seconds,max(0,until-time.monotonic()))):return
 
 
-def _regular_send(controller,node,account,record,key,*,check_source=None):
+def _regular_send(controller,node,account,record,key,*,check_source=None,check_work=None):
     deadline=time.monotonic()+90;epoch=node._node
     def check():
         if (time.monotonic()>=deadline or controller._cancel.is_set()
@@ -824,6 +856,7 @@ def _regular_send(controller,node,account,record,key,*,check_source=None):
         work_ready=False
         for _ in range(128):
             with controller._producer_work_scope(node,check,cancel=controller._cancel):
+                if check_work is not None:check_work()
                 claim=controller._creator_payment_claim(key,(record['block'],),check)
                 work,response=controller.producer.mine_and_submit_exact(key,record['block'],attempts=65536,
                     use_retained=work_ready,check=check,claim_creator_payments=claim)
