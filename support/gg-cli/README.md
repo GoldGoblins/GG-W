@@ -157,25 +157,66 @@ filnamn för varje export.
 python gg-cli.py --json --command protocol.scan_receipt --args '{"block_hash":"<blockhash>","index":0,"transaction_id":"<transaktions-id>","testnet_root":"C:/sokvag/till/dagoblin-local-testnet","proof_path":"kvitto.json"}'
 ```
 
-För signerade inkluderingstider kan `protocol.scan_inclusion` läsa den
-befintliga journalen mot ett sparat certifikat från mätfönstret. Kör
-`protocol.proof kind=certificate path=fonsterslut.json` i den anslutna
-GG-CLI:n när fönstret slutar. Filen innehåller det verifierade publika
-certifikatet. En befintlig fil skrivs aldrig över.
+Jämför en betalning mellan två noder med ett gemensamt slutcertifikat.
+Efter certifieringen exporterar en ansluten nod certifikatet med
+`protocol.proof`. Läs sedan avsändarens och mottagarens konton och det
+exakta kvittot med samma `certificate_path` på båda noderna.
 
 ```text
-python gg-cli.py --json --command protocol.scan_inclusion --args '{"start":"388","limit":1,"include_sdk_window":true,"certificate_path":"fonsterslut.json"}'
+:protocol.proof {"kind":"certificate","path":"betalningscertifikat.json"}
+:protocol.scan_account {"address":"<walletadress>","certificate_path":"betalningscertifikat.json","proof_path":"kontobevis.json"}
+:protocol.scan_receipt {"block_hash":"<blockhash>","index":0,"transaction_id":"<transaktions-id>","certificate_path":"betalningscertifikat.json","proof_path":"kvitto.json"}
 ```
 
-Varje sida täcker högst 16 DAG-block och kan följa högst 128 SDK-höjder
-bakåt från certifikatet. Journalen behöver vara tillgänglig för lokal läsning.
-Använd samma slutcertifikat för alla sidor som ska ingå i en mätning.
-Stäm av att alla positioner mellan de certifierade starträknarna och
-sluträknarna finns med. Summera utförda betalningar från DAG-raderna.
-SDK-fönstret täcker bara höjderna från den första till den sista inkluderings-
-höjden på sidan. Betrakta SDK-höjder som ingen sida täcker som okända.
-Inkluderingstiden kommer från det signerade SDK-blocket. Nodens lokalt
-observerade certifieringstid mäts separat.
+Stäm av `genesis_hash`, `certificate_height`, `certificate_hash` och
+`state_root` i svaren. Kontobevisen visar saldo och nonce vid det valda
+tillståndet. Kvittot visar transaktions-ID, utfall och avgift. En explicit
+certifikatläsning kräver att det valda tillståndet kan verifieras via
+noden eller dess sparade historik.
+
+En separat klient kan verifiera det exporterade kontobeviset med en redan
+betrodd nätverkspin och den begärda adressen. Kommandot körs fristående.
+
+```text
+python gg-cli.py --json --command protocol.account_verify --args '{"pin_path":"pin.json","proof_path":"kontobevis.json","address":"<walletadress>"}'
+```
+
+Vid verifierad frånvaro är `account_exists` falskt och saldo och nonce är
+`null`. Export från en aktiv nod kan hämta nödvändiga kommittéövergångar ur
+nodens verifierade historik. Paketet verifieras fristående före skrivning.
+Om en nödvändig övergång saknas avbryts exporten.
+
+För signerade inkluderingstider exporterar du slutcertifikatet från den
+anslutna valideraren så snart certifikatet täcker hela mätfönstret. Kör
+sedan läsningen i samma GG-CLI-session medan certifikatet fortfarande
+ligger bland nodens 256 senaste verifierade applikationstillstånd.
+Ange den första DAG-positionen efter starträknaren i `start`.
+
+```text
+:protocol.proof {"kind":"certificate","path":"fonsterslut.json"}
+:protocol.scan_inclusion {"start":"388","limit":16,"include_sdk_window":true,"certificate_path":"fonsterslut.json","page_path":"inkludering-388.json"}
+```
+
+Varje sida täcker högst 16 DAG-block. Det valfria SDK-fönstret omfattar
+högst 128 SDK-höjder från första till sista inkluderingshöjden på sidan.
+Den aktiva noden kan följa upp till 4 096 headersteg från slutcertifikatet
+till sidans äldsta inkluderingshöjd. Äldre sidor kan läsas från en
+tillgänglig verifierad sparad historik.
+
+Använd samma slutcertifikat, källa och ordning på `route_wallets` på alla
+sidor i en mätning. `page_path` sparar svaret som lästes från den verifierade
+historiken. Välj ett nytt filnamn för varje sida. Börja nästa sida vid den
+föregåendes sista DAG-position för att täcka SDK-höjderna vid sidgränsen.
+Analysen kräver att den överlappande raden stämmer och räknar den bara en
+gång. Vid `GG_FINANCIAL_HISTORY_INCLUSION_RANGE`, prova en kortare sida
+för att minska SDK-fönstrets bredd. Om två angränsande
+DAG-positioner ligger för långt ifrån varandra kan deras inkluderingstider
+fortfarande läsas separat. Höjder som ingen sida täcker förblir okända.
+
+Stäm av att alla DAG-positioner efter start och till slutcertifikatets
+räknare finns med. Inkluderingstiden kommer från det signerade SDK-blocket.
+Nodens lokalt observerade certifieringstid mäts separat. Använd de sparade
+sidorna med [kapacitetsanalysen](../dagoblin/README.md).
 
 Vid osäker diskåterställning, håll signeraren stoppad och jämför två
 offentliga SDK-bevis med en nätverkspin som valts i förväg.

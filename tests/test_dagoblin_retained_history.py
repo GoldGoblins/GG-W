@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from backend import gg_dagoblin_explorer as explorer, gg_dagoblin_history as history, gg_local_testnet as testnet
-from backend.gg_consensus_process import OwnedCertificateReadDeferred
+from backend.gg_consensus_process import NativeProofHeightUnavailable, OwnedCertificateReadDeferred, OwnedNativeRPC
 from backend.gg_local_testnet_worker import LocalTestnetTopology
 from backend.gg_protocol_runtime import ProtocolRuntime
 from backend.gg_protocol_setup import read_public
@@ -23,6 +23,29 @@ from tests.test_protocol_integrated_profiles import public_protocol_pin
 
 
 class LiveReceiptLookupTests(unittest.TestCase):
+    def test_pruned_native_height_is_distinct_from_uncommitted_height_and_other_errors(self):
+        rpc = Mock(return_value={'response': {'code': 2, 'log': 'GG_HEIGHT_NOT_RETAINED', 'height': '60'}})
+        node = SimpleNamespace(_rpc=rpc)
+        path = '/gg/financial-dag/account-proof'
+        with self.assertRaises(NativeProofHeightUnavailable):
+            OwnedNativeRPC._query(node, path, 40)
+        with self.assertRaises(OwnedCertificateReadDeferred) as waiting:
+            OwnedNativeRPC._query(node, path, 61)
+        self.assertEqual(waiting.exception.reason, 'NATIVE_APP_HEIGHT_PENDING')
+        rpc.return_value['response']['log'] = 'GG_NOT_AN_ABSENT_HEIGHT'
+        with self.assertRaisesRegex(ValueError, '^GG_VALIDATOR_QUERY_REJECTED$') as rejected:
+            OwnedNativeRPC._query(node, path, 40)
+        self.assertIs(type(rejected.exception), ValueError)
+
+    def test_native_inclusion_preserves_the_sdk_range_error(self):
+        reason = 'GG_FINANCIAL_HISTORY_INCLUSION_RANGE'
+        rpc = Mock(return_value={'response': {'code': 3, 'log': reason}})
+        node = SimpleNamespace(_rpc=rpc)
+        cases = (('/gg/financial-dag/inclusion', reason), ('/gg/state', 'GG_VALIDATOR_QUERY_REJECTED'))
+        for path, expected in cases:
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, '^' + expected + '$'):
+                OwnedNativeRPC._query(node, path, 40)
+
     def test_live_cursor_keeps_certificate_and_verified_receipt_binding(self):
         pin = public_protocol_pin()
         state = {'height': 9, 'state_root': 'a'*64, 'financial_dag': {'blocks': '4'}}
@@ -73,6 +96,200 @@ class LiveReceiptLookupTests(unittest.TestCase):
                 explorer._search(read, 'a'*64, None)
         self.assertIs(yielded.exception, error)
         transaction.assert_not_called()
+
+
+class PinnedPaymentReadTests(unittest.TestCase):
+    def setUp(self):
+        self.pin = public_protocol_pin()
+        self.core = {**self.pin, 'schema': 'gg.consensus.proof.v1',
+            'state': {'height': 40, 'state_root': 'a'*64, 'financial_dag': {'blocks': '1'}},
+            'signed_header': {'header': {'height': '41'}, 'commit': {'block_id': {'hash': 'B'*64}}}}
+        self.address = public_key(101).pubkey().hex()
+        self.payment = {'body': {'sender': self.address, 'recipient': public_key(102).pubkey().hex(),
+                                 'amount_atomic': '9'}}
+        self.receipt = {'block_hash': 'c'*64, 'index': 0, 'transaction_id': intent_id(pack(self.payment))}
+        budget = self.enterContext(ArtifactBudget(Path(tempfile.gettempdir()).resolve()))
+        self.path = budget.path/'checkpoint.json'
+        self.path.write_bytes(pack(self.core))
+
+    def selected(self, kind, selector, *, packet):
+        if kind == 'account':
+            return {**packet, 'financial_account': {}}, {
+                'financial_account_verified': True, 'financial_account_address': selector,
+                'certificate_height': '41', 'financial_account_exists': True,
+                'financial_account': {'balance_atomic': '192', 'nonce': '12'}}
+        self.assertEqual(selector, {'block': self.receipt['block_hash'], 'index': 0,
+                                    'transaction_id': self.receipt['transaction_id']})
+        proof = {'payment': self.payment, 'context': {'block_hash': self.receipt['block_hash'], 'order_index': '1'},
+                 'summary': {'applied': 1, 'rejected': 0, 'transactions': 1}}
+        return {**packet, 'financial_receipt': proof}, {'financial_receipt_verified': True,
+                'financial_receipt': {'outcome': 'APPLIED', 'fee_atomic': '515'}}
+
+    def runtime(self):
+        runtime = ProtocolRuntime()
+        runtime.node = SimpleNamespace(anchor=self.pin, _node=object(), process_ready=lambda: True,
+            certified_state=Mock(side_effect=AssertionError('no latest read in a pinned query')),
+            selected_verification=Mock(side_effect=self.selected))
+        return runtime
+
+    def test_account_and_receipt_return_the_same_requested_commit_from_separate_nodes(self):
+        from backend.terminal_cli import parse_command
+
+        account_node, receipt_node = self.runtime(), self.runtime()
+        request = {'certificate_path': str(self.path)}
+        account = account_node.dispatch('protocol.scan_account', {**request, 'address': '0x' + self.address})
+        receipt_command = ':protocol.scan_receipt ' + json.dumps({**request, **self.receipt})
+        receipt = receipt_node.dispatch(*parse_command(receipt_command))
+        for result in (account, receipt):
+            self.assertEqual((result['source'], result['certificate_height'], result['certificate_hash'],
+                              result['state_root'], result['genesis_hash']),
+                             ('LIVE', 41, 'b'*64, 'a'*64, self.pin['genesis_hash']))
+        self.assertEqual(account['account']['balance_atomic'], '192')
+        self.assertEqual(receipt['transaction']['status'], 'APPLIED')
+        self.assertEqual(receipt['transaction']['fee_atomic'], '515')
+        for runtime in (account_node, receipt_node):
+            self.assertEqual(runtime.node.selected_verification.call_args.kwargs['packet'], self.core)
+            runtime.node.certified_state.assert_not_called()
+
+    def test_pinned_account_export_writes_only_the_detached_verified_proof(self):
+        runtime = self.runtime()
+        output = self.path.with_name('account.json')
+        args = {'certificate_path': str(self.path), 'address': self.address, 'proof_path': str(output)}
+        proof = {**self.core, 'financial_account': {}}
+        with patch('backend.gg_financial_dag.verify_account', side_effect=ValueError('GG_FINANCIAL_ACCOUNT_INVALID')) as verify:
+            with self.assertRaisesRegex(ValueError, 'GG_FINANCIAL_ACCOUNT_INVALID'):
+                runtime.dispatch('protocol.scan_account', args)
+            verify.assert_called_once_with(proof, self.pin, self.address, detached=True)
+            self.assertFalse(output.exists())
+
+        with patch('backend.gg_financial_dag.verify_account') as verify:
+            result = runtime.dispatch('protocol.scan_account', args)
+            verify.assert_called_once_with(proof, self.pin, self.address, detached=True)
+            self.assertEqual(result['proof_export']['state'], 'EXPORTED')
+            self.assertEqual(read_public(str(output)), proof)
+            with self.assertRaisesRegex(ValueError, 'GG_PROTOCOL_PUBLIC_FILE_EXISTS'):
+                runtime.dispatch('protocol.scan_account', args)
+            self.assertEqual(read_public(str(output)), proof)
+
+    def test_account_verify_keeps_absence_distinct_from_a_zero_balance(self):
+        from backend import gg_protocol_setup
+
+        pin_path = self.path.with_name('pin.json')
+        pin_path.write_bytes(pack(self.pin))
+        proof = {**self.core, 'financial_account': {}}
+        self.path.write_bytes(pack(proof))
+        command = 'protocol.account_verify'
+        args = {'pin_path': str(pin_path), 'proof_path': str(self.path), 'address': '0x' + self.address}
+        for account in (None, {'balance_atomic': '0', 'nonce': '1'}):
+            with self.subTest(account=account), patch('backend.gg_financial_dag.verify_account', return_value={
+                'financial_account': account, 'financial_account_exists': account is not None, 'state_root': 'a'*64,
+            }) as verify:
+                result = gg_protocol_setup.dispatch(None, command, args)
+                verify.assert_called_once_with(proof, self.pin, self.address, detached=True)
+                self.assertEqual((result['certificate_height'], result['certificate_hash'], result['state_root']),
+                                 (41, 'b'*64, 'a'*64))
+                self.assertEqual(result['account_exists'], account is not None)
+                self.assertEqual((result['balance_atomic'], result['nonce']), (None, None) if account is None else ('0', '1'))
+                self.assertTrue(result['account_verified'])
+                self.assertFalse(result['network_liveness_asserted'])
+
+    def test_portable_proof_uses_only_the_selected_committee_witnesses(self):
+        from backend import gg_committee_history
+
+        core = {**self.core, 'state': {**self.core['state'], 'protocol': {
+            'committee': {'epoch': '0'}, 'pending_committee': {'next': {'epoch': '1'}},
+        }}}
+        self.path.write_bytes(pack(core))
+        parent = self.path.parent/'committee'
+        journal = parent/self.pin['genesis_hash']
+        journal.mkdir(parents=True)
+        witness = {'state': {'height': 40, 'protocol': {'pending_committee': {'next': {'epoch': '1'}}}}}
+        first = journal/'0000000001.json'
+        ahead = journal/'0000000002.json'
+        first.write_bytes(pack(witness))
+        ahead.write_bytes(b'The next epoch is outside this request')
+        runtime = self.runtime()
+        path = self.path.with_name('account.json')
+        args = {'certificate_path': str(self.path), 'address': self.address, 'proof_path': str(path)}
+        proof = {**core, 'financial_account': {}, 'committee_transitions': [witness]}
+        with patch.object(gg_committee_history, 'ROOT', parent), \
+                patch('backend.gg_financial_dag.verify_account') as verify:
+            runtime.dispatch('protocol.scan_account', args)
+            verify.assert_called_once_with(proof, self.pin, self.address, detached=True)
+            self.assertEqual(read_public(str(path)), proof)
+            self.assertEqual(read_public(str(self.path)), core)
+
+            wrong_height = {**witness, 'state': {**witness['state'], 'height': 41}}
+            first.write_bytes(pack(wrong_height))
+            failed = path.with_name('future.json')
+            with self.assertRaisesRegex(ValueError, 'GG_COMMITTEE_HISTORY_RECORD'):
+                runtime.dispatch('protocol.scan_account', {**args, 'proof_path': str(failed)})
+            self.assertFalse(failed.exists())
+
+            first.unlink()
+            with self.assertRaisesRegex(ValueError, 'GG_COMMITTEE_HISTORY_GAP'):
+                runtime.dispatch('protocol.scan_account', {**args, 'proof_path': str(failed)})
+            self.assertFalse(failed.exists())
+            verify.assert_called_once()
+
+    def test_pinned_read_rejects_a_foreign_genesis_and_substituted_proof(self):
+        runtime = self.runtime()
+        request = {'certificate_path': str(self.path), 'address': self.address}
+        self.path.write_bytes(pack({**self.core, 'genesis_hash': 'd'*64}))
+        with self.assertRaisesRegex(ValueError, '^GG_SCAN_CHECKPOINT$'):
+            runtime.dispatch('protocol.scan_account', request)
+        runtime.node.selected_verification.assert_not_called()
+
+        self.path.write_bytes(pack(self.core))
+        alternate = {**self.core, 'state': {**self.core['state'], 'state_root': 'e'*64}}
+        runtime.node.selected_verification.side_effect = lambda kind, selector, **_: self.selected(kind, selector, packet=alternate)
+        with self.assertRaisesRegex(ValueError, 'GG_SCAN_CHECKPOINT_MISMATCH'):
+            runtime.dispatch('protocol.scan_account', request)
+        export = self.path.with_name('receipt.json')
+        with self.assertRaisesRegex(ValueError, 'GG_SCAN_CHECKPOINT_MISMATCH'):
+            runtime.dispatch('protocol.scan_receipt', {**self.receipt, 'certificate_path': str(self.path),
+                                                       'proof_path': str(export)})
+        self.assertFalse(export.exists())
+
+    def test_unavailable_live_pin_uses_only_matching_retained_base_or_reports_unavailable(self):
+        runtime = self.runtime()
+        runtime.node.selected_verification.side_effect = NativeProofHeightUnavailable()
+        args = {'certificate_path': str(self.path), 'address': self.address}
+        retained = {**self.core, 'committee_transitions': []}
+
+        def selected(kind, selector, *, packet):
+            self.assertIs(packet, retained)
+            return self.selected(kind, selector, packet=packet)
+
+        saved = SimpleNamespace(anchor=self.pin, _node=object(), retained=True,
+            certified_state=lambda: retained, process_ready=lambda: True, selected_verification=Mock(side_effect=selected))
+        with patch.object(history, 'open_history', return_value=saved) as read:
+            result = runtime.dispatch('protocol.scan_account', args)
+            self.assertEqual((result['source'], result['certificate_hash']), ('RETAINED', 'b'*64))
+            self.assertEqual(read.call_args.kwargs, {'checkpoint': self.core})
+            saved.selected_verification.assert_called_once()
+
+            read.return_value = None
+            self.assertEqual(runtime.dispatch('protocol.scan_account', args)['state'], 'UNAVAILABLE')
+            runtime.node.certified_state.assert_not_called()
+
+            read.return_value = saved
+            saved.certified_state = lambda: {**retained, 'state': {**retained['state'], 'state_root': 'e'*64}}
+            with self.assertRaisesRegex(ValueError, 'GG_SCAN_CHECKPOINT_MISMATCH'):
+                runtime.dispatch('protocol.scan_account', args)
+            saved.selected_verification.assert_called_once()
+
+    def test_genesis_pin_never_uses_abci_height_zero_as_latest(self):
+        runtime = self.runtime()
+        genesis = {**self.core, 'state': {**self.core['state'], 'height': 0},
+            'signed_header': {**self.core['signed_header'], 'header': {'height': '1'}}}
+        self.path.write_bytes(pack(genesis))
+        with patch.object(history, 'open_history', return_value=None) as read:
+            result = runtime.dispatch('protocol.scan_account', {'certificate_path': str(self.path), 'address': self.address})
+            self.assertEqual(result['state'], 'UNAVAILABLE')
+            self.assertEqual(read.call_args.kwargs, {'checkpoint': genesis})
+        runtime.node.selected_verification.assert_not_called()
+        runtime.node.certified_state.assert_not_called()
 
 
 class RetainedHistorySelectionTests(unittest.TestCase):
@@ -267,15 +484,67 @@ class RetainedHistorySelectionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'GG_SCAN_RETAINED_RESULT'):
                     saved.inclusion_page(12,1,route_wallets=wallets)
 
+    def test_cli_exports_one_pinned_inclusion_page_without_overwriting_or_saving_failed_reads(self):
+        from backend.terminal_cli import parse_command
+
+        runtime = ProtocolRuntime()
+        runtime.stop_node()
+        pin = public_protocol_pin()
+        state = {'height': 40, 'state_root': 'a'*64, 'financial_dag': {'blocks': '1'}}
+        core = {**pin, 'schema': 'gg.consensus.proof.v1', 'state': state,
+                'signed_header': {'header': {'height': '41'}, 'commit': {'block_id': {'hash': 'B'*64}}}}
+        block = {'index': '1', 'block': 'c'*64, 'height': 39, 'time_ns': '390', 'applied': 1, 'rejected': 0}
+        header = {'height': 39, 'time_ns': '390', 'kind': 'FINANCIAL_DAG', 'dag_blocks': 1, 'operations': 0}
+        reply = {'schema': 'gg.financial.history-inclusion.v1', 'height': 40, 'state_root': 'a'*64,
+                 'blocks': [block], 'sdk_window': [header]}
+        saved = history.SavedHistory.__new__(history.SavedHistory)
+        saved.anchor = pin
+        saved.certificate = core
+        saved._node = object()
+        saved._call = Mock(return_value=reply)
+        command = 'protocol.scan_inclusion'
+        with ArtifactBudget(Path(tempfile.gettempdir()).resolve()) as scratch, \
+                patch.object(history, 'open_history', return_value=saved) as open_history:
+            certificate = scratch.path/'window-end.json'
+            certificate.write_bytes(pack(core))
+            path = scratch.path/'page.json'
+            args = {'start': '1', 'limit': 1, 'include_sdk_window': True, 'page_path': str(path)}
+            with self.assertRaisesRegex(ValueError, 'GG_SCAN_INCLUSION_CERTIFICATE'):
+                runtime.dispatch(command, args)
+            open_history.assert_not_called()
+            self.assertFalse(path.exists())
+
+            args['certificate_path'] = str(certificate)
+            response = runtime.dispatch(*parse_command(':' + command + ' ' + json.dumps(args)))
+            self.assertEqual(response.pop('page_export')['state'], 'EXPORTED')
+            self.assertEqual(read_public(str(path)), response)
+            self.assertEqual((response['source'], response['certificate_hash'], response['sdk_window']),
+                             ('RETAINED', 'b'*64, [header]))
+            self.assertEqual(open_history.call_args.kwargs['checkpoint'], core)
+            saved._call.assert_called_once_with('inclusion', {'start': '1', 'limit': 1, 'include_sdk_window': True})
+            original = path.read_bytes()
+            with self.assertRaisesRegex(ValueError, 'GG_PROTOCOL_PUBLIC_FILE_EXISTS'):
+                runtime.dispatch(command, args)
+            self.assertEqual(path.read_bytes(), original)
+
+            bad_path = scratch.path/'bad-page.json'
+            saved._call.return_value = {**reply, 'state_root': 'd'*64}
+            with self.assertRaisesRegex(ValueError, 'GG_SCAN_RETAINED_RESULT'):
+                runtime.dispatch(command, {**args, 'page_path': str(bad_path)})
+            self.assertFalse(bad_path.exists())
+
     def test_protocol_proof_exports_the_current_certificate_without_overwriting(self):
         pin = public_protocol_pin()
         packet = {**pin, 'schema': 'gg.consensus.proof.v1', 'state': {'height': 39}, 'signed_header': {}}
         runtime = ProtocolRuntime()
-        runtime.node = SimpleNamespace(certified_state=lambda: packet, process_ready=lambda: True)
-        with ArtifactBudget(Path(tempfile.gettempdir()).resolve()) as scratch:
+        runtime.node = SimpleNamespace(certified_state=lambda: packet, process_ready=lambda: True,
+                                       binary=Path('installed-native-verifier.exe'), _stamp=(1, 2))
+        with ArtifactBudget(Path(tempfile.gettempdir()).resolve()) as scratch, \
+                patch.object(history.native, '_verify_public') as verify:
             path = scratch.path / 'window-end.json'
             args = {'kind': 'certificate', 'path': str(path)}
             self.assertEqual(runtime.dispatch('protocol.proof', args), packet)
+            verify.assert_called_once_with(packet, runtime.node.binary, runtime.node._stamp, detached=True)
             self.assertEqual(read_public(str(path)), packet)
             with self.assertRaisesRegex(ValueError, 'GG_PROTOCOL_PUBLIC_FILE_EXISTS'):
                 runtime.dispatch('protocol.proof', args)

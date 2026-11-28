@@ -32,6 +32,7 @@ COMMANDS = {
     'protocol.bootstrap_assemble': {'spec_path', 'path'},
     'protocol.bootstrap_review': {'path'},
     'protocol.recovery_review': {'pin_path', 'reference_path', 'recovered_path'},
+    'protocol.account_verify': {'pin_path', 'proof_path', 'address'},
     'protocol.receipt_verify': {'pin_path', 'proof_path', 'transaction_id'},
     'protocol.client_create': {'owner_profile', 'profile', 'bootstrap_path', 'label', 'role', 'path'},
     'protocol.client_export': {'owner_profile', 'profile', 'role', 'path'},
@@ -97,7 +98,8 @@ def _validate_start_mining(mining, config):
                 or relay_only and relay.get('producer_slot', 0) != mining['producer_slot']):
             raise ValueError('GG_PROTOCOL_START_DOCUMENT')
 PUBLIC_COMMANDS = frozenset({'protocol.device_plan', 'protocol.device_measure', 'protocol.context_create', 'protocol.genesis_assemble', 'protocol.genesis_review',
-                             'protocol.bootstrap_assemble', 'protocol.bootstrap_review', 'protocol.recovery_review', 'protocol.receipt_verify'})
+                             'protocol.bootstrap_assemble', 'protocol.bootstrap_review', 'protocol.recovery_review',
+                             'protocol.account_verify', 'protocol.receipt_verify'})
 ACCOUNT_DOMAIN = b'GG-PROTOCOL-ACCOUNT-CARD-v1\0'
 CLIENT_DOMAIN = b'GG-PROTOCOL-CLIENT-CARD-v1\0'
 ENDPOINT_DOMAIN = b'GG-PROTOCOL-RELAY-ENDPOINT-v1\0'
@@ -307,6 +309,36 @@ def _recovery_review(args):
     }
 
 
+def _account_verify(args):
+    from backend.gg_account_address import format_address, parse_address
+    from backend.gg_dag_checkpoint import certificate_tip
+    from backend.gg_financial_dag import verify_account
+
+    if type(args) is not dict or set(args) != COMMANDS['protocol.account_verify']:
+        raise ValueError('GG_PROTOCOL_ACCOUNT_VERIFY_ARGUMENTS')
+    address = parse_address(args['address'])
+    pin = protocol.validate_pin(read_public(args['pin_path'], 256 * 1024))
+    packet = read_public(args['proof_path'], 256 * 1024)
+    verified = verify_account(packet, pin, address, detached=True)
+    core = {key: packet[key] for key in protocol.BASE | {'committee_transitions'} if key in packet}
+    height, certificate_hash = certificate_tip(core, pin)
+    account = verified['financial_account']
+    return {
+        'schema': 'gg.protocol.account-verification.v1',
+        'state': 'READ_ONLY',
+        'genesis_hash': pin['genesis_hash'],
+        'certificate_height': height,
+        'certificate_hash': certificate_hash,
+        'state_root': verified['state_root'],
+        'address': format_address(address),
+        'account_exists': verified['financial_account_exists'],
+        'balance_atomic': None if account is None else account['balance_atomic'],
+        'nonce': None if account is None else account['nonce'],
+        'account_verified': True,
+        'network_liveness_asserted': False,
+    }
+
+
 def verify_detached_receipt(packet, pin, identifier):
     from backend import gg_consensus as native
     from backend.gg_financial_dag import verify_receipt
@@ -351,6 +383,8 @@ def dispatch(controller, command, args):
         return plan(args['role'], args.get('limits'))
     if command == 'protocol.recovery_review':
         return _recovery_review(args)
+    if command == 'protocol.account_verify':
+        return _account_verify(args)
     if command == 'protocol.receipt_verify':
         return _receipt_verify(args)
     provisioning = _module()

@@ -589,6 +589,8 @@ class ClosingIntentPolicyTests(ProtectedClosingFixture,unittest.TestCase):
                     node._lock=threading.RLock();node._closed=False;node._fault='';node._managed_cancel=None
                     if cls is OwnedProtocolNode:
                         node._start_gate=threading.Lock();node._recovering=False
+                    if cls is LightProtocolNode:
+                        node._proof_blocked=''
                     # Session binding alone is the declared policy seam. The
                     # profile/owner flags and all production start guards run.
                     node._owner_stopped=lambda:native_policy.owner_ended(self.owner)
@@ -606,8 +608,9 @@ class ClosingIntentPolicyTests(ProtectedClosingFixture,unittest.TestCase):
                         with native_policy._registry_lock:native_policy._ended.discard(self.owner)
 
     def test_explicit_restart_retires_exact_child_before_resetting_resumable_stop_or_failed_start(self):
+        from backend import gg_native_resources
         from backend.gg_observer_node import OwnedObserver
-        from backend.gg_protocol_node import OwnedProtocolNode
+        from backend.gg_protocol_node import OwnedProtocolNode, validate_settings
         # Real protected profiles and contained public children. Only the old
         # legacy session graph and authorized next SDK startup are explicit
         # lifecycle seams: this does not fabricate a native READY/certificate.
@@ -620,6 +623,9 @@ class ClosingIntentPolicyTests(ProtectedClosingFixture,unittest.TestCase):
                 node._monitor_cancel=None;node._epoch_stopping=False;node._managed_cancel=None
                 if cls is OwnedProtocolNode:
                     node._start_gate=threading.Lock();node._recovering=False;node._records=OrderedDict()
+                    node._certified_parent_proofs={}
+                    node.settings=validate_settings({'listen_host':'127.0.0.1','p2p_port':22102,
+                        'max_inbound':0,'max_outbound':1,'peers':[{'host':'127.0.0.1','port':22101,'id':'a'*40}]})
                 node._owner_stopped=lambda:native_policy.owner_ended(self.owner)
                 node._check_context=Mock()  # Legacy session graph only.
                 node.snapshot=Mock(side_effect=AssertionError('stopped controller returned alive snapshot'))
@@ -646,7 +652,9 @@ class ClosingIntentPolicyTests(ProtectedClosingFixture,unittest.TestCase):
                     # Controlled alive outcome probes ordering even if the OS
                     # already completed the requested child's termination.
                     node._alive=Mock(return_value=True)
-                    result=node.start()
+                    defaults={'budget':gg_native_resources.ResourceBudget().public(),'automatic':False,'ram_mib':None}
+                    with patch.object(gg_native_resources,'_helper_work_defaults',defaults):
+                        result=node.start()
                     self.assertEqual(result,{'state':'PUBLIC_AUTHORIZED_START_PATH_ONLY'})
                     node._alive.assert_not_called();node.snapshot.assert_not_called()
                     self.assertEqual(len(attempts),2 if mode=='failed_start' else 1)

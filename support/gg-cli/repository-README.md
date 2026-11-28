@@ -50,6 +50,18 @@ styrningsförslag och egna röster med nätverkets befintliga kvorumregler.
 Vanliga fullnoder kan dela signerade producentcertifierade anslutningsfiler.
 Desktop använder samma kommandon och verifieringsregler.
 
+### Patch notes · 2026-11-28 · Portabla bevis och betalningars arbetsfönster
+
+- Konton och kvitton kan läsas mot samma valda certifikat på flera noder.
+  Exporten inkluderar nödvändiga verifierade kommittéövergångar när de finns
+  tillgängliga. `protocol.account_verify` kontrollerar ett exporterat
+  kontobevis fristående med en betrodd nätverkspin och den begärda adressen.
+- Signerade SDK-sidor kan exporteras mot samma slutcertifikat. Analysen räknar
+  ett identiskt block i gränsen mellan två sidor en gång.
+- Mining och arbetsförnyelse kan upptäcka redan före hashningen när
+  inlämningsbudgeten inte räcker ens för minsta möjliga giltiga anrop.
+  Köstatus visar vilken betalning som väntar.
+
 ### Patch notes · 2026-11-28 · Signerade köbetalningar och SDK-historik
 
 - Öppna **Betalningar / kvitton** och tryck `g` för att granska nästa

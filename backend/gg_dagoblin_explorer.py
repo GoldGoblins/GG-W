@@ -18,13 +18,14 @@ BLOCKS_PER_SCAN = 4
 READ_SECONDS = 18
 PROOF_CLEANUP_SECONDS = 12
 COMMANDS = {
-    'protocol.scan_account': {'address', 'testnet_root'},
+    'protocol.scan_account': {'address', 'certificate_path', 'testnet_root', 'proof_path'},
     'protocol.scan_producer': {'producer_key', 'testnet_root'},
     'protocol.scan_overview': {'cursor', 'testnet_root'},
     'protocol.scan_search': {'query', 'cursor', 'testnet_root'},
-    'protocol.scan_receipt': {'transaction_id', 'block_hash', 'index', 'testnet_root', 'proof_path'},
+    'protocol.scan_receipt': {'transaction_id', 'block_hash', 'index', 'certificate_path', 'testnet_root', 'proof_path'},
     'protocol.scan_wallet': {'chain_id', 'asset_id', 'address', 'cursor', 'testnet_root'},
-    'protocol.scan_inclusion': {'start', 'limit', 'include_sdk_window', 'route_wallets', 'certificate_path', 'testnet_root'},
+    'protocol.scan_inclusion': {'start', 'limit', 'include_sdk_window', 'route_wallets',
+                                'certificate_path', 'page_path', 'testnet_root'},
 }
 
 
@@ -59,7 +60,7 @@ def _check_source(runtime, source, generation):
 
 
 class _Read:
-    def __init__(self, runtime, node, source, deadline, generation, checkpoint=None):
+    def __init__(self, runtime, node, source, deadline, generation, checkpoint=None, *, exact_checkpoint=False):
         self.runtime = runtime
         self.node = node
         self.source = source
@@ -67,6 +68,7 @@ class _Read:
         self.deadline = deadline
         self.generation = generation
         self.core = node.certified_state() if checkpoint is None else checkpoint
+        self.exact_checkpoint = exact_checkpoint
         self.state = self.core['state']
         self.height = self.state['height'] + 1
         self.blocks = int(self.state['financial_dag']['blocks'])
@@ -78,6 +80,13 @@ class _Read:
             raise ValueError('GG_SCAN_SOURCE_CHANGED')
         if time.monotonic() >= self.deadline:
             raise TimeoutError('GG_SCAN_READ_TIMEOUT')
+
+    def check_selected_checkpoint(self, proof):
+        if self.exact_checkpoint:
+            from backend.gg_financial_protocol import BASE
+
+            if not isinstance(proof, dict) or any(proof.get(field) != self.core[field] for field in BASE):
+                raise ValueError('GG_SCAN_CHECKPOINT_MISMATCH')
 
     def discover(self, start, limit):
         self.check()
@@ -94,10 +103,11 @@ class _Read:
             found.append((start + offset, _hash(row.get('block'))))
         return found
 
-    def account(self, address):
+    def account_with_proof(self, address):
         self.check()
-        _, verified = self.node.selected_verification('account', address, packet=self.core)
+        proof, verified = self.node.selected_verification('account', address, packet=self.core)
         self.check()
+        self.check_selected_checkpoint(proof)
         exists = verified.get('financial_account_exists')
         if (verified.get('financial_account_verified') is not True
                 or verified.get('financial_account_address') != address
@@ -105,11 +115,12 @@ class _Read:
                 or type(exists) is not bool):
             raise ValueError('GG_SCAN_ACCOUNT_INVALID')
         account = verified['financial_account']
-        return {'address': format_address(address), 'exists': exists,
+        row = {'address': format_address(address), 'exists': exists,
                 'balance_atomic': account['balance_atomic'] if exists else None,
                 'balance': format_atomic(_number(account['balance_atomic'], zero=True), 6) if exists else None,
                 'nonce': account['nonce'] if exists else None,
                 'verification': 'SDK_VERIFIED_ACCOUNT'}
+        return row, proof
 
     def producer(self, key):
         from backend.gg_financial_protocol import _check_registry_result
@@ -191,6 +202,7 @@ class _Read:
             raise ValueError('GG_SCAN_PAYMENT_INDEX')
         packet, verified = self.node.selected_verification('receipt',
             {'block': identifier, 'index': index, 'transaction_id': transaction}, packet=self.core)
+        self.check_selected_checkpoint(packet)
         proof = packet['financial_receipt']
         payment = proof['payment']
         context = proof['context']
@@ -300,32 +312,44 @@ def query(runtime, action, args):
     if not chain and source is not None and testnet_root is None:
         chain = source.anchor['genesis_hash']
     checkpoint = None
-    if inclusion and 'certificate_path' in args:
+    if inclusion and 'page_path' in args and 'certificate_path' not in args:
+        raise ValueError('GG_SCAN_INCLUSION_CERTIFICATE')
+    if 'certificate_path' in args:
         from backend import gg_financial_protocol as protocol
         from backend.gg_dagoblin_history import MAX_PROOF
         from backend.gg_protocol_setup import read_public
 
+        invalid = 'GG_SCAN_INCLUSION_CERTIFICATE' if inclusion else 'GG_SCAN_CHECKPOINT'
         packet = read_public(args['certificate_path'], MAX_PROOF)
         if not isinstance(packet, dict) or not protocol.BASE <= packet.keys():
-            raise ValueError('GG_SCAN_INCLUSION_CERTIFICATE')
+            raise ValueError(invalid)
         checkpoint = {key: value for key, value in packet.items()
                       if key in protocol.BASE or key == 'committee_transitions'}
         checkpoint_chain = _hash(checkpoint['genesis_hash'])
         if chain and chain != checkpoint_chain:
-            raise ValueError('GG_SCAN_INCLUSION_CERTIFICATE')
+            raise ValueError(invalid)
         chain = checkpoint_chain
     live_deadline = None
-    if inclusion and ready:
-        from backend.gg_consensus_process import NativeLiveHistoryUnavailable, NativeQueryPathUnsupported
+    if ready and (inclusion or checkpoint is not None):
+        from backend.gg_consensus_process import (
+            NativeLiveHistoryUnavailable, NativeProofHeightUnavailable, NativeQueryPathUnsupported,
+        )
         from backend.gg_protocol_node import OwnedProtocolNode
-        if type(source) is OwnedProtocolNode:
+
+        if not inclusion:
+            height, _ = certificate_tip(checkpoint, source.anchor)
+            # ABCI interprets application height zero as the latest height.
+            live_exact = height > 1
+        else:
+            live_exact = type(source) is OwnedProtocolNode
+        if live_exact:
             live_deadline = time.monotonic() + READ_SECONDS
             try:
                 return _query_node(runtime, source, source, action, args, scope, live_deadline, generation,
                                    checkpoint=checkpoint)
-            except (NativeQueryPathUnsupported, NativeLiveHistoryUnavailable):
+            except (NativeQueryPathUnsupported, NativeLiveHistoryUnavailable, NativeProofHeightUnavailable):
                 pass
-    if not inclusion and ready and source.snapshot().get('connection_state') != 'UNOBSERVED':
+    if not inclusion and checkpoint is None and ready and source.snapshot().get('connection_state') != 'UNOBSERVED':
         return _query_node(runtime, source, source, action, args, scope, time.monotonic() + READ_SECONDS, generation)
     from backend.gg_dagoblin_history import open_history, serialized_history_read
 
@@ -342,10 +366,14 @@ def query(runtime, action, args):
             node = open_history(chain or None, deadline, **history_scope)
         _check_source(runtime, source, generation)
         if node is not None:
+            if checkpoint is not None and not inclusion:
+                saved = node.certified_state()
+                if any(saved.get(key) != checkpoint[key] for key in protocol.BASE):
+                    raise ValueError('GG_SCAN_CHECKPOINT_MISMATCH')
             return _query_node(runtime, node, source, action, args, scope, deadline, generation)
     # A ready node without contact can still hold historical proofs locally.
     # Give the verified saved journal priority in that case.
-    if ready and not inclusion:
+    if ready and not inclusion and checkpoint is None:
         return _query_node(runtime, source, source, action, args, scope, deadline, generation)
     return {'state': 'UNAVAILABLE', 'message': 'Ingen sparad verifierad DAGoblin-historik för nätverket.', **scope}
 
@@ -365,19 +393,17 @@ def _query_node(runtime, node, source, action, args, scope, deadline, generation
     # Light's hard verifier deadline requires a restart if breached. The scan
     # has its own shorter deadline so routine pagination retires the verifier.
     with verification(deadline=deadline + PROOF_CLEANUP_SECONDS) if verification is not None else nullcontext():
-        read = _Read(runtime, node, source, deadline, generation, checkpoint)
+        exact_checkpoint = action in ('account', 'receipt') and 'certificate_path' in args
+        read = _Read(runtime, node, source, deadline, generation, checkpoint, exact_checkpoint=exact_checkpoint)
         cursor = args.get('cursor')
-        export_receipt = action == 'receipt' and 'proof_path' in args
+        export_proof = action in ('account', 'receipt') and 'proof_path' in args
         if action == 'receipt':
             row, proof = read.receipt_with_proof(_hash(args['block_hash']), _number(args['index'], zero=True),
                 _hash(args['transaction_id']), address)
-            if export_receipt and not getattr(node, 'retained', False):
-                from backend.gg_protocol_setup import verify_detached_receipt
-                verify_detached_receipt(proof, node.anchor, row['transaction_id'])
             result = {'kind': 'transaction', 'transaction': row}
         elif action == 'account':
-            result = {'kind': 'account', 'genesis_hash': contract,
-                      'account': read.account(args['address'])}
+            row, proof = read.account_with_proof(args['address'])
+            result = {'kind': 'account', 'genesis_hash': contract, 'account': row}
         elif action == 'producer':
             result = {'kind': 'producer', 'genesis_hash': contract,
                       'producer': read.producer(_hash(args['producer_key']))}
@@ -417,12 +443,33 @@ def _query_node(runtime, node, source, action, args, scope, deadline, generation
             result = _transaction(read, _hash(args['transaction_id']), cursor, prefer_native=False)
         else:
             raise ValueError('GG_SCAN_ACTION')
+        if exact_checkpoint:
+            _, certificate_hash = certificate_tip(read.core, node.anchor)
+            result.update(genesis_hash=contract, certificate_hash=certificate_hash, state_root=read.state['state_root'])
         read.check()
-        if export_receipt:
+        if export_proof:
             from backend.gg_protocol_setup import write_public
+
+            if not getattr(node, 'retained', False):
+                from backend.gg_committee_history import with_detached_transitions
+
+                proof = with_detached_transitions(proof, check=read.check)
+                if action == 'account':
+                    from backend.gg_financial_dag import verify_account
+
+                    verify_account(proof, node.anchor, args['address'], detached=True)
+                else:
+                    from backend.gg_protocol_setup import verify_detached_receipt
+
+                    verify_detached_receipt(proof, node.anchor, row['transaction_id'])
+                read.check()
             result['proof_export'] = write_public(args['proof_path'], proof)
         provenance = 'RETAINED' if node is not source else 'LIVE' if checkpoint is not None else 'NODE'
-        return {'state': 'READY', 'certificate_height': read.height, 'source': provenance, **scope, **result}
+        response = {'state': 'READY', 'certificate_height': read.height, 'source': provenance, **scope, **result}
+        if action == 'inclusion' and 'page_path' in args:
+            from backend.gg_protocol_setup import write_public
+            response['page_export'] = write_public(args['page_path'], response)
+        return response
 
 
 def _search(read, query, cursor):

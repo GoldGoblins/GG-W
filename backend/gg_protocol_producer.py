@@ -553,16 +553,17 @@ class ProtocolProducer:
         """Local wait diagnostic; no absence proof, retry or guard mutation.
 
         The finite miner supplies the SDK-verified view it just reconciled.
-        An epoch/anchor change can invalidate old work before height expiry.
+        Its next decision concerns the first pending creator position. Later
+        attempts become eligible for that decision only after predecessor
+        selection, so their work does not need verification on this tick.
         """
         with self.profile._lock:
             self._check()
-            for identifier,status in self.pending_broadcasts(key):
-                if status!='ATTEMPTED':continue
-                row=self.profile._db.execute('SELECT wire FROM protocol_work WHERE identifier=?',(identifier,)).fetchone()
-                if row is None:return True
-                if not self._attempt_still_eligible(identifier,bytes(row[0]),packet,record,diagnostic=True):return True
-            return False
+            pending=self.pending_broadcasts(key)
+            if not pending or pending[0][1]!='ATTEMPTED':return False
+            identifier=pending[0][0]
+            row=self.profile._db.execute('SELECT wire FROM protocol_work WHERE identifier=?',(identifier,)).fetchone()
+            return row is None or not self._attempt_still_eligible(identifier,bytes(row[0]),packet,record,diagnostic=True)
 
     def produce(self,key,payments,*,check=lambda:None):
         with self.profile._lock:

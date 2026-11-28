@@ -1343,7 +1343,11 @@ class ProtocolRuntime:
             self._mine_wait='RENEWING_WORK';self._mine_error=''
         else:
             self._mine_wait='WAITING_FOR_CREATOR_SELECTION';self._mine_error=''
-        self._record_producer_progress('WAITING_FOR_SELECTION',result)
+        if result.get('broadcast_attempts')==1 and result.get('renewal_recorded') is True:
+            self._mine_last_submission={**result,'blocks':1,'SDK_selected':False}
+            self._record_producer_progress('SUBMISSION_RESULT',self._mine_last_submission)
+        else:
+            self._record_producer_progress('WAITING_FOR_SELECTION',result)
         return result
 
     @staticmethod
@@ -5021,18 +5025,37 @@ class ProtocolRuntime:
                 return self.snapshot()
             if command=='protocol.proof':
                 kind=args['kind']
+                if kind=='certificate' and 'selector' in args:raise ValueError('GG_PROTOCOL_CERTIFICATE_SELECTOR')
+                node=self._node()
                 if kind=='certificate':
-                    if 'selector' in args:raise ValueError('GG_PROTOCOL_CERTIFICATE_SELECTOR')
-                    packet=self._node().certified_state()
+                    epoch=getattr(node,'_node',None)
+                    generation=getattr(self,'_connection_generation',0)
+                    deadline=time.monotonic()+explorer.READ_SECONDS
+                    packet=node.certified_state()
                 else:
                     selector=parse_address(args['selector']) if kind=='account' else args['selector']
-                    packet=self._node().selected_proof(kind,selector)
+                    packet=node.selected_proof(kind,selector)
                 if kind=='block':
                     creator=packet['financial_block']['creator']
                     core={name:packet[name] for name in protocol.BASE|({'committee_transitions'} if 'committee_transitions' in packet else set())}
                     self._node().selected_proof('registry',{'namespace':'producers','key':creator['key']},packet=core)
                     self._remember_block(packet)
-                if 'path' in args:setup.write_public(args['path'],packet)
+                if 'path' in args:
+                    if kind=='certificate':
+                        from backend import gg_consensus as native
+                        from backend.gg_committee_history import with_detached_transitions
+
+                        def check_export():
+                            explorer._check_source(self,node,generation)
+                            if getattr(node,'_node',None) is not epoch or not node.process_ready():
+                                raise ValueError('GG_SCAN_SOURCE_CHANGED')
+                            if time.monotonic()>=deadline:raise TimeoutError('GG_SCAN_READ_TIMEOUT')
+
+                        check_export()
+                        packet=with_detached_transitions(packet,check=check_export)
+                        native._verify_public(packet,node.binary,node._stamp,detached=True)
+                        check_export()
+                    setup.write_public(args['path'],packet)
                 return packet
             raise ValueError('GG_PROTOCOL_COMMAND')
 

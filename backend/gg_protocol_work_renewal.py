@@ -436,6 +436,11 @@ def _submission_timing(period,budget,request_bytes):
     return transport_ns,submission_claim_reserve_ns(period,head_transport_ns=transport_ns)
 
 
+def _submission_credit_wait():
+    return {'state':'WAITING_FOR_RESOURCE_BUDGET','reason':'WAITING_FOR_RESOURCE_BUDGET',
+        'broadcast_attempts':0,'renewal_recorded':False,'payments_executed_asserted':False}
+
+
 def _matches(review,state,original):
     _require(original.previous_hash==review._previous_hash and pack(state['head'])==review._head
         and original.submission==review._submission and pack(state.get('renewals',[]))==review._history,
@@ -513,10 +518,12 @@ def confirm(producer,review,*,attempts=65536,check=lambda:None,wait_for_certific
                 digest=_job_digest(job)
                 start=search_cursor[1] if search_cursor is not None and search_cursor[0]==digest else 0
                 work_attempts=min(attempts,economy.MAX_MONEY-start+1)
-                work_size=_check_capacity_estimate(state,original,job,packet,max_nonce=start+work_attempts-1)
+                max_nonce=start+work_attempts-1
+                work_size=_check_capacity_estimate(state,original,job,packet,max_nonce=max_nonce)
                 wrapped_size=len(original_raw)+len(b',"work":')+work_size
                 _check_work_staging(budget,wrapped_size)
-                batch_size=len(pack(_single_batch(producer.anchor,packet,'')))+4*((wrapped_size+2)//3)
+                batch_envelope_size=len(pack(_single_batch(producer.anchor,packet,'')))
+                batch_size=batch_envelope_size+4*((wrapped_size+2)//3)
                 transport,claim=_submission_timing(period,budget,batch_size)
                 check_original()
                 _fresh(packet,producer.anchor,phase='REQUEST_BUDGET',transport_ns=transport,claim_reserve_ns=claim)
@@ -527,6 +534,14 @@ def confirm(producer,review,*,attempts=65536,check=lambda:None,wait_for_certific
                 delay=.1 if retry_at is None else max(.1,(retry_at-time.time_ns())/1e9)
                 wait_for(min(delay,max(0,deadline-time.monotonic())))
             else:break
+        if budget is not None and defer_work_window:
+            # Nonce digits are the only variable-length part of the solution.
+            # Wait only if even the shortest possible request lacks credit.
+            shortest_wrapper=wrapped_size-len(str(max_nonce))+len(str(start))
+            shortest_batch=batch_envelope_size+4*((shortest_wrapper+2)//3)
+            _,wait=budget.affordable_submission_prefix((shortest_batch,),protected_head=True)
+            owned_check()
+            if wait=='WAITING_FOR_RESOURCE_BUDGET':return _submission_credit_wait()
         if search_cursor is not None:
             from backend.gg_opencl_sha256 import GpuNonceSearch
             if isinstance(search,GpuNonceSearch):
@@ -543,7 +558,8 @@ def confirm(producer,review,*,attempts=65536,check=lambda:None,wait_for_certific
             'job_digest':digest,**({'next_nonce':next_nonce} if search_cursor is not None else {}),
             'broadcast_attempts':0,'renewal_recorded':False,'payments_executed_asserted':False}
         _require(economy.verify_work(job,solution,int(packet['state']['height'])).network_work is True)
-        wrapped=_producer_module()._pack_verified_work(original_raw,solution)
+        producer_module=_producer_module()
+        wrapped=producer_module._pack_verified_work(original_raw,solution)
         _check_work_staging(budget,len(wrapped))
         wrapper_hash=_hash(wrapped);block=base64.b64encode(wrapped).decode('ascii')
         check_original()
@@ -568,16 +584,22 @@ def confirm(producer,review,*,attempts=65536,check=lambda:None,wait_for_certific
         check_original()
         _fresh(packet,producer.anchor,phase='BEFORE_TRANSPORT',transport_ns=transport_ns,claim_reserve_ns=claim_reserve)
         journal_started=post_ready=False
+        def check_credit_window():
+            owned_check()
+            _fresh(packet,producer.anchor,phase='BEFORE_BUDGET_DEBIT',transport_ns=transport_ns,
+                claim_reserve_ns=claim_reserve)
+
         def claim_post():
             nonlocal journal_started,post_ready
             _require(not journal_started,'GG_PROTOCOL_WORK_RENEWAL_REVIEW_CONSUMED')
             check_original()
             _fresh(packet,producer.anchor,phase='AFTER_CONNECT',transport_ns=transport_ns,claim_reserve_ns=claim_reserve)
             if budget is not None:
-                count,_=budget.reserve_submission_prefix((len(encoded),),protected_head=True)
+                count,wait=budget.reserve_submission_prefix((len(encoded),),protected_head=True,
+                    before_debit=check_credit_window)
+                if count==0 and wait=='WAITING_FOR_RESOURCE_BUDGET' and defer_work_window:
+                    raise producer_module._BroadcastDeferredBeforeClaim(_submission_credit_wait())
                 _require(count==1,'GG_PROTOCOL_WORK_RENEWAL_RESOURCE_BUDGET')
-                _fresh(packet,producer.anchor,phase='AFTER_BUDGET_RESERVATION',transport_ns=transport_ns,
-                    claim_reserve_ns=claim_reserve)
             # The owned socket has connected and the request is framed. Any
             # uncertain commit stays final, and a commit error cannot POST.
             journal_started=True
@@ -585,6 +607,9 @@ def confirm(producer,review,*,attempts=65536,check=lambda:None,wait_for_certific
             owned_check();_fresh(packet,producer.anchor,phase='AFTER_JOURNAL',transport_ns=transport_ns)
             post_ready=True
         try:response=node._rpc('broadcast_tx_sync',encoded,before_post=claim_post)
+        except producer_module._BroadcastDeferredBeforeClaim as error:
+            if journal_started:raise
+            return error.result
         except BroadcastPreviouslySeen:
             if not post_ready:raise
             outcome='BROADCAST_PREVIOUSLY_SEEN'

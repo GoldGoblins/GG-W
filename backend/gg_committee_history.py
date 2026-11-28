@@ -26,7 +26,9 @@ from backend.gg_node_store import pack,unpack,_private_path
 from backend.platform_files import is_link,mode_matches,owned_by_current_user,secure_open,set_private_mode,sync_directory
 from backend.platform_support import file_locks
 
-MAX_FRAME=256*1024+1024
+MAX_PROOF_BYTES=256*1024
+MAX_PROOF_TRANSITIONS=128
+MAX_FRAME=MAX_PROOF_BYTES+1024
 MAX_RECORDS=1000000
 MAX_BYTES=8*1024**3
 RECENT_VERIFIED_PROOF_LIMIT=8
@@ -36,6 +38,70 @@ _CACHE_LOCK=threading.RLock()
 
 
 _LEGACY_USAGE = ContextVar('gg_legacy_public_verification_usage', default=None)
+
+
+def _read_transition_file(path):
+    fd=secure_open(path,os.O_RDONLY,0o600)
+    with os.fdopen(fd,'rb') as stream:
+        info=os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or not 0<info.st_size<=MAX_PROOF_BYTES:
+            raise ValueError('GG_COMMITTEE_HISTORY_RECORD')
+        raw=stream.read(MAX_PROOF_BYTES+1)
+    value=unpack(raw)
+    if len(raw)>MAX_PROOF_BYTES or pack(value)!=raw:
+        raise ValueError('GG_COMMITTEE_HISTORY_RECORD')
+    return raw,value
+
+
+def with_detached_transitions(packet, *, check):
+    """Attach only the selected checkpoint's local, published witnesses.
+
+    The caller verifies the complete detached proof before saving it.
+    """
+    state=packet['state']
+    protocol_state=state.get('protocol')
+    if protocol_state is None:
+        return packet
+    pending=protocol_state.get('pending_committee')
+    committee=protocol_state['committee'] if pending is None else pending['next']
+    needed=int(committee['epoch'])
+    existing=packet.get('committee_transitions',[])
+    if (not 0<=needed<=MAX_PROOF_TRANSITIONS or not isinstance(existing,list) or len(existing)>needed):
+        raise ValueError('GG_CONSENSUS_PROOF_LIMIT')
+    if len(existing)==needed:
+        return packet
+
+    anchor=packet['genesis_hash']
+    if type(anchor) is not str or len(anchor)!=64 or any(char not in '0123456789abcdef' for char in anchor):
+        raise ValueError('GG_COMMITTEE_HISTORY_PIN')
+    root=Path(ROOT).absolute()/anchor
+    witnesses=list(existing)
+    complete={**packet,'committee_transitions':witnesses}
+    total_bytes=len(pack(complete))
+    if total_bytes>MAX_PROOF_BYTES:
+        raise ValueError('GG_CONSENSUS_PROOF_LIMIT')
+    for epoch in range(len(witnesses)+1,needed+1):
+        check()
+        path=root/f'{epoch:010d}.json'
+        if str(path).startswith(('\\\\','//')) or any(is_link(item) for item in (path,*path.parents)):
+            raise ValueError('GG_COMMITTEE_HISTORY_PATH')
+        try:
+            raw,witness=_read_transition_file(path)
+        except FileNotFoundError:
+            raise ValueError('GG_COMMITTEE_HISTORY_GAP') from None
+        try:
+            decision=witness['state']
+            if (type(decision['height']) is not int or not 0<=decision['height']<=state['height']
+                    or decision['protocol']['pending_committee']['next']['epoch']!=str(epoch)):
+                raise ValueError('GG_COMMITTEE_HISTORY_RECORD')
+        except (KeyError,TypeError):
+            raise ValueError('GG_COMMITTEE_HISTORY_RECORD') from None
+        total_bytes+=len(raw)+(1 if witnesses else 0)
+        if total_bytes>MAX_PROOF_BYTES:
+            raise ValueError('GG_CONSENSUS_PROOF_LIMIT')
+        witnesses.append(witness)
+    check()
+    return complete
 
 
 @contextmanager
@@ -157,14 +223,8 @@ class CommitteeHistory:
         return self.root/(str(epoch).zfill(10)+'.json')
 
     def _read(self,epoch):
-        path=self._path(epoch);self._check_path();fd=secure_open(path,os.O_RDONLY,0o600)
-        with os.fdopen(fd,'rb') as stream:
-            info=os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or not 0<info.st_size<=256*1024:raise ValueError('GG_COMMITTEE_HISTORY_RECORD')
-            raw=stream.read(256*1024+1)
-        value=unpack(raw)
-        if pack(value)!=raw:raise ValueError('GG_COMMITTEE_HISTORY_RECORD')
-        return raw,value
+        path=self._path(epoch);self._check_path()
+        return _read_transition_file(path)
 
     def _next_transition_published(self):
         if self.epoch>=MAX_RECORDS:return False

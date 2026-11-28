@@ -641,6 +641,7 @@ def _inclusion_batches_from_pages(pages, start_position, end_height, start, end)
         raise ValueError("inclusion pages require distinct wallet keys")
     seen = set()
     position = start_position
+    previous_row = None
     for page in pages:
         data = _mapping(page, "inclusion page", expected.keys() | {"blocks", "sdk_window", "route_wallets"})
         if (any(data.get(key) != value for key, value in expected.items())
@@ -648,7 +649,7 @@ def _inclusion_batches_from_pages(pages, start_position, end_height, start, end)
                 or type(data.get("blocks")) is not list or not 1 <= len(data["blocks"]) <= 16):
             raise ValueError("inclusion page does not match the verified end checkpoint")
         included = {}
-        for value in data["blocks"]:
+        for offset, value in enumerate(data["blocks"]):
             fields = {"index", "block", "height", "time_ns", "applied", "rejected"}
             if wallets is not None:
                 fields.add("applied_routes")
@@ -659,13 +660,30 @@ def _inclusion_batches_from_pages(pages, start_position, end_height, start, end)
             producer = row.get("producer_key")
             if "producer_key" in row and (type(producer) is not str or not _HASH.fullmatch(producer)):
                 raise ValueError("invalid certified producer key")
-            position += 1
-            if (_integer(row["index"], "index") != position or type(block) is not str
-                    or not _HASH.fullmatch(block) or block in seen):
-                raise ValueError("inclusion pages are not consecutive unique DAG positions")
-            seen.add(block)
+            index = _integer(row["index"], "index")
             height = _integer(row["height"], "height")
             stamp = _integer(row["time_ns"], "time_ns")
+            applied = _integer(row["applied"], "applied", zero=True)
+            rejected = _integer(row["rejected"], "rejected", zero=True)
+            if wallets is not None:
+                matrix = row["applied_routes"]
+                size = len(wallets)
+                if (type(matrix) is not list or len(matrix) != size
+                        or any(type(counts) is not list or len(counts) != size
+                               or any(type(count) is not int or count < 0 for count in counts) or counts[wallet_index] != 0
+                               for wallet_index, counts in enumerate(matrix))
+                        or sum(map(sum, matrix)) > applied):
+                    raise ValueError("invalid certified applied payment routes")
+            included[height] = (stamp, included.get(height, (stamp, 0))[1] + 1)
+            if index == position:
+                # Reuse the exact boundary for this page's SDK header check only.
+                if offset or len(data["blocks"]) == 1 or "sdk_window" not in data or row != previous_row:
+                    raise ValueError("invalid SDK window boundary DAG position")
+                continue
+            if (index != position + 1 or type(block) is not str or not _HASH.fullmatch(block) or block in seen):
+                raise ValueError("inclusion pages are not consecutive unique DAG positions")
+            position, previous_row = index, row
+            seen.add(block)
             if not batches or batches[-1]["sdk_height"] != height:
                 batches.append({"first_position": position, "sdk_height": height, "time_ns": stamp,
                                 "blocks": 0, "applied": 0, "rejected": 0})
@@ -673,21 +691,11 @@ def _inclusion_batches_from_pages(pages, start_position, end_height, start, end)
             if batch["time_ns"] != stamp:
                 raise ValueError("inclusion blocks at one SDK height must have the same signed time")
             batch["blocks"] += 1
-            included[height] = (stamp, included.get(height, (stamp, 0))[1] + 1)
-            applied = _integer(row["applied"], "applied", zero=True)
             if applied > 0:
                 paid_producers.append((stamp, producer))
             batch["applied"] += applied
-            batch["rejected"] += _integer(row["rejected"], "rejected", zero=True)
+            batch["rejected"] += rejected
             if wallets is not None:
-                matrix = row["applied_routes"]
-                size = len(wallets)
-                if (type(matrix) is not list or len(matrix) != size
-                        or any(type(counts) is not list or len(counts) != size
-                               or any(type(count) is not int or count < 0 for count in counts) or counts[index] != 0
-                               for index, counts in enumerate(matrix))
-                        or sum(map(sum, matrix)) > applied):
-                    raise ValueError("invalid certified applied payment routes")
                 route_rows.append((stamp, matrix))
         if "sdk_window" in data:
             _merge_inclusion_sdk_headers(data["sdk_window"], included, sdk_headers)

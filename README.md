@@ -332,6 +332,19 @@ alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
 
+## Patch notes · 2026-11-28 · Portable DAGoblin proofs and payment work windows
+
+- Account and receipt lookups can pin the same certificate across nodes.
+  Exported proofs carry the required verified committee transitions when
+  available. GG-CLI can verify an account proof offline against an independently
+  trusted network pin and the requested address.
+- Inclusion analysis accepts signed SDK pages exported against a common end
+  certificate. Adjacent pages can share an identical boundary block without
+  counting its payments twice.
+- Mining and work renewal check the current submission budget before hashing
+  when even the smallest valid submission would exceed it. Queue status
+  identifies the waiting payment without marking it as executed.
+
 ## Patch notes · 2026-11-28 · DAGoblin queued payments and SDK history
 
 - Desktop can review a queued signed payment when an inactive Light relay

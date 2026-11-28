@@ -1584,6 +1584,43 @@ class MiningWaitTests(unittest.TestCase):
         self.assertEqual(len(self.calls),1)
         self.assertEqual(self.engine.pending_broadcasts(self.key),((self.identifier,'ATTEMPTED'),))
 
+    def test_expired_attempted_tail_is_read_only_when_its_predecessor_is_selected(self):
+        following=self.engine.produce(self.key,[])['block']
+        self.assertEqual(self.engine.mine(following,attempts=1)['state'],'DURABLE_NETWORK_WORK')
+        original=self.engine.original(following)
+        submitted=self.engine.submit_pending(self.key)
+        self.assertEqual((submitted['state'],submitted['blocks']),('MEMPOOL_ACCEPTED',2))
+        controller=self.controller()
+
+        def selected(_tick):
+            self.assertEqual(controller._mine_wait,'WAITING_FOR_CREATOR_SELECTION')
+            self.assertEqual([call.args[4] for call in eligible.call_args_list],[1])
+            archived.assert_not_called()
+            self.record.update(sequence='1',rank='1',head=self.identifier)
+            self.packet['state']['height']=20
+            self.packet['signed_header']['header']['height']='21'
+
+        # The supplied eligibility outcomes model a current predecessor and
+        # expired successor. The original and work checks remain on their
+        # regular path, as does retirement after the registry proof advances.
+        def eligible_sequence(_job,_solution,_packet,_record,sequence,_anchor):
+            return sequence==1
+
+        with (patch.object(producer,'_attempt_work_eligible',side_effect=eligible_sequence) as eligible,
+              patch.object(self.engine.node,'original_core',return_value=self.original) as archived):
+            self.assertFalse(self.engine.payment_admission_status(self.key)['ready'])
+            self.assertEqual([call.args[4] for call in eligible.call_args_list],[1,2])
+            eligible.reset_mock()
+            self.run_ticks(controller,3,on_wait=selected,produce_empty=False)
+            self.assertEqual([call.args[4] for call in eligible.call_args_list],[1,2])
+            self.assertEqual([call.args for call in archived.call_args_list],[(self.identifier,)])
+
+        self.assertEqual(controller._mine_wait,'WORK_CONTEXT_CHANGED_REVIEW_REQUIRED')
+        self.assertEqual(controller._mine_error,'GG_PROTOCOL_ATTEMPT_WORK_CONTEXT_CHANGED')
+        self.assertEqual(self.engine.pending_broadcasts(self.key),((following,'ATTEMPTED'),))
+        self.assertEqual(self.engine.original(following),original)
+        self.assertEqual(len(self.calls),1)
+
     def test_attempted_work_polls_until_certified_overlap_ends_without_another_send(self):
         self.engine.submit_pending(self.key)
         wrapper=self.profile._db.execute('SELECT wire FROM protocol_work WHERE identifier=?',(self.identifier,)).fetchone()[0]

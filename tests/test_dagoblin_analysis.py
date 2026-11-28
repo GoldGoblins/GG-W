@@ -527,6 +527,43 @@ class SignedInclusionWindowTests(unittest.TestCase):
         self.assertEqual(cadence['longest_observed_internal_payment_gap']['verified_empty_headers'], 0)
         self.assertEqual(cadence['longest_observed_internal_payment_gap']['unknown_intervening_heights'], 3)
 
+    def sdk_window_overlap_fixture(self):
+        args, (first, second) = self.sdk_window_fixture()
+        wallets = [character*64 for character in 'cd']
+        rows = [dict(row, producer_key=wallets[0], applied_routes=[[0, row['applied']], [0, 0]])
+                for row in first['blocks'] + second['blocks']]
+        head = dict(first, blocks=rows[:1], sdk_window=first['sdk_window'][:1], route_wallets=wallets)
+        tail = dict(second, blocks=rows, sdk_window=first['sdk_window'], route_wallets=wallets)
+        return args, head, tail
+
+    def test_sdk_window_boundary_overlap_adds_headers_without_counting_payments_twice(self):
+        args, head, tail = self.sdk_window_overlap_fixture()
+        separated = dict(tail, blocks=tail['blocks'][1:], sdk_window=tail['sdk_window'][-1:])
+        ordinary = a.signed_inclusion_window(**args, pages=[head, separated])
+        overlapped = a.signed_inclusion_window(**args, pages=[head, tail])
+        self.assertEqual(ordinary.pop('sdk_header_observation')['unknown_heights_between_observed_headers'], 3)
+        cadence = overlapped.pop('sdk_header_observation')
+        self.assertEqual(overlapped, ordinary)
+        self.assertEqual(overlapped['certified_deltas_between_checkpoints'], {'blocks': 3, 'applied': 31, 'rejected': 0})
+        self.assertEqual(cadence['longest_observed_internal_payment_gap']['unknown_intervening_heights'], 0)
+        self.assertEqual(cadence['longest_observed_internal_payment_gap']['verified_empty_headers'], 1)
+
+    def test_sdk_window_boundary_overlap_requires_an_exact_row_and_new_positions(self):
+        args, head, tail = self.sdk_window_overlap_fixture()
+        repeated, later, last = tail['blocks']
+        no_window = {key: value for key, value in tail.items() if key != 'sdk_window'}
+        invalid = [no_window, dict(tail, blocks=[repeated], sdk_window=tail['sdk_window'][:1]),
+                   dict(tail, blocks=[later, later, last])]
+        for changed in (dict(repeated, block='4'*64), dict(repeated, applied=11),
+                        dict(repeated, time_ns=str(self.origin+1)), dict(repeated, producer_key='d'*64),
+                        dict(repeated, applied_routes=[[0, 9], [1, 0]]), dict(repeated, index=9)):
+            invalid.append(dict(tail, blocks=[changed, later, last]))
+        for page in invalid:
+            with self.subTest(page=page), self.assertRaisesRegex(ValueError, 'SDK window boundary'):
+                a.signed_inclusion_window(**args, pages=[head, page])
+        with self.assertRaisesRegex(ValueError, 'consecutive unique DAG positions'):
+            a.signed_inclusion_window(**args, pages=[head, dict(tail, blocks=[later, repeated, last])])
+
     def test_sdk_windows_reject_unbound_counts_kinds_times_and_overlaps(self):
         args, (first, second) = self.sdk_window_fixture()
         headers = first['sdk_window']

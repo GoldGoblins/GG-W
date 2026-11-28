@@ -13,7 +13,7 @@ import http.client
 import json
 import socket
 import unittest
-from unittest.mock import Mock,patch
+from unittest.mock import ANY,Mock,patch
 
 from backend import gg_protocol_work_renewal as renewal,gg_protocol_producer as producer
 from backend import gg_financial_wire as wire
@@ -683,7 +683,7 @@ class WorkRenewalTests(unittest.TestCase):
                 result=renewal.confirm(self.engine,review,attempts=1)
         self.assertEqual(confirmed,[4.7]);mine.assert_called_once();save.assert_called_once()
         self.assertEqual(result['broadcast_attempts'],1);self.assertEqual(len(self.calls),1)
-        reserve.assert_called_once_with((len(self.calls[0][1]),),protected_head=True)
+        reserve.assert_called_once_with((len(self.calls[0][1]),),protected_head=True,before_debit=ANY)
         self.assert_originals_preserved()
 
     def test_renewal_uses_credit_for_the_exact_encoded_request(self):
@@ -703,7 +703,67 @@ class WorkRenewalTests(unittest.TestCase):
             result=renewal.confirm(self.engine,next_review,attempts=1)
         self.assertEqual(result['state'],'MEMPOOL_ACCEPTED')
         self.assertEqual(len(self.calls),1)
-        reserve.assert_called_once_with((len(self.calls[0][1]),),protected_head=True)
+        reserve.assert_called_once_with((len(self.calls[0][1]),),protected_head=True,before_debit=ANY)
+        self.assert_originals_preserved()
+
+    def test_expiry_while_acquiring_budget_does_not_debit_or_record_a_renewal(self):
+        request=renewal.review(self.engine,self.key)
+        node=self.engine.node
+        node.work_budget=budget=LiveWorkBudget(None)
+        budget.configure({'network':25})
+        reserve=budget.reserve_submission_prefix
+        before=(budget._credit,budget._updated_at)
+
+        def expired(size,**kwargs):
+            renewal.time.time_ns.return_value+=6_000_000_000
+            return reserve(size,**kwargs)
+
+        with patch.object(budget,'reserve_submission_prefix',side_effect=expired):
+            with self.assertRaises(renewal._WindowUnavailable) as caught:
+                renewal.confirm(self.engine,request,attempts=1)
+        self.assertEqual(caught.exception.phase,'BEFORE_BUDGET_DEBIT')
+        self.assertEqual((budget._credit,budget._updated_at),before)
+        self.assertEqual((self.rows(),self.calls),([],[]))
+        self.assert_originals_preserved()
+
+    def test_paid_renewal_preview_allows_the_shortest_nonce_with_exact_credit(self):
+        node=self.engine.node
+        with patch.object(renewal.time,'monotonic',return_value=100):
+            node.work_budget=budget=LiveWorkBudget(None)
+            budget.configure({'network':25})
+            review=renewal.review(self.engine,self.key)
+            solution={'job':unpack(review._job),'nonce':'0','schema':'gg.financial.mining-solution.v1','signature':'0'*128}
+            wrapped=producer._pack_verified_work(self.old_core,solution)
+            shortest=pack(renewal._single_batch(self.pin,self.packet,base64.b64encode(wrapped).decode('ascii')))
+            budget._credit=len(shortest)
+            result=renewal.confirm(self.engine,review,attempts=65536,defer_work_window=True)
+        self.assertEqual((result['state'],result['broadcast_attempts']),('MEMPOOL_ACCEPTED',1))
+        self.assertEqual(len(self.calls[0][1]),len(shortest))
+        self.assertEqual(budget._credit,0)
+        self.assert_originals_preserved()
+
+    def test_paid_renewal_preview_does_not_claim_credit_at_the_transport_boundary(self):
+        node=self.engine.node
+        rpc=node._rpc
+        with patch.object(renewal.time,'monotonic',return_value=100):
+            node.work_budget=budget=LiveWorkBudget(None)
+            budget.configure({'network':25})
+            budget._credit=budget._burst()
+            request=renewal.review(self.engine,self.key)
+
+            def connect(method,encoded,*,before_post):
+                self.assertEqual(method,'broadcast_tx_sync')
+                credit=int(budget._credit_at(100))
+                self.assertGreaterEqual(credit,len(encoded))
+                self.assertIsNone(budget.reserve_submission(credit))
+                return rpc(method,encoded,before_post=before_post)
+
+            with patch.object(node,'_rpc',side_effect=connect) as transport:
+                result=renewal.confirm(self.engine,request,attempts=1,defer_work_window=True)
+            transport.assert_called_once()
+        self.assertEqual((result['state'],result['broadcast_attempts']),('WAITING_FOR_RESOURCE_BUDGET',0))
+        self.assertFalse(result['renewal_recorded'])
+        self.assertEqual((self.rows(),self.calls),([],[]))
         self.assert_originals_preserved()
 
     def test_saved_renewal_with_expired_window_cannot_post(self):

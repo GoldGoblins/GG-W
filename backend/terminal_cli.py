@@ -32,6 +32,7 @@ FOREGROUND_COMMANDS=frozenset({'network.start','dag.live_start','lan.start','lan
 OFFLINE_COMMAND_ERRORS = {
     'protocol.device_measure': 'GG_PROTOCOL_DEVICE_MEASURE_OFFLINE_REQUIRED',
     'protocol.recovery_review': 'GG_PROTOCOL_RECOVERY_REVIEW_OFFLINE_REQUIRED',
+    'protocol.account_verify': 'GG_PROTOCOL_ACCOUNT_VERIFY_OFFLINE_REQUIRED',
     'protocol.receipt_verify': 'GG_PROTOCOL_RECEIPT_VERIFY_OFFLINE_REQUIRED',
 }
 

@@ -66,6 +66,11 @@ class NativeLiveHistoryUnavailable(ValueError):
     def __init__(self):super().__init__('GG_FINANCIAL_LIVE_HISTORY_UNAVAILABLE')
 
 
+class NativeProofHeightUnavailable(ValueError):
+    """The requested application height is outside the live proof store."""
+    def __init__(self):super().__init__('GG_VALIDATOR_QUERY_REJECTED')
+
+
 def _reserve_p2p_endpoint(host,port):
     reserve=socket.socket(socket.AF_INET6 if ':' in host else socket.AF_INET,socket.SOCK_STREAM)
     try:
@@ -255,7 +260,8 @@ class OwnedNativeRPC(ABC):
             if code==4 and reason=='GG_QUERY_PATH':raise NativeQueryPathUnsupported()
             if inclusion and code==3 and reason=='GG_FINANCIAL_LIVE_HISTORY_UNAVAILABLE':
                 raise NativeLiveHistoryUnavailable()
-            if inclusion and code==3 and reason=='GG_FINANCIAL_LIVE_HISTORY_CERTIFICATE':
+            if inclusion and code==3 and reason in ('GG_FINANCIAL_LIVE_HISTORY_CERTIFICATE',
+                    'GG_FINANCIAL_HISTORY_INCLUSION_RANGE'):
                 raise ValueError(reason)
             if path in REGISTRY_PROOF_PATHS and code==3 and reason=='GG_FINANCIAL_REGISTRY_BUSY':
                 raise OwnedCertificateReadDeferred('CREATOR_REGISTRY_BUSY')
@@ -269,6 +275,8 @@ class OwnedNativeRPC(ABC):
                     committed=int(committed)
                 if type(committed) is int and 0<=committed<height:
                     raise OwnedCertificateReadDeferred('NATIVE_APP_HEIGHT_PENDING')
+                if type(committed) is int and committed>=height:
+                    raise NativeProofHeightUnavailable()
             raise ValueError('GG_VALIDATOR_QUERY_REJECTED')
         raw=base64.b64decode(response['value'],validate=True)
         if len(raw)>maximum:raise ValueError('GG_VALIDATOR_QUERY_LIMIT')

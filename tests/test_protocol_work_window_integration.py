@@ -128,8 +128,17 @@ class WorkWindowIntegrationTests(unittest.TestCase):
         boundary=window['epoch_end_ns']
         period=int(self.pin['genesis']['protocol']['economics']['epoch_seconds'])
         wall=[boundary-min(3*10**9,period*10**9//3)+1]
-        clock=[100.];seen=[]
+        clock=[100.];seen=[];predecessors=[]
         reconcile=Mock(wraps=self.engine.reconcile)
+        broadcast=node._rpc
+
+        def rpc(method,request,**options):
+            if method!='commit':return broadcast(method,request,**options)
+            self.assertEqual(request,{'height':'12'})
+            predecessors.append(request['height'])
+            if len(predecessors)==1:raise TimeoutError()
+            stamp=datetime.fromtimestamp(boundary//10**9-1,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            return {'canonical':True,'signed_header':{'header':{'height':'12','time':stamp}}}
 
         def status(timeout):
             self.assertLessEqual(timeout,1)
@@ -154,12 +163,14 @@ class WorkWindowIntegrationTests(unittest.TestCase):
             return bool(self.calls)
 
         with patch.object(node,'_work_head_observation',side_effect=status), \
+                patch.object(node,'_rpc',side_effect=rpc), \
                 patch.object(producer.time,'time_ns',side_effect=lambda:wall[0]), \
                 patch.object(producer.time,'monotonic',side_effect=lambda:clock[0]), \
                 patch.object(controller._mine_cancel,'wait',side_effect=wait), \
                 patch.object(self.engine,'reconcile',reconcile):
             controller._mine(self.key,8,False)
         self.assertEqual(seen,[12,13,13,14])
+        self.assertEqual(predecessors,['12','12'])
         self.assertGreater(reconcile.call_count,2)
         self.assertEqual(len(self.calls),1)
         self.assertEqual(self.engine.pending_broadcasts(self.key),((self.identifier,'ATTEMPTED'),))

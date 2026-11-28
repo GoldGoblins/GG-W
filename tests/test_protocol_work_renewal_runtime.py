@@ -131,6 +131,52 @@ class WorkRenewalRuntimeTests(unittest.TestCase):
         self.assertEqual(self.fixture.calls,[]);self.assertEqual(self.fixture.rows(),[])
         self.fixture.assert_originals_preserved()
 
+    def test_paid_worker_waits_for_temporary_submission_credit_and_posts_once_after_refill(self):
+        key=self.fixture.key;identifier=self.fixture.identifier
+        node=self.runtime.node
+        self.runtime._mine_until=runtime_module.time.monotonic()+15
+        account=Mock(spec=AccountProfile)
+        account.name='Wallet';account._lock=threading.RLock();account._nonce.return_value=0
+        account._verify_account.return_value=({'financial_account_exists':True},None)
+        account._creator_renewal_head.return_value=(identifier,0,1)
+        self.runtime.accounts[account.name]=account
+        self.runtime._drains[key]={'profile':account.name,'scoped_account':account,'issued':{},'nonce_limit':1}
+        node.work_budget=budget=LiveWorkBudget(None)
+        budget.configure({'network':25})
+        budget._credit=0
+        clock=[budget._updated_at]
+        previous_submission={'state':'MEMPOOL_ACCEPTED','blocks':4,'payments_executed_asserted':False}
+        self.runtime._mine_last_submission=previous_submission
+        with patch.object(runtime_module.native_resources,'time',SimpleNamespace(monotonic=lambda:clock[0])), \
+                patch.object(runtime_module.payments,'_sender_witness',return_value={}) as witness, \
+                patch.object(gg_protocol_work_renewal.economy,'mine_work',
+                             wraps=gg_protocol_work_renewal.economy.mine_work) as mine, \
+                patch.object(node,'_rpc',wraps=node._rpc) as transport:
+            waiting,_,_,finished=self.runtime._mine_iteration(node,key,False,1,None)
+            self.assertFalse(finished)
+            self.assertEqual(waiting['state'],'WAITING_FOR_RESOURCE_BUDGET')
+            self.assertEqual(waiting['broadcast_attempts'],0)
+            self.assertFalse(waiting['renewal_recorded'])
+            self.assertEqual(self.runtime._mine_last_submission,previous_submission)
+            self.assertEqual((self.fixture.rows(),self.fixture.calls),([],[]))
+            self.assertEqual((budget._credit,budget._updated_at),(0,clock[0]))
+            mine.assert_not_called();witness.assert_not_called();transport.assert_not_called()
+            self.fixture.assert_originals_preserved()
+
+            clock[0]+=1
+            result,_,_,finished=self.runtime._mine_iteration(node,key,False,1,None)
+            self.assertFalse(finished)
+            self.assertEqual((result['state'],result['broadcast_attempts']),('MEMPOOL_ACCEPTED',1))
+            self.assertEqual(self.runtime._mine_last_submission,{**result,'blocks':1,'SDK_selected':False})
+            self.assertTrue(any(event['stage']=='SUBMISSION_RESULT' and event.get('state')=='MEMPOOL_ACCEPTED'
+                                for event in self.runtime._producer_events))
+            self.assertEqual(len(self.fixture.rows()),1)
+            self.assertEqual(len(self.fixture.calls),1)
+            self.runtime._mine_iteration(node,key,False,1,None)
+            self.assertEqual(len(self.fixture.calls),1)
+            mine.assert_called_once();witness.assert_called_once();transport.assert_called_once()
+            self.fixture.assert_originals_preserved()
+
     def test_paid_worker_advances_stale_wallet_head_from_its_reconciled_certificate(self):
         key=self.fixture.key;identifier=self.fixture.identifier
         node=self.runtime.node

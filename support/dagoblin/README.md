@@ -60,6 +60,15 @@ signerade SDK-header, normaliserad till gemener. Alla sidor ska komma från
 just det certifikatet. Analysen slår ihop rader på samma SDK-höjd över
 sidgränser och stämmer av block, utförda och avvisade mot kontrollpunkterna.
 
+Spara sidorna med `page_path` i [den anslutna GG-CLI:n](../gg-cli/README.md).
+Varje efterföljande sida med ett `sdk_window` får börja med föregående sidas
+sista DAG-rad om den också innehåller nya rader. Den gemensamma raden måste
+stämma exakt och räknas en gång. SDK-fönstret kan då täcka höjder som ligger
+mellan den gemensamma raden och första nya raden. En höjd utan täckning
+förblir okänd. Den sparade sidan återger vad noden verifierade under
+läsningen. För oberoende kryptografisk återverifiering krävs slutcertifikatet
+och underliggande historik.
+
 Varje sekund är öppen vid början och stängd vid slutet. Om en kontrollpunkt
 saknar tid är kanten okänd. Signerad inkluderingstid och lokal observationstid
 mäts var för sig.
