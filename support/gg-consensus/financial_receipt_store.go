@@ -53,14 +53,15 @@ func (store *financialStore) decodeReceiptArchive(ctx context.Context, raw []byt
 }
 
 func checkedFinancialJournalBatch(raw []byte, archive financialReceiptArchive, genesis Genesis) (financialDagBatch, error) {
-	var entry financialJournalEntry
+	_, batch, err := checkedFinancialJournalEntry(raw, archive, genesis)
+	return batch, err
+}
+
+func checkedFinancialJournalEntry(raw []byte, archive financialReceiptArchive, genesis Genesis) (financialJournalEntry, financialDagBatch, error) {
+	entry, err := checkedFinancialJournalHeader(raw, archive.Height)
 	var batch financialDagBatch
-	if len(raw) == 0 || len(raw) > financialJournalMaxWire || decodeStrictLimited(raw, &entry, DagMaxBatchBlocks, 64) != nil || !streamCanonicalEqual(raw, entry) ||
-		entry.Schema != "gg.financial-dag.journal-entry.v1" || entry.Height != archive.Height || !pubPattern.MatchString(entry.After) || !pubPattern.MatchString(entry.Previous) {
-		return batch, errFinancialStore
-	}
-	if _, ok := dagDecimalNs(entry.TimeNs); !ok {
-		return batch, errFinancialStore
+	if err != nil {
+		return entry, batch, err
 	}
 	schema := "gg.financial-dag.batch.v1"
 	if publicFinancialProtocol(genesis) {
@@ -68,9 +69,21 @@ func checkedFinancialJournalBatch(raw []byte, archive financialReceiptArchive, g
 	}
 	if decodeStrictLimited(entry.Transaction, &batch, DagMaxBatchBlocks, 64) != nil || !streamCanonicalEqual(entry.Transaction, batch) || batch.Schema != schema ||
 		batch.GenesisHash != archive.Context.Genesis || batch.SourceHash != archive.Context.SourceHash || batch.Sequence != archive.Context.Checkpoint || !pubPattern.MatchString(batch.Previous) || len(batch.Blocks) < 1 || len(batch.Blocks) > DagMaxBatchBlocks {
-		return batch, errFinancialStore
+		return entry, batch, errFinancialStore
 	}
-	return batch, nil
+	return entry, batch, nil
+}
+
+func checkedFinancialJournalHeader(raw []byte, height int64) (financialJournalEntry, error) {
+	var entry financialJournalEntry
+	if len(raw) == 0 || len(raw) > financialJournalMaxWire || decodeStrictLimited(raw, &entry, DagMaxBatchBlocks, 64) != nil || !streamCanonicalEqual(raw, entry) ||
+		entry.Schema != "gg.financial-dag.journal-entry.v1" || entry.Height != height || !pubPattern.MatchString(entry.After) || !pubPattern.MatchString(entry.Previous) {
+		return entry, errFinancialStore
+	}
+	if _, ok := dagDecimalNs(entry.TimeNs); !ok {
+		return entry, errFinancialStore
+	}
+	return entry, nil
 }
 
 func financialSummaryNodeKey(level int, start uint64) string {

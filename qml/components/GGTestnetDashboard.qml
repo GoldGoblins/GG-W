@@ -6,6 +6,7 @@ import QtQuick.Controls
 // invents node traffic, or changes a prepared transfer through editable fields.
 Item {
     id: root
+    property bool compactNavigation: false
     objectName: "testnetDashboard"
     property var state: ({})
     property var liveObservation: ({})
@@ -150,8 +151,8 @@ Item {
         id: toolbar; objectName: "testnetToolbar"; width: (parent ? parent.width : 0); height: root.width < 600 ? 62 : 32
         Row { x: 8; y: root.width < 600 ? 33 : 3; height: 28; spacing: 6
             TestAction { property string uiColorScope: "ui.control.GGTestnetDashboard.1"; objectName: "testnetTestnetMode"; text: root.width<600?"EVM":"GG TESTNÄT"; flat: true; checked: true; enabled: true; onClicked: root.pageRequested("TESTNET") }
-            TestAction { property string uiColorScope: "ui.control.GGTestnetDashboard.2"; objectName: "testnetLabMode"; text: root.width<600?"LABB":"SIGNERAT LABB"; flat: true; enabled: true; onClicked: root.pageRequested("LAB") }
-            TestAction { property string uiColorScope: "ui.control.GGTestnetDashboard.3"; objectName: "testnetValidatorMode"; text: root.width<600?"BFT":"VALIDATORER"; flat: true; enabled: true; onClicked: root.pageRequested("CONSENSUS") }
+            TestAction { property string uiColorScope: "ui.control.GGTestnetDashboard.2"; objectName: "testnetLabMode"; visible:!root.compactNavigation; text: root.width<600?"LABB":"SIGNERAT LABB"; flat: true; enabled: true; onClicked: root.pageRequested("LAB") }
+            TestAction { property string uiColorScope: "ui.control.GGTestnetDashboard.3"; objectName: "testnetValidatorMode"; visible:!root.compactNavigation; text: root.width<600?"BFT":"VALIDATORER"; flat: true; enabled: true; onClicked: root.pageRequested("CONSENSUS") }
             TestAction { property string uiColorScope: "ui.control.GGTestnetDashboard.4";objectName:"testnetDagMode";text:root.width<600?"DAG":"DAGoblin";flat:true;enabled:true;tip:"Parallella signerade förslag · separat experimentlabb";onClicked:root.pageRequested("DAG")}
         }
         Row { id: toolbarActions; anchors.right: parent.right; anchors.rightMargin: 8; y: 3; height: 28; spacing: 6

@@ -20,6 +20,9 @@ Item {
     property var opened: ({})
     property int firstLine: 1
     property var historySource: ({})
+    property var deliveryData: ({})
+    property string quoteDraft: ""
+    property int quoteOffset: -1
     readonly property bool busy: ticket.length > 0
     readonly property var batches: deskData.batches || []
     readonly property var items: deskData.items || []
@@ -41,7 +44,11 @@ Item {
         ticket = response.ticket
         return true
     }
-    function refresh() { return request("snapshot", {batch_id: batchId, task: taskFilter}) }
+    function claimScope() { return taskFilter || batchId || "workspace" }
+    function refresh() {
+        if (section === "Leverans") return request("delivery_summary", {task: claimScope(), batch_id: batchId})
+        return request("snapshot", {batch_id: batchId, task: taskFilter})
+    }
     function poll() {
         var response = bridge("workbench_result", {ticket: ticket})
         if (response.status === "RUNNING") return
@@ -60,6 +67,9 @@ Item {
             batchId = String(result.batch_id || "")
         } else if (operation === "observation") {
             opened = result
+        } else if (operation === "delivery_summary") {
+            deliveryData = result
+            notice = result.status === "READY_FOR_REVIEW" ? "Underlaget är redo för granskning inom de deklarerade kontrollernas omfattning." : "Underlaget har kvar öppna kontroller eller källfrågor."
         } else {
             if (operation === "create_batch" && (result.status === "BATCH_CREATED" || result.status === "BATCH_EXISTS")) {
                 batchId = result.batch_id
@@ -69,7 +79,7 @@ Item {
             } else if (operation === "control_batch") {
                 notice = result.status === "RUNNING" ? "Kön är tillgänglig för AI:n. Ingen källa hämtas automatiskt."
                     : (result.status === "PAUSED" ? "Pausad. Sena svar kan inte avsluta en avbruten källa." : "Kön är stoppad. Underlaget finns kvar.")
-            } else notice = result.status
+            } else notice = operation === "cite_claim" ? "Källkopplingen har sparats." : (operation === "create_claim" ? "Påståendet har sparats som förslag." : result.status)
             refresh()
         }
     }
@@ -78,6 +88,8 @@ Item {
             RUNNING: "Aktiv", PAUSED: "Pausad", CANCELLED: "Stoppad", PASS: "Godkänt", FAIL: "Underkänt", STALE: "Inaktuellt",
             UNVERIFIED: "Ej verifierat", CURRENT: "Aktuell", UNREVIEWED: "Ej omprövad", CONTESTED: "Bestridd", SUPERSEDED: "Ersatt",
             NOT_YET_VALID: "Gäller senare", NO_TESTS: "Inga tester kördes", INCOMPLETE: "Ofullständigt", ERROR: "Fel", TIMEOUT: "Tidsgräns", INTERRUPTED: "Avbruten", INVALID_OUTPUT: "Oläsbar testutdata", OUTPUT_LIMIT: "För stor testutdata"}
+        labels.SOURCE_BOUND = "Källbundet – inte sanningsverifierat"
+        labels.PROPOSED = "Förslag utan aktuell stödkoppling"
         return labels[state] || state || "Okänd"
     }
     function stateColor(state) {
@@ -91,6 +103,27 @@ Item {
     function originalText() {
         if (typeof opened.text === "string") return opened.text
         return (opened.lines || []).map(function(line) { return String(line.line) + "  " + line.text + (line.clipped ? " [raden fortsätter]\n" : "") }).join("")
+    }
+    function quoteSelection() {
+        if (opened.status !== "OBSERVATION_FRAGMENT" || !originalEditor.selectedText) return false
+        quoteDraft = originalEditor.selectedText
+        var prefix = originalEditor.text.slice(0, originalEditor.selectionStart)
+        var pairs = prefix.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g) || []
+        quoteOffset = Number(opened.offset || 0) + prefix.length - pairs.length
+        section = "Påståenden"
+        refresh()
+        return true
+    }
+    function deliveryText() {
+        var d = deliveryData, counts = d.claim_counts || {}, sources = d.source_counts || {}
+        var lines = ["Kontroller: " + (d.tests_passed ? "deklarerade tester godkända" : "öppna eller saknade kontroller"),
+            "Påståenden: " + Number(counts.source_bound || 0) + " källbundna · " + Number(counts.proposed || 0) + " förslag · " + Number(counts.contested || 0) + " bestridda",
+            "Inaktuella hänvisningar: " + Number(counts.stale_citations || 0)]
+        if (d.source_counts) lines.push("Källor: " + Number(sources.read || 0) + "/" + Number(sources.total || 0) + " behandlade · " + Number(sources.pending || 0) + " väntande · " + Number(sources.blocked || 0) + " blockerade")
+        ;(d.checks || []).forEach(function(c) { lines.push("\n" + c.title + " · " + root.label(c.state) + "\n" + c.test_module) })
+        ;(d.claims || []).forEach(function(c) { lines.push("\n" + c.statement + "\n" + root.label(c.state)) })
+        lines.push("\nKällkoppling innebär inte sanningsverifiering. Ett test gäller bara sina deklarerade filer och kontroller. Okänd kostnad förblir okänd.")
+        return lines.join("\n")
     }
     function openFragment(offset) {
         return request("observation", {session: opened.session, observation_id: opened.observation_id,
@@ -117,7 +150,7 @@ Item {
             Layout.fillWidth: true
             spacing: 4
             Repeater {
-                model: ["Källkö", "Original", "Tester", "Källstatus"]
+                model: ["Källkö", "Original", "Tester", "Källstatus", "Påståenden", "Leverans"]
                 ResearchAction { property string uiColorScope: "ui.widget.ResearchWorkbenchSurface.ResearchAction.1";
                     required property string modelData
                     required property int index
@@ -209,6 +242,7 @@ Item {
             ScrollView {
                 Layout.fillWidth: true; Layout.fillHeight: true; clip: true
                 TextArea {
+                    id: originalEditor
                     objectName: "workbenchOriginal"
                     text: root.originalText(); textFormat: TextEdit.PlainText; readOnly: true; selectByMouse: true
                     color: "#b9c0c9"; font.family: "monospace"; font.pixelSize: 12; wrapMode: TextEdit.Wrap
@@ -220,6 +254,7 @@ Item {
                 ResearchAction { property string uiColorScope: "ui.widget.ResearchWorkbenchSurface.ResearchAction.12"; iconKind: "previous"; hint: "Föregående del"; enabled: !root.busy && (root.opened.status === "OBSERVATION_FRAGMENT" ? root.opened.offset > 0 : root.firstLine > 1); onClicked: root.opened.status === "OBSERVATION_FRAGMENT" ? root.openFragment(root.opened.offset-16000) : root.openObservation(root.opened.session, root.opened.observation_id, Math.max(1, root.firstLine-80)) }
                 ResearchAction { property string uiColorScope: "ui.widget.ResearchWorkbenchSurface.ResearchAction.13"; iconKind: "next"; hint: "Nästa del"; enabled: !root.busy && !!root.opened.observation_id && (root.opened.status === "OBSERVATION_FRAGMENT" ? !root.opened.eof : root.firstLine+80 <= root.opened.total_lines); onClicked: root.opened.status === "OBSERVATION_FRAGMENT" ? root.openFragment(root.opened.next_offset) : root.openObservation(root.opened.session, root.opened.observation_id, root.firstLine+80) }
                 ResearchAction { property string uiColorScope: "ui.widget.ResearchWorkbenchSurface.ResearchAction.14"; text: root.opened.status === "OBSERVATION_FRAGMENT" ? "Visa rader" : "Läs hela texten"; visible: root.opened.status === "OBSERVATION_FRAGMENT" || (root.opened.lines || []).some(function(line) { return line.clipped }); enabled: !root.busy; onClicked: root.opened.status === "OBSERVATION_FRAGMENT" ? root.openObservation(root.opened.session, root.opened.observation_id, 1) : root.openFragment(0) }
+                ResearchAction { objectName: "workbenchQuoteSelection"; text: "Koppla citat"; visible: root.opened.status === "OBSERVATION_FRAGMENT"; enabled: !root.busy && originalEditor.selectedText.length > 0; onClicked: root.quoteSelection() }
             }
         }
         ColumnLayout {
@@ -261,6 +296,15 @@ Item {
                         ResearchAction { property string uiColorScope: "ui.widget.ResearchWorkbenchSurface.ResearchAction.16"; iconKind: "open"; hint: "Öppna verklig testutdata"; visible: !!modelData.receipt && !!modelData.receipt.observation_id; enabled: !root.busy; onClicked: { root.section = "Original"; root.openObservation(modelData.task, modelData.receipt.observation_id, 1) } }
                     }
                 }
+            }
+        }
+        ResearchClaimsPane { controller: root; visible: root.section === "Påståenden"; Layout.fillWidth: true; Layout.fillHeight: true }
+        ColumnLayout {
+            visible: root.section === "Leverans"; Layout.fillWidth: true; Layout.fillHeight: true
+            GGText { colorKey: "ui.ResearchWorkbenchSurface.delivery"; Layout.fillWidth: true; text: "Granskningsblad"; color: RuntimeTheme.GGTheme.bright; font.pixelSize: 16 }
+            ScrollView {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                TextArea { objectName: "workbenchDelivery"; text: root.deliveryText(); readOnly: true; selectByMouse: true; textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap; color: RuntimeTheme.GGTheme.text; background: Rectangle { color: RuntimeTheme.GGTheme.canvas } }
             }
         }
         ColumnLayout {

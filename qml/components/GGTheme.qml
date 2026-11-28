@@ -11,6 +11,7 @@ QtObject {
     readonly property var roleKeys: ["accent","info","positive","warning","negative","blue","cyan","purple","orange","pink"]
     readonly property var roleLabels: ["Markering / fokus","Information","Lyckat / klart","Väntar / varning","Fel / stopp","Länkar / blå","Nätverk / cyan","AI / agenter","Resurser / orange","Övrigt / rosa"]
     readonly property var palette: BasePalette.palette
+    readonly property var producerPaletteOrder: [0,2,1,4,5,3,6,7,8,9,10,11,12,13,14,15,16,18,17,20,21,19,22,23,24,25,26,27,28,29,30,31]
     readonly property color base: BasePalette.base
     readonly property color canvas: BasePalette.canvas
     readonly property color panel: BasePalette.panel
@@ -51,6 +52,10 @@ QtObject {
     function swatches(count) {return BasePalette.swatches(count)}
     function colors(count) {return BasePalette.colors(count)}
     function color(index) {return BasePalette.color(index)}
+    function producerColor(index) {
+        return Number.isInteger(index) && index>=0 && index<producerPaletteOrder.length
+            ? GGColorContext.colorFor("ui.graph.block.producer."+index,color(producerPaletteOrder[index])) : blue
+    }
     function validColor(value) {return BasePalette.validColor(value)}
     function defaultColor(assetId) {return BasePalette.defaultColor(assetId)}
     function defaultTokenColor(assetId) {return BasePalette.defaultTokenColor(assetId)}

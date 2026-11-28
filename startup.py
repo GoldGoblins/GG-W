@@ -186,6 +186,7 @@ class FirstFrameBootstrap(QObject):
             self._show_failure(type(exc).__name__ + ": " + str(exc))
 
     def _show_failure(self, reason: str) -> None:
+        self._root.setProperty("startupFailed", True)
         self._root.setProperty("shellLoadLabel", "STARTUP FAILED")
         self._root.setProperty("shellLoadCurrent", reason)
         self._root.setProperty("shellLoading", True)

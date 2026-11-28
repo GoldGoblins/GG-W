@@ -2,12 +2,11 @@ package main
 
 // Private block-local COW topology. No intermediate hash/link is published.
 // Base references are immutable, fully bound by the existing loader. Every
-// published node is constructed by the unchanged immutable tree.make.
+// published node is constructed by the immutable account-node builder.
 import (
 	"context"
 	"errors"
 	"runtime"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -15,6 +14,7 @@ import (
 
 const financialAccountWorkspaceBytes uint64 = 32 << 20
 const financialAccountWorkspaceReserve uint64 = 4 << 20
+const financialAccountWorkspacePathNodes = 3 * financialAccountPathMax
 
 var errFinancialAccountWorkspaceBudget = errors.New("GG_PRIVATE_ACCOUNT_WORKSPACE_BUDGET")
 
@@ -24,11 +24,16 @@ type financialAccountWorkspaceRef struct {
 }
 
 type financialAccountWorkspaceNode struct {
-	owner        *financialAccountWorkspace
-	account      Account
-	left, right  financialAccountWorkspaceRef
-	count, total uint64
-	height       int
+	owner          *financialAccountWorkspace
+	account        Account
+	checkedAddress string
+	left, right    financialAccountWorkspaceRef
+	count, total   uint64
+	height         int
+}
+
+func (node *financialAccountWorkspaceNode) addressBound() bool {
+	return node.checkedAddress != "" && node.account.Address == node.checkedAddress
 }
 
 type financialAccountWorkspace struct {
@@ -62,21 +67,22 @@ func newFinancialAccountWorkspace(tree financialAccountTree, limit uint64) (*fin
 		bytes: financialAccountWorkspaceReserve, limit: limit}, nil
 }
 
-func (work *financialAccountWorkspace) allocate(account Account, left, right financialAccountWorkspaceRef) (*financialAccountWorkspaceNode, error) {
+func (work *financialAccountWorkspace) allocate(account addressCheckedAccount, left, right financialAccountWorkspaceRef) (*financialAccountWorkspaceNode, error) {
 	charge := financialAccountWorkspaceNodeCharge()
 	if work.nodes >= financialAccountStageMaxNodes || charge > work.limit-work.bytes {
 		return nil, errFinancialAccountWorkspaceBudget
 	}
 	work.nodes++
 	work.bytes += charge
-	return &financialAccountWorkspaceNode{owner: work, account: account, left: left, right: right}, nil
+	return &financialAccountWorkspaceNode{owner: work, account: Account(account), checkedAddress: account.Address,
+		left: left, right: right}, nil
 }
 
 func (work *financialAccountWorkspace) meta(ref financialAccountWorkspaceRef) (uint64, int, uint64, error) {
 	if ref.owned != nil {
 		node := ref.owned
-		if node.owner != work || node.count == 0 || node.count > work.base.rules.MaxAccounts ||
-			node.height < 1 || node.height > financialAccountPathMax || node.total > work.base.rules.MaxTotal {
+		if node.owner != work || !node.addressBound() || node.count == 0 || node.count > work.base.rules.MaxAccounts ||
+			node.height < 1 || node.height > financialAccountPathMax || node.total > work.base.rules.limit() {
 			return 0, 0, 0, errFinancialAccount
 		}
 		return node.count, node.height, node.total, nil
@@ -84,7 +90,7 @@ func (work *financialAccountWorkspace) meta(ref financialAccountWorkspaceRef) (u
 	if !validFinancialAccountLink(ref.base.link, work.base.rules, work.base.rulesHash) {
 		return 0, 0, 0, errFinancialAccount
 	}
-	total, ok := financialAccountAmount(ref.base.link.Total, work.base.rules.MaxTotal)
+	total, ok := financialAccountAmount(ref.base.link.Total, work.base.rules.limit())
 	if !ok {
 		return 0, 0, 0, errFinancialAccount
 	}
@@ -112,11 +118,11 @@ func (work *financialAccountWorkspace) mutable(ctx context.Context, ref *financi
 	if err != nil || node == nil {
 		return nil, err
 	}
-	total, ok := financialAccountAmount(node.Total, work.base.rules.MaxTotal)
+	total, ok := financialAccountAmount(node.Total, work.base.rules.limit())
 	if !ok {
 		return nil, errFinancialAccount
 	}
-	owned, err := work.allocate(node.Account.account(), financialAccountWorkspaceRef{base: left}, financialAccountWorkspaceRef{base: right})
+	owned, err := work.allocate(addressCheckedAccount(node.Account.account()), financialAccountWorkspaceRef{base: left}, financialAccountWorkspaceRef{base: right})
 	if err != nil {
 		return nil, err
 	}
@@ -126,10 +132,10 @@ func (work *financialAccountWorkspace) mutable(ctx context.Context, ref *financi
 }
 
 func (work *financialAccountWorkspace) recompute(node *financialAccountWorkspaceNode) error {
-	if node == nil || node.owner != work || !financialAccountAddress(node.account.Address) {
+	if node == nil || node.owner != work || !node.addressBound() {
 		return errFinancialAccount
 	}
-	balance, ok := financialAccountAmount(node.account.Balance, work.base.rules.MaxTotal)
+	balance, ok := financialAccountAmount(node.account.Balance, work.base.rules.limit())
 	lc, lh, lt, err := work.meta(node.left)
 	if err != nil {
 		return err
@@ -138,7 +144,7 @@ func (work *financialAccountWorkspace) recompute(node *financialAccountWorkspace
 	if err != nil {
 		return err
 	}
-	if !ok || lt > work.base.rules.MaxTotal-balance || rt > work.base.rules.MaxTotal-balance-lt ||
+	if !ok || lt > work.base.rules.limit()-balance || rt > work.base.rules.limit()-balance-lt ||
 		lc >= work.base.rules.MaxAccounts || rc > work.base.rules.MaxAccounts-1-lc || lh-rh > 1 || rh-lh > 1 {
 		return errFinancialAccount
 	}
@@ -275,7 +281,7 @@ func (work *financialAccountWorkspace) balance(ctx context.Context, node *financ
 	}
 }
 
-func (work *financialAccountWorkspace) put(ctx context.Context, ref financialAccountWorkspaceRef, account Account, depth int, lower, upper string) (financialAccountWorkspaceRef, error) {
+func (work *financialAccountWorkspace) put(ctx context.Context, ref financialAccountWorkspaceRef, account addressCheckedAccount, depth int, lower, upper string) (financialAccountWorkspaceRef, error) {
 	if depth >= financialAccountPathMax {
 		return financialAccountWorkspaceRef{}, errFinancialAccount
 	}
@@ -294,7 +300,7 @@ func (work *financialAccountWorkspace) put(ctx context.Context, ref financialAcc
 	} else if account.Address > node.account.Address {
 		node.right, err = work.put(ctx, node.right, account, depth+1, node.account.Address, upper)
 	} else {
-		node.account = account
+		node.account = Account(account)
 	}
 	if err != nil {
 		return financialAccountWorkspaceRef{}, err
@@ -309,7 +315,11 @@ func (work *financialAccountWorkspace) set(ctx context.Context, account Account)
 	if !financialAccountAddress(account.Address) {
 		return errFinancialAccount
 	}
-	if _, ok := financialAccountAmount(account.Balance, work.base.rules.MaxTotal); !ok {
+	return work.setWithCheckedAddress(ctx, addressCheckedAccount(account))
+}
+
+func (work *financialAccountWorkspace) setWithCheckedAddress(ctx context.Context, account addressCheckedAccount) error {
+	if _, ok := financialAccountAmount(account.Balance, work.base.rules.limit()); !ok {
 		return errFinancialAccount
 	}
 	ref, err := work.put(ctx, work.root, account, 0, "", "")
@@ -343,7 +353,7 @@ func (work *financialAccountWorkspace) freeze(ctx context.Context) (financialAcc
 			return financialAccountRef{}, errFinancialAccount
 		}
 		node := ref.owned
-		if node.owner != work || lower != "" && node.account.Address <= lower || upper != "" && node.account.Address >= upper {
+		if node.owner != work || !node.addressBound() || lower != "" && node.account.Address <= lower || upper != "" && node.account.Address >= upper {
 			return financialAccountRef{}, errFinancialAccount
 		}
 		var left, right financialAccountRef
@@ -377,11 +387,11 @@ func (work *financialAccountWorkspace) freeze(ctx context.Context) (financialAcc
 		if rightErr != nil {
 			return financialAccountRef{}, rightErr
 		}
-		result, err := work.base.make(node.account, left, right)
+		result, err := work.base.makeWithCheckedAddress(addressCheckedAccount(node.account), left, right)
 		if err != nil {
 			return financialAccountRef{}, err
 		}
-		total, ok := financialAccountAmount(result.link.Total, work.base.rules.MaxTotal)
+		total, ok := financialAccountAmount(result.link.Total, work.base.rules.limit())
 		if !ok || result.link.Count != node.count || result.link.Height != node.height || total != node.total {
 			return financialAccountRef{}, errFinancialAccount
 		}
@@ -413,7 +423,7 @@ func financialAccountWorkspaceNodeBound(baseCount, dirtyCount, newDirtyCount uin
 	if dirtyCount > 2*financialMaxTransactions || newDirtyCount > dirtyCount || baseCount > 1<<32 {
 		return 0, false
 	}
-	clones := dirtyCount * uint64(3*financialAccountPathMax)
+	clones := dirtyCount * financialAccountWorkspacePathNodes
 	if clones > baseCount {
 		clones = baseCount
 	}
@@ -456,11 +466,18 @@ func (batch *protocolMoneyBatch) workspaceEligibility(ctx context.Context, addre
 }
 
 func (batch *protocolMoneyBatch) finishWorkspace(ctx context.Context, addresses []string, limit uint64) (financialAccountTree, bool, error) {
-	eligible, _, err := batch.workspaceEligibility(ctx, addresses, limit)
+	eligible, bound, err := batch.workspaceEligibility(ctx, addresses, limit)
 	if err != nil {
 		return batch.tree, false, err
 	}
-	if !eligible {
+	// When the whole update cannot be admitted at once, freeze finished paths
+	// before starting the next slice. Reserve up to one new account plus the
+	// worst-case path and rotation clones before each insert. A small update
+	// can use the immutable path directly without cloning a workspace.
+	pathNodes := financialAccountWorkspacePathNodes + 1
+	pathBytes := uint64(pathNodes) * financialAccountWorkspaceNodeCharge()
+	if !eligible && (bound == 0 || len(addresses) < pathNodes ||
+		limit < financialAccountWorkspaceReserve+pathBytes || limit > financialAccountWorkspaceBytes) {
 		return batch.tree, false, nil
 	}
 	work, err := newFinancialAccountWorkspace(batch.tree, limit)
@@ -475,7 +492,22 @@ func (batch *protocolMoneyBatch) finishWorkspace(ctx context.Context, addresses 
 				if phase == 0 && !debit || phase == 1 && debit {
 					continue
 				}
-				err = work.set(ctx, Account{Address: address, Balance: strconv.FormatUint(row.balance, 10), Nonce: row.nonce})
+				if !eligible && (work.bytes+pathBytes > work.limit || work.nodes+pathNodes > financialAccountStageMaxNodes) {
+					next, err := work.freeze(ctx)
+					if err != nil {
+						return batch.tree, false, err
+					}
+					work, err = newFinancialAccountWorkspace(next, limit)
+					if err != nil {
+						return batch.tree, false, err
+					}
+				}
+				account, checkErr := row.finalAccount(address)
+				if checkErr != nil {
+					err = checkErr
+					break
+				}
+				err = work.setWithCheckedAddress(ctx, account)
 				if err != nil {
 					break
 				}

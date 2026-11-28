@@ -160,18 +160,31 @@ def verify_work(expected,solution,current_height):
     return VerifiedMiningShare(expected,digest,token=_WORK_TOKEN)
 
 
-def mine_work(job,key,start,attempts,*,check=lambda:None):
+def mine_work(job,key,start,attempts,*,check=lambda:None,search=None):
     job=validate_job(job);_integer(start);_integer(attempts,1<<20,positive=True)
     if type(key) is not Keypair or key.pubkey().hex()!=job['worker_key'] or start>MAX_MONEY-(attempts-1):raise ValueError('GG_MINING_WORK_INVALID')
     header=b'GG-FINANCIAL-MINING-WORK-v1\0'+pack(job);target=int(job['share_target'],16)
-    for offset in range(attempts):
-        nonce=start+offset
-        if offset%256==0:check()
-        digest=hashlib.sha256(header+nonce.to_bytes(8,'big')).digest()
-        if int.from_bytes(digest,'big')<=target:
-            solution={'job':job,'nonce':str(nonce),'schema':'gg.financial.mining-solution.v1',
-                      'signature':key.sign_message(b'GG-FINANCIAL-MINING-OWNER-v1\0'+digest).hex()}
-            return solution,nonce if nonce==MAX_MONEY else nonce+1,nonce==MAX_MONEY
+    if search is not None:
+        nonce=search(header,start,attempts,target,check)
+        if nonce is not None:
+            if type(nonce) is not int or not start<=nonce<start+attempts:raise ValueError('GG_MINING_WORK_INVALID')
+            digest=hashlib.sha256(header+nonce.to_bytes(8,'big')).digest()
+            if int.from_bytes(digest,'big')>target:raise ValueError('GG_MINING_WORK_INVALID')
+            check()
+    else:
+        prefix=hashlib.sha256(header)
+        for offset in range(attempts):
+            nonce=start+offset
+            if offset%256==0:check()
+            candidate=prefix.copy()
+            candidate.update(nonce.to_bytes(8,'big'))
+            digest=candidate.digest()
+            if int.from_bytes(digest,'big')<=target:break
+        else:nonce=None
+    if nonce is not None:
+        solution={'job':job,'nonce':str(nonce),'schema':'gg.financial.mining-solution.v1',
+                  'signature':key.sign_message(b'GG-FINANCIAL-MINING-OWNER-v1\0'+digest).hex()}
+        return solution,nonce if nonce==MAX_MONEY else nonce+1,nonce==MAX_MONEY
     last=start+attempts-1
     return None,last if last==MAX_MONEY else last+1,last==MAX_MONEY
 

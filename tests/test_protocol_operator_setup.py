@@ -6,7 +6,7 @@ mocked. Actual native genesis/start/network checks belong to the combined
 integration suite. These tests must not launch a node, relay or listener.
 """
 import ast
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from copy import deepcopy
 import hashlib
 import os
@@ -203,7 +203,8 @@ class ProtectedOperatorWorkflowTests(unittest.TestCase):
         self.assertEqual(review['validator_count'],4);self.assertEqual(review['producer_count'],4)
         self.assertEqual(review['allocations'][0]['address'],self.members[0]['invite']['body']['account_key'])
         self.assertGreater(len(self.native_reviews),0)
-        options=self.put('validator-options.json',{'producer':True,'mining':{'producer_slot':0,'duration_seconds':10}})
+        options=self.put('validator-options.json',{'producer':True,'mining':{'producer_slot':0,'duration_seconds':10},
+            'account_submissions':[{'profile':'Gov0','transactions_per_block':5001}]})
         result=self.step('protocol.start_plan',owner_profile='Owner0',profile='Validator0',role='VALIDATOR',bootstrap_path=self.path('bootstrap.json'),
             options_path=options,output_dir=self.path('validator-start'))
         self.assertFalse(result['node_started']);self.assertFalse(result['private_keys_exported'])
@@ -212,6 +213,7 @@ class ProtectedOperatorWorkflowTests(unittest.TestCase):
         self.assertEqual(config['schema'],'gg.protocol.operator-start.v1');self.assertEqual(config['bootstrap_path'],'bootstrap.json')
         self.assertEqual(config['native_profile'],'Validator0');self.assertEqual(config['role'],'VALIDATOR')
         self.assertEqual(config['account_profiles'],['Gov0'],'generated plan omitted its actual referenced governance wallet')
+        self.assertEqual(config['account_submissions'],[{'profile':'Gov0','transactions_per_block':5001}])
         self.assertEqual(settings['p2p_port'],22001);self.assertEqual(len(settings['peers']),3)
         expected={hashlib.sha256(bytes.fromhex(member['invite']['body']['node_key'])).digest()[:20].hex() for member in self.members[1:]}
         self.assertEqual({row['id'] for row in settings['peers']},expected)
@@ -298,6 +300,88 @@ class ProtectedOperatorWorkflowTests(unittest.TestCase):
         self.assertEqual(pool['operator'],self.members[0]['invite']['body']['account_key'])
         self.assert_no_private_output()
 
+    def test_five_wallet_review_binds_light_identity_and_signed_loopback_route(self):
+        from backend.gg_testnet_plan_approval import TestnetPlanError, _five_wallet_light_inputs
+
+        bundle=self.ceremony()
+        self.phone()
+        self.step('protocol.start_plan',owner_profile='PhoneOwner',profile='PhoneClient',role='LIGHT',
+            bootstrap_path=self.path('bootstrap.json'),endpoint_path=self.path('relay-endpoint.json'),
+            options_path=self.put('five-wallet-options.json',{'account_profiles':['PhoneAccount']}),
+            output_dir=self.path('cli-run'),remember=False)
+        card=self.read('phone-card.json')
+        self.put('cli-card.json',card)
+        with closing(accounts.AccountProfile.open('PhoneAccount')) as account:
+            sender=account.public_address()
+        identity={'schema':'gg.acceptance.cli-identity.v1','genesis_hash':bundle['pin']['genesis_hash'],
+            'owner':'PhoneOwner','profile':'PhoneClient','account':'PhoneAccount','address':'0x'+sender,
+            'peer_key':card['body']['node_key'],'role':'LIGHT','voting_authority':False}
+        self.put('cli-identity.json',identity)
+        settings=self.read('cli-run/settings.json')
+        relay_key=settings['server_key']
+        self.assertEqual(len(_five_wallet_light_inputs(self.files,bundle,relay_key,sender)),6)
+        with self.assertRaisesRegex(TestnetPlanError,'FIVE_WALLET_SOURCE'):
+            _five_wallet_light_inputs(self.files,bundle,relay_key,'a'*64)
+
+        self.step('protocol.relay_endpoint_export',owner_profile='Owner0',profile='Validator0',
+            bootstrap_path=self.path('bootstrap.json'),host='192.168.1.50',port=23100,
+            path=self.path('lan-relay-endpoint.json'))
+        alternate=self.read('lan-relay-endpoint.json')
+        self.put('relay-endpoint.json',alternate)
+        self.put('cli-run/settings.json',alternate['body']['endpoint'])
+        with self.assertRaisesRegex(TestnetPlanError,'FIVE_WALLET_LOOPBACK'):
+            _five_wallet_light_inputs(self.files,bundle,relay_key,sender)
+
+    def test_light_operator_opens_and_binds_wallet_before_starting_transport(self):
+        bundle=self.ceremony()
+        self.phone()
+        self.step('protocol.start_plan',owner_profile='PhoneOwner',profile='PhoneClient',role='LIGHT',
+            bootstrap_path=self.path('bootstrap.json'),endpoint_path=self.path('relay-endpoint.json'),
+            options_path=self.put('wallet-first-options.json',{'account_profiles':['PhoneAccount']}),
+            output_dir=self.path('wallet-first-start'),remember=False)
+        controller=runtime.ProtocolRuntime()
+        self.addCleanup(controller.close)
+        dispatch=controller.dispatch
+        requests=[]
+        def intercept(command,args):
+            if command=='protocol.light_start':
+                self.assertIsNone(controller.node)
+                wallet=controller.accounts['PhoneAccount']
+                self.assertEqual(wallet.anchor(),bundle['pin'])
+                requests.append(command)
+                return {}
+            return dispatch(command,args)
+        with patch.object(controller,'dispatch',side_effect=intercept):
+            controller.dispatch('protocol.run',{'path':self.path('wallet-first-start/run.json')})
+        self.assertEqual(requests,['protocol.light_start'])
+
+    def test_device_sizing_is_written_into_both_light_and_regular_node_plans(self):
+        self.ceremony()
+        self.phone()
+        self.step('protocol.client_create', owner_profile='PhoneOwner', profile='PhoneFull', role='REPLICA',
+            bootstrap_path=self.path('bootstrap.json'), label='Phone regular', path=self.path('phone-full.json'))
+        options = self.put('device-options.json', {'device_limits':{'cpu_percent':20, 'threads':1}})
+        from backend.gg_native_resources import resolve
+        from backend.gg_protocol_connections import choices
+        with patch('backend.gg_node_device_plan.device_snapshot', return_value={
+                'logical_cpus':4, 'available_bytes':2*1024**3}):
+            for role, profile in (('LIGHT','PhoneClient'), ('REPLICA','PhoneFull')):
+                with self.subTest(role=role):
+                    directory = 'device-'+role
+                    self.step('protocol.start_plan', owner_profile='PhoneOwner', profile=profile, role=role,
+                        bootstrap_path=self.path('bootstrap.json'), endpoint_path=self.path('relay-endpoint.json'),
+                        options_path=options, output_dir=self.path(directory))
+                    resource = resolve(self.read(directory+'/settings.json')['resources'])
+                    config = self.read(directory+'/run.json')
+                    self.assertEqual(resource.go_max_procs, 1)
+                    self.assertEqual(resource.owner_cpu_basis_points, 2000)
+                    self.assertEqual(config['role'], role)
+                    self.assertFalse(config['producer'])
+                    self.assertIsNone(config['mining'])
+                    self.assertFalse(config['account_submissions'])
+        self.assertEqual({row['profile']:row['limits'] for row in choices()['connections']},
+                         {'PhoneClient':{'cpu_percent':20,'threads':1}, 'PhoneFull':{'cpu_percent':20,'threads':1}})
+
     def test_bad_light_role_or_options_never_create_start_directory(self):
         self.ceremony();self.phone()
         cases=[{'account_profiles':[{}]}, {'private_seed':'FORBIDDEN_PUBLIC_FIELD'},
@@ -342,9 +426,45 @@ class ProtectedOperatorWorkflowTests(unittest.TestCase):
 
     def test_operator_run_returns_before_quorum_then_consumes_owned_start_config_once(self):
         self.ceremony()
+        mining = {'producer_slot': 0, 'duration_seconds': 10}
         self.step('protocol.start_plan',owner_profile='Owner0',profile='Validator0',role='VALIDATOR',bootstrap_path=self.path('bootstrap.json'),
-            options_path=self.put('deferred-options.json',{'producer':True,'mining':{'producer_slot':0,'duration_seconds':10}}),
+            options_path=self.put('deferred-options.json',{'producer':True,'mining':mining}),
             output_dir=self.path('deferred-start'))
+        self._assert_deferred_mining_start(self.path('deferred-start/run.json'), mining)
+
+    def test_operator_run_defers_only_the_exact_scheduled_signed_wallet_scope(self):
+        self.ceremony()
+        start_at = time.time_ns()//10**6+120_000
+        mining = {'producer_slot': 0, 'duration_seconds': 120, 'start_at_unix_ms': start_at,
+                  'compute': 'CPU_GPU', 'produce_empty': False, 'account_profile': 'Gov0',
+                  'account_nonce_limit': '5001', 'minimum_account_payments':5000}
+        self.step('protocol.start_plan', owner_profile='Owner0', profile='Validator0', role='VALIDATOR',
+                  bootstrap_path=self.path('bootstrap.json'),
+                  options_path=self.put('scheduled-options.json', {'producer': True, 'mining': mining}),
+                  output_dir=self.path('scheduled-start'), remember=False)
+        config = self.read('scheduled-start/run.json')
+        self.assertEqual(config['mining'], mining)
+        self.assertEqual(config['account_submissions'], [])
+
+        mixed = {**config, 'account_submissions': [{'profile': 'Gov0', 'batch_number': '1'}]}
+        unbound = {**config, 'mining': {key: value for key, value in mining.items() if key != 'account_nonce_limit'}}
+        with patch.object(nodes.NodeProfile, 'open', side_effect=AssertionError('invalid scope opened owner')) as owner_open, \
+                patch.object(validators.ValidatorProfile, 'open', side_effect=AssertionError('invalid scope opened voter')) as voter_open, \
+                patch.object(accounts.AccountProfile, 'open', side_effect=AssertionError('invalid scope opened account')) as account_open:
+            invalid_minimum = {**config, 'mining': {**mining, 'minimum_account_payments':True}}
+            for label, invalid in (('mixed-submission', mixed), ('unbound-wallet', unbound), ('invalid-minimum', invalid_minimum)):
+                with self.subTest(scope=label), self.assertRaisesRegex(ValueError, '^GG_PROTOCOL_START_DOCUMENT$'):
+                    self.step('protocol.run', path=self.put(f'scheduled-start/{label}.json', invalid))
+            expired = {**config, 'mining': {**mining, 'start_at_unix_ms': start_at-240_000}}
+            with self.assertRaisesRegex(ValueError, '^GG_PROTOCOL_MINING_START_TIME$'):
+                self.step('protocol.run', path=self.put('scheduled-start/expired.json', expired))
+            owner_open.assert_not_called()
+            voter_open.assert_not_called()
+            account_open.assert_not_called()
+
+        self._assert_deferred_mining_start(self.path('scheduled-start/run.json'), mining)
+
+    def _assert_deferred_mining_start(self, path, mining):
         class NativeLifecycleSeam(runtime.ProtocolRuntime):
             def __init__(self):super().__init__();self.effects=[]
             def dispatch(self,command,args):
@@ -356,7 +476,7 @@ class ProtectedOperatorWorkflowTests(unittest.TestCase):
                     self.effects.append((command,deepcopy(args)));return {'scope':'UNIT_EXTRA_EFFECT_LIFECYCLE_ONLY'}
                 return super().dispatch(command,args)
             def snapshot(self):return {'operator_state':self._operator_start_state,'pending':self._operator_pending is not None}
-        controller=NativeLifecycleSeam();path=self.path('deferred-start/run.json')
+        controller=NativeLifecycleSeam()
         try:
             result=controller.dispatch('protocol.run',{'path':path})
             self.assertEqual(result,{'operator_state':'RECOVERING','pending':True})
@@ -374,7 +494,7 @@ class ProtectedOperatorWorkflowTests(unittest.TestCase):
             # cryptographic certificate. Actual watcher/native proof behavior
             # is independently exercised by the combined real SDK suite.
             controller._advance_operator_start(True)
-            self.assertEqual(controller.effects,[('protocol.producer_open',{}),('protocol.mine_start',{'producer_slot':0,'duration_seconds':10})])
+            self.assertEqual(controller.effects,[('protocol.producer_open',{}),('protocol.mine_start',mining)])
             self.assertIsNone(controller._operator_pending);self.assertEqual(controller._operator_start_state,'READY')
             controller._advance_operator_start(True)
             self.assertEqual(len(controller.effects),2,'completed startup was replayed')
@@ -482,7 +602,9 @@ class DeferredOperatorLifecycleTests(unittest.TestCase):
 
     def test_failed_poll_never_becomes_startup_readiness(self):
         controller=self.controller();ready=[];advance=controller._advance_operator_start
-        def failure():raise ValueError('GG_UNIT_NO_CERTIFICATE')
+        def failure(*,wait_for_accounts):
+            self.assertFalse(wait_for_accounts)
+            raise ValueError('GG_UNIT_NO_CERTIFICATE')
         def once(value):
             ready.append(value);advance(value);controller._cancel.set()
         with patch.object(controller,'_poll',side_effect=failure),patch.object(controller,'_advance_operator_start',side_effect=once):controller._watch()

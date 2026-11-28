@@ -46,6 +46,7 @@ type verifiedMiningShare struct {
 	weight                             *big.Int
 	networkWeight                      *big.Int
 	networkWork, verified              bool
+	overlapping                        bool
 }
 
 func (job miningWorkJob) valid() bool {
@@ -92,13 +93,14 @@ func verifyMiningWork(expected miningWorkJob, solution miningWorkSolution, curre
 		!verifyTransactionSignature(key, miningSignatureMessage(digest), signature) {
 		return verifiedMiningShare{}, errMiningWork
 	}
-	denominator := new(big.Int).Add(new(big.Int).SetBytes(shareTarget), big.NewInt(1))
-	weight := new(big.Int).Quo(new(big.Int).Lsh(big.NewInt(1), 256), denominator)
-	networkDenominator := new(big.Int).Add(new(big.Int).SetBytes(networkTarget), big.NewInt(1))
-	networkWeight := new(big.Int).Quo(new(big.Int).Lsh(big.NewInt(1), 256), networkDenominator)
 	return verifiedMiningShare{epoch: expected.Epoch, stateHeight: expected.StateHeight, expiresHeight: expected.ExpiresHeight, genesis: expected.Genesis,
-		identifier: hex.EncodeToString(digest[:]), rewardAccount: expected.RewardAccount, weight: weight,
-		networkWeight: networkWeight, networkWork: bytes.Compare(digest[:], networkTarget) <= 0, verified: true}, nil
+		identifier: hex.EncodeToString(digest[:]), rewardAccount: expected.RewardAccount, weight: miningTargetWeight(shareTarget),
+		networkWeight: miningTargetWeight(networkTarget), networkWork: bytes.Compare(digest[:], networkTarget) <= 0, verified: true}, nil
+}
+
+func miningTargetWeight(target []byte) *big.Int {
+	denominator := new(big.Int).Add(new(big.Int).SetBytes(target), big.NewInt(1))
+	return new(big.Int).Quo(new(big.Int).Lsh(big.NewInt(1), 256), denominator)
 }
 
 // Mining is bounded by both nonce count and cancellation. Returning exhausted

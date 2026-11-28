@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from backend.platform_files import (
     NOFOLLOW,
+    is_link,
+    owned_by_current_user,
     secure_open,
 )
 
@@ -547,6 +549,89 @@ def _runtime_payload(store_root: Path) -> dict[str, Any] | None:
     return value
 
 
+def _checked_runtime_root(root: Path) -> Path:
+    # Check aliases before resolving: an explicit default-root argument or
+    # a junction must never bypass the normal desktop continuity check.
+    root = Path(root).absolute()
+    if any(is_link(path) for path in (root, *root.parents)):
+        raise TaskScopedActionGrantError("RUNTIME_STORE_PATH_INVALID")
+    if not root.is_dir() or not owned_by_current_user(root):
+        raise TaskScopedActionGrantError("RUNTIME_STORE_OWNER_INVALID")
+    return root.resolve(strict=True)
+
+
+def _active_runtime_record(root: Path, payload: dict[str, Any]) -> dict[str, Any] | None:
+    store = live_mandate_store.MandateStore(root)
+    record = store.get(str(payload["request_capture_sha256"]))
+    if record is None or record.get("status") != "APPROVED":
+        return None
+    for key in ("approval_scope_revision", "task_id", "target_object_id", "target_source_revision"):
+        if record[key] != payload[key]:
+            return None
+    if record["record_sha256"] != payload["store_record_sha256"]:
+        return None
+    return record
+
+
+def _matching_action_record(record: dict[str, Any], action: Any) -> bool:
+    from backend import control_plane_contract
+    if action is None:
+        return False
+    action = control_plane_contract.validate_task_record(action)
+    return (action["kind"] == "ACTION"
+        and action["task_id"] == "task-" + record["action_intent_binding_sha256"][:32]
+        and action["source_task_id"] == record["task_id"]
+        and action["action_binding_sha256"] == record["action_intent_binding_sha256"])
+
+
+def _action_blocked(action: dict[str, Any]) -> bool:
+    from backend import control_plane_contract
+    return (action["status"] in control_plane_contract.ACTION_TERMINAL_STATUSES
+        or action["action_replay_state"] in {"RESTART_BLOCKED", "REJECTED", "STOPPED"})
+
+
+def _default_runtime_action(record: dict[str, Any]) -> dict[str, Any]:
+    """Read one existing continuity record without starting/reloading a ledger."""
+    from backend import control_plane_contract
+    old_root = STATE_ROOT.parent / "workbench-control-v2"
+    root = old_root if old_root.exists() or is_link(old_root) else STATE_ROOT / "workbench-control-v2"
+    root = _checked_runtime_root(root)
+    path = root / ("task-" + record["action_intent_binding_sha256"][:32] + ".json")
+    if is_link(path) or not path.is_file() or not owned_by_current_user(path):
+        raise TaskScopedActionGrantError("RUNTIME_ACTION_PATH_INVALID")
+    with os.fdopen(secure_open(path, os.O_RDONLY | NOFOLLOW), "rb") as handle:
+        data = handle.read(control_plane_contract.MAX_RECORD_BYTES + 1)
+    if len(data) > control_plane_contract.MAX_RECORD_BYTES:
+        raise TaskScopedActionGrantError("RUNTIME_ACTION_RECORD_TOO_LARGE")
+    action = control_plane_contract.validate_task_record(json.loads(data))
+    if not _matching_action_record(record, action):
+        raise TaskScopedActionGrantError("RUNTIME_ACTION_SOURCE_MISMATCH")
+    return action
+
+
+def revoke_blocked_runtime_scope(store: live_mandate_store.MandateStore, ledger: Any) -> bool:
+    """Close only the active grant whose exact source action is now blocked.
+
+    Normal desktop startup has already restart-blocked its ACTION records.
+    Unrelated/mismatched sources are never modified by this reconciliation.
+    """
+    root = _checked_runtime_root(store.root)
+    payload = _runtime_payload(root)
+    if payload is None:
+        return False
+    record = _active_runtime_record(root, payload)
+    if record is None:
+        return False
+    task_id = "task-" + record["action_intent_binding_sha256"][:32]
+    action = ledger.get(task_id)
+    if not _matching_action_record(record, action) or not _action_blocked(action):
+        return False
+    live_mandate_store.revoke(store,
+        request_capture_sha256=record["request_capture_sha256"],
+        approval_scope_revision=record["approval_scope_revision"])
+    return True
+
+
 def runtime_authorize_effect(
     effect: str,
     *,
@@ -554,36 +639,31 @@ def runtime_authorize_effect(
     host: str = "",
 ) -> dict[str, Any] | None:
     """Resolve an effect token without exposing approval syntax to the user."""
-    root = Path(store_root) if store_root is not None else DEFAULT_MANDATE_ROOT
-    payload = _runtime_payload(root)
-    if payload is None:
-        return None
-    current_host = str(host or "").strip().lower().strip(".")
-    allowed_hosts = list(payload["allowed_hosts"])
-    if current_host and (
-        not allowed_hosts
-        or not any(
-            current_host == allowed
-            or current_host.endswith("." + allowed)
-            for allowed in allowed_hosts
-        )
-    ):
-        return None
     try:
-        store = live_mandate_store.MandateStore(root)
-        record = store.get(str(payload["request_capture_sha256"]))
-        if record is None or record.get("status") != "APPROVED":
+        root = _checked_runtime_root(Path(store_root) if store_root is not None else DEFAULT_MANDATE_ROOT)
+        payload = _runtime_payload(root)
+        if payload is None:
             return None
-        if (
-            record.get("approval_scope_revision")
-            != payload["approval_scope_revision"]
-            or record.get("record_sha256") != payload["store_record_sha256"]
-            or record.get("task_id") != payload["task_id"]
-            or record.get("target_object_id") != payload["target_object_id"]
-            or record.get("target_source_revision")
-            != payload["target_source_revision"]
+        current_host = str(host or "").strip().lower().strip(".")
+        allowed_hosts = list(payload["allowed_hosts"])
+        if current_host and (
+            not allowed_hosts
+            or not any(current_host == allowed or current_host.endswith("." + allowed)
+                for allowed in allowed_hosts)
         ):
             return None
+        record = _active_runtime_record(root, payload)
+        if record is None:
+            return None
+        # Custom stores (wallet/FLOW fixtures and separate owned operations)
+        # retain their own lifecycle; the desktop store always uses its ledger,
+        # including when the caller explicitly supplied that same root.
+        default_root = Path(DEFAULT_MANDATE_ROOT).absolute()
+        if any(is_link(path) for path in (default_root, *default_root.parents)):
+            return None
+        if root == default_root.resolve():
+            if _action_blocked(_default_runtime_action(record)):
+                return None
         grant = issue_from_approved_record(record)
         return authorize_effect(
             grant,

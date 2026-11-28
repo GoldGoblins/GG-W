@@ -75,23 +75,34 @@ type protocolReservedRole struct {
 }
 
 type financialProtocolCommitment struct {
-	Committee        publicCommittee      `json:"committee"`
-	Economics        economicState        `json:"economics"`
-	FeePot           string               `json:"fee_pot_atomic"`
-	LastSettlement   string               `json:"last_settlement"`
-	OperationRoot    protocolRegistryLink `json:"operation_root"`
-	PendingCommittee *committeeChangePlan `json:"pending_committee,omitempty"`
-	ProducerRoot     protocolRegistryLink `json:"producer_root"`
-	RewardRoot       protocolRegistryLink `json:"reward_root"`
-	RoleRoot         protocolRegistryLink `json:"role_root"`
-	Schema           string               `json:"schema"`
-	Settlements      uint64               `json:"settlements,string"`
-	TimeNs           string               `json:"time_ns"`
-	WorkAnchorHeight uint64               `json:"work_anchor_height,string"`
-	WorkAnchorRoot   string               `json:"work_anchor_root"`
-	WorkBlocks       uint64               `json:"work_blocks,string"`
-	WorkRoot         protocolRegistryLink `json:"work_root"`
-	WorkTarget       string               `json:"work_target"`
+	Committee            publicCommittee                `json:"committee"`
+	Economics            economicState                  `json:"economics"`
+	FeePot               string                         `json:"fee_pot_atomic"`
+	HolderFees           *protocolHolderFeeDistribution `json:"holder_fees,omitempty"`
+	LastSettlement       string                         `json:"last_settlement"`
+	OperationRoot        protocolRegistryLink           `json:"operation_root"`
+	PendingCommittee     *committeeChangePlan           `json:"pending_committee,omitempty"`
+	PreviousProducerWork *protocolPreviousProducerWork  `json:"previous_producer_work,omitempty"`
+	ProducerRoot         protocolRegistryLink           `json:"producer_root"`
+	RewardRoot           protocolRegistryLink           `json:"reward_root"`
+	RoleRoot             protocolRegistryLink           `json:"role_root"`
+	RuleUpgrades         *protocolRuleUpgrades          `json:"rule_upgrades,omitempty"`
+	Schema               string                         `json:"schema"`
+	Settlements          uint64                         `json:"settlements,string"`
+	TimeNs               string                         `json:"time_ns"`
+	Upgrade              *protocolUpgradePlan           `json:"upgrade,omitempty"`
+	WorkAnchorHeight     uint64                         `json:"work_anchor_height,string"`
+	WorkAnchorRoot       string                         `json:"work_anchor_root"`
+	WorkBlocks           uint64                         `json:"work_blocks,string"`
+	WorkRoot             protocolRegistryLink           `json:"work_root"`
+	WorkTarget           string                         `json:"work_target"`
+}
+
+type protocolPreviousProducerWork struct {
+	AnchorHeight uint64 `json:"anchor_height,string"`
+	AnchorRoot   string `json:"anchor_root"`
+	Epoch        uint64 `json:"epoch,string"`
+	Target       string `json:"target"`
 }
 
 type protocolRewardReceipt struct {
@@ -116,6 +127,7 @@ type financialProtocolExecution struct {
 	state                                       financialProtocolCommitment
 	producers, roles, work, rewards, operations protocolRegistryTree
 	pendingRewards                              map[string]protocolRewardReceipt
+	holderWallets                               protocolRegistryTree
 }
 
 func publicFinancialProtocol(genesis Genesis) bool {
@@ -137,7 +149,7 @@ func protocolRegistryRulesFor(genesis Genesis, anchor, namespace string) (protoc
 	if namespace == "epoch_work" {
 		maximum = genesis.Protocol.MaxEpochParticipants
 	}
-	if namespace == "rewards" || namespace == "operations" {
+	if namespace == "rewards" || namespace == "operations" || namespace == holderFeeNamespace {
 		maximum = 1 << 32
 	}
 	rules := protocolRegistryRules{Genesis: anchor, MaxEntries: maximum, MaxValueBytes: 4096, Namespace: namespace, Schema: "gg.protocol.registry-rules.v1"}
@@ -295,6 +307,8 @@ func (protocol *financialProtocolExecution) clone() *financialProtocolExecution 
 	}
 	copy := *protocol
 	copy.state.Committee.Members = append([]publicConsensusMember(nil), protocol.state.Committee.Members...)
+	copy.state.Upgrade = copyProtocolUpgradePlan(protocol.state.Upgrade)
+	copy.state.RuleUpgrades = copyProtocolRuleUpgrades(protocol.state.RuleUpgrades)
 	if protocol.state.PendingCommittee != nil {
 		pending := *protocol.state.PendingCommittee
 		pending.Next.Members = append([]publicConsensusMember(nil), pending.Next.Members...)
@@ -309,10 +323,21 @@ func (protocol *financialProtocolExecution) clone() *financialProtocolExecution 
 
 func (protocol *financialProtocolExecution) commitment() financialProtocolCommitment {
 	value := protocol.state
+	value.Upgrade = copyProtocolUpgradePlan(protocol.state.Upgrade)
+	value.RuleUpgrades = copyProtocolRuleUpgrades(protocol.state.RuleUpgrades)
+	if value.PreviousProducerWork != nil {
+		previous := *value.PreviousProducerWork
+		value.PreviousProducerWork = &previous
+	}
 	value.Committee.Members = append([]publicConsensusMember(nil), value.Committee.Members...)
 	value.ProducerRoot, value.WorkRoot, value.RewardRoot = protocol.producers.root.link, protocol.work.root.link, protocol.rewards.root.link
 	value.RoleRoot = protocol.roles.root.link
 	value.OperationRoot = protocol.operations.root.link
+	if value.HolderFees != nil {
+		distribution := *value.HolderFees
+		distribution.Positions = protocol.holderWallets.root.link
+		value.HolderFees = &distribution
+	}
 	return value
 }
 
@@ -438,7 +463,12 @@ type protocolEpochWeight struct {
 }
 
 func (protocol *financialProtocolExecution) recordWork(ctx context.Context, share verifiedMiningShare, genesis Genesis) error {
-	if !share.verified || !share.networkWork || share.networkWeight == nil || share.networkWeight.Sign() <= 0 || share.epoch != protocol.state.Economics.NextEpoch {
+	epoch := protocol.state.Economics.NextEpoch
+	if !share.verified || !share.networkWork || share.networkWeight == nil || share.networkWeight.Sign() <= 0 {
+		return errFinancialProtocol
+	}
+	if share.epoch != epoch && !(share.overlapping && epoch > 0 && share.epoch == epoch-1 &&
+		protocol.state.PreviousProducerWork != nil && protocol.state.validPreviousProducerWork(genesis, protocol.height)) {
 		return errFinancialProtocol
 	}
 	raw, exists, err := protocol.work.get(ctx, share.rewardAccount)
@@ -448,7 +478,7 @@ func (protocol *financialProtocolExecution) recordWork(ctx context.Context, shar
 	weight := new(big.Int)
 	if exists {
 		var prior protocolEpochWeight
-		if decodeStrict(raw, &prior) != nil || !bytes.Equal(raw, canonical(prior)) || prior.Epoch != share.epoch {
+		if decodeStrict(raw, &prior) != nil || !bytes.Equal(raw, canonical(prior)) || prior.Epoch != epoch {
 			return errFinancialProtocol
 		}
 		var ok bool
@@ -463,7 +493,7 @@ func (protocol *financialProtocolExecution) recordWork(ctx context.Context, shar
 	if weight.BitLen() > 512 || protocol.state.WorkBlocks == dagSegmentCounterMax {
 		return errFinancialProtocol
 	}
-	updated, err := protocol.work.set(ctx, share.rewardAccount, canonical(protocolEpochWeight{Epoch: share.epoch, Weight: weight.String()}))
+	updated, err := protocol.work.set(ctx, share.rewardAccount, canonical(protocolEpochWeight{Epoch: epoch, Weight: weight.String()}))
 	if err != nil {
 		return err
 	}
@@ -564,6 +594,12 @@ func financialProtocolRoot(value financialProtocolCommitment) string {
 }
 
 func copyFinancialProtocolCommitment(value financialProtocolCommitment) financialProtocolCommitment {
+	value.Upgrade = copyProtocolUpgradePlan(value.Upgrade)
+	value.RuleUpgrades = copyProtocolRuleUpgrades(value.RuleUpgrades)
+	if value.HolderFees != nil {
+		share := *value.HolderFees
+		value.HolderFees = &share
+	}
 	value.Committee.Members = append([]publicConsensusMember(nil), value.Committee.Members...)
 	if value.PendingCommittee != nil {
 		pending := *value.PendingCommittee
@@ -578,13 +614,23 @@ func validateFinancialProtocolCommitment(state State, genesis Genesis, anchor st
 		return errFinancialProtocol
 	}
 	p := state.Protocol
+	if !boundProtocolHolderFees(*p) {
+		return errProtocolUpgrade
+	}
+	if err := validateProtocolUpgradePlan(p.Upgrade, genesis, anchor, uint64(state.Height)); err != nil {
+		return err
+	}
+	if err := validateProtocolRuleUpgrades(p.RuleUpgrades, p.Upgrade, genesis, anchor, uint64(state.Height)); err != nil {
+		return err
+	}
+	if p.RuleUpgrades != nil && p.RuleUpgrades.Pending != nil && p.PendingCommittee != nil {
+		return errProtocolUpgrade
+	}
 	rules, err := economicRulesHash(genesis.Protocol.Economics, anchor)
-	issued, ok := economicAmount(p.Economics.Issued)
-	fees, fok := economicAmount(p.FeePot)
-	total, tok := economicAmount(state.AccountTree.Total)
 	when, validTime := dagDecimalNs(p.TimeNs)
 	if err != nil || p.Schema != "gg.financial.protocol-state.v1" || p.Economics.Schema != "gg.financial.economic-state.v1" || p.Economics.RulesHash != rules ||
-		!ok || !fok || !tok || issued < financialInitialSupply(genesis) || issued > financialMaximumSupply(genesis) || fees > issued || total != issued-fees ||
+		!protocolMoneyConservesSupply(*p, genesis, state.AccountTree.Total) || !validHolderPositionRegistry(*p, genesis, anchor) ||
+		!p.validPreviousProducerWork(genesis, uint64(state.Height)) ||
 		!p.Committee.valid() || len(p.Committee.Members) > 64 || !validTime || when < genesis.GenesisTime*1000000000 || !pubPattern.MatchString(p.LastSettlement) ||
 		p.WorkAnchorHeight > uint64(state.Height) || !pubPattern.MatchString(p.WorkAnchorRoot) || !pubPattern.MatchString(p.WorkTarget) ||
 		p.WorkTarget < genesis.Protocol.MinWorkTarget || p.WorkTarget > genesis.Protocol.MaxWorkTarget || p.Settlements != p.RewardRoot.Count ||

@@ -222,7 +222,13 @@ func restoreFinancialArchiveOwned(ctx context.Context, file *os.File, info os.Fi
 		if err := freezeFinancialAccounts(execution, store.readAccountNode); err != nil {
 			return err
 		}
-		return freezeFinancialProtocol(execution, store.readProtocolNode)
+		if err := freezeFinancialProtocol(execution, store.readProtocolNode); err != nil {
+			return err
+		}
+		if execution.source.hasProtocol() {
+			return validateProtocolRuleUpgradeRegistry(ctx, execution.money.Protocol, execution.genesis, execution.anchor)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -268,7 +274,7 @@ func restoreFinancialArchiveOwned(ctx context.Context, file *os.File, info os.Fi
 			store.execution = execution.clone()
 		}
 		app := &Ledger{genesis: execution.genesis, anchor: request.GenesisHash, history: snapshots, state: copyState(store.head.State)}
-		app.financial = &financialNativeApplication{app: app, current: execution, store: store}
+		app.financial = newFinancialNativeApplication(ctx, app, execution, store)
 		if err = take(app); err != nil {
 			return nil, err
 		}

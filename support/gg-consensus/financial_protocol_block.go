@@ -4,7 +4,9 @@ package main
 // change when the epoch/target changes without changing the block identity,
 // account signatures, causal sequence or user payment intent.
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 )
 
@@ -33,23 +35,42 @@ type financialProtocolCore struct {
 	Signature string                     `json:"signature"`
 }
 
+type financialBlockWorkContext uint8
+
+const (
+	financialBlockWorkEpochMismatch financialBlockWorkContext = iota + 1
+	financialBlockWorkAnchorMismatch
+)
+
+func (financialBlockWorkContext) Error() string { return errMiningWork.Error() }
+func (financialBlockWorkContext) Unwrap() error { return errMiningWork }
+
 func financialProtocolBlockID(block financialProtocolBlock) string {
 	return hashHex(append([]byte(financialDomain+"DAG-BLOCK-CORE-v2\x00"), canonical(financialProtocolCore{Body: block.Body, Signature: block.Signature})...))
 }
 
 func (protocol *financialProtocolExecution) expectedBlockWork(ctx context.Context, block financialProtocolBlock, anchor string) (miningWorkJob, error) {
+	return protocol.expectedBlockWorkForID(ctx, block, anchor, financialProtocolBlockID(block))
+}
+
+func (protocol *financialProtocolExecution) expectedBlockWorkForID(ctx context.Context, block financialProtocolBlock, anchor, id string) (miningWorkJob, error) {
 	producer, err := protocol.producer(ctx, block.Body.ProducerKey, protocol.genesis)
 	if err != nil {
 		return miningWorkJob{}, err
 	}
-	if protocol.state.WorkAnchorHeight > dagSegmentCounterMax-protocol.genesis.Protocol.MaxWorkHeights {
+	epoch := protocol.state.Economics.NextEpoch
+	height, root, target := protocol.state.WorkAnchorHeight, protocol.state.WorkAnchorRoot, protocol.state.WorkTarget
+	if prior := protocol.state.PreviousProducerWork; prior != nil && block.Work.Job.Epoch == prior.Epoch &&
+		protocol.state.validPreviousProducerWork(protocol.genesis, protocol.height) {
+		epoch, height, root, target = prior.Epoch, prior.AnchorHeight, prior.AnchorRoot, prior.Target
+	}
+	if height > dagSegmentCounterMax-protocol.genesis.Protocol.MaxWorkHeights {
 		return miningWorkJob{}, errFinancialProtocol
 	}
-	id := financialProtocolBlockID(block)
-	job := miningWorkJob{Epoch: protocol.state.Economics.NextEpoch, ExpiresHeight: protocol.state.WorkAnchorHeight + protocol.genesis.Protocol.MaxWorkHeights,
-		Genesis: anchor, JobNonce: hashHex([]byte("GG-FINANCIAL-WORK-NONCE-v1\x00" + id + producer.Invite.Body.Nonce)), NetworkTarget: protocol.state.WorkTarget,
+	job := miningWorkJob{Epoch: epoch, ExpiresHeight: height + protocol.genesis.Protocol.MaxWorkHeights,
+		Genesis: anchor, JobNonce: hashHex([]byte("GG-FINANCIAL-WORK-NONCE-v1\x00" + id + producer.Invite.Body.Nonce)), NetworkTarget: target,
 		PayloadRoot: id, RewardAccount: producer.Invite.Body.RewardAccount, Schema: "gg.financial.mining-job.v1", ShareTarget: block.Work.Job.ShareTarget,
-		StateHeight: protocol.state.WorkAnchorHeight, StateRoot: protocol.state.WorkAnchorRoot, WorkerKey: block.Work.Job.WorkerKey}
+		StateHeight: height, StateRoot: root, WorkerKey: block.Work.Job.WorkerKey}
 	if !job.valid() {
 		return job, errMiningWork
 	}
@@ -61,7 +82,7 @@ func decodeFinancialProtocolBlock(ctx context.Context, raw []byte, source financ
 		return financialDagRecord{}, err
 	}
 	var block financialProtocolBlock
-	if !source.hasProtocol() || len(raw) == 0 || len(raw) > DagMaxWire || decodeStrictLimited(raw, &block, financialMaxTransactions, 64) != nil || !streamCanonicalEqual(raw, block) {
+	if !source.hasProtocol() || len(raw) == 0 || len(raw) > DagMaxWire || decodeStrictLimited(raw, &block, financialMaxTransactions, 64) != nil {
 		return financialDagRecord{}, errFinancialProtocol
 	}
 	body := block.Body
@@ -80,29 +101,90 @@ func decodeFinancialProtocolBlock(ctx context.Context, raw []byte, source financ
 	}
 	key, _ := hex.DecodeString(body.ProducerKey)
 	signature, err := hex.DecodeString(block.Signature)
-	if err != nil || len(block.Signature) != 128 || hex.EncodeToString(signature) != block.Signature ||
-		!verifyTransactionSignature(key, append([]byte(financialDomain+"DAG-BLOCK-SIGN-v2\x00"), canonical(body)...), signature) {
+	if err != nil || len(block.Signature) != 128 || hex.EncodeToString(signature) != block.Signature {
 		return financialDagRecord{}, errFinancialProtocol
 	}
-	record := financialDagRecord{Hash: financialProtocolBlockID(block), Raw: raw, Protocol: &block,
+	const signDomain = financialDomain + "DAG-BLOCK-SIGN-v2\x00"
+	message := streamCanonicalDomainBytes(signDomain, body)
+	bodyWire := message[len(signDomain):]
+	const header = `{"body":`
+	const signatureField = `,"signature":`
+	signatureWire := canonical(block.Signature)
+	tail, matched := bytes.CutPrefix(raw, []byte(header))
+	if !matched {
+		return financialDagRecord{}, errFinancialProtocol
+	}
+	tail, matched = bytes.CutPrefix(tail, bodyWire)
+	if !matched {
+		return financialDagRecord{}, errFinancialProtocol
+	}
+	expected := append([]byte(signatureField), signatureWire...)
+	expected = append(expected, `,"work":`...)
+	expected = append(expected, canonical(block.Work)...)
+	expected = append(expected, '}')
+	if !bytes.Equal(tail, expected) || !verifyTransactionSignature(key, message, signature) {
+		return financialDagRecord{}, errFinancialProtocol
+	}
+	id := sha256.New()
+	id.Write([]byte(financialDomain + "DAG-BLOCK-CORE-v2\x00" + header))
+	id.Write(bodyWire)
+	id.Write([]byte(signatureField))
+	id.Write(signatureWire)
+	id.Write([]byte("}"))
+	record := financialDagRecord{Hash: hex.EncodeToString(id.Sum(nil)), Raw: raw, Protocol: &block,
 		Block: financialDagBlock{Body: financialDagBlockBody{CreatedAtNs: body.CreatedAtNs, Epoch: body.Epoch, GenesisHash: body.GenesisHash, Parents: body.Parents,
 			PaymentRoot: body.PaymentRoot, Payments: body.Payments, Producer: -1, Rank: body.Rank, Schema: body.Schema, Sequence: body.Sequence, SourceHash: body.SourceHash}, Signature: block.Signature}}
 	if len(protocols) > 1 {
 		return financialDagRecord{}, errFinancialProtocol
 	}
 	if len(protocols) == 1 && protocols[0] != nil {
-		protocol := protocols[0]
-		expected, err := protocol.expectedBlockWork(ctx, block, anchor)
-		if err != nil {
+		if err := record.verifyProtocolWork(ctx, protocols[0], anchor); err != nil {
 			return financialDagRecord{}, err
 		}
-		share, err := verifyMiningWork(expected, block.Work, protocol.height)
-		if err != nil || !share.networkWork {
-			return financialDagRecord{}, errMiningWork
-		}
-		record.workShare = &share
 	}
 	// Core-only decoding is used for already authenticated historical receipts.
 	// Admission always requires the separately verified owned protocol context.
 	return record, ctx.Err()
+}
+
+// Bind an authenticated core to the actual execution context. A previous
+// candidate's verified share does not authorize work under the merged state.
+func (record *financialDagRecord) verifyProtocolWork(ctx context.Context, protocol *financialProtocolExecution, anchor string) error {
+	record.workShare = nil
+	if record.Protocol == nil || protocol == nil {
+		return errFinancialProtocol
+	}
+	block := *record.Protocol
+	expected, err := protocol.expectedBlockWorkForID(ctx, block, anchor, record.Hash)
+	if err != nil {
+		return err
+	}
+	share, err := verifyMiningWork(expected, block.Work, protocol.height)
+	if err != nil || !share.networkWork {
+		// Keep the public validation error. Local inspection can distinguish
+		// a claimed context mismatch from other invalid network work.
+		if block.Work.Job.Epoch != expected.Epoch {
+			return financialBlockWorkEpochMismatch
+		}
+		if block.Work.Job.StateHeight != expected.StateHeight || block.Work.Job.StateRoot != expected.StateRoot {
+			return financialBlockWorkAnchorMismatch
+		}
+		return errMiningWork
+	}
+	if expected.Epoch != protocol.state.Economics.NextEpoch {
+		// The old job proves ownership and binds the immutable core. The
+		// digest also has to clear the target of the inclusion epoch.
+		current := protocol.state.WorkTarget
+		if share.identifier > current {
+			return errMiningWork
+		}
+		target, err := hex.DecodeString(current)
+		if err != nil {
+			return errMiningWork
+		}
+		share.networkWeight = miningTargetWeight(target)
+		share.overlapping = true
+	}
+	record.workShare = &share
+	return nil
 }

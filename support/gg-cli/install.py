@@ -23,6 +23,8 @@ def host_platform(environ=None):
     environ = os.environ if environ is None else environ
     if sys.platform == 'win32':
         return 'windows'
+    if sys.platform == 'android':
+        return 'termux'
     if sys.platform == 'linux':
         prefix = str(environ.get('PREFIX', '')).replace('\\', '/')
         return 'termux' if environ.get('TERMUX_VERSION') or '/com.termux/' in prefix else 'linux'

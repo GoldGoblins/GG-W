@@ -89,6 +89,7 @@ ApplicationWindow {
     property string commandPaletteMode: "COMMAND"
     property var workspaceFolders: []
     property bool workspaceTrusted: true
+    property var dataVaultFolders: []
 
     onSurfaceHostChanged: {
         root.pullCryptoStatus()
@@ -109,26 +110,23 @@ ApplicationWindow {
     property string chatSessionsJson: "[]"
     property string activeChatSession: ""
     property bool shellLoading: true
-    readonly property bool startupChatBlocking: Boolean(
-        root.surfaceHost && root.surfaceHost.startupChatBlocking)
     property string shellLoadLabel: "STARTING DESKTOP..."
     property int shellLoadPercent: 0
     property string shellLoadCurrent: "Loading desktop modules and local services"
     property string shellLoadLog: ""
     property int startupServiceProgress: 0
+    property var startupServiceLabels: []
     property int startupStepNumber: 0
     property int startupStepCount: 0
     property bool startupStepBusy: false
     property bool startupFailed: false
     property bool _initialStartupComplete: false
-    property string shellLoadQueueJson: "[]"
     property bool startupModulesReady: false
     property bool _startupShellLoadRequested: false
     property bool startupReady: false
     property bool workspaceLoadFailed: false
-    property var _shellQueue: []
-    property int _shellQueueIndex: 0
-    property var _shellComp: null
+    property string _reloadHostKind: ""
+    property var _reloadCryptoView: null
     property bool _workspaceLoaderReady: false
     property bool _utilityLoaderReady: false
     readonly property int alphaBottomStripMargin: 8
@@ -138,6 +136,20 @@ ApplicationWindow {
     property bool _utilityBound: false
     property bool _workspaceBound: false
 
+    readonly property var startupLoadItems: {
+        var items = [
+            { label: "Programmoduler", done: root.startupModulesReady, active: !root.startupModulesReady },
+            { label: "Arbetsytan", done: root._workspaceLoaderReady, active: root.startupModulesReady && !root._workspaceLoaderReady },
+            { label: "Verktygspanelen", done: root._utilityLoaderReady, active: root.startupModulesReady && !root._utilityLoaderReady }
+        ]
+        for (var i = 0; i < root.startupServiceLabels.length; i++) {
+            items.push({ label: root.startupServiceLabels[i],
+                done: root.startupReady || root.startupStepNumber > i + 1,
+                active: !root.startupReady && root.startupStepNumber === i + 1 })
+        }
+        return items
+    }
+
     onStartupReadyChanged: {
         if (root.startupReady) {
             root.updateShellProgress()
@@ -146,6 +158,7 @@ ApplicationWindow {
     }
 
     onStartupServiceProgressChanged: root.updateShellProgress()
+    onStartupServiceLabelsChanged: root.updateShellProgress()
 
     onStartupModulesReadyChanged: root.requestStartupShellLoad()
 
@@ -153,7 +166,8 @@ ApplicationWindow {
         if (!root.startupModulesReady || root._startupShellLoadRequested)
             return
         root._startupShellLoadRequested = true
-        root.beginShellLoad("LOADING...")
+        root.beginShellLoad("LOADING DESKTOP…")
+        root.updateShellProgress()
     }
     property real deskX: 420
     property real deskY: 240
@@ -211,9 +225,6 @@ ApplicationWindow {
         root.shellLoadPercent = 0
         root.shellLoadCurrent = ""
         root.shellLoadLog = ""
-        root._shellQueue = []
-        root._shellQueueIndex = 0
-        root._shellComp = null
         root._workspaceLoaderReady = false
         root._utilityLoaderReady = false
         root.workspaceLoadFailed = false
@@ -222,28 +233,6 @@ ApplicationWindow {
         root._workspaceBound = false
         workspaceLoader.source = ""
         utilitySurface.source = ""
-    }
-
-    function parseShellQueue() {
-        var raw = root.shellLoadQueueJson
-        if (root.surfaceHost && root.surfaceHost.shellLoadQueue)
-            raw = root.surfaceHost.shellLoadQueue()
-        var rows = []
-        try {
-            rows = JSON.parse(raw || "[]")
-        } catch (err) {
-            rows = []
-        }
-        if (!rows || !rows.length)
-            return ["qml/components/WorkspaceSurface.qml"]
-        return rows
-    }
-
-    function shellUrl(rel) {
-        var path = String(rel || "")
-        if (path.indexOf("qml/") === 0)
-            path = path.slice(4)
-        return Qt.resolvedUrl(path)
     }
 
     function appendShellLog(name) {
@@ -258,84 +247,21 @@ ApplicationWindow {
 
     function updateShellProgress() {
         if (!root._initialStartupComplete) {
-            var assetTotal = Math.max(1, root._shellQueue.length + 2)
-            var assetsComplete = Math.min(
-                root._shellQueueIndex,
-                root._shellQueue.length
-            )
+            var assetsComplete = root.startupModulesReady ? 1 : 0
             if (root._workspaceLoaderReady)
                 assetsComplete += 1
             if (root._utilityLoaderReady)
                 assetsComplete += 1
-            var assetProgress = assetsComplete / assetTotal
-            var serviceProgress = Math.max(
-                0,
-                Math.min(100, root.startupServiceProgress)
-            ) / 100
+            var serviceTotal = root.startupServiceLabels.length
+            var serviceComplete = Math.round(root.startupServiceProgress * serviceTotal / 100)
             root.shellLoadPercent = Math.min(99, Math.round(
-                (assetProgress * 0.9 + serviceProgress * 0.1) * 100
+                (assetsComplete + serviceComplete) * 100 / (3 + serviceTotal)
             ))
             return
         }
 
-        // Later manual reloads only recreate QML surfaces; local services are
-        // already connected, so show the existing surface-load progress.
-        var reloadTotal = Math.max(1, root._shellQueue.length + 2)
-        var reloadComplete = Math.min(
-            root._shellQueueIndex,
-            root._shellQueue.length
-        )
-        if (root._workspaceLoaderReady)
-            reloadComplete += 1
-        if (root._utilityLoaderReady)
-            reloadComplete += 1
-        root.shellLoadPercent = Math.round(
-            reloadComplete * 100 / reloadTotal
-        )
-    }
-
-    function loadNextShellFile() {
-        if (root._shellQueueIndex >= root._shellQueue.length) {
-            root.updateShellProgress()
-            root.loadDesktopShell()
-            return
-        }
-        var rel = String(root._shellQueue[root._shellQueueIndex] || "")
-        root.shellLoadCurrent = rel
-        root.appendShellLog(rel)
-        root.updateShellProgress()
-        var comp = Qt.createComponent(
-            root.shellUrl(rel),
-            Component.Asynchronous
-        )
-        root._shellComp = comp
-        if (!comp) {
-            root.onShellCompFinished()
-            return
-        }
-        if (comp.status === Component.Ready
-            || comp.status === Component.Error)
-            root.onShellCompFinished()
-        else
-            comp.statusChanged.connect(root.onShellCompFinished)
-    }
-
-    function onShellCompFinished() {
-        var comp = root._shellComp
-        if (comp && comp.status === Component.Loading)
-            return
-        if (comp) {
-            if (comp.status === Component.Error)
-                root.appendShellLog(String(comp.errorString() || "component error"))
-            try {
-                comp.statusChanged.disconnect(root.onShellCompFinished)
-            } catch (err) {
-            }
-        }
-        root._shellComp = null
-        root._shellQueueIndex += 1
-        root.updateShellProgress()
-        Qt.callLater(root.loadNextShellFile)
+        root.shellLoadPercent = (root._workspaceLoaderReady ? 50 : 0)
+            + (root._utilityLoaderReady ? 50 : 0)
     }
 
     function loadDesktopShell() {
@@ -500,14 +426,33 @@ ApplicationWindow {
     }
 
     function beginShellLoad(label) {
+        root._reloadHostKind = label === "RELOAD" && root.workspace ? root.workspace.hostKind : ""
+        root._reloadCryptoView = root._reloadHostKind === "CRYPTO" ? root.workspace.cryptoView : null
         root.shellNonce += 1
         root.shellLoadLabel = label
         root.shellLoading = true
         root.unloadDesktopShell()
-        root._shellQueue = root.parseShellQueue()
-        root._shellQueueIndex = 0
-        if (String(label) !== "RELOAD")
-            Qt.callLater(root.loadNextShellFile)
+        Qt.callLater(root.loadDesktopShell)
+    }
+
+    function requestShellReload() {
+        if (!root.shellLoading && root.surfaceHost && root.surfaceHost.reloadQml)
+            root.surfaceHost.reloadQml()
+    }
+
+    function reloadShell() {
+        if (root.shellLoading)
+            return
+        root.shellLoadLabel = "RELOAD"
+        root.shellLoadCurrent = "Kopplar loss arbetsvyn"
+        root.shellLoading = true
+        reloadShellTimer.start()
+    }
+
+    Timer {
+        id: reloadShellTimer
+        interval: 32
+        onTriggered: root.beginShellLoad("RELOAD")
     }
 
     function finishShellLoad() {
@@ -527,20 +472,18 @@ ApplicationWindow {
             if (utilitySurface.item)
                 root.bindUtility(utilitySurface.item)
             root.applyVisualProfile()
+            if (root._reloadHostKind) {
+                var hostKind = root._reloadHostKind
+                root._reloadHostKind = ""
+                workspaceLoader.item.pendingCryptoView = root._reloadCryptoView
+                root._reloadCryptoView = null
+                workspaceLoader.item.setHostKind(hostKind)
+            }
         } catch (err) {
             root.shellLoadCurrent = "LOAD FAILED"
             root.appendShellLog("shell bind · " + String(err))
         }
-        if (!root._initialStartupComplete && root.surfaceHost
-                && root.surfaceHost.prepareStartupChat) {
-            root.surfaceHost.prepareStartupChat()
-            if (root.startupChatBlocking) {
-                root.shellLoadLabel = "PICKING UP WHERE YOU LEFT OFF"
-                root.shellLoadCurrent = "Restoring your latest chat · opening at the newest messages"
-                root.updateShellProgress()
-                return
-            }
-        }
+        var prepareChat = !root._initialStartupComplete
         root._shellHydrated = true
         root.startupServiceProgress = 100
         root.startupStepBusy = false
@@ -550,13 +493,14 @@ ApplicationWindow {
         root._initialStartupComplete = true
         root.updateShellProgress()
         root.shellLoading = false
-        // The visual shell is ready now. Run the optional wallet/session
-        // refresh after the first paint so a slow scan cannot strand the
-        // full-window loading overlay at 100%.
+        // Let the desktop open while the selected terminal replays its chat.
         var hydratedNonce = root.shellNonce
         Qt.callLater(function() {
-            if (root.shellNonce === hydratedNonce && root._shellHydrated)
-                root.hydrateDesktopShell()
+            if (root.shellNonce !== hydratedNonce || !root._shellHydrated)
+                return
+            if (prepareChat && root.surfaceHost && root.surfaceHost.prepareStartupChat)
+                root.surfaceHost.prepareStartupChat()
+            root.hydrateDesktopShell()
         })
     }
 
@@ -585,7 +529,6 @@ ApplicationWindow {
         root.appendShellLog("hydrate · wallet")
         root.appendShellLog("hydrate · chats")
         root.appendShellLog("hydrate · crypto")
-        root.appendShellLog("hydrate · snippets")
         root.appendShellLog("hydrate · media")
         root.shellLoadCurrent = "desktop state"
         try {
@@ -597,8 +540,6 @@ ApplicationWindow {
             else
                 root.pullCryptoStatus()
             root.applyCryptoWalletLabel()
-            if (workspace && workspace.refreshSiteFiles)
-                workspace.refreshSiteFiles()
             if (workspace && workspace.applyCryptoWalletLabel)
                 workspace.applyCryptoWalletLabel()
             if (utilitySurface.item && utilitySurface.item.refresh)
@@ -644,19 +585,32 @@ ApplicationWindow {
     )
     signal bridgeAssignmentClear()
 
+    function addDataVaultReference(branch, path, source) {
+        var terminal = root.engineTarget === "GROK_TUI" ? "ws.tui.grok" : "ws.tui.gpt"
+        if (composer.nativeTuiTarget && (!root.surfaceHost || !root.surfaceHost.dataVaultDraftReference(terminal, branch, path)))
+            return false
+        dataVaultPopup.close()
+        root.narrowPane = "CHAT"
+        if (!composer.nativeTuiTarget)
+            Qt.callLater(function() { composer.addDraftReference(source) })
+        return true
+    }
+
     Connections {
         target: root.workspace
         ignoreUnknownSignals: true
+        function onDataVaultReferenceRequested(branch, path, source) {
+            if (!root.addDataVaultReference(branch, path, source))
+                root.workspace.liveAidEvidenceSummary = "Chatten är inte redo."
+        }
         function onKnowledgePromptRequested(text) {
             // Stage a question in the active motor. Enter remains the normal
             // user submission path, including its existing task approvals.
             var draft = String(text || "").replace(/\u001b/g, "")
-            if (root.surfaceHost && root.engineTarget === "GPT_TUI") {
+            if (root.surfaceHost && (root.engineTarget === "GPT_TUI" || root.engineTarget === "FLOW_TUI")) {
                 root.surfaceHost.gptTuiWrite("\u001b[200~" + draft + "\u001b[201~")
             } else if (root.surfaceHost && root.engineTarget === "GROK_TUI") {
                 root.surfaceHost.grokTuiWrite("\u001b[200~" + draft + "\u001b[201~")
-            } else if (root.engineTarget === "FLOW_TUI") {
-                flowTuiHost.draft = draft
             } else {
                 composer.setDraft(draft)
             }
@@ -665,10 +619,6 @@ ApplicationWindow {
 
     Connections {
         target: root.surfaceHost
-        function onStartupChatChanged() {
-            if (root.shellLoading)
-                Qt.callLater(root.finishShellLoad)
-        }
         function onGrokWalletChanged(payload) {
             root.grokWalletJson = payload
         }
@@ -676,9 +626,7 @@ ApplicationWindow {
             root.gptWalletJson = payload
         }
         function onQmlLiveReload() {
-            if (!root.shellLoading)
-                root.beginShellLoad("RELOAD")
-            Qt.callLater(root.loadNextShellFile)
+            Qt.callLater(root.reloadShell)
         }
         function onWebOperatorCommand(payload) {
             if (root.workspace && root.workspace.applyWebOperator)
@@ -959,7 +907,7 @@ ApplicationWindow {
             if (engine === "GPT_TUI" || engine === "GROK_TUI"
                     || engine === "GROK_WORKER" || engine === "LOCAL_QWEN"
                     || engine === "FLOW_TUI")
-                root.engineTarget = engine
+                root.engineTarget = engine === "GPT_TUI" && root.engineTarget === "FLOW_TUI" ? "FLOW_TUI" : engine
             if (engine === "GPT_TUI" && root.surfaceHost) {
                 Qt.callLater(function() {
                     if (root.surfaceHost && root.surfaceHost.activateGptTui)
@@ -1049,10 +997,7 @@ ApplicationWindow {
             return
         }
         if (id === "workbench.reload") {
-            if (!root.shellLoading)
-                root.beginShellLoad("RELOAD")
-            if (root.surfaceHost && root.surfaceHost.restartDesktop)
-                root.surfaceHost.restartDesktop()
+            root.requestShellReload()
             return
         }
         if (id.indexOf("workspace.") === 0) {
@@ -1193,7 +1138,8 @@ ApplicationWindow {
             "showDemoFixtures": root.alphaShowDemoFixtures,
             "desktopShell": root.desktopShell,
             "workspaceFolders": root.workspaceFolders || [],
-            "workspaceTrusted": root.workspaceTrusted
+            "workspaceTrusted": root.workspaceTrusted,
+            "dataVaultFolders": root.dataVaultFolders
         }))
     }
 
@@ -2542,6 +2488,7 @@ ApplicationWindow {
             height: root.narrowLayout ? 54 : 22
 
             Row {
+                id: topBarActions
                 objectName: "topBarActionsRow"
                 anchors.left: parent.left
                 anchors.top: root.narrowLayout ? parent.top : undefined
@@ -2641,17 +2588,7 @@ ApplicationWindow {
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            if (root.shellLoading)
-                                return
-                            root.beginShellLoad("RELOAD")
-                            // RELOAD clears both loaders first. Queue the
-                            // normal shell pipeline again so the button cannot
-                            // strand the desktop in an empty workspace.
-                            Qt.callLater(root.loadNextShellFile)
-                            if (root.surfaceHost && root.surfaceHost.restartDesktop)
-                                root.surfaceHost.restartDesktop()
-                        }
+                        onClicked: root.requestShellReload()
                     }
                 }
 
@@ -2699,6 +2636,23 @@ ApplicationWindow {
                     checked: root.narrowPane === "WORKSPACE"
                     onClicked: root.narrowPane = "WORKSPACE"
                 }
+
+                GgButton {
+                    objectName: "narrowDataVaultButton"
+                    text: "DATAVALV"
+                    onClicked: dataVaultPopup.open()
+                }
+            }
+
+            GgButton {
+                objectName: "compactDataVaultButton"
+                visible: root.compactTelemetry && !root.narrowLayout
+                anchors.left: topBarActions.right
+                anchors.leftMargin: 14
+                anchors.verticalCenter: parent.verticalCenter
+                height: 22
+                text: "DATAVALV"
+                onClicked: dataVaultPopup.open()
             }
 
             Row {
@@ -2891,11 +2845,11 @@ ApplicationWindow {
                     id: gptTuiHost
                     objectName: "gptTuiHost"
                     terminalId: "ws.tui.gpt"
-                    visible: root.engineTarget === "GPT_TUI"
+                    visible: root.engineTarget === "GPT_TUI" || root.engineTarget === "FLOW_TUI"
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.bottom: composer.top
+                    anchors.bottom: flowTuiHost.visible ? flowTuiHost.top : composer.top
                     anchors.leftMargin: chatChrome.padding
                     anchors.rightMargin: chatChrome.padding
                     anchors.topMargin: chatChrome.topChrome
@@ -2903,19 +2857,24 @@ ApplicationWindow {
                     surfaceHost: root.surfaceHost
                 }
 
-                FlowTuiHole { property string uiColorScope: "ui.widget.Main.FlowTuiHole.8";
+                FlowAssistantDock { property string uiColorScope: "ui.widget.Main.FlowTuiHole.8";
                     id: flowTuiHost
                     objectName: "flowTuiHost"
                     visible: root.engineTarget === "FLOW_TUI"
+                        || (root.engineTarget === "GPT_TUI" && flowTuiHost.hasActivity)
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.top: parent.top
                     anchors.bottom: composer.top
+                    height: implicitHeight
                     anchors.leftMargin: chatChrome.padding
                     anchors.rightMargin: chatChrome.padding
                     anchors.topMargin: chatChrome.topChrome
                     anchors.bottomMargin: 0
                     surfaceHost: root.surfaceHost
+                    onDetailsRequested: {
+                        if (workspace && workspace.setHostKind)
+                            workspace.setHostKind("FLOW")
+                    }
                 }
 
                 Flickable {
@@ -3496,7 +3455,7 @@ ApplicationWindow {
                         }
                     ]
                     asynchronous: true
-                    visible: !root.narrowLayout || root.narrowPane === "WORKSPACE"
+                    visible: !root.shellLoading && (!root.narrowLayout || root.narrowPane === "WORKSPACE")
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
@@ -3515,8 +3474,10 @@ ApplicationWindow {
                         }
                         if (status === Loader.Error) {
                             root.workspaceLoadFailed = true
-                            root.shellLoadCurrent = "LOAD FAILED"
-                            root.appendShellLog(String(errorString() || "workspace"))
+                            root.shellLoadCurrent = "WorkspaceSurface.qml · LADDNINGSFEL"
+                            root.appendShellLog(root.shellLoadCurrent)
+                            if (root._initialStartupComplete)
+                                root.shellLoading = false
                         }
                     }
                 }
@@ -3539,6 +3500,7 @@ ApplicationWindow {
                     anchors.bottomMargin: 0
                     objectName: "utilitySurfaceLoader"
                     asynchronous: true
+                    visible: !root.shellLoading
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
@@ -3589,8 +3551,6 @@ ApplicationWindow {
                 bridgeState: root.bridgeBusy ? "BUSY" : "CONNECTED"
                 frameBorder: root.frameBorder
                 frameRadius: root.frameRadius
-                snippetModel: workspace ? workspace.snippetModel : null
-                activeSnippet: workspace ? workspace.siteRelativePath : ""
                 chatSessionsJson: root.chatSessionsJson
                 activeChatSession: root.activeChatSession
                 cryptoStatusJson: root.cryptoStatusJson
@@ -3603,14 +3563,10 @@ ApplicationWindow {
                         root.cryptoStatusJson = raw
                     root.applyCryptoWalletLabel()
                 }
-                onSnippetChosen: function(path) {
-                    if (workspace)
-                        workspace.chooseSnippet(path)
-                }
                 onChatSessionChosen: function(sessionId, engine) {
                     root.activeChatSession = sessionId
                     if (engine === "GPT_TUI" || engine === "GROK_TUI" || engine === "GROK_WORKER" || engine === "LOCAL_QWEN")
-                        root.engineTarget = engine
+                        root.engineTarget = engine === "GPT_TUI" && root.engineTarget === "FLOW_TUI" ? "FLOW_TUI" : engine
                     if (engine === "GPT_TUI" && root.surfaceHost) {
                         // Let the visibility binding commit before the host
                         // validates/resumes the selected PTY.
@@ -3629,127 +3585,192 @@ ApplicationWindow {
     Rectangle {
         id: shellLoadOverlay
         objectName: "shellLoadOverlay"
+        readonly property color activeColor: BasePalette.color(26) // #af87ff
         z: 10000
         anchors.fill: parent
         visible: root.shellLoading
-        color: root.canvas
+        color: BasePalette.canvas
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onWheel: function(wheel) { wheel.accepted = true }
+        }
 
         Column {
-            objectName: "shellLoadFileLog"
-            anchors.left: parent.left
+            id: shellLoadSteps
+            objectName: "shellLoadSteps"
             anchors.top: parent.top
+            anchors.left: parent.left
             anchors.margins: 18
-            width: Math.min(parent.width - 36, 640)
+            width: Math.min(480, parent.width - 36)
+            visible: !root.startupFailed
             spacing: 4
 
-            GGText { colorKey: "ui.Main.17";
-                width: parent.width
-                text: root.shellLoadLog
-                color: RuntimeTheme.GGTheme.muted
-                font.family: "monospace"
-                font.pixelSize: 12
-                wrapMode: Text.NoWrap
+            Repeater {
+                model: root._initialStartupComplete ? [] : root.startupLoadItems
+
+                Text {
+                    required property var modelData
+                    objectName: "shellLoadStep"
+                    width: parent.width
+                    text: (modelData.done ? "+  " : modelData.active ? "●  " : "·  ") + modelData.label
+                    color: modelData.active ? shellLoadOverlay.activeColor
+                        : modelData.done ? BasePalette.muted : BasePalette.dim
+                    font.family: "monospace"
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
             }
 
-            GGText { colorKey: "ui.Main.18";
+            Text {
+                objectName: "shellLoadActiveDetail"
+                visible: text.length > 0
                 width: parent.width
-                visible: root.shellLoadCurrent.length > 0
                 text: root.shellLoadCurrent
-                color: RuntimeTheme.GGTheme.accent
+                textFormat: Text.PlainText
+                color: shellLoadOverlay.activeColor
                 font.family: "monospace"
-                font.pixelSize: 12
-                wrapMode: Text.NoWrap
-                elide: Text.ElideMiddle
+                font.pixelSize: 11
+                elide: Text.ElideRight
+            }
+
+            Item {
+                width: parent.width
+                height: Math.min(shellLoadEvents.implicitHeight,
+                    Math.max(0, shellLoadReadout.y - shellLoadSteps.y - y - 12))
+                clip: true
+
+                Text {
+                    id: shellLoadEvents
+                    objectName: "shellLoadEvents"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    text: root.shellLoadLog
+                    textFormat: Text.PlainText
+                    color: BasePalette.muted
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                }
             }
         }
 
         Column {
+            id: shellLoadReadout
+            objectName: "shellLoadReadout"
             anchors.centerIn: parent
-            spacing: 14
-            width: 280
+            width: Math.min(280, parent.width - 36)
+            spacing: 12
 
-            GGText { colorKey: "ui.Main.19";
+            Text {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 text: root.shellLoadLabel
-                color: RuntimeTheme.GGTheme.accent
-                font.family: "monospace"
-                font.pixelSize: 14
-                font.bold: true
-            }
-
-            Rectangle {
-                id: shellLoadTrack
-                width: parent.width
-                height: 8
-                color: RuntimeTheme.GGTheme.panel
-                border.color: root.line
-                border.width: 1
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.margins: 1
-                    width: Math.max(
-                        0,
-                        (parent.width - 2) * root.shellLoadPercent / 100
-                    )
-                    color: RuntimeTheme.GGTheme.accent
-                }
-
-                Rectangle {
-                    id: startupActivity
-                    visible: root.startupStepBusy || root.startupChatBlocking
-                    width: 24
-                    height: parent.height - 2
-                    y: 1
-                    color: RuntimeTheme.GGTheme.warning
-
-                    XAnimator {
-                        target: startupActivity
-                        from: 2
-                        to: Math.max(
-                            2,
-                            shellLoadTrack.width - startupActivity.width - 2
-                        )
-                        duration: 750
-                        loops: Animation.Infinite
-                        running: root.startupStepBusy || root.startupChatBlocking
-                    }
-                }
-            }
-
-            GGText { colorKey: "ui.Main.20";
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                text: String(Math.round(root.shellLoadPercent)) + "%"
-                color: root.textMuted
+                color: root.startupFailed ? BasePalette.negative : shellLoadOverlay.activeColor
                 font.family: "monospace"
                 font.pixelSize: 12
             }
 
-            GGText { colorKey: "ui.Main.21";
+            Rectangle {
+                id: shellLoadTrack
+                visible: !root.startupFailed
                 width: parent.width
-                visible: root.startupStepNumber > 0
-                horizontalAlignment: Text.AlignHCenter
-                text: "LOCAL SERVICES · STEP "
-                    + String(root.startupStepNumber)
-                    + "/"
-                    + String(root.startupStepCount)
-                    + (root.startupStepBusy
-                        ? " · WORKING"
-                        : (root.startupFailed ? " · FAILED" : " · STEP DONE"))
-                color: root.textMuted
-                font.family: "monospace"
-                font.pixelSize: 10
+                height: 6
+                color: BasePalette.line
+
+                Rectangle {
+                    id: shellLoadFill
+                    objectName: "shellLoadProgressFill"
+                    width: parent.width * root.shellLoadPercent / 100
+                    height: parent.height
+                    color: BasePalette.dim
+                }
+
+                Rectangle {
+                    objectName: "shellLoadProgressActive"
+                    visible: root.shellLoadPercent < 100
+                    width: Math.min(16, Math.max(3, shellLoadFill.width))
+                    x: Math.max(0, shellLoadFill.width - width)
+                    height: shellLoadTrack.height
+                    color: shellLoadOverlay.activeColor
+                }
             }
 
-            BufferMark { property string uiColorScope: "ui.widget.Main.BufferMark.24";
-                objectName: "shellLoadBuffer"
-                anchors.horizontalCenter: parent.horizontalCenter
-                active: root.shellLoading
-                cell: 6
+            Text {
+                visible: !root.startupFailed
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: String(root.shellLoadPercent) + "%"
+                color: BasePalette.dim
+                font.family: "monospace"
+                font.pixelSize: 12
+            }
+
+            Text {
+                objectName: "shellLoadFileLog"
+                visible: root.startupFailed && root.shellLoadCurrent.length > 0
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: root.shellLoadCurrent
+                textFormat: Text.PlainText
+                color: BasePalette.text
+                font.family: "monospace"
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    Dialog {
+        id: dataVaultPopup
+        objectName: "dataVaultPopup"
+        anchors.centerIn: parent
+        width: Math.min(490, root.width - 24)
+        height: Math.min(540, root.height - 24)
+        title: "DATAVALV"
+        modal: true
+        standardButtons: Dialog.Close
+        background: Rectangle {
+            color: RuntimeTheme.GGTheme.panel
+            border.color: RuntimeTheme.GGTheme.edge
+            radius: root.frameRadius
+        }
+    }
+
+    DataVault {
+        id: dataVault
+        objectName: "dataVault"
+        parent: dataVaultPopup.visible ? dataVaultPopup.contentItem : telemetry.vaultContainer
+        anchors.fill: parent
+        host: root.surfaceHost
+        mountedFolders: root.dataVaultFolders
+        expanded: dataVaultPopup.visible
+        activeSiteFile: workspace ? workspace.siteRelativePath : ""
+        onExpandRequested: dataVaultPopup.open()
+        onFoldersEdited: function(folders) {
+            root.dataVaultFolders = folders
+            root.persistDesktopSettings()
+        }
+        onAddReferenceRequested: function(branch, path, source) {
+            dataVault.referenceAdded(root.addDataVaultReference(branch, path, source))
+        }
+        onTextChosen: function(branch, path, document) {
+            if (workspace) {
+                root.narrowPane = "WORKSPACE"
+                if (workspace.openVaultFile(branch, path, document))
+                    dataVaultPopup.close()
+                else
+                    dataVault.message = "Spara eller kasta ändringarna i CODE först."
+            }
+        }
+        onSiteChosen: function(path) {
+            if (workspace) {
+                root.narrowPane = "WORKSPACE"
+                if (workspace.chooseSnippet(path))
+                    dataVaultPopup.close()
+                else
+                    dataVault.message = "Spara eller kasta ändringarna i CODE först."
             }
         }
     }

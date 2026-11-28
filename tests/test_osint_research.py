@@ -29,6 +29,7 @@ class OsintResearchTests(unittest.TestCase):
         self.enterContext(patch.object(osint, "_last_collect_at", 0.0))
         self.enterContext(patch.object(osint, "_last_generated_at", ""))
         self.enterContext(patch.object(osint, "_solar", {}))
+        self.enterContext(patch.object(osint, "_alpr_total", 0))
         self.enterContext(patch.object(osint, "_rebuild_camera_index"))
         self.enterContext(patch.object(osint, "_rebuild_geo_lod"))
         self.enterContext(patch.object(osint, "_cached_alpr_total", return_value=0))
@@ -88,6 +89,38 @@ class OsintResearchTests(unittest.TestCase):
             osint.collect_snapshot(force=True)
         self.assertEqual(osint._sources["cameras"]["status"], "PARTIAL")
         self.assertIn("TfL", osint._sources["cameras"]["error"])
+
+    def test_bundled_cameras_do_not_refresh_provider_success(self) -> None:
+        bundled = {"id": "bundled", "lat": 1.0, "lon": 2.0}
+        provider = {
+            "id": "tfl", "lat": 3.0, "lon": 4.0,
+            "additionalProperties": [{"key": "imageUrl", "value": "https://example.invalid/cam.jpg"}],
+        }
+        source = osint._sources["cameras"]
+        with (patch.object(osint, "_load_bundled_cctv", return_value=[bundled]),
+              patch.object(osint, "_COLLECTORS", {"cameras": osint._collect_cameras}),
+              patch.object(osint, "_read_json", side_effect=[
+                  OSError("offline"), {}, [provider], OSError("offline"), [], OSError("offline"),
+              ])):
+            osint.collect_snapshot(force=True)
+            self.assertEqual(source["status"], "STALE")
+            self.assertEqual(source["last_success_at"], "")
+            self.assertEqual(osint._collections["cameras"], [bundled])
+            self.assertEqual(osint._histories["cameras"], [])
+
+            osint.collect_snapshot(force=True)
+            success = source["last_success_at"]
+            self.assertTrue(success)
+            self.assertEqual(source["status"], "PARTIAL")
+            self.assertEqual([row["id"] for row in osint._collections["cameras"]], ["bundled", "tfl"])
+
+            with patch.object(osint, "_utc_now", return_value="2099-01-01T00:00:00Z"):
+                osint.collect_snapshot(force=True)
+            self.assertEqual(source["status"], "STALE")
+            self.assertEqual(source["last_success_at"], success)
+            self.assertEqual(source["last_attempt_at"], "2099-01-01T00:00:00Z")
+            self.assertEqual([row["id"] for row in osint._collections["cameras"]], ["bundled", "tfl"])
+            self.assertEqual(osint._histories["cameras"], [2])
 
     def test_evidence_resolves_backend_record_and_is_idempotent(self) -> None:
         row = self.seed()

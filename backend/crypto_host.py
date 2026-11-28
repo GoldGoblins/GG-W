@@ -669,7 +669,7 @@ def _run_strategy_factory_job() -> None:
     try:
         report = crypto_strategy_factory.run_factory(_factory_frames())
         with _strategy_factory_lock:
-            _strategy_factory_job["state"] = "done"
+            _strategy_factory_job["state"] = "error" if report.get("state") == "ERROR" else "done"
             _strategy_factory_job["note"] = str(report.get("note") or "")
             _strategy_factory_job["result"] = report
     except Exception as exc:
@@ -740,7 +740,7 @@ def _run_desk_job() -> None:
     try:
         report = crypto_desk.run_desk(_factory_frames())
         with _desk_lock:
-            _desk_job["state"] = "done"
+            _desk_job["state"] = "error" if report.get("state") == "ERROR" else "done"
             _desk_job["note"] = str(report.get("note") or "")
             _desk_job["result"] = report
     except Exception as exc:

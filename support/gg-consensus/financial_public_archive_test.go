@@ -31,11 +31,28 @@ import (
 // This is not claimed to be a live consensus run; that evidence is separate.
 func financialFixtureSDKChain(t *testing.T, genesis Genesis, anchor, root string, state State, signerGroups ...[]cmted.PrivKey) *types.SignedHeader {
 	t.Helper()
+	set := validatorSet(genesis)
+	_, _, _, keys := testGenesis()
+	if len(signerGroups) > 0 {
+		keys = signerGroups[0]
+	}
+	return financialFixtureSDKChainWithSchedule(t, genesis, anchor, root, state, keys,
+		func(int64) (*types.ValidatorSet, *types.ValidatorSet) { return set, set })
+}
+
+func financialFixtureSDKChainWithSchedule(t *testing.T, genesis Genesis, anchor, root string, state State, keys []cmted.PrivKey,
+	sets func(int64) (*types.ValidatorSet, *types.ValidatorSet)) *types.SignedHeader {
+	t.Helper()
 	journal, err := leveldb.OpenFile(filepath.Join(root, "gg-financial-dag.leveldb"), &opt.Options{ReadOnly: true, ErrorIfMissing: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer journal.Close()
+	ctx := context.Background()
+	history, err := openFinancialHistory(ctx, journal, root, anchor, genesis.FinancialDAG.hash(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	directory := filepath.Join(root, "data")
 	if os.Mkdir(directory, 0700) != nil {
 		t.Fatal("SDK directory")
@@ -46,21 +63,17 @@ func financialFixtureSDKChain(t *testing.T, genesis Genesis, anchor, root string
 	}
 	defer db.Close()
 	store := cmtstore.NewBlockStore(db)
-	set := validatorSet(genesis)
-	_, _, _, keys := testGenesis()
-	if len(signerGroups) > 0 {
-		keys = signerGroups[0]
-	}
 	previous := types.BlockID{}
 	commit := &types.Commit{}
 	before := initialState(genesis, anchor).StateRoot
 	when, _ := dagDecimalNs(genesis.FinancialDAG.StartedAtNs)
 	var result *types.SignedHeader
 	for height := int64(1); height <= state.Height+1; height++ {
+		set, next := sets(height)
 		txs := types.Txs{}
 		after := before
 		if height <= state.Height {
-			raw, err := journal.Get([]byte(financialHeightKey(height)), nil)
+			raw, err := history.get(ctx, financialHeightKey(height))
 			var entry financialJournalEntry
 			if err != nil || decodeStrict(raw, &entry) != nil {
 				t.Fatal("journal", err)
@@ -80,7 +93,7 @@ func financialFixtureSDKChain(t *testing.T, genesis Genesis, anchor, root string
 		block.Header.Time = time.Unix(0, when).UTC()
 		block.Header.LastBlockID = previous
 		block.Header.ValidatorsHash = set.Hash()
-		block.Header.NextValidatorsHash = set.Hash()
+		block.Header.NextValidatorsHash = next.Hash()
 		block.Header.AppHash = application
 		block.Header.ConsensusHash = genesisDoc(genesis).ConsensusParams.Hash()
 		block.Header.ProposerAddress = set.Validators[0].Address

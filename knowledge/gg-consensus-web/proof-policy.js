@@ -2,8 +2,15 @@
 "use strict";
 (function (scope) {
   const MAX_BYTES = 256 * 1024;
-  const CODES = new Set(["GG_PROOF_LIMIT", "GG_PROOF_INVALID", "GG_PROOF_PIN_MISMATCH"]);
+  const CODES = new Set(["GG_PROOF_LIMIT", "GG_PROOF_INVALID", "GG_PROOF_PIN_MISMATCH", "GG_PROOF_WALLET_ADDRESS"]);
   function fail(code) { throw new Error(code); }
+  function pinWallet(trust, address) {
+    if (address === "") return trust;
+    if (typeof address !== "string" || !/^0x[0-9a-f]{64}$/.test(address)) fail("GG_PROOF_WALLET_ADDRESS");
+    const expected = address.slice(2);
+    if (trust.expected_financial_account !== undefined && trust.expected_financial_account !== expected) fail("GG_PROOF_PIN_MISMATCH");
+    return { ...trust, expected_financial_account: expected };
+  }
   function strictParse(raw, locations) {
     if (typeof raw !== "string" || raw.length === 0 || new TextEncoder().encode(raw).length > MAX_BYTES) fail("GG_PROOF_LIMIT");
     let offset = 0;
@@ -80,6 +87,9 @@
       { range: locations.genesis, value: canonical(trust.genesis) },
       { range: locations.genesis_hash, value: JSON.stringify(trust.genesis_hash) }
     ];
+    const registry = trust.expected_financial_registry;
+    if (registry?.namespace === "holder_fees" &&
+        (typeof trust.expected_financial_account !== "string" || registry.key !== trust.expected_financial_account)) fail("GG_PROOF_PIN_MISMATCH");
     // An authenticated absence path can cover several missing addresses.
     // Bind the requested wallet account separately from provider proof data.
     if (value.financial_account !== undefined || trust.expected_financial_account !== undefined) {
@@ -118,14 +128,40 @@
           !/^(0|[1-9][0-9]{0,19})$/.test(leaf.balance_atomic) || typeof leaf.nonce !== "string" ||
           !/^(0|[1-9][0-9]{0,19})$/.test(leaf.nonce))) fail("GG_PROOF_INVALID");
       if (!exists && leaf !== null) fail("GG_PROOF_INVALID");
-      return { address, balance_atomic: exists ? leaf.balance_atomic : "0", nonce: exists ? leaf.nonce : "0",
-        exists, symbol: value.state.symbol, decimals: value.state.decimals };
+      const account = { address, exists, symbol: value.state.symbol, decimals: value.state.decimals };
+      return exists ? { ...account, balance_atomic: leaf.balance_atomic, nonce: leaf.nonce } : account;
     }
     if (result.account_proof_verified !== true) return null;
     const leaf = value.account_proof.leaf;
     return { address: leaf.address, balance_atomic: leaf.balance_atomic, symbol: value.state.symbol, decimals: value.state.decimals };
   }
-  const api = { pinPacket, strictParse, publicError, verifiedAccount, MAX_BYTES };
+  function isUint64(value) {
+    return typeof value === "string" && /^(0|[1-9][0-9]{0,19})$/.test(value) &&
+      (value.length < 20 || value <= "18446744073709551615");
+  }
+  function verifiedHolder(trust, result) {
+    if (!result || result.verified !== true) return null;
+    const registry = trust.expected_financial_registry;
+    const accrual = result.financial_holder_fee_accrued_atomic;
+    const credit = result.financial_holder_fee_credit;
+    const isAccrual = registry?.namespace === "holder_fees";
+    if (!isAccrual && accrual === undefined && credit === undefined) return null;
+    const account = result.verified_account;
+    if (!account || account.exists !== true || account.address !== trust.expected_financial_account ||
+        result.financial_registry_verified !== true || !registry ||
+        result.financial_registry_namespace !== registry.namespace || result.financial_registry_key !== registry.key) fail("GG_PROOF_INVALID");
+    if (isAccrual) {
+      if (registry.key !== account.address || !isUint64(accrual) || credit !== undefined) fail("GG_PROOF_INVALID");
+      return { kind: "accrual", amount_atomic: accrual, address: account.address };
+    }
+    if (registry.namespace !== "operations" || result.financial_registry_exists !== true ||
+        accrual !== undefined || !credit || credit.schema !== "gg.financial.operation-receipt.v3" ||
+        credit.kind !== "HOLDER_FEE_CREDITED" || credit.sender !== account.address ||
+        !isUint64(credit.credit_atomic) || credit.credit_atomic === "0" || !isUint64(credit.fee_atomic) ||
+        !isUint64(credit.height) || credit.height === "0") fail("GG_PROOF_INVALID");
+    return { kind: "credit", amount_atomic: credit.credit_atomic, fee_atomic: credit.fee_atomic, address: account.address, height: credit.height };
+  }
+  const api = { pinPacket, pinWallet, strictParse, publicError, verifiedAccount, verifiedHolder, MAX_BYTES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else scope.GGProofPolicy = api;
 })(globalThis);

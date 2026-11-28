@@ -13,6 +13,7 @@ Item {
 
     signal activeObjectChanged(string objectId, string title)
     signal knowledgePromptRequested(string text)
+    signal dataVaultReferenceRequested(string branch, string path, string source)
 
     property var liveAidBackend: null
     property bool editorLoaded: false
@@ -32,6 +33,8 @@ Item {
     property string externalChangePath: ""
     property string externalChangeText: ""
     property string externalChangeKind: ""
+    property var vaultFiles: ({})
+    property var vaultDocument: null
     readonly property bool codeAuthoringActive:
         root.editorLoaded
         && root.currentObjectType === "CODE_FILE"
@@ -39,6 +42,7 @@ Item {
     readonly property bool codeSaveAvailable:
         root.currentObjectType === "CODE_FILE"
         && root.currentObjectProvenance === "REAL_UI_STATE"
+        && (!root.vaultDocument || root.vaultDocument.editable)
     readonly property string editorText: codeEditor.text
     property string liveAidState: "IDLE"
     property var liveAidDiagnostics: []
@@ -187,6 +191,8 @@ Item {
     }
 
     function saveCodeBuffer() {
+        if (root.vaultDocument)
+            return root.saveVaultBuffer()
         if (!root.codeSaveAvailable) {
             root.liveAidEvidenceSummary =
                 "LOCAL FILE BUFFER · SAVE THROUGH CODEX OR TERMINAL"
@@ -203,6 +209,8 @@ Item {
     }
 
     function externalChangeMatchesCurrent(path, kind) {
+        if (root.vaultDocument)
+            return false
         var p = String(path || "")
         var k = String(kind || "")
 
@@ -347,6 +355,7 @@ Item {
     }
 
     function resetAuthoringBuffer() {
+        root.vaultDocument = null
         root.editorLoaded = false
         root.editorDirty = false
         root.editorBaseText = ""
@@ -587,6 +596,9 @@ Item {
     property string engineTarget: "GROK_TUI"
     property string hostKind: "CODE"
     property string pendingCryptoSection:""
+    property var pendingCryptoView: null
+    readonly property var cryptoView: cryptoPane.hostAttached && cryptoPane.item
+        ? cryptoPane.item.viewPosition : pendingCryptoView
     property bool keepExternal: false
     property bool keepGameEngine: false
     property bool keepResearch: false
@@ -595,6 +607,10 @@ Item {
         if (hostKind === "MARKETPLACE") {
             root.setHostKind("MARKETPLACE")
             return
+        }
+        if (hostKind !== "CRYPTO") {
+            root.pendingCryptoSection = ""
+            root.pendingCryptoView = null
         }
         if (hostKind !== "WEB" && root.pendingWebOpPayload.length === 0)
             root.cancelWebOperator(String(root._webOpCurrent.command_id || ""), "PANE_HIDDEN")
@@ -648,7 +664,6 @@ Item {
     property bool sitePreviewRunning: false
     property string sitePreviewOrigin: ""
     property bool sitePreviewFullscreen: false
-    property alias snippetModel: siteFileModel
     ListModel { id: siteFileModel }
 
     signal chatWidthRatioRequested(real value)
@@ -965,16 +980,14 @@ Item {
     }
 
     function openCrypto(section) {
+        root.pendingCryptoView = null
         root.pendingCryptoSection = String(section || "WALLET")
         root.setHostKind("CRYPTO")
         if (root.hostKind !== "CRYPTO") {
             root.pendingCryptoSection = ""
             return
         }
-        if (cryptoPane.item) {
-            cryptoPane.item.navigateSpace(root.pendingCryptoSection)
-            root.pendingCryptoSection = ""
-        }
+        cryptoPane.applyPendingSection()
     }
 
     function setHostKind(kind) {
@@ -989,18 +1002,14 @@ Item {
             return
         }
         if (requestedKind === "MARKETPLACE") {
+            root.pendingCryptoView = null
             root.pendingCryptoSection = "MARKETPLACE"
             root.setHostKind("CRYPTO")
             if (root.hostKind !== "CRYPTO") {
                 root.pendingCryptoSection = ""
                 return
             }
-            Qt.callLater(function() {
-                if (root.hostKind === "CRYPTO" && cryptoPane.item && root.pendingCryptoSection.length) {
-                    cryptoPane.item.navigateSpace(root.pendingCryptoSection)
-                    root.pendingCryptoSection = ""
-                }
-            })
+            cryptoPane.applyPendingSection()
             return
         }
         kind = requestedKind
@@ -1013,6 +1022,8 @@ Item {
         root.hostKind = kind
         if (kind === "GAME_ENGINE")
             root.keepGameEngine = true
+        if (kind === "CODE" && root.vaultDocument)
+            return
         if (kind === "CRYPTO" || kind === "MARKETPLACE" || kind === "TMOG" || kind === "OSINT" || kind === "KNOWLEDGE" || kind === "QIP" || kind === "MEDIA" || kind === "DRAW" || kind === "GAME_ENGINE" || kind === "NODES" || kind === "FLOW" || kind === "RESEARCH")
             return
         if (
@@ -1081,6 +1092,7 @@ Item {
             || id.indexOf("ws.web.stub.") === 0
             || id.indexOf("ws.site.current.") === 0
             || id.indexOf("ws.site.file.") === 0
+            || id.indexOf("ws.vault.file.") === 0
     }
 
     function scratchHost() {
@@ -1139,6 +1151,8 @@ Item {
     }
 
     function saveScratchBuffer() {
+        if (root.vaultDocument)
+            return root.saveVaultBuffer()
         if (String(root.currentObjectId).indexOf("ws.site.file.") === 0)
             return root.saveSiteBuffer()
         return root.saveScratchAs(root.scratchFileName())
@@ -1154,6 +1168,8 @@ Item {
     }
 
     function openSaveAsDialog() {
+        if (root.vaultDocument)
+            return
         var host = root.scratchHost()
         var folder = "file:///home/GG/.local/state/goldgoblins/gg-ai-desktop/scratch"
         var name = root.scratchFileName()
@@ -1259,6 +1275,8 @@ Item {
         if (index < 0 || index >= workspaceObjects.count)
             return
         var item = workspaceObjects.get(index)
+        var objectId = item.objectId
+        var vaultFile = root.vaultFiles[objectId]
         if (
             item.objectType === "WEBSITE"
             && item.provenanceClass === "REAL_UI_STATE"
@@ -1277,8 +1295,13 @@ Item {
             && item.objectType === "CODE_FILE"
             && item.provenanceClass === "REAL_UI_STATE"
             && root.editorDirty
-        )
+        ) {
+            if (vaultFile) {
+                root.liveAidEvidenceSummary = "Spara eller kasta ändringarna innan du stänger filen."
+                return
+            }
             root.saveScratchBuffer()
+        }
         var host = root.scratchHost()
         if (
             host !== null
@@ -1288,10 +1311,14 @@ Item {
         var closedKind = root.hostKindForType(item.objectType)
         var wasCurrent = index === root.currentIndex
         workspaceObjects.remove(index)
+        if (vaultFile)
+            delete root.vaultFiles[objectId]
         if (root.currentIndex > index)
             root.currentIndex -= 1
         if (!wasCurrent)
             return
+        if (vaultFile)
+            root.resetAuthoringBuffer()
         root.setHostKind(closedKind)
     }
 
@@ -1374,14 +1401,91 @@ Item {
     }
 
     function chooseSnippet(relative) {
-        root.ensureSiteCodeObject(relative)
-        if (root.hostKind === "CODE")
-            root.activate(root.ensureSiteCodeObject(relative))
-        else
-            root.openSiteFile(relative)
+        var index = root.ensureSiteCodeObject(relative)
+        var id = workspaceObjects.get(index).objectId
+        root.activate(index)
+        return root.currentObjectId === id
+    }
+
+    function openVaultFile(branch, path, document) {
+        for (var i = 0; i < workspaceObjects.count; ++i) {
+            var item = workspaceObjects.get(i)
+            if (root.vaultFiles[item.objectId] && item.sourcePath === document.source) {
+                if (!root.editorDirty) {
+                    root.vaultFiles[item.objectId] = {branch: branch, path: path}
+                    if (root.currentObjectId === item.objectId)
+                        root.loadVaultBuffer(document)
+                }
+                root.activate(i, document)
+                return root.currentObjectId === item.objectId
+            }
+        }
+        if (root.editorDirty) {
+            root.hostKind = "CODE"
+            root.liveAidEvidenceSummary = "Spara det öppna dokumentet innan du byter fil."
+            return false
+        }
+        var id = "ws.vault.file." + root.nextInstanceSerial++
+        root.vaultFiles[id] = {branch: branch, path: path}
+        workspaceObjects.append({
+            objectId: id,
+            title: document.label,
+            objectType: "CODE_FILE",
+            provenanceClass: "REAL_UI_STATE",
+            sourcePath: document.source,
+            activityState: "IDLE"
+        })
+        root.activate(workspaceObjects.count - 1, document)
+        return true
+    }
+
+    function loadVaultBuffer(document) {
+        root.vaultDocument = document
+        root.editorLoaded = false
+        root.editorSourceName = document.source
+        root.editorLanguage = document.label.split(".").pop()
+        root.editorBaseText = document.text
+        codeEditor.text = document.text
+        codeEditor.cursorPosition = 0
+        root.editorDirty = false
+        root.editorLoaded = true
+        root.editorFeedbackState = "SYNCED"
+        root.liveAidEvidenceSummary = document.editable ? "DATAVALV" : "DATAVALV · LÄSLÄGE"
+        root.updateEditorCursor()
+    }
+
+    function saveVaultBuffer() {
+        if (!root.vaultDocument.editable)
+            return false
+        var file = root.vaultFiles[root.currentObjectId]
+        var document = JSON.parse(root.scratchHost().dataVaultSave(file.branch, file.path, root.vaultDocument.revision, codeEditor.text))
+        if (document.error) {
+            root.liveAidEvidenceSummary = document.error
+            return false
+        }
+        root.vaultDocument = document
+        root.editorBaseText = document.text
+        root.editorDirty = false
+        root.editorFeedbackState = "SAVED"
+        root.liveAidEvidenceSummary = "Sparat i originalfilen."
+        return true
+    }
+
+    function followVaultLink(link) {
+        var file = root.vaultFiles[root.currentObjectId]
+        var host = root.scratchHost()
+        var result = JSON.parse(host.dataVaultFollow(file.branch, file.path, link.path, link.wiki))
+        var document = result.error ? result : JSON.parse(host.dataVaultRead(file.branch, result.path))
+        if (document.error || document.text === undefined) {
+            root.liveAidEvidenceSummary = document.error || document.message || "Filen öppnas från Datavalvet."
+            return
+        }
+        root.openVaultFile(file.branch, result.path, document)
     }
 
     function openSiteFile(relative) {
+        if (root.vaultDocument)
+            return
         var host = root.scratchHost()
         if (host === null)
             return
@@ -2100,6 +2204,8 @@ Item {
     }
 
     function openScratchBuffer() {
+        if (root.vaultDocument)
+            return
         var host = root.scratchHost()
         var name = root.scratchFileName()
         var body = ""
@@ -2134,6 +2240,8 @@ Item {
         var p = String(path || "")
         var body = String(text || "")
         var k = String(kind || "")
+        if (root.vaultDocument && k !== "site-dir")
+            return
         if (k === "site-dir") {
             root.refreshSiteFiles()
             if (
@@ -2192,7 +2300,7 @@ Item {
         }
     }
 
-    function activate(index) {
+    function activate(index, vaultData) {
         if (index < 0 || index >= workspaceObjects.count)
             return
         var item = workspaceObjects.get(index)
@@ -2203,6 +2311,19 @@ Item {
             root.settingsOpen = false
             root.hostKind = root.hostKindForType(item.objectType)
             return
+        }
+        var vaultFile = root.vaultFiles[item.objectId]
+        if (root.editorDirty && (vaultFile || root.vaultDocument)) {
+            root.hostKind = "CODE"
+            root.liveAidEvidenceSummary = "Spara det öppna dokumentet innan du byter fil."
+            return
+        }
+        if (vaultFile && !vaultData) {
+            vaultData = JSON.parse(root.scratchHost().dataVaultRead(vaultFile.branch, vaultFile.path))
+            if (vaultData.error || vaultData.text === undefined) {
+                root.liveAidEvidenceSummary = vaultData.error || vaultData.message || "Filen är inte tillgänglig."
+                return
+            }
         }
         root.settingsOpen = false
         root.currentIndex = index
@@ -2217,16 +2338,25 @@ Item {
         root.resetAuthoringBuffer()
         root.syncObjectActivities()
 
+        if (vaultFile) {
+            root.loadVaultBuffer(vaultData)
+            return
+        }
+
         if (
             item.objectType === "CODE_FILE"
             && item.provenanceClass === "REAL_UI_STATE"
         ) {
             if (String(item.sourcePath || "").length > 0)
                 Qt.callLater(function() {
-                    root.openSiteFile(item.sourcePath)
+                    if (root.currentObjectId === item.objectId)
+                        root.openSiteFile(item.sourcePath)
                 })
             else
-                Qt.callLater(root.openScratchBuffer)
+                Qt.callLater(function() {
+                    if (root.currentObjectId === item.objectId)
+                        root.openScratchBuffer()
+                })
             return
         }
 
@@ -3065,6 +3195,7 @@ Item {
             && root.hostKind === "CODE"
             && root.currentObjectProvenance === "REAL_UI_STATE"
             && root.currentObjectType === "CODE_FILE"
+            && (!root.vaultDocument || root.vaultDocument.editable)
         anchors.right: parent.right
         anchors.rightMargin: 88
         anchors.top: parent.top
@@ -3095,6 +3226,7 @@ Item {
 
             GGText { colorKey: "ui.WorkspaceSurface.10";
                 objectName: "workspaceSaveScratchButton"
+                visible: !root.vaultDocument
                 height: 18
                 verticalAlignment: Text.AlignVCenter
                 text: "SAVE AS"
@@ -3152,7 +3284,9 @@ Item {
                     : "GENERATING"
             )
             : (root.hostKind === "CRYPTO"
-                ? ((cryptoPane.item && cryptoPane.item.workspaceNetworkLabel) || "LÄSLÄGE / LABB")
+                ? (cryptoPane.status === Loader.Error ? "CRYPTO · LADDNINGSFEL"
+                    : !cryptoPane.hostAttached || !cryptoPane.item ? "LADDAR CRYPTO…"
+                    : cryptoPane.item.workspaceNetworkLabel)
                 : (root.hostKind === "MARKETPLACE"
                     ? ((marketplacePane.item && marketplacePane.item.workspaceNetworkLabel) || "PUBLIKT / LOKALT")
                     : (root.hostKind === "GAME_ENGINE"
@@ -3306,13 +3440,52 @@ Item {
                         onKeepExternalRequested: root.keepExternalBuffer()
                     }
 
+                    Flow {
+                        id: vaultCodeActions
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: codeRunnerBar.bottom
+                        anchors.leftMargin: 2
+                        anchors.rightMargin: 2
+                        height: visible ? implicitHeight : 0
+                        visible: root.vaultDocument !== null
+                        spacing: 6
+
+                        ComboBox {
+                            id: vaultLinks
+                            objectName: "codeDataVaultLinks"
+                            width: Math.min(240, vaultCodeActions.width)
+                            visible: count > 0
+                            enabled: !root.editorDirty
+                            textRole: "label"
+                            currentIndex: -1
+                            displayText: "Länkar i anteckningen"
+                            model: root.vaultDocument ? root.vaultDocument.links : []
+                            onActivated: function(index) { root.followVaultLink(model[index]) }
+                        }
+
+                        GgButton {
+                            text: "Lägg filreferens i chatten"
+                            onClicked: {
+                                var file = root.vaultFiles[root.currentObjectId]
+                                root.dataVaultReferenceRequested(file.branch, file.path, root.vaultDocument.source)
+                            }
+                        }
+
+                        GgButton {
+                            text: "Kasta osparade ändringar"
+                            visible: root.editorDirty
+                            onClicked: root.loadVaultBuffer(root.vaultDocument)
+                        }
+                    }
+
                     ScrollView {
                         id: codeScroll
                         objectName: "workspaceCodeScroll"
                         anchors.fill: parent
                         anchors.leftMargin: 2
                         anchors.rightMargin: 2
-                        anchors.topMargin: codeRunnerBar.implicitHeight + 6
+                        anchors.topMargin: codeRunnerBar.implicitHeight + vaultCodeActions.height + 6
                         anchors.bottomMargin: 8
                         clip: true
                         ScrollBar.horizontal: GgScrollBar { property string uiColorScope: "ui.widget.WorkspaceSurface.GgScrollBar.4";}
@@ -3322,7 +3495,7 @@ Item {
                             id: codeEditor
                             objectName: "workspaceCodeEditor"
                             enabled: root.editorLoaded
-                            readOnly: false
+                            readOnly: root.vaultDocument !== null && !root.vaultDocument.editable
                             selectByMouse: true
                             selectByKeyboard: true
                             persistentSelection: true
@@ -3343,6 +3516,8 @@ Item {
                             }
 
                             Keys.onPressed: function(event) {
+                                if (codeEditor.readOnly)
+                                    return
                                 if (event.key !== Qt.Key_Tab)
                                     return
                                 var start = codeEditor.selectionStart
@@ -3897,29 +4072,69 @@ Item {
                 }
             }
 
-            DeferredSurface { property string uiColorScope: "ui.widget.WorkspaceSurface.DeferredSurface.8";
+            Loader { property string uiColorScope: "ui.widget.WorkspaceSurface.DeferredSurface.8";
                 id: cryptoPane
                 objectName: "workspaceCryptoPane"
+                property bool hostAttached: false
+                readonly property bool selected: !root.settingsOpen && root.hostKind === "CRYPTO"
+                property bool loadRequested: false
+                property bool retryUsed: false
+                property bool waitingToRetry: false
                 z: 20
                 anchors.fill: parent
                 anchors.bottomMargin: 0
-                active: !root.settingsOpen && root.hostKind === "CRYPTO"
-                visible: active
-                surfaceUrl: Qt.resolvedUrl("CryptoSurface.qml")
-                surfaceProperties: ({
-                    objectName: "workspaceCryptoPane",
-                    surfaceHost: Qt.binding(function() { return root.scratchHost() }),
-                    frameBorder: Qt.binding(function() { return root.frameBorder }),
-                    frameRadius: Qt.binding(function() { return root.frameRadius })
-                })
-                onLoaded: {
-                    if (root.pendingCryptoSection) {
+                // The enclosing workspace is already set up asynchronously.
+                // Finish this child in one pass so a workspace replacement
+                // cannot tear down its context halfway through incubation.
+                active: selected && loadRequested && !waitingToRetry
+                visible: active && hostAttached
+                sourceComponent: cryptoContent
+                Component {
+                    id: cryptoContent
+                    CryptoSurface {
+                        frameBorder: root.frameBorder
+                        frameRadius: root.frameRadius
+                    }
+                }
+                function retryLoad() {
+                    if (!selected || retryUsed || status !== Loader.Error)
+                        return
+                    retryUsed = true
+                    waitingToRetry = true
+                    sourceComponent = cryptoContent
+                    Qt.callLater(function() { cryptoPane.waitingToRetry = false })
+                }
+                function applyPendingSection(attaching) {
+                    if ((hostAttached || attaching === true) && active && item && root.pendingCryptoSection) {
                         item.navigateSpace(root.pendingCryptoSection)
                         root.pendingCryptoSection = ""
                     }
                 }
+                function attachHost() {
+                    if (!active || status !== Loader.Ready || !item)
+                        return
+                    if (root.pendingCryptoView) {
+                        item.restoreViewPosition(root.pendingCryptoView)
+                        root.pendingCryptoView = null
+                    }
+                    applyPendingSection(true)
+                    item.surfaceHost = Qt.binding(function() { return root.scratchHost() })
+                    hostAttached = true
+                }
+                onActiveChanged: if (!active) hostAttached = false
+                onSelectedChanged: {
+                    if (selected) {
+                        Qt.callLater(function() { cryptoPane.loadRequested = cryptoPane.selected })
+                    } else {
+                        loadRequested = false
+                        retryUsed = false
+                    }
+                }
+                onStatusChanged: if (status === Loader.Error) Qt.callLater(retryLoad)
+                // Connect the backend after QML has finalized the whole pane.
+                onLoaded: Qt.callLater(attachHost)
                 Connections {
-                    target: cryptoPane.item
+                    target: cryptoPane.hostAttached ? cryptoPane.item : null
                     function onWalletLabelChanged(label) {
                         root.cryptoWalletLabel = label
                         var win = root.Window.window
@@ -3949,7 +4164,7 @@ Item {
                 })
                 Connections {
                     target: marketplacePane.item
-                    function onCryptoRequested(section) { root.pendingCryptoSection=section;root.setHostKind("CRYPTO");Qt.callLater(function(){if(cryptoPane.item){cryptoPane.item.navigateSpace(section);root.pendingCryptoSection=""}}) }
+                    function onCryptoRequested(section) { root.openCrypto(section) }
                 }
             }
 
@@ -4532,6 +4747,7 @@ Item {
         }
 
         GGText { colorKey: "ui.WorkspaceSurface.36";
+            objectName: "workspaceCryptoTab"
             text: "CRYPTO"
             color: root.hostKind === "CRYPTO" ? RuntimeTheme.GGTheme.text : RuntimeTheme.GGTheme.muted
             font.family: "monospace"

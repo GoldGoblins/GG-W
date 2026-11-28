@@ -1,6 +1,6 @@
 {
   "schema": "gg.dagoblin.delivery-contract.v1",
-  "state": "SOURCE5_EXACT_SOURCE_RUNTIME_PENDING",
+  "state": "ACTIVE_TESTNET_COMPLETION_DESKTOP_CLI_ACCEPTANCE_PENDING",
   "original_intent": [
     "Real5000TX/block and hundredsblocks/s; actual validated network traffic, not graph/render/replica-drain rates.",
     "Slower nodes work at their own pace without globally gating fast producers.",
@@ -9,25 +9,38 @@
   ],
   "assumptions_to_confirm_before_final_benchmark": {
     "blocks_per_second_working_target": 200,
+    "blocks_per_second_target_range": [
+      200,
+      300
+    ],
     "transactions_per_block": 5000,
     "derived_unique_transactions_per_second": 1000000,
-    "status": "WORKING_TARGET_NOT_USER_CONFIRMED_OR_MEASURED"
+    "derived_unique_transactions_per_second_range": [
+      1000000,
+      1500000
+    ],
+    "status": "USER_CONFIRMED_TARGET_NOT_MEASURED"
   },
   "delivery_order": [
     {
-      "phase": "CODE",
-      "state": "INCOMPLETE_CAPACITY_CONTINUOUS_STORAGE_AND_CURRENT_ACCEPTANCE",
-      "gate": "All implementation criteria and local regression checks pass; frozen version and exact release artifacts. No incremental device updates/bootstrap cycles."
+      "phase": "COHERENT_CODE_AND_LOCAL_REGRESSION",
+      "state": "ACTIVE",
+      "gate": "Fix applicable known blockers and freeze a reviewed source. Preserve version-bound regression evidence; it does not complete the whole goal."
     },
     {
-      "phase": "NETWORK_ACCEPTANCE",
-      "state": "NOT_STARTED",
-      "gate": "One integrated physical/network acceptance suite on the frozen version covers the complete chain and failure/recovery cases. New defects invalidate the affected claims and require correction/reverification."
+      "phase": "LOCAL_DESKTOP_CLI_ACCEPTANCE",
+      "state": "PENDING",
+      "gate": "A real Desktop-observed node and a separately owned GG-CLI application node complete S0-S5 evidence on the existing TESTNET, with true validator quorum and no duplicate owned submissions."
     },
     {
-      "phase": "PRODUCTION_LIKE_TESTNET",
-      "state": "NOT_STARTED",
-      "gate": "Same implementation/protocol/state and operations intended for mainnet, with explicitly separate testnet identity,genesis and test funds. Deploy target and concrete external effects require their own chat decision."
+      "phase": "CAPACITY_OPEN_CLIENTS_AND_PHYSICAL_ACCEPTANCE",
+      "state": "PENDING",
+      "gate": "S6-S7 measure the confirmed workload and role costs and verify coherent packages on actual available Windows/Linux/Termux devices under concrete budgets and target scope."
+    },
+    {
+      "phase": "PRODUCTION_LIKE_TESTNET_RELEASE_REVIEW",
+      "state": "PENDING",
+      "gate": "S8 integrates all applicable evidence while preserving the existing TESTNET genesis/history. Public/mainnet activation, release publication and external listing/pool contacts remain separate concrete decisions."
     }
   ],
   "implementation_order": [
@@ -106,31 +119,42 @@
       ]
     }
   ],
-  "scope_rule": "No unrelated features,intermediate physical update cycles or invented new requirements. Necessary changes must map to one acceptance criterion. Record facts,findings,decisions,assumptions and unresolved blockers separately. Latestuserexplicitlyauthorizesresearchandlocalregressioniterationsacrossthisfullnetworkscope;onecoherentfinalpushonlyifreleasegatepasses.",
+  "scope_rule": "Current task: complete the whole stated TESTNET goal through concrete local implementation and bounded evidence gates. Preserve existing genesis, originals, user data and exact UI layout. No automatic Desktop restart/QML reload, Git push, mainnet/public activation, external contacts or cross-device target effects are granted by this file. Relevant existing chat approvals remain task-scoped; never mint or replay authority. Record facts, findings, decisions, assumptions and unknowns separately.",
   "current_facts": [
-    "The proposed Source5 batch preserves exact retained originals/full cold verification and adds owned progress recovery, restored replica floor/context repairs, LIGHT compatibility and exact asynchronous operator completion.",
-    "Focused diagnostics executed: historical native13 had11 passes/2 failures, historical root repair2 had1 pass/1 failure, current native1 passed with two actual restarts, historical Python11 had10 passes/1 error and the single corrected Python case passed. These version-bound diagnostics are not aggregated into all13 or full-cohort acceptance; full native/Python/QML/WASM/operator/package/capacity/physical acceptance remains pending.",
-    "No fixed TPS voting eligibility, new voter role, economic/membership policy, pruning, trusted checkpoint, public activation or capacity result is introduced."
+    "Last actual financial proof is86 unique APPLIED payments, independently verified warm/cold on the existing single-PC four-validator TESTNET. The installed native source2d593 remains unchanged; that receipt scope precedes later client glue fixes.",
+    "Current client expiry and LIGHT ownership/lock-order changes have263 passing targeted Python test executions covering253 distinct cases; actual ordinary LIGHT lifecycle SDK acceptance is pending.",
+    "The real gold-pointer Desktop payment remains pending user-owned full app restart. No new payment or reset occurred in these source-fix/regression phases.",
+    "The200-300blocks/s times5000TX/block goal, higher/lower hardware-aware rates and low-resource participation remain required; no matching measured capacity or physical-device guarantee exists.",
+    "STAT-only retained runtime507852439B leaves29018473B under the512MiB local test allowance. No safe WAL shrink was established; new16-payment workload is not yet admitted by resource evidence.",
+    "Earlier artifact05 remains a versioned102-test local patch/archive delivery. A subsequent current-source freeze/build must include the newer client fixes. No push/public/mainnet activation, new genesis or nonce reset is implied."
   ],
   "decisions": [
-    "Code for agreed whole first; local regression checks during implementation; one frozen combined network suite next; production-like testnet after that.",
-    "No automatic Desktop restart/QML reload or new bootstrap transfer method.",
-    "Do not activate real mainnet or spend real funds under LAN-task authority."
+    "Use execution_program_2026_11_13 as the active evidence-bearing plan; retain exact prior SOURCE5 metadata as historical reference.",
+    "Resolve current pending-state/mining admission safely before treating a fresh complete Desktop/CLI run as passed.",
+    "Distinguish two application endpoints from the unchanged four-validator consensus committee and one same-PC physical failure domain.",
+    "Preserve full required security checks and measure resource/performance cost; do not convert a design target into a benchmark fact.",
+    "No automatic Desktop restart/QML reload, new genesis, Git push or public/mainnet action; concrete effects remain bound to the current user task and executable contracts."
   ],
   "unresolved": [
-    "Execute the frozen whole-native/Python/QML/WASM/operator/package cohort and fix actual connected failures without weakening its evidence.",
-    "Measure bounded local capacity and scaling costs, then measure representative stronger server/quorum/network hardware before claiming5000TX/block at hundreds of blocks/s.",
-    "Complete the explicit lifetime/retention and availability strategy for SDK blockstore, per-key indexes and total original history; compact references do not bound total history.",
-    "Run the physical Windows/Linux/Termux network, slow/disconnected/rejoining-node and endurance/fault acceptance against one coherent release.",
-    "Public monetary/membership/availability/endpoint policy and independent security review remain open. Public testnet/mainnet activation requires its separate concrete decision."
+    "Resolve the existing pending original without forbidden retransmission, reset, hidden replacement or evidence loss.",
+    "Capture and correct the first-send native mining context/admission race; known-stale work must not cross the first transport boundary.",
+    "Provision and verify an independent CLI application node/account/lifecycle on the existing chain with the true unchanged validator quorum.",
+    "Run bidirectional real new payments with visible Desktop and CLI agreement, exact proof/nonce/balance audit and cold lifecycle.",
+    "Specify and test compromised-key/whole-disk rollback and cold-client historical-quorum/freshness boundaries; no universal trustless claim.",
+    "Complete real mining/pool settlement and signed versioned emergency/upgrade governance acceptance without privileged bypass.",
+    "Demonstrate the confirmed target and resource scaling on appropriate representative hardware; measure full history, bandwidth and LIGHT/mobile cost.",
+    "Freeze coherent developer/CLI packages and complete external-client plus physical Windows/Linux/Termux acceptance.",
+    "Explicitly design/specify any promised generic contract, multi-asset, atomic exchange or AMM functionality before claiming native DEX support; protocol changes retain shared governance.",
+    "Complete operational endurance, independent security review, public economic/membership/readiness documentation and final release evidence; no automatic public activation."
   ],
   "current_implementation_workflow": {
-    "user_direction_date": "2026-11-03",
-    "state": "COHERENT_LOW_SERVER_CODEC_EXECUTION_CODE_THEN_WHOLE_FROZEN_ACCEPTANCE",
-    "rule": "Build as much of every required interdependent network component as possible before the next combined local test round. Do not repeat small implementation/test/checkpoint cycles. Then debug, fix and retest the coherent implementation. Physical Windows/Linux/Termux acceptance follows the coherent release.",
+    "user_direction_date": "2026-11-13",
+    "state": "ACTIVE_GOAL_KNOWN_PENDING_ORIGINAL_THEN_DESKTOP_CLI_ACCEPTANCE",
+    "rule": "Implement and independently review the necessary connected fixes, run appropriate bounded regressions, then one coherent actual local Desktop/CLI acceptance. Continue with measured capacity and physical/open-client acceptance on applicable frozen releases. A gate may not silently waive user requirements.",
     "whole_goal_complete": false,
     "physical_acceptance_pending": true,
-    "public_activation_requires_separate_concrete_decision": true
+    "public_activation_requires_separate_concrete_decision": true,
+    "execution_program": "execution_program_2026_11_13"
   },
   "required_research": [
     "Ownsource,binaries,CLI/UIandbuildchain",
@@ -228,7 +252,7 @@
     }
   },
   "local_review_results_scope": "HISTORICAL_BEFORE_2026_11_04_CURRENT_SOURCE_COHORT; counters preserved verbatim, not current acceptance.",
-  "as_of": "2026-11-05",
+  "as_of": "2026-11-13",
   "current_acceptance_snapshot": {
     "status": "SOURCE7_LOCAL_COHERENT_FUNCTIONAL_GATES_PASSED; PACKAGE_ACCEPTANCE_EXTERNAL_RECEIPT",
     "as_of": "2026-11-05",
@@ -2133,5 +2157,1938 @@
       "source_unchanged": true,
       "owned_processes_terminal": true
     }
+  },
+  "user_direction_2026_11_13": {
+    "schema": "gg.dagoblin.user-direction.v1",
+    "confirmed_at": "2026-11-13",
+    "status": "USER_CONFIRMED_DESIGN_REQUIREMENTS_NOT_CAPACITY_ACCEPTANCE",
+    "capacity": {
+      "blocks_per_second_range": [
+        200,
+        300
+      ],
+      "transactions_per_block": 5000,
+      "derived_transactions_per_second_range": [
+        1000000,
+        1500000
+      ],
+      "lower_and_higher_rates_supported_as_design_goal": true,
+      "arbitrary_global_tps_ceiling": null,
+      "measured_target_achieved": false,
+      "counting": "UNIQUE_SDK_VERIFIED_APPLIED_PAYMENTS_NOT_PROPOSALS_OR_REPLICA_SUMS",
+      "actual_hardware_and_network_resources_set_supported_rate": true
+    },
+    "security": {
+      "no_reduced_signature_nonce_balance_quorum_or_data_checks": true,
+      "immutable_existing_genesis_and_history": true,
+      "no_automatic_duplicate_owned_submission": true,
+      "local_send_attempts_are_separate_from_peer_gossip_and_monetary_execution": true,
+      "zero_security_cost_assumed": false,
+      "optimization_must_preserve_validation_results": true,
+      "security_and_performance_regressions_must_be_measured_and_reported": true
+    },
+    "resource_design": {
+      "low_resource_participation_required": true,
+      "phones_cli_first": "ANDROID_TERMUX_PHYSICAL_RUNTIME_ACCEPTANCE_PENDING",
+      "desktop_is_optional_interface": true,
+      "distinct_light_full_validator_and_worker_roles": true,
+      "hardware_fpgas_asics_optional_not_security_authority": true,
+      "mobile_transaction_bytes_goal": "MINIMAL_RELEVANT_DATA; FEW_BYTES_IS_UNPROVEN_AND_MUST_SEPARATE_FULL_TRANSACTION_FROM_BATCH_AMORTIZED_OVERHEAD",
+      "current_ed25519_signature_bytes": 64,
+      "mobile_does_not_fetch_or_execute_all_global_payloads": true,
+      "measure_mobile_bytes_per_own_payment_and_receipt_cpu_ram_and_latency": true
+    },
+    "layers": [
+      "HARDWARE",
+      "COMMON_PROTOCOL_CORE",
+      "CLI_FUNCTIONAL_INTERFACE",
+      "OPTIONAL_GG_DESKTOP_MOBILE_WEB3_WEB2_INTERFACES"
+    ],
+    "open_ecosystem": {
+      "independent_wallets_sites_and_services": true,
+      "user_assets_require_valid_owner_authorization": true,
+      "arbitrary_contracts_amm_and_atomic_exchange_not_currently_implemented": true,
+      "interface_customization_requires_no_consensus_vote": true,
+      "shared_validation_changes_require_signed_versioned_governance_activation": true,
+      "admin_emergency_upgrade_policy": "NEW_DESIGN_REQUIREMENT_NOT_A_QUORUM_OR_SIGNING_BYPASS",
+      "assistant_has_no_independent_admin_key_or_standing_authority": true
+    },
+    "additional_direction_2026_11_15": {
+      "comparison": [
+        "Kaspa",
+        "Solana",
+        "Sui",
+        "Bitchat/Cashu"
+      ],
+      "carriers": "GSM/radio/phone links for same signed transactions and verification data",
+      "modularity": "Passive discovery + interchangeable supported adapters; adapt at connection without changing ledger rules.",
+      "finality": "Originating phone need not reconnect if another bearer reaches valid quorum. Permanent absence of all quorum paths is required by user but unresolved, not marked passed.",
+      "no_exploit_guarantee_claimed": false
+    }
+  },
+  "historical_execution_metadata_before_goal_2026_11_13": {
+    "scope": "Exact prior active execution metadata, retained as historical evidence; it grants no current acceptance or action authority.",
+    "metadata": {
+      "state": "SOURCE5_EXACT_SOURCE_RUNTIME_PENDING",
+      "as_of": "2026-11-05",
+      "scope_rule": "No unrelated features,intermediate physical update cycles or invented new requirements. Necessary changes must map to one acceptance criterion. Record facts,findings,decisions,assumptions and unresolved blockers separately. Latestuserexplicitlyauthorizesresearchandlocalregressioniterationsacrossthisfullnetworkscope;onecoherentfinalpushonlyifreleasegatepasses.",
+      "delivery_order": [
+        {
+          "phase": "CODE",
+          "state": "INCOMPLETE_CAPACITY_CONTINUOUS_STORAGE_AND_CURRENT_ACCEPTANCE",
+          "gate": "All implementation criteria and local regression checks pass; frozen version and exact release artifacts. No incremental device updates/bootstrap cycles."
+        },
+        {
+          "phase": "NETWORK_ACCEPTANCE",
+          "state": "NOT_STARTED",
+          "gate": "One integrated physical/network acceptance suite on the frozen version covers the complete chain and failure/recovery cases. New defects invalidate the affected claims and require correction/reverification."
+        },
+        {
+          "phase": "PRODUCTION_LIKE_TESTNET",
+          "state": "NOT_STARTED",
+          "gate": "Same implementation/protocol/state and operations intended for mainnet, with explicitly separate testnet identity,genesis and test funds. Deploy target and concrete external effects require their own chat decision."
+        }
+      ],
+      "current_facts": [
+        "The proposed Source5 batch preserves exact retained originals/full cold verification and adds owned progress recovery, restored replica floor/context repairs, LIGHT compatibility and exact asynchronous operator completion.",
+        "Focused diagnostics executed: historical native13 had11 passes/2 failures, historical root repair2 had1 pass/1 failure, current native1 passed with two actual restarts, historical Python11 had10 passes/1 error and the single corrected Python case passed. These version-bound diagnostics are not aggregated into all13 or full-cohort acceptance; full native/Python/QML/WASM/operator/package/capacity/physical acceptance remains pending.",
+        "No fixed TPS voting eligibility, new voter role, economic/membership policy, pruning, trusted checkpoint, public activation or capacity result is introduced."
+      ],
+      "decisions": [
+        "Code for agreed whole first; local regression checks during implementation; one frozen combined network suite next; production-like testnet after that.",
+        "No automatic Desktop restart/QML reload or new bootstrap transfer method.",
+        "Do not activate real mainnet or spend real funds under LAN-task authority."
+      ],
+      "unresolved": [
+        "Execute the frozen whole-native/Python/QML/WASM/operator/package cohort and fix actual connected failures without weakening its evidence.",
+        "Measure bounded local capacity and scaling costs, then measure representative stronger server/quorum/network hardware before claiming5000TX/block at hundreds of blocks/s.",
+        "Complete the explicit lifetime/retention and availability strategy for SDK blockstore, per-key indexes and total original history; compact references do not bound total history.",
+        "Run the physical Windows/Linux/Termux network, slow/disconnected/rejoining-node and endurance/fault acceptance against one coherent release.",
+        "Public monetary/membership/availability/endpoint policy and independent security review remain open. Public testnet/mainnet activation requires its separate concrete decision."
+      ],
+      "current_implementation_workflow": {
+        "user_direction_date": "2026-11-03",
+        "state": "COHERENT_LOW_SERVER_CODEC_EXECUTION_CODE_THEN_WHOLE_FROZEN_ACCEPTANCE",
+        "rule": "Build as much of every required interdependent network component as possible before the next combined local test round. Do not repeat small implementation/test/checkpoint cycles. Then debug, fix and retest the coherent implementation. Physical Windows/Linux/Termux acceptance follows the coherent release.",
+        "whole_goal_complete": false,
+        "physical_acceptance_pending": true,
+        "public_activation_requires_separate_concrete_decision": true
+      }
+    }
+  },
+  "active_execution_reference": "execution_program_2026_11_13",
+  "legacy_snapshot_scope": "Earlier current_acceptance_snapshot, current_acceptance_matrix, implementation inventory and nested source cohorts remain version-bound historical/reference material. Only execution_program_2026_11_13 is the active completion program; prior evidence does not accept later code.",
+  "execution_program_2026_11_13": {
+    "schema": "gg.dagoblin.testnet-execution-program.v1",
+    "as_of": "2026-11-13",
+    "status": "ACTIVE_GOAL_NOT_COMPLETE",
+    "whole_goal_complete": false,
+    "intent": "Complete the whole existing TESTNET and prove a real Desktop plus separate GG-CLI application-node test on this computer before physical multi-device acceptance, while preserving all confirmed security, capacity, mining, openness and low-resource goals.",
+    "first_acceptance": "Two independent application nodes and bidirectional certified native payments on the same computer, without pretending that two endpoints replace the existing four-validator consensus committee.",
+    "baseline": {
+      "scope": "Historical report-bound prior source and actual native evidence; not acceptance of later changes.",
+      "source_regressions": {
+        "python_qt_passed": 430,
+        "headless_package_tests_passed": 4,
+        "source_catalog_files": 3461,
+        "native_payment_test_after_hardening": false
+      },
+      "actual_chain": {
+        "previous_verified_series": 60,
+        "later_requested_new_payments": 20,
+        "later_verified_new_payments": 11,
+        "network_total_recorded": 72,
+        "job_state": "INCOMPLETE",
+        "helper_state": "STOPPED",
+        "one_signed_previously_attempted_original_unresolved": true
+      },
+      "report": "NETWORK-REVIEW-2026-11-13.json in private user implementation output; source contracts do not publish private runtime identities.",
+      "current_blockers": [
+        "The pending original and mining-work admission require safe resolution before a fresh complete live-payment acceptance.",
+        "The Desktop plus independent CLI-node topology has not yet passed this new end-to-end program.",
+        "Physical devices, target capacity, total history cost, external antirollback/freshness assumptions and independent security acceptance remain unproved."
+      ]
+    },
+    "authority": "This is a plan and evidence contract only. It grants no action approval, keys, network target, publication permission or autonomous runtime renewal.",
+    "source_freeze": "Changing an implementation invalidates affected prior acceptance; retain version-bound historical evidence and re-run appropriate gates without silently widening their scope.",
+    "stage_budget_policy": {
+      "automatic_run": false,
+      "runtime_and_storage": "A concrete finite lifetime, owned scratch/runtime namespace, total byte cap and free-space floor are required before each run. Existing protected chain state is not disposable scratch.",
+      "default_scratch_bytes": 536870912,
+      "minimum_free_bytes": 10737418240,
+      "larger_trial": "Requires a concrete justified budget in the active task; never silently relax a check or reduce the workload to claim a pass.",
+      "cleanup": "Owned temporary fixtures are cleaned in finally; preserve required active node state, original signatures and explicitly referenced small review evidence.",
+      "background": "No unbounded daemon/mining/model loop or automatic runtime renewal."
+    },
+    "common_required_evidence": [
+      "Frozen code and installed native/WASM tool identities; exact commands and applicable platform/role.",
+      "Unique signed intents, immutable originals, certified account/receipt evidence and actual process ownership; private values stay in private runtime.",
+      "Explicit failures, unknowns, measurement interval and resource checkpoints; a transport ACK or stale certificate is never execution/liveness.",
+      "Small curated report under the storage contract; do not retain stdout dumps, extra SDK trees or duplicate node databases."
+    ],
+    "completion_rule": "All required gates and unresolved promised capabilities must be satisfied on applicable frozen versions. A local, internal, software-only or lower-load result cannot substitute for a required physical, independent, sustained or target-capacity result.",
+    "stage_status_rule": "PENDING records a planned gate. IN_PROGRESS may contain evidence-bearing PASS substages while any required predicate or dependency is open. Only a complete evidence-bearing acceptance_record with all required predicates and dependencies satisfied may change the entire stage to PASS; fail/unknown results remain explicit and never lower the required predicate.",
+    "stages": [
+      {
+        "id": "S0",
+        "title": "Preservation, source freeze and honest baseline",
+        "state": "PASS",
+        "depends_on": [],
+        "pass_if": [
+          "Existing genesis, public topology and signed originals remain exact; record the current chain and pending job without copying private keys.",
+          "Bind the installed native tool and current CLI/Desktop source to one reviewed inventory; preserve SOURCE-MANIFEST and generate/verify the distributable file catalog.",
+          "Distinguish 430 source/Qt regressions and four package probes from an actual post-hardening native-network acceptance."
+        ],
+        "fail_if": [
+          "Any recreated genesis/profile, silent nonce reset, deleted unknown original or stale report presented as current success.",
+          "A selected UI snapshot or summed replica counters is used as a replacement for native execution evidence."
+        ],
+        "required_evidence": [
+          "Private preservation report and current native status; source/package catalog and commands."
+        ],
+        "scope_and_limits": [
+          "Reading status must not create profiles, unlock unrelated wallets or start a node.",
+          "This gate establishes provenance only; it does not accept the whole goal."
+        ],
+        "acceptance_record": {
+          "state": "PASS",
+          "evidence_reference": "progress_current_source_2026_11_16.S0_final_inventory",
+          "unmet_predicates": [],
+          "scope": "Preservation and source/package provenance only; does not assert loaded Desktop parity, other stage acceptance, physical independence, capacity or security completeness."
+        },
+        "substage_results": [
+          {
+            "id": "S0.preservation",
+            "state": "PASS",
+            "evidence": "progress_review_2026_11_13.independent_preservation_review",
+            "result": "Same public ceremony/topology/SOURCE-MANIFEST, exact quarantined old job and all old 60 signed documents preserved; new CLI original also retained exactly."
+          },
+          {
+            "id": "S0.truthful_current_baseline",
+            "state": "PASS",
+            "evidence": "progress_review_2026_11_13",
+            "result": "Current native chain records 74 unique applied payments, two new distinct payments, one physical PC and the original unresolved continuation; historical source-only evidence remains separate.",
+            "scope": "Historical74-payment Desktop/CLI snapshot; latest recovery progress is recorded separately."
+          },
+          {
+            "id": "S0.final_source_inventory",
+            "state": "PASS",
+            "result": "Current source inventory and affected Python/native evidence are bound to the final local CLI packages and checked GG-W/GG-CLI source patches. All earlier signed originals, genesis, SOURCE-MANIFEST and installed native/WASM identities remain preserved; loaded Desktop activation is separate.",
+            "evidence": "progress_current_source_2026_11_16.S0_final_inventory"
+          },
+          {
+            "id": "S0.candidate07_preservation_and_publication",
+            "state": "PASS",
+            "evidence": "progress_recovery_review_2026_11_13.native_candidate",
+            "result": "Focused native tests and four target builds passed before standard receipt publication after owned cleanup; SOURCE-MANIFEST, old executable and existing WASM remain exact. This is not final whole-source inventory or physical acceptance."
+          },
+          {
+            "id": "S0.native08_preservation_and_publication",
+            "state": "PASS",
+            "evidence": "progress_cooperative_stop_quorum_2026_11_13",
+            "result": "Installed reviewed native2d receipt after owned cleanup; old binaries, SOURCE-MANIFEST and WASM exact. Final whole-source inventory remains pending."
+          }
+        ]
+      },
+      {
+        "id": "S1",
+        "title": "Resolve the pending original and first-send mining admission safely",
+        "state": "IN_PROGRESS",
+        "depends_on": [
+          "S0"
+        ],
+        "pass_if": [
+          "Determine the current certified outcome of the pending original through read-only account/receipt proofs; retain its exact history.",
+          "If it is not APPLIED, choose an explicitly reviewed existing-protocol recovery/cancellation/new-identity path that never retransmits that previously attempted payment and never rewrites genesis/history.",
+          "Reproduce and correct known-stale work admission before the first outbound attempt; keep native work, signature and quorum validation unchanged.",
+          "Unknown, already attempted or crash-ambiguous sends remain consumed; receipt-only observation cannot be disguised as a new completed payment."
+        ],
+        "fail_if": [
+          "The old core/payment is sent again, re-signed as a silent substitute, forgotten to free a nonce, or counted despite rejection.",
+          "A changed work wrapper, cold restart or another local owner resets an attempted authorization.",
+          "The H-1/current-H explanation is declared the actual runtime cause without evidence captured for that cause."
+        ],
+        "required_evidence": [
+          "Certified pending-state/outcome report; exact original preservation and new-intent identities held privately.",
+          "Focused first-send/crash/lost-response/old-context regressions plus a bounded real native acceptance."
+        ],
+        "scope_and_limits": [
+          "Existing actual series remains INCOMPLETE 11/20 and total 72 until fresh evidence says otherwise.",
+          "No automatic recover/resubmit is an inspector; any continuation effect must be within the current concrete task."
+        ],
+        "acceptance_record": {
+          "state": "PARTIAL_ONLY",
+          "evidence_reference": "progress_cooperative_stop_quorum_2026_11_13",
+          "unmet_predicates": [
+            "Native2d cold disposition/global83 proof passed; broader first-send adversarial requirements and historical cause attribution remain separate."
+          ]
+        },
+        "substage_results": [
+          {
+            "id": "S1.new_first_send_work_and_once_boundary",
+            "state": "PASS",
+            "evidence": "CLI-ACCEPTANCE-desktop-cli-first-01.json and retained fresh funding request, independently confirmed by both cold reports",
+            "result": "Two fresh authorized payments on separate existing/fresh accounts reached exact SDK APPLIED receipts with one recorded application submission command/POST each; no old C original was sent."
+          },
+          {
+            "id": "S1.pending_original_preservation",
+            "state": "PASS",
+            "evidence": "progress_review_2026_11_13.independent_preservation_review",
+            "result": "C batch72 original retained, nonce interval71?72, old continuation remains11/20; no reset or hidden replacement."
+          },
+          {
+            "id": "S1.pending_original_resolution",
+            "state": "PASS",
+            "result": "Exact pending nonce71 was explicitly NONCE_CANCELLED with one new reviewed authorization and certified account nonce72; old original/core/work/attempt state remains preserved without retransmission or reset. Independent post-stop cold retention audit remains a separate pending substage.",
+            "evidence": "progress_recovery_review_2026_11_13.c_recovery"
+          },
+          {
+            "id": "S1.new_slot_and_nine_fresh_payments",
+            "state": "PASS",
+            "evidence": "progress_recovery_review_2026_11_13.new_payment_continuation",
+            "result": "Slot1 registration was certified once, followed by9 distinct fresh SDK APPLIED payments signed at nonces73..81 with one owned application attempt each; final certified sender nonce82. Old11/20 journal is unchanged."
+          },
+          {
+            "id": "S1.post_stop_cold_resolution_and_global_count",
+            "state": "PASS",
+            "evidence": "progress_base27_cold_milestone_2026_11_13",
+            "version_scope": "BASE27_ONLY_NOT_THE_CHANGED_CURRENT_COOPERATIVE_SOURCE",
+            "result": "Independent cold audit04 verifies all four nodes and the separate LIGHT at H15101: global83, Cnonce82, Dnonce0, exact cancellation/registration, all80 C-to-D receipts per native and preserved originals. No economic entrypoints called; current-source rebuild/revalidation remains required."
+          },
+          {
+            "id": "S1.native2d_independent_cold_resolution",
+            "state": "PASS",
+            "evidence": "progress_cooperative_stop_quorum_2026_11_13",
+            "result": "Four cold native nodes and separate LIGHT agree at H15169/global83; exact cancellation/slot1 and prior receipts/originals retained with zero economic calls. Old journal still11/20."
+          }
+        ]
+      },
+      {
+        "id": "S2",
+        "title": "Two independent application nodes on the same computer",
+        "state": "IN_PROGRESS",
+        "depends_on": [
+          "S0",
+          "S1"
+        ],
+        "pass_if": [
+          "Keep GG Desktop open and run a separately owned GG-CLI terminal process with a distinct node identity, account/profile namespace, leases and lifecycle on the same existing TESTNET.",
+          "Both sides authenticate the same genesis and protocol; neither adopts, copies or shares the other node private signer.",
+          "Name the actual roles: two application endpoints are not a two-validator consensus quorum. Preserve the current four-validator committee and unchanged greater-than-two-thirds voting rule.",
+          "CLI can run headlessly; Desktop observes its actual source without starting a duplicate peer or altering the established layout."
+        ],
+        "fail_if": [
+          "Two views or two windows of the same process/lease are described as independent nodes.",
+          "The committee threshold is lowered so two applications can appear to finalize.",
+          "The test substitutes an experimental proposal graph, Hardhat/EVM demo or PAPER ledger for the native financial protocol."
+        ],
+        "required_evidence": [
+          "Actual process ownership/role observations and independent profile/lease evidence.",
+          "Same-genesis handshake, public plans and endpoint health; secrets and private authority data remain private."
+        ],
+        "scope_and_limits": [
+          "Choose LIGHT/full replica/producer role honestly; a LIGHT node has no vote and does not claim full global execution.",
+          "Loopback-only same-PC scope is not physical independence or public P2P acceptance."
+        ],
+        "acceptance_record": {
+          "state": "PARTIAL_ONLY",
+          "evidence_reference": "progress_review_2026_11_13",
+          "unmet_predicates": [
+            "S0/S1 final-source acceptance dependencies remain incomplete.",
+            "Loaded Desktop corrected-source observation remains unverified; no app restart/reload performed."
+          ]
+        },
+        "substage_results": [
+          {
+            "id": "S2.independent_real_cli_identity_and_process",
+            "state": "PASS",
+            "evidence": "CLI-ACCEPTANCE-desktop-cli-first-01.json and DESKTOP-CLI-COLD-READONLY-02.json",
+            "result": "Actual separate CLI UI/runtime with its own existing protected LIGHT owner/profile/account; reopened cold with original signing history and no copied Desktop signer."
+          },
+          {
+            "id": "S2.same_genesis_true_roles_and_quorum",
+            "state": "PASS",
+            "evidence": "DESKTOP-CLI-CROSS-CHECKPOINT.json",
+            "result": "Independent LIGHT and four actual native validators verify the same pinned genesis/checkpoint; the unchanged quorum is3/4, LIGHT has no vote, physical failure domain remains one PC."
+          },
+          {
+            "id": "S2.loaded_desktop_source_observation",
+            "state": "PENDING",
+            "result": "The runtime source-merge UI correction must be loaded and visually checked without duplicate peers or layout changes."
+          }
+        ]
+      },
+      {
+        "id": "S3",
+        "title": "Bidirectional live payments, proofs and Desktop/CLI agreement",
+        "state": "IN_PROGRESS",
+        "depends_on": [
+          "S2"
+        ],
+        "pass_if": [
+          "Create fresh, authorized test transfers Desktop-side account to CLI-side account and back, using current nonces and unique transaction IDs on the existing chain.",
+          "Independently verify APPLIED receipts plus sender/recipient account state at a common certified state height; account and receipt queries bind the intended identities.",
+          "The actual open Desktop graph/events and separate CLI status advance from the same native evidence while transactions run.",
+          "Count unique successful payments once, preserve earlier originals, expose rejected/incomplete outcomes, and verify correct final balances/fees/nonces.",
+          "Stop and later reopen each endpoint independently without a duplicate authorization or second app-owned submission attempt.",
+          "Perform the requested simulated end-user workflow with the visible gold pointer in the existing GG Desktop UI, including a fresh native TESTNET payment and exact receipt verification."
+        ],
+        "fail_if": [
+          "An ACK, mempool acceptance, duplicate gossip message, graphical point or empty block is counted as a completed monetary transfer.",
+          "Balances, nonces, actor roles, final counts or source identities disagree between the real CLI and Desktop.",
+          "Success requires a hidden second copy of the account, a new genesis, a UI layout replacement or relabeling a failed transfer."
+        ],
+        "required_evidence": [
+          "Two-way signed-intent/receipt/account audit, live counter observations and actual source binding.",
+          "Actual CLI terminal and unchanged Desktop display evidence; screenshot samples do not replace financial verification."
+        ],
+        "scope_and_limits": [
+          "Use small explicit count/spacing for visibility; that functional workload is not a capacity benchmark.",
+          "The current UI/cache must load needed code through an allowed mechanism; no automatic Desktop restart or global QML reload."
+        ],
+        "acceptance_record": {
+          "state": "PARTIAL_ONLY",
+          "evidence_reference": "progress_review_2026_11_13",
+          "unmet_predicates": [
+            "S2 is not fully passed.",
+            "The actual loaded Desktop graph/events must show the new CLI test source correctly; source tests alone do not pass this predicate."
+          ]
+        },
+        "substage_results": [
+          {
+            "id": "S3.fresh_two_way_native_payments",
+            "state": "PASS",
+            "evidence": "Retained fresh funding request and CLI-ACCEPTANCE-desktop-cli-first-01.json",
+            "result": "Desktop-side1,000,000atomic funding and CLI500,000atomic return are two distinct exact SDK APPLIED transactions, counted once each."
+          },
+          {
+            "id": "S3.same_checkpoint_account_receipt_agreement",
+            "state": "PASS",
+            "evidence": "DESKTOP-CLI-COLD-READONLY-02.json and DESKTOP-CLI-CROSS-CHECKPOINT.json",
+            "result": "Fresh common certificate14467 verifies both account nonces1 and both receipts in the independent cold LIGHT process and all four cold-restarted natives; CLI balance499484 and signed maxfee516 are preserved."
+          },
+          {
+            "id": "S3.independent_cold_lifecycle_without_replay",
+            "state": "PASS",
+            "evidence": "CLI-ACCEPTANCE-desktop-cli-first-01.json, DESKTOP-CLI-COLD-READONLY-02.json and run-desktop-cli-readonly-phase.py",
+            "result": "Real CLI UI ended gracefully after300.786s; same LIGHT profile/account reopened with one batch/original unchanged and zero audited application-effect calls. Separate finite helper cold phase preserved the same validators/history."
+          },
+          {
+            "id": "S3.loaded_desktop_live_graph_agreement",
+            "state": "PENDING",
+            "result": "Financial/proof agreement passed; live rendering in the currently loaded Desktop after the source-merge fix remains to verify."
+          }
+        ]
+      },
+      {
+        "id": "S4",
+        "title": "Fault recovery, adversarial boundaries and explicit trust assumptions",
+        "state": "IN_PROGRESS",
+        "depends_on": [
+          "S3"
+        ],
+        "pass_if": [
+          "Test stop/crash/lost reply, malformed or forged payload, stale/conflicting proof, duplicate authorization, slow/offline/rejoining endpoint and quorum loss in bounded owned fixtures.",
+          "No double monetary execution, nonce reuse, fake receipt, altered original, key leakage or unauthorized role escalation occurs; unknown states fail closed.",
+          "A cold reopen verifies exact retained history and preserves durable account/core/relay send markers and certificate floors.",
+          "State the trusted genesis, committee/quorum and freshness assumptions and physical failure domains; independently verify proofs within that model.",
+          "Define and test a defensible antirollback/key-compromise response; do not claim signed local files alone detect a complete older valid disk image."
+        ],
+        "fail_if": [
+          "Safety rules, signature checks, vote thresholds, account identity binding or full required history verification are skipped to pass.",
+          "A valid old proof or profile/owner switch reactivates a retired/attempted authorization.",
+          "A one-computer cohort is described as independent operators or an internal source review as an external formal audit."
+        ],
+        "required_evidence": [
+          "Negative/fault test results with precise scope and source identities; cold-recovery evidence and honest failure reports.",
+          "Threat model and unresolved risk ledger, including historical quorum compromise and full-disk rollback."
+        ],
+        "scope_and_limits": [
+          "Deliberate duplicate/fault injection uses disposable isolated test accounts/data; do not retransmit the real pending payment as an attack test.",
+          "Trustless means independently checked protocol evidence under stated assumptions, not freedom from every trust assumption."
+        ],
+        "acceptance_record": {
+          "state": "PARTIAL_ONLY",
+          "evidence_reference": "progress_current_source_2026_11_16.S4_S5_evidence_reconciliation",
+          "unmet_predicates": [
+            "S3 visual acceptance remains open.",
+            "Remaining adversarial, full-disk rollback, key-compromise and independent security acceptance is not replaced by current native source tests or the specific successful cold/quorum/wallet cases."
+          ]
+        },
+        "substage_results": [
+          {
+            "id": "S4.real_cold_exact_history_revalidation",
+            "state": "PASS",
+            "evidence": "DESKTOP-CLI-COLD-READONLY-02.json and DESKTOP-CLI-CROSS-CHECKPOINT.json",
+            "result": "The same already-signed payment and both receipts reverify after cold reopen; real call observation recorded zero sign/mine/submit entrypoints, normal profile roots preserved."
+          },
+          {
+            "id": "S4.trust_and_failed_attempt_scope",
+            "state": "PASS",
+            "evidence": "progress_review_2026_11_13.earlier_failures_and_limits",
+            "result": "Retained current results separate cached receipts, finite query-window/helper failures, BFT trust and same-PC scope from fresh SDK checkpoint evidence."
+          },
+          {
+            "id": "S4.full_adversarial_and_antirollback_acceptance",
+            "state": "PENDING",
+            "result": "Full-key/whole-disk rollback and broader stale/conflicting-history, hostile-payload and independent security acceptance remain required. The bounded current-source local quorum-loss/rejoin case passes separately; it is not universal adversarial or compromise recovery acceptance."
+          },
+          {
+            "id": "S4.candidate07_four_node_cold_start",
+            "state": "PASS",
+            "evidence": "C-RECOVERY-CONTINUATION-04.json and run-c-recovery-continuation.py",
+            "result": "Actual finite runner passed online==4 cold-start gate on the installed reviewed candidate before certified recovery and new payments. One PC, same genesis and quorum; this does not replace the independent post-stop C proof audit or complete adversarial/antirollback acceptance."
+          },
+          {
+            "id": "S4.base27_independent_cold_history_and_global_checkpoint",
+            "state": "PASS",
+            "evidence": "progress_base27_cold_milestone_2026_11_13",
+            "version_scope": "BASE27_ONLY_NOT_CURRENT_SOURCE_ACCEPTANCE",
+            "result": "Cold four-node and independent LIGHT checkpoint H15101 agree on global83. Audit verifies4 core proofs,320 receipt checks,8 operation receipts,4 registry and8 account proofs; original/core/work/LEGACY_UNKNOWN marker and old11/20 journal remain exact. This is not full adversarial, antirollback, physical or capacity acceptance."
+          },
+          {
+            "id": "S4.windows_cooperative_stop_and_current_cold",
+            "state": "PASS",
+            "evidence": "progress_cooperative_stop_quorum_2026_11_13",
+            "version_scope": "HISTORICAL_NATIVE2D_AND_VERSION_BOUND_STOP_PRIMITIVES_NOT_WHOLE_CURRENT_S4",
+            "result": "Disposable actual SDK normal-stop/active-commit/cold primitives and existing native2d cold retention passed in separate scopes; helper telemetry does not expose all storage closes."
+          },
+          {
+            "id": "S4.local_quorum_loss_and_original_rejoin",
+            "state": "PASS",
+            "evidence": "progress_cooperative_stop_quorum_2026_11_13",
+            "version_scope": "HISTORICAL_NATIVE2D_LOCAL_COHORT",
+            "result": "Four original validators passed4-to3-to2-to3-to4 at global83 with signer floors preserved. Two live nodes stayed within stopped signer ceiling for12.04s; one PC only. Prior48s FAIL reports preserved; latest-clock/payment readiness separate."
+          },
+          {
+            "id": "S4.current_source_quorum23_original_rejoin",
+            "state": "PASS_LOCAL_BOUNDED_CASE",
+            "evidence": "progress_current_source_2026_11_16.current_quorum23",
+            "result": "Current installed native source and active v9 passed4-to3-to2-to3-to4 using the four original validators. Two live nodes produced no certificate above the stopped-signer ceiling during12.254s; original profiles rejoined, signer floors and protected histories remained exact. One PC; final payment readiness, physical independence and whole S4 are not asserted."
+          },
+          {
+            "id": "S4.current_known_policy_cold21_and_wallet_cold27",
+            "state": "PASS_LOCAL_READONLY_COLD_CASES",
+            "evidence": "progress_current_source_2026_11_16.known_policy_successor; progress_current_source_2026_11_16.known_v9_wallet27",
+            "result": "Separate cold CLI cohorts verified the unchanged v9 decision/original/receipt and the retained wallet's exact successful registration receipt with zero cold signing, claim or submission effects. These cases preserve history within stated trust assumptions; they do not detect a complete older valid disk image or establish uncompromised keys."
+          }
+        ]
+      },
+      {
+        "id": "S5",
+        "title": "Mining, pool economics, admission and versioned governance",
+        "state": "IN_PROGRESS",
+        "depends_on": [
+          "S3",
+          "S4"
+        ],
+        "pass_if": [
+          "Verify real work/job binding, producer/worker distinction, unique valid share accounting, capped monetary issuance, fees and reward/pool settlement against native-certified state.",
+          "Slow/optional workers contribute in their role without becoming an obligatory voter or blocking unrelated fast producers.",
+          "Reject stale, forged, replayed, misattributed or over-budget work; refresh work only before a first permitted outbound attempt.",
+          "Exercise existing signed committee admission/change rules and preserve predecessor quorum/role consent and declared activation heights.",
+          "Specify the new signed versioned upgrade/emergency-admin model without giving the assistant an independent key or bypassing common validation/wallet consent."
+        ],
+        "fail_if": [
+          "PoW/share counts, a producer registration, a worker or a UI mining label is described as monetary reward or BFT authority without its actual proof.",
+          "Test work targets/economics are marketed as final public economics or ASIC/Stratum/unMineable integration.",
+          "An emergency patch silently alters existing balances, genesis, membership or required quorum."
+        ],
+        "required_evidence": [
+          "Certified fee/issuance/share/payout audit and mining-role observations.",
+          "Governance acceptance cases and an explicit upgrade activation/recovery specification; pending items remain visibly pending."
+        ],
+        "scope_and_limits": [
+          "No unbounded mining or pool daemon; use explicit finite work/nonce/byte budgets.",
+          "Public policy changes and third-party pool integration are separate concrete targets, not implied by a local test."
+        ],
+        "acceptance_record": {
+          "state": "PARTIAL_ONLY",
+          "evidence_reference": "progress_current_source_2026_11_16.S4_S5_evidence_reconciliation",
+          "unmet_predicates": [
+            "S3 and S4 dependencies remain incomplete.",
+            "Historical native2d pool settlement is not a current-source full fee/issuance/pool-economics or adversarial-policy acceptance.",
+            "Supported known wallet-policy governance and registration pass their specific local cases; broader committee/admission, operational recovery and remaining mining-role/economic acceptance retain the original predicates.",
+            "Generic migration/key-recovery execution is unsupported, not a capability inferred from the operational specification."
+          ]
+        },
+        "documentation_progress": {
+          "state": "SUPPORTED_KNOWN_WALLET_POLICY_ACTUAL_V9_AND_OPERATIONAL_SPECIFICATION_V03",
+          "evidence_reference": "progress_recovery_review_2026_11_13.upgrade_emergency_draft",
+          "whole_stage_passed": false
+        },
+        "substage_results": [
+          {
+            "id": "S5.real_pool_income_once_payout_and_cold_book",
+            "state": "PASS",
+            "evidence": "progress_pool_lifecycle_2026_11_13",
+            "version_scope": "HISTORICAL_NATIVE2D_LOCAL_POOL_CASE_NOT_CURRENT_FULL_POOL_ACCEPTANCE",
+            "result": "One same-book native share/income/fresh payout cold-audited. Preserve its source-bound result; it is not current-source full economics, adversarial pool-policy or third-party compatibility acceptance."
+          },
+          {
+            "id": "S5.successive_known_wallet_policy_source",
+            "state": "PASS_OFFLINE_SOURCE_ONLY",
+            "evidence": "SUCCESSIVE-RULE-UPGRADES-VERIFIED-COVERAGE-2026-11-15.json; SUCCESSIVE-RULE-UPGRADES-BUILD-RESULT-2026-11-15.json",
+            "result": "Successive known wallet-policy decisions preserve legacy receipts, strict whole-predecessor >2/3 and matching readiness, deterministic state activation and compact cursor. Native/client cold/replay fixtures and the stated target builds passed in their source-bound scope. The later actual v9 known-handler warm/cold acceptance is recorded separately; generic protocol migration/emergency recovery and whole S5 remain open."
+          },
+          {
+            "id": "S5.supported_known_wallet_policy_actual_v9",
+            "state": "PASS_LOCAL_WARM_AND_COLD_CASES",
+            "evidence": "progress_current_source_2026_11_16.known_policy_successor",
+            "result": "Actual20 verified one supported v8-to-v9 wallet-policy decision and active state in four genuine CLI validators with three-of-four readiness/ballots and one fee authorization. Separate read-only actual21 reverified the same exact decision/receipt and retained history after cold reopen. Policy values were unchanged; this is not arbitrary code, a generic protocol upgrade or key recovery. Actual20's unlaunched cold phase remains INCOMPLETE."
+          },
+          {
+            "id": "S5.known_v9_wallet27_registration",
+            "state": "PASS_LOCAL_WARM_AND_COLD_CASES",
+            "evidence": "progress_current_source_2026_11_16.known_v9_wallet27",
+            "result": "The same retained wallet completed one zero-fee public LIGHT renewal with one new original, one protected claim and one outbound. SDK registration/account proofs and recipient lookup passed warm and cold; the cold cohort made zero effects. Both old expired originals remain preserved and never replayed. No monetary reward, GUI input, physical independence or whole S5 acceptance follows."
+          }
+        ]
+      },
+      {
+        "id": "S6",
+        "title": "Resource-aware capacity and light-client cost",
+        "state": "PENDING",
+        "depends_on": [
+          "S3",
+          "S4",
+          "S5"
+        ],
+        "pass_if": [
+          "Preserve the confirmed 200-300 blocks/s times 5000 unique applied TX/block target and lower/higher adaptive rates; no arbitrary universal TPS limit is substituted.",
+          "Measure offered load, unique finalized TX/s, latency p50/p95/p99, queue age/backlog, CPU, total process-tree peak memory, network bytes and persistent-history cost on the same security-equivalent workload.",
+          "Separate full-validator global work, replica recovery, optional worker work and LIGHT own-payment/receipt costs; measure a weak-device profile rather than inheriting a desktop result.",
+          "Report actual full signed-TX bytes, per-role bytes, overhead and batch-amortized cost separately. Few-byte claims require evidence; a current Ed25519 signature alone is 64 bytes.",
+          "Capacity acceptance covers sustained operation and recovery with stated data availability/retention. Hardware/network capacity is measured, not inferred from constants or node count.",
+          "Any unmet target, security/performance regression, resource limit or unavailable representative hardware remains an open result, never a passed smaller substitute."
+        ],
+        "fail_if": [
+          "Proposals, render FPS, repeated fixture replay, four replicas or configured blocks/epoch are substituted for unique final payments.",
+          "Validation, quorum, payload availability or recovery is weakened to attain the target.",
+          "A finite scratch budget is silently raised, or a reduced batch/rate becomes acceptance of the full target."
+        ],
+        "required_evidence": [
+          "Version-bound benchmark reports with a same-workload baseline and role-specific byte/resource accounting.",
+          "Representative hardware/network/topology descriptions; failures and ceilings preserved as measured."
+        ],
+        "scope_and_limits": [
+          "This stage is not an instruction to start a large benchmark automatically. Each run requires its own concrete finite resource envelope.",
+          "Logical byte budgets and worker caps are not measurements of whole-machine peak cost; total history and cold replay remain in scope."
+        ],
+        "acceptance_record": null,
+        "substage_results": [
+          {
+            "id": "S6.native_client_tcp_traffic_source",
+            "state": "PASS_OFFLINE_SOURCE_ONLY",
+            "evidence": "TRANSPORT-TRAFFIC-FINAL-COVERAGE-2026-11-15.json; TRANSPORT-TRAFFIC-BUILD-RESULT-2026-11-15.json",
+            "result": "Native raw-client socket counters beneath SDK encryption, optional local-only traffic status, strict common/owned client guards and shared timer fence. Actual SDK net.Pipe fixtures only; no real own-payment byte/RAM/latency or target-capacity acceptance. Stage remains PENDING."
+          }
+        ]
+      },
+      {
+        "id": "S7",
+        "title": "Coherent package, external clients and physical devices",
+        "state": "IN_PROGRESS",
+        "depends_on": [
+          "S3",
+          "S4",
+          "S5",
+          "S6"
+        ],
+        "pass_if": [
+          "Freeze one coherent reviewed source/package set and verify it on actual Windows/Linux/Android-Termux devices, with a separate identity and protected keys per device on the same existing TESTNET.",
+          "Repeat payments, proof verification, offline/slow/rejoin, restart and budget controls across real devices; WSL/containers/cross-compilation are labeled separately.",
+          "Provide protocol/CLI documentation and compatibility examples for a separately implemented wallet or client; valid external authorizations are not limited to GG-created wallets.",
+          "Record minimum device/role requirements and observed installer/recovery/idle/own-transaction costs; mobile begins with CLI and later UIs use the same accounts/protocol.",
+          "Map every promised app/asset/trading capability to real existing rules or an explicit unresolved protocol design; do not claim a generic VM/AMM/atomic DEX from a frontend or local marketplace interface."
+        ],
+        "fail_if": [
+          "Private profiles/keys are copied between devices, or exported source/tool trees are counted as physical acceptance.",
+          "Desktop becomes a hidden signing/consensus dependency or independent client wire is rejected merely because GG did not create it.",
+          "A website, contract label or PAPER market is presented as implemented native asset execution."
+        ],
+        "required_evidence": [
+          "Exact release/package inventories and actual device/platform logs summarized without secrets.",
+          "External-client compatibility fixture and physical resource/fault/transfer evidence."
+        ],
+        "scope_and_limits": [
+          "Actual devices, network addresses and external target effects require their concrete task context; this plan itself grants none.",
+          "No Git push, deployment, app restart or new genesis is implied."
+        ],
+        "acceptance_record": null,
+        "package_metadata_progress": {
+          "state": "SIX_SOURCE_BOUND_HEADLESS_AND_EIGHTEEN_CODEC_PROBES_PASSED_FINAL_ARCHIVE_PENDING",
+          "evidence_reference": "progress_cooperative_stop_quorum_2026_11_13.offline_external_client",
+          "whole_stage_passed": false
+        },
+        "substage_results": [
+          {
+            "id": "S7.independent_public_payment_reference",
+            "state": "PASS",
+            "evidence": "support/gg-cli/examples and tests/test_native_payment_example.py",
+            "result": "Separate account encoder/signer example and public synthetic vectors pass18 interoperability tests; extracted headless package6 probes. Offline scope only; live external transfer, final current archive and physical devices pending."
+          },
+          {
+            "id": "S7.external_owned_delivery_source_and_package",
+            "state": "PASS",
+            "evidence": "progress_external_owned_source_2026_11_13",
+            "result": "105 passing tests plus1 documented platform skip and6 headless package checks, including saved/node floor and conflict/deadline regressions. Source scope only; real encrypted transport and independent-wallet monetary/cold acceptance remain open."
+          },
+          {
+            "id": "S7.owned_sdk_real_encrypted_readonly_and_cold_floor",
+            "state": "PASS",
+            "evidence": "progress_owned_encrypted_readonly_2026_11_13",
+            "result": "Real installed SDK and encrypted B/LIGHT selected account/receipt proofs agree with D warm/cold; exact cancellation/normalclose/floor preserved. Monetary independent-wallet acceptance and full lifecycle remain open."
+          },
+          {
+            "id": "S7.existing_external_original_cold_acceptance",
+            "state": "PASS",
+            "evidence": "progress_external_existing_queue_continuation_2026_11_13",
+            "scope": "One already delivered exact external-wallet original first-produced once; warm/cold native4+LIGHT86 and readonly DPAPI reopen. Original failed run remains INCOMPLETE. GUI gold-pointer gate pending."
+          },
+          {
+            "id": "S7.carrier_codec_discovery_cli_source",
+            "state": "PASS_SOURCE_FOUNDATION_ONLY",
+            "evidence": "GSM-RADIO-CARRIER-VERIFY-RESULT-2026-11-15.json; GSM-RADIO-CARRIER-PASSIVE-CLI-RESULT-2026-11-15.json; GSM-RADIO-CARRIER-PACKAGE-CHECK-2026-11-15.json",
+            "result": "38offline component cases passed; actual stdlib-only CLI passive inventory passed; two headless package probes passed. GG1 preserved, boundedGG2 carries payment/operation/proof with UNVERIFIED execution flags and passive modular plans. Physical GSM/radio/BLE adapters, gateway submission, field acceptance and permanent no-quorum finality remain open."
+          }
+        ]
+      },
+      {
+        "id": "S8",
+        "title": "Integrated production-like TESTNET readiness and release decision",
+        "state": "PENDING",
+        "depends_on": [
+          "S0",
+          "S1",
+          "S2",
+          "S3",
+          "S4",
+          "S5",
+          "S6",
+          "S7"
+        ],
+        "pass_if": [
+          "All required implementation and relevant native/Python/Qt/WASM/CLI/operator gates pass against a frozen source; every earlier failed claim is reverified on the corrected version.",
+          "Existing TESTNET genesis/history is preserved through the local and physical program; no reset/new genesis is used to obtain acceptance.",
+          "Run representative endurance, fault and independent security review with explicit operational recovery, retention, economic/membership and upgrade policies.",
+          "Publish a truthful capability/limitation inventory for users and builders; record which measured capacity and hardware tiers actually passed.",
+          "Keep public TESTNET exposure, mainnet, exchange/pool/listing contacts and Git publication as separate concrete decisions even if internal release gates pass."
+        ],
+        "fail_if": [
+          "The whole goal is marked complete because a local deltest, source-unit suite or package build passed.",
+          "Outstanding capacity, key/trust, physical, lifecycle, generic app/protocol or independent-review obligations disappear from the completion ledger.",
+          "A plan or old approval is used as standing authority for new external effects."
+        ],
+        "required_evidence": [
+          "One integrated acceptance matrix with source-bound receipts, failures and all unresolved decisions.",
+          "Independent review and operational documentation applicable to the actual intended deployment."
+        ],
+        "scope_and_limits": [
+          "No public/mainnet/listing readiness is granted by this file.",
+          "If a required stage cannot be executed, record the concrete dependency and keep the corresponding acceptance pending."
+        ],
+        "acceptance_record": null
+      }
+    ],
+    "backlog": [
+      {
+        "id": "B01",
+        "stage": "S1",
+        "state": "BASE27_CANCELLATION_AND_COLD_PROOFS_PASS_CURRENT_SOURCE_REVALIDATION_PENDING",
+        "item": "Resolve the existing pending original without forbidden retransmission, reset, hidden replacement or evidence loss.",
+        "progress": "C04 explicit cancellation and later cold audit04 passed on base27 without resend/reset; H15101 independently certifies global83 and Cnonce82. S0 final inventory and acceptance of the changed cooperative-stop source remain pending."
+      },
+      {
+        "id": "B02",
+        "stage": "S1",
+        "state": "PARTIALLY_VERIFIED",
+        "item": "Capture and correct the first-send native mining context/admission race; known-stale work must not cross the first transport boundary.",
+        "progress": "First-send guards, the earlier two fresh native payments and nine new C04 payments passed with one attempt each. Old nonce71 is certified cancelled; broader adversarial coverage and exact historical runtime cause attribution remain open."
+      },
+      {
+        "id": "B03",
+        "stage": "S2",
+        "state": "IMPLEMENTED_AND_NATIVELY_VERIFIED_UI_GATE_PENDING",
+        "item": "Provision and verify an independent CLI application node/account/lifecycle on the existing chain with the true unchanged validator quorum.",
+        "progress": "Independent real CLI LIGHT identity/process and cold history passed on the same chain/quorum. Loaded Desktop source observation remains open with S2 dependencies."
+      },
+      {
+        "id": "B04",
+        "stage": "S3",
+        "state": "FINANCIAL_AND_COLD_PROOFS_PASS_LOADED_DESKTOP_VISUAL_PENDING",
+        "item": "Run bidirectional real new payments with visible Desktop and CLI agreement, exact proof/nonce/balance audit and cold lifecycle.",
+        "progress": "Two-way exact SDK APPLIED and common fresh checkpoint agreement across LIGHT+4natives passed; actual loaded Desktop source-merge visualization remains unverified."
+      },
+      {
+        "id": "B05",
+        "stage": "S4",
+        "state": "OPEN",
+        "item": "Specify and test compromised-key/whole-disk rollback and cold-client historical-quorum/freshness boundaries; no universal trustless claim."
+      },
+      {
+        "id": "B06",
+        "stage": "S5",
+        "state": "OPEN",
+        "item": "Complete real mining/pool settlement and signed versioned emergency/upgrade governance acceptance without privileged bypass.",
+        "progress": "Source-only upgrade/emergency draft version0.1 was independently reviewed;9 policy items remain UNRESOLVED. Generic upgrade operation and current-version mining/pool acceptance are not complete."
+      },
+      {
+        "id": "B07",
+        "stage": "S6",
+        "state": "OPEN",
+        "item": "Demonstrate the confirmed target and resource scaling on appropriate representative hardware; measure full history, bandwidth and LIGHT/mobile cost."
+      },
+      {
+        "id": "B08",
+        "stage": "S7",
+        "state": "OPEN",
+        "item": "Freeze coherent developer/CLI packages and complete external-client plus physical Windows/Linux/Termux acceptance.",
+        "progress": "Additive source capabilities plus five extracted-headless/metadata probes passed before this reconciliation. Final coherent archive/source receipt, external client and physical platforms remain pending; four native targets only compiled."
+      },
+      {
+        "id": "B09",
+        "stage": "S7",
+        "state": "OPEN_DESIGN_REQUIREMENT",
+        "item": "Explicitly design/specify any promised generic contract, multi-asset, atomic exchange or AMM functionality before claiming native DEX support; protocol changes retain shared governance."
+      },
+      {
+        "id": "B10",
+        "stage": "S8",
+        "state": "OPEN",
+        "item": "Complete operational endurance, independent security review, public economic/membership/readiness documentation and final release evidence; no automatic public activation."
+      }
+    ],
+    "progress_review_2026_11_13": {
+      "status": "REAL_TWO_WAY_SAME_PC_NATIVE_PAYMENTS_AND_COLD_PROOFS_VERIFIED_REQUIRED_GATES_REMAIN_OPEN",
+      "whole_goal_complete": false,
+      "evidence_scope": "Independent source/report and read-only public-file/SQLite-original review after the parent performed the bounded real native execution. No runtime, signer, miner, submission, profile opening or network request was performed by this review.",
+      "first_acceptance_result": "The financial/process/lifecycle subtests passed with the real separate CLI and Desktop-owned helper. The full visible Desktop/CLI acceptance remains open until the loaded Desktop graph/source-merge fix is observed.",
+      "current_chain_snapshot": {
+        "unique_applied_payments": 74,
+        "previous_unique_applied_payments": 72,
+        "new_unique_applied_payments": 2,
+        "cold_common_certificate_height": 14467,
+        "native_validators": 4,
+        "consensus_quorum": 3,
+        "independent_light_application_nodes": 1,
+        "physical_computers": 1,
+        "current_network_liveness_asserted": false
+      },
+      "new_payment_results": {
+        "desktop_to_cli_amount_atomic": "1000000",
+        "desktop_to_cli_application_post_attempts": 1,
+        "cli_to_desktop_amount_atomic": "500000",
+        "cli_signature_commands": 1,
+        "cli_submit_commands": 1,
+        "cli_final_balance_atomic": "499484",
+        "cli_signed_max_fee_atomic": "516",
+        "cli_and_desktop_account_nonces": "1",
+        "both_exact_receipts": "SDK_APPLIED",
+        "distinct_transaction_ids": 2,
+        "replica_results_are_summed_as_new_payments": false
+      },
+      "cold_lifecycle": {
+        "real_cli_ui_lifetime_seconds": 300.786,
+        "cli_gracefully_closed": true,
+        "same_light_profiles_reopened_in_separate_process": true,
+        "light_batch_count": 1,
+        "light_original_hash_unchanged": true,
+        "light_account_nonce": "1",
+        "cold_auditor_application_effect_calls": 0,
+        "native_nodes_at_same_light_checkpoint": 4,
+        "exact_receipts_verified_per_native": 2,
+        "accounts_verified_per_native": 2,
+        "same_state_root_and_balances": true
+      },
+      "independent_preservation_review": {
+        "desktop_cli_public_baseline_files_checked": 30,
+        "desktop_cli_public_files_exact": true,
+        "continuation_public_and_topology_files_checked": 31,
+        "continuation_public_and_topology_files_exact": true,
+        "source_manifest_preserved": true,
+        "quarantined_live_workload_file_exact": true,
+        "old_account_original_documents_checked": 60,
+        "old_account_original_documents_hash_identical": true,
+        "C_signed_batches_SQL": 72,
+        "C_pending_batch_number": 72,
+        "C_pending_nonce_interval": [
+          "71",
+          "72"
+        ],
+        "C_pending_original_matches_retained_hash": true,
+        "new_cli_SQL_signed_batches": 1,
+        "new_cli_retained_original_hash_identical": true,
+        "protected_key_records_read": false
+      },
+      "existing_continuation": {
+        "state": "INCOMPLETE_REVIEW_REQUIRED_QUARANTINED",
+        "completed": 11,
+        "requested": 20,
+        "C_certified_nonce_last_known": 71,
+        "C_pending_signed_batch": 72,
+        "resolved_by_two_fresh_other_account_payments": false,
+        "resubmitted_during_this_desktop_cli_stage": false
+      },
+      "finite_execution_and_storage": {
+        "real_cli_session_seconds": 300,
+        "read_only_cold_phase_seconds": 120,
+        "cold_light_auditor_deadline_seconds": 45,
+        "cold_light_auditor_measured_seconds": 3.118,
+        "cross_native_auditor_timeout_seconds": 25,
+        "default_owned_scratch_bytes": 536870912,
+        "minimum_free_bytes": 10737418240,
+        "temporary_scratch_cleaned_in_finally": true,
+        "existing_protected_profiles_and_required_history_preserved": true,
+        "runtime_renewal_is_automatic": false
+      },
+      "earlier_failures_and_limits": [
+        {
+          "status": "REPORTED_FAILURE_NOT_COUNTED_AS_PASS",
+          "source": "Parent execution log; not a separate retained failure report",
+          "finding": "An earlier cross-audit tried an old CLI checkpoint after it left the native state query retention window and received READONLY_AUDIT_QUERY_REJECTED."
+        },
+        {
+          "status": "REPORTED_INCOMPLETE_NOT_COUNTED_AS_PASS",
+          "source": "Parent execution log; not a separate retained failure report",
+          "finding": "A later cross-audit attempt outlived its finite helper phase. A separately bounded coordinated cold phase then queried the same fresh checkpoint successfully."
+        },
+        {
+          "status": "EXPLICIT_LIMIT",
+          "source": "CLI-ACCEPTANCE-desktop-cli-first-01.json",
+          "finding": "The original UI session shutdown audit was a cached verified receipt, explicitly not a fresh network query. The later independent cold LIGHT audit supplied fresh proof evidence."
+        },
+        {
+          "status": "PENDING",
+          "finding": "The loaded Desktop graph/source-merge fix has passed source tests but has not been visually verified in the running app; the user owns any needed restart."
+        },
+        {
+          "status": "PENDING",
+          "finding": "The old C nonce-71 pending original remains quarantined. Mining/pool settlement, target capacity, physical devices, external-client and independent security acceptance remain open."
+        }
+      ],
+      "private_evidence_references": [
+        "DESKTOP-CLI-BASELINE.json",
+        "CONTINUATION-20-BASELINE.json",
+        "CLI-ACCEPTANCE-desktop-cli-first-01.json",
+        "DESKTOP-CLI-COLD-READONLY.json",
+        "DESKTOP-CLI-COLD-READONLY-02.json",
+        "DESKTOP-CLI-COLD-READONLY-02.checkpoint.json",
+        "DESKTOP-CLI-CROSS-CHECKPOINT.json",
+        "run-desktop-cli-readonly-phase.py",
+        "audit-desktop-cli-checkpoint.py",
+        "client-session/request-desktop-cli-funding-01.json"
+      ],
+      "private_evidence_location": "Existing private user implementation-output/visible-testnet-0x-2026-11-13 and existing TESTNET client-session; no private identities, key material or proof packets are copied into distributable source.",
+      "source_and_final_inventory": "The reviewed native/CLI source identities are recorded in the private live and cold reports. Final source regressions and catalog regeneration are owned by the parent and are not inferred complete from this document update."
+    },
+    "current_native_cold_start_blocker": {
+      "status": "NATIVE08_BUILD_AND_COLD_PASS_NO_CURRENT_LIVENESS_ASSERTED",
+      "whole_goal_complete": false,
+      "historical_record": "historical_native_cold_start_blocker_before_native08",
+      "current_evidence_reference": "progress_cooperative_stop_quorum_2026_11_13",
+      "facts": [
+        "Installed native2d passed independent four-node/LIGHT cold global83 proof and bounded local quorum-loss/rejoin.",
+        "No new monetary action occurred in these cold/fault runs; old original/journal and signer floors remain exact.",
+        "Owned test processes are stopped; new source-only external-sender/pool work is not accepted by these earlier runtime results."
+      ],
+      "limits": [
+        "No unique cause asserted for all historical failures.",
+        "No all-SDK-storage-close claim inferred from helper exit.",
+        "Full loaded UI, adversarial, physical, capacity, pool, external-client and final source acceptance remain open."
+      ],
+      "evidence": [
+        "C-RECOVERY-COLD-AUDIT-05.json",
+        "DESKTOP-CLI-COLD-READONLY-07.json",
+        "NATIVE-NAMESPACE-CANDIDATE-RESULT-08.json",
+        "LOCAL-QUORUM-FAULT-RESULT-03.json"
+      ]
+    },
+    "historical_native_cold_start_blocker_before_candidate07": {
+      "status": "ACTIVE_FIX_AND_VERIFICATION_PENDING",
+      "whole_goal_complete": false,
+      "facts": [
+        "Desktop/CLI two-way new payments and common-checkpoint cold revalidation previously passed; network has 74 applied payments.",
+        "C recovery attempts 01 and 02 failed before any new authorization because a fake test owner exposed a nonexistent NodeProfile._check API. That API integration is corrected and a real encrypted-owner cold-reopen regression passes.",
+        "C recovery attempt 03 made no financial request: four-node startup did not become ready; A/B/D failed in SDK start, before the 50-second harness stop.",
+        "Read-only CURRENT/MANIFEST/SST checks at financial height 14499 found identical live logical maps and valid checksums across four nodes, with no missing original/queue mapping.",
+        "The newer bounded observer confirms A fails at SDK_START after history verification; other three nodes reached READY. No history was reset or restored."
+      ],
+      "findings": [
+        "A disposable actual LevelDB compaction reproducer proves the strict directory modification-time helper rejects legitimate churn with unchanged canonical path and full kernel directory identity.",
+        "The helper contract defect is independently proven; exact attribution of every historical startup error remains unproven."
+      ],
+      "decisions": [
+        "Preserve immutable pre-open inventory and full ledger/SDK/SafePV validation.",
+        "Implement bounded live-namespace retries only for typed proven mutable-directory or known numeric-SST churn, retaining full original directory identities across attempts.",
+        "Path, reparse, hardlink, identity, layout and unknown-file failures remain fatal; no skip-verification option is introduced.",
+        "Keep the old SDK executable immutable until a separately reviewed, tested and locally verified candidate is published."
+      ],
+      "unknowns": [
+        "New candidate four-node startup and C recovery/continuation acceptance have not yet passed.",
+        "Loaded Desktop source-choice UI verification and Windows graceful-stop work remain open."
+      ],
+      "evidence": [
+        "C-RECOVERY-CONTINUATION.json",
+        "C-RECOVERY-CONTINUATION-02.json",
+        "C-RECOVERY-CONTINUATION-03.json",
+        "NATIVE-COLD-START-DIAGNOSTIC-02.json",
+        "WINDOWS-NAMESPACE-CHURN-REPRO.json"
+      ],
+      "financial_effects_in_failed_C_recovery_stages": {
+        "new_fee_authorizations": 0,
+        "new_payments": 0,
+        "C_signed_original_batches": 72
+      }
+    },
+    "latest_progress_reference": "progress_native_ui_backend_actual_2026_11_14",
+    "progress_record_scopes": {
+      "baseline": "Historical baseline before the active goal; preserve its 72-payment and pending-original facts at their recorded time.",
+      "progress_review_2026_11_13": "Historical real Desktop/CLI two-way and cold-proof snapshot at74 applied payments. It is preserved exactly, not the latest current-chain assertion.",
+      "historical_native_cold_start_blocker_before_candidate07": "Exact prior cold-start blocker record; historical failures and unproved historical root-cause attribution remain preserved.",
+      "progress_recovery_review_2026_11_13": "Historical candidate07/C04 point-in-time review when83 was expected and the independent cold/global check was still pending; exact contents preserved.",
+      "progress_base27_cold_milestone_2026_11_13": "Historical base27 cold milestone; later native2d build/cold/quorum evidence is separate. Original record unchanged.",
+      "progress_cooperative_stop_quorum_2026_11_13": "New installed native2d actual cold and bounded same-PC quorum evidence; not final whole-source, live UI, physical, capacity or whole-goal acceptance."
+    },
+    "progress_recovery_review_2026_11_13": {
+      "status": "CANDIDATE07_AND_CERTIFIED_C_RECOVERY_NINE_FRESH_PAYMENTS_PASS_INDEPENDENT_COLD_GLOBAL_AUDIT_PENDING",
+      "whole_goal_complete": false,
+      "review_scope": "Read-only report and source inspection by this reviewer. The parent performed the actual finite native build/publication and existing-chain execution; this reconciliation starts no process, opens no profile and performs no signing or network request.",
+      "prior_snapshot_reference": "progress_review_2026_11_13",
+      "native_candidate": {
+        "evidence": "NATIVE-NAMESPACE-CANDIDATE-RESULT-07.json",
+        "state": "PASS_STANDARD_RECEIPT_PUBLISHED_AFTER_CLEANUP",
+        "native_source_identity": "Bound in the retained private native manifest and installed standard build receipt; no runtime identity copied here.",
+        "focused_top_level_tests_passed": 34,
+        "go_pass_events_including_subcases": 101,
+        "symlink_privilege_subcases_skipped": 2,
+        "all_focused_test_stages_passed": true,
+        "full_current_native_regression_cohort_accepted": false,
+        "target_builds": [
+          "windows/amd64",
+          "linux/amd64",
+          "linux/arm64",
+          "android/arm64"
+        ],
+        "foreign_target_execution_tested": false,
+        "physical_device_acceptance": false,
+        "elapsed_seconds": 214.728,
+        "source_manifest_old_binary_wasm_unchanged": true,
+        "wasm_receipt_source_matches_current": true,
+        "owned_scratch_cleaned": true,
+        "source_or_sdk_tree_copies": 0,
+        "new_virtual_environments": 0,
+        "changed_installed_notice_files": 0,
+        "resource_exception": {
+          "build_only_scratch_bytes": 2147483648,
+          "minimum_free_bytes": 10737418240,
+          "whole_pipeline_seconds": 1800,
+          "generic_stage_default_scratch_bytes": 536870912,
+          "reason": "The exact previous plan05 pipeline failed its original512MiB ARTIFACT_BYTE_CAP at the first cold Linux cross compile after Windows/native tests passed. The explicit finite2GiB compiler exception changed no workload, security checks or production budget.",
+          "earlier_failure_preserved": "NATIVE-NAMESPACE-CANDIDATE-RESULT-05.json",
+          "containment": "Suspended exact Windows Job assignment before execution; kernel job terminality before owned scratch cleanup."
+        }
+      },
+      "c_recovery": {
+        "evidence": "C-RECOVERY-CONTINUATION-04.json",
+        "state": "CERTIFIED_CANCELLATION_AND_REGISTRATION_PASS",
+        "actual_four_node_cold_start": "Runner requires online==4 before entering the recovery phase; one physical computer and unchanged committee/quorum.",
+        "cancelled_account_nonce": "71",
+        "cancel_operation_outcome": "NONCE_CANCELLED",
+        "cancellation_attempts": 1,
+        "certified_nonce_after_cancellation": "72",
+        "new_producer_slot": 1,
+        "registration_operation_outcome": "PRODUCER_REGISTERED",
+        "registration_attempts": 1,
+        "certified_nonce_after_registration": "73",
+        "new_fee_authorizations": 2,
+        "old_exact_original_core_work_and_marker": "Same exact target fingerprint is checked at cancellation and registration; no old retransmission, work replacement, marker reset or genesis recreation.",
+        "old_creator_core_disposition": "Quarantined and preserved; account cancellation does not retrospectively select or erase the old core.",
+        "independent_post_stop_cold_audit": "PENDING"
+      },
+      "new_payment_continuation": {
+        "state": "PASS_NEW_CONTINUATION",
+        "new_unique_applied": 9,
+        "requested": 9,
+        "new_distinct_transaction_ids": 9,
+        "sender_signing_nonces": [
+          "73",
+          "74",
+          "75",
+          "76",
+          "77",
+          "78",
+          "79",
+          "80",
+          "81"
+        ],
+        "final_certified_sender_nonce": "82",
+        "amount_atomic_each": "1000000",
+        "one_recorded_owned_application_attempt_each": true,
+        "every_exact_receipt_outcome": "SDK_APPLIED",
+        "starting_applied_historical": 74,
+        "expected_global_applied": 83,
+        "global_count_scope": "74 historical start plus9 exact new APPLIED;83 remains expected until independent current cold/global proof.",
+        "independent_post_stop_global_proof": "PENDING",
+        "old_live_job_completed": 11,
+        "old_live_job_requested": 20,
+        "old_live_job_state": "INCOMPLETE11_OF20_PRESERVED_EXACTLY",
+        "old_journal_unchanged": true,
+        "automatic_resubmission": false,
+        "genesis_reset": false
+      },
+      "finite_runtime_and_storage": {
+        "helper_seconds": 180,
+        "helper_storage_cap_bytes": 536870912,
+        "owned_helper_stopped": true,
+        "necessary_existing_runtime_bytes_retained": 453020700,
+        "protected_profiles_originals_history_preserved": true,
+        "runtime_renewal_automatic": false,
+        "current_network_liveness_asserted": false
+      },
+      "source_capabilities_metadata": {
+        "state": "ADDITIVE_SOURCE_METADATA_AND_HEADLESS_SMOKE_PASS_NOT_FINAL_ARCHIVE_ACCEPTANCE",
+        "sources": [
+          "support/gg-cli/build_release.py",
+          "support/gg-cli/test_release.py"
+        ],
+        "builder_command": ".venv-windows/Scripts/python.exe -X utf8 -B support/gg-cli/test_release.py",
+        "tests_passed": 5,
+        "elapsed_seconds": 20.942,
+        "evidence_scope": "Builder-executed five tests and independent read-only source review; not a retained standalone native/network execution receipt.",
+        "old_false_public_readiness_leaves_preserved": 13,
+        "current_final_archive_runtime_accepted": false,
+        "reason_final_archive_still_pending": "These checks predate this contract reconciliation; final source/catalog/archive acceptance must be rerun after the resulting source freeze."
+      },
+      "upgrade_emergency_draft": {
+        "state": "OPERATIONAL_SPECIFICATION_V03_SUPPORTED_KNOWN_POLICY_NOT_GENERAL_RECOVERY",
+        "source": "knowledge/research/dagoblin/upgrade-emergency-response-draft-2026-11-13.md",
+        "document_version": "0.3, 2026-11-16",
+        "current_implemented_operations": [
+          "cancel",
+          "committee",
+          "producer",
+          "upgrade",
+          "wallet"
+        ],
+        "supported_upgrade_scope": "Historical v7-to-v8 and successive known wallet-policy N-to-N+1 handlers only; actual v9 warm/cold evidence is recorded in progress_current_source_2026_11_16.known_policy_successor.",
+        "quorum": "Strictly more than two thirds of the whole predecessor committee, with matching readiness; three of the current four equal-weight validators. No assistant/admin key, lower emergency threshold or timeout bypass.",
+        "generic_upgrade_implemented": false,
+        "unsupported_recovery": "Unknown rule/proof families, arbitrary code, general migration and account-key recovery have no supported executor and fail closed. Local replay/floors do not detect a complete older valid disk image or establish uncompromised keys.",
+        "new_keys_or_emergency_authority_granted": false,
+        "independent_software_fix_and_consensus_rule_change_distinguished": true,
+        "whole_disk_key_compromise_checkpoint_and_no_resend_limits_explicit": true
+      },
+      "still_required": [
+        "Independent post-stop C account/operation/receipt checks and same current global checkpoint.",
+        "Final source regression/catalog/archive binding after this edit; loaded Desktop UI/source observation.",
+        "Windows cooperative native shutdown, full adversarial/antirollback/key-compromise acceptance.",
+        "Current-version real mining/pool settlement, signed upgrade policy implementation/acceptance, representative target capacity and low-resource cost.",
+        "Independent external-client, physical Windows/Linux/Termux, endurance, public-policy and independent security gates."
+      ],
+      "private_evidence_references": [
+        "NATIVE-NAMESPACE-CANDIDATE-RESULT-05.json",
+        "NATIVE-NAMESPACE-CANDIDATE-RESULT-07.json",
+        "C-RECOVERY-CONTINUATION-04.json",
+        "run-c-recovery-continuation.py",
+        "LOCAL-TESTNET-REMAINING-GATES-2026-11-13.json"
+      ]
+    },
+    "progress_base27_cold_milestone_2026_11_13": {
+      "status": "VERSION_BOUND_BASE27_COLD_NATIVE_AND_LIGHT_PASS_CHANGED_SOURCE_UNACCEPTED",
+      "whole_goal_complete": false,
+      "version_scope": "BASE27_INSTALLED_FOR_THIS_COMPLETED_MILESTONE_ONLY",
+      "base_source_evidence": "C-RECOVERY-COLD-AUDIT-04.json.native_source and NATIVE-NAMESPACE-CANDIDATE-RESULT-07.json.native_manifest",
+      "current_source_state": "LIVE_GO_AND_PYTHON_COOPERATIVE_STOP_INTEGRATION_IN_PROGRESS_REBUILD_REQUIRED",
+      "current_source_runtime_accepted": false,
+      "real_network_run_before_new_reviewed_build_allowed": false,
+      "review_effects": "Read-only retained-report reconciliation; no node/profile/signing/network/native action performed by this reviewer.",
+      "cold_checkpoint": {
+        "native_nodes": 4,
+        "physical_computers": 1,
+        "unchanged_consensus_quorum": 3,
+        "certificate_height": 15101,
+        "global_unique_applied_payments": "83",
+        "same_independent_LIGHT_height_and_root": true,
+        "same_existing_genesis_and_identities": true,
+        "current_liveness_asserted": false
+      },
+      "native_proof_checks_across_four_replicas": {
+        "core_proof_checks": 4,
+        "payment_receipt_checks": 320,
+        "distinct_C_to_D_payments_per_native": 80,
+        "old60_per_native": 60,
+        "old11_per_native": 11,
+        "new9_per_native": 9,
+        "operation_receipt_checks": 8,
+        "producer_registry_checks": 4,
+        "account_proof_checks": 8,
+        "replica_checks_are_summed_as_new_payments": false,
+        "cancel_and_registration_reverified": true,
+        "slot1_registered_on_all_four": true,
+        "old_pending_core_retirement_asserted": false,
+        "quarantine_is_scheduling_only": true
+      },
+      "certified_accounts_at_H15101": {
+        "C": {
+          "nonce": "82",
+          "balance_atomic": "249920000044"
+        },
+        "D": {
+          "nonce": "0",
+          "balance_atomic": "250080000000"
+        },
+        "C_balance_difference_since_C04_last_payment_atomic": "1555",
+        "income_scope": "Certified balances and exact signed payments/operation fees only; no complete epoch-reward income equation is claimed."
+      },
+      "independent_LIGHT_cold_reopen": {
+        "evidence": "DESKTOP-CLI-COLD-READONLY-06.json",
+        "status": "PASS",
+        "certificate_height": 15101,
+        "certified_global_applied": "83",
+        "original_account_batch_count": 1,
+        "original_hash_unchanged": true,
+        "account_nonce": "1",
+        "account_balance_atomic": "499484",
+        "retained_exact_receipts_reverified": 2,
+        "economic_method_calls": 0,
+        "mocks_used": false,
+        "normal_profile_roots_preserved": true,
+        "profile_closed": true,
+        "owned_scratch_cleaned": true
+      },
+      "preservation_and_effects": {
+        "old60_originals_exact": true,
+        "old11_originals_exact": true,
+        "old_pending_original_exact_and_not_resent": true,
+        "old_core_and_work_exact": true,
+        "old_marker": "LEGACY_UNKNOWN",
+        "old_live_journal_completed": 11,
+        "old_live_journal_requested": 20,
+        "entire_audited_original_hash_set_unchanged": true,
+        "C_protected_account_batch_count": 83,
+        "auditor_economic_method_calls": 0,
+        "LIGHT_economic_method_calls": 0,
+        "helper_actions": {
+          "START": 1,
+          "CLIENT_RELAY_START": 1
+        },
+        "owned_helper_stopped": true,
+        "all_owned_cli_job_processes_terminal": true,
+        "scratch_cleaned": true
+      },
+      "finite_budget": {
+        "helper_seconds": 240,
+        "whole_audit_seconds": 210,
+        "proof_phase_seconds": 120,
+        "scratch_bytes": 536870912,
+        "runtime_bytes": 536870912,
+        "minimum_free_bytes": 10737418240,
+        "serialized_public_proof_bytes_cap": 8388608,
+        "actual_public_proof_bytes": 991020,
+        "raw_proof_fetch_seconds": 1.209,
+        "budget_change_scope": "Proof phase increased explicitly from80 to120 seconds after the prior310/320 deadline-limited partial result. Workload, security, overall210-second audit,240-second helper and storage/free-space limits stayed unchanged."
+      },
+      "historical_cold_attempts_preserved": [
+        {
+          "evidence": "C-RECOVERY-COLD-AUDIT-01.json",
+          "status": "FAIL",
+          "error": "GG_C_COLD_AUDIT_UNRESOLVED"
+        },
+        {
+          "evidence": "C-RECOVERY-COLD-AUDIT-02.json",
+          "status": "FAIL",
+          "error": "GG_C_COLD_CLI_ENDED_BEFORE_CHECKPOINT"
+        },
+        {
+          "evidence": "C-RECOVERY-COLD-AUDIT-03.json",
+          "status": "FAIL_PARTIAL_NOT_PASS",
+          "error": "GG_C_COLD_FINITE_PHASE_DEADLINE",
+          "verified_payment_receipt_checks": 310,
+          "required_payment_receipt_checks": 320
+        }
+      ],
+      "current_cooperative_work_scope": {
+        "Python_stop_control_unit_tests_passed": 26,
+        "private_Go_overlay_primitive_tests_passed": 7,
+        "overlay_skips": 0,
+        "overlay_evidence": "NATIVE-COOPERATIVE-STOP-OVERLAY-PRIMITIVES-01.json",
+        "actual_integrated_SDK_graceful_stop_and_reopen_accepted": false,
+        "new_current_source_native_build_required": true
+      },
+      "remaining_gates": [
+        "Reviewed coherent cooperative-stop integration, new native/source receipt, combined regressions and final catalog/archive acceptance.",
+        "Loaded Desktop source selection/live graph; user retains control of any app restart.",
+        "Bounded quorum-loss/rejoin and other adversarial tests; independent antirollback/key-compromise policy and security acceptance.",
+        "Current-version mining/pool, generic signed upgrades, target capacity/low-resource cost, external clients and physical Windows/Linux/Termux acceptance.",
+        "Independent endurance/security review and explicit public policy; no public/mainnet/listing activation."
+      ],
+      "private_evidence_references": [
+        "C-RECOVERY-COLD-AUDIT-01.json",
+        "C-RECOVERY-COLD-AUDIT-02.json",
+        "C-RECOVERY-COLD-AUDIT-03.json",
+        "C-RECOVERY-COLD-AUDIT-04.json",
+        "DESKTOP-CLI-COLD-READONLY-06.json",
+        "BASE27-COLD-MILESTONE-2026-11-13.json"
+      ]
+    },
+    "progress_cooperative_stop_quorum_2026_11_13": {
+      "status": "VERSION_BOUND_NEW_NATIVE_COLD_AND_LOCAL_QUORUM_PASS_WHOLE_GOAL_OPEN",
+      "whole_goal_complete": false,
+      "native_version": "2d593c6cc5ddd683",
+      "build_evidence": "NATIVE-NAMESPACE-CANDIDATE-RESULT-08.json",
+      "build_scope": "Windows executable installed with standard receipt; Linuxamd64/Linuxarm64/Androidarm64 cross-builds only. SOURCE-MANIFEST, previous executables and WASM exact.",
+      "cold_evidence": [
+        "C-RECOVERY-COLD-AUDIT-05.json",
+        "DESKTOP-CLI-COLD-READONLY-07.json"
+      ],
+      "cold_checkpoint": {
+        "height": 15169,
+        "native_nodes": 4,
+        "separate_LIGHT": true,
+        "unique_applied": "83",
+        "receipt_checks_across_replicas": 320,
+        "economic_calls": 0,
+        "same_genesis_originals": true
+      },
+      "cooperative_stop_scope": "Actual disposable REPLICA/VALIDATOR and four-SDK active-commit stop/cold tests passed. Existing-chain helper terminality and cold retention passed separately; helper telemetry does not expose every SDK storage-close outcome.",
+      "quorum_evidence": "LOCAL-QUORUM-FAULT-RESULT-03.json",
+      "quorum": {
+        "sequence": "4_TO3_TO2_TO3_TO4",
+        "final_common_height": 15237,
+        "unique_applied": "83",
+        "quorum": 3,
+        "two_live_seconds": 12.04,
+        "elapsed_seconds": 69.562,
+        "whole_cap_seconds": 240,
+        "work_cap_seconds": 220,
+        "stop_reserve_seconds": 20,
+        "C_resume_phase_seconds": 90,
+        "prior_48second_failures": [
+          "LOCAL-QUORUM-FAULT-RESULT-01.json",
+          "LOCAL-QUORUM-FAULT-RESULT-02.json"
+        ],
+        "economic_calls": 0,
+        "originals_signer_floors_preserved": true,
+        "all_observed_processes_terminal": true,
+        "scratch_cleaned": true,
+        "physical_computers": 1
+      },
+      "clock_scope": {
+        "retained_packet_age_seconds": 15.652902,
+        "clock_recovered_recorded": false,
+        "payment_readiness_asserted": false,
+        "limit": "Packet age is measured after account-proof verification, not a separate latest live-clock observation. A fresh native work window is required before new economic actions."
+      },
+      "offline_external_client": {
+        "example_tests_passed": 18,
+        "headless_archive_tests_passed": 6,
+        "independent_live_payment": "PENDING",
+        "final_current_archive": "PENDING"
+      },
+      "remaining": [
+        "Final source/regression/catalog and refreshed local packages",
+        "Loaded unchanged Desktop graph/source agreement",
+        "Further crash/hostile/antirollback/key-compromise acceptance",
+        "Real pool lifecycle, signed membership and upgrade policy",
+        "Independent live client payment and cold proof",
+        "Cost smoke and sustained target-capacity evidence",
+        "Physical devices/operators and independent security acceptance"
+      ]
+    },
+    "historical_native_cold_start_blocker_before_native08": {
+      "status": "BASE27_COLD_MILESTONE_PASS_CHANGED_COOPERATIVE_SOURCE_UNBUILT_UNACCEPTED",
+      "whole_goal_complete": false,
+      "historical_record": "historical_native_cold_start_blocker_before_candidate07",
+      "current_evidence_reference": "progress_base27_cold_milestone_2026_11_13",
+      "prior_expectation_record": "progress_recovery_review_2026_11_13",
+      "facts": [
+        "The reviewed candidate07 was published after all focused native tests, four target builds, final scratch cleanup and standard native-receipt validation passed; the old executable, SOURCE-MANIFEST and existing WASM remain exact.",
+        "C04 enforces all four actual native nodes online after cold startup before any recovery effect; the finite existing-chain run completed certified cancellation, slot1 registration and nine new exact APPLIED payments.",
+        "The pending account nonce71 was explicitly cancelled once; the old payment/core/work/attempt target remains preserved and is not retransmitted or reset.",
+        "The old20-payment journal is still exact INCOMPLETE11/20. Nine new distinct payments advance the separate continuation to9/9; they do not rewrite that historical job.",
+        "The C04 helper stopped and retained453020700bytes of necessary existing-chain runtime/history; later base27 cold audit04 and LIGHT06 independently verified global83 at H15101 and stopped cleanly.",
+        "Live Go/Python cooperative-stop integration has now begun. The installed base27 receipt does not accept that changed source; a new reviewed build is required before another real network run. No current network liveness is asserted."
+      ],
+      "limits": [
+        "The live-namespace helper defect and current successful startup are demonstrated; this does not establish one exact cause for every historical startup failure.",
+        "Base27 independent post-stop cold proofs passed; their version-bound success is not final acceptance of the currently changing source.",
+        "Loaded Desktop source-choice/live rendering, Windows cooperative native stop, full adversarial/trust acceptance and all later physical/capacity/external gates remain open."
+      ],
+      "evidence": [
+        "NATIVE-NAMESPACE-CANDIDATE-RESULT-07.json",
+        "C-RECOVERY-CONTINUATION-04.json",
+        "run-c-recovery-continuation.py",
+        "C-RECOVERY-COLD-AUDIT-04.json",
+        "DESKTOP-CLI-COLD-READONLY-06.json"
+      ]
+    },
+    "user_direction_visible_pointer_2026_11_13": {
+      "intent": "After the core tests, perform a real GG AI Desktop end-user test with the visible gold pointer: navigate, make a small new native TESTNET payment and check its result.",
+      "mode": "SIMULATED_USER_TASK_NOT_A_CLAIM_OF_HUMAN_IDENTITY",
+      "state": "PENDING_CORE_GATES_AND_LOADED_UI",
+      "required": [
+        "Use gg-desk real mouse/keyboard and gg-live-eyes bounded RAM observation; retain original UI geometry.",
+        "Use existing TESTNET and one fresh reviewed payment/current nonce only; no old original resend or genesis/key reset.",
+        "Verify exact SDK APPLIED receipt and account/graph agreement; transport/UI acknowledgement alone is insufficient.",
+        "Record which real controls worked and any observed usability failures; no silent direct-API substitute for a failed UI step."
+      ],
+      "limits": [
+        "No app restart or global QML reload; user retains restart control.",
+        "No mainnet/public activation, external contact or push."
+      ]
+    },
+    "progress_pool_lifecycle_2026_11_13": {
+      "state": "LOCAL_NATIVE_POOL_SETTLEMENT_AND_COLD_AUDIT_PASS",
+      "evidence": "POOL-LIFECYCLE-RESULT-03.json",
+      "evidence_sha256": "ee53a8def5ab2c4cb5f5aabe9713c100b966a081fab22581adb8802e050418b6",
+      "native_source_sha256": "2d593c6cc5ddd683aebceb51c7ee481793707592e09f228dd2fb24c43a8ff73d",
+      "global_unique_applied": "84",
+      "old83_originals_preserved": true,
+      "unique_shares": 1,
+      "certified_income_atomic": "1",
+      "new_payout_atomic": "1",
+      "sign_dispatches": 1,
+      "protected_post_claims": 1,
+      "cold_certificate_height": 15423,
+      "economic_calls_in_cold_audit": 0,
+      "normal_processes": 43,
+      "forced_processes": 0,
+      "elapsed_seconds": 93.531528,
+      "combined_runtime_peak_bytes": 486512968,
+      "scratch_cleaned": true,
+      "scope": "One real own-custody pool, one retained distinct share, one certified atom income and one fresh APPLIED payout; same book and existing genesis. Earlier attempts01/02 remain incomplete. This does not establish Stratum/unmineable integration, adversarial pool policy, physical independence or throughput capacity."
+    },
+    "progress_owned_verifier_2026_11_13": {
+      "state": "REAL_INSTALLED_SDK_FIXTURE_PASS_TRANSPORT_ACCEPTANCE_PENDING",
+      "evidence": "OWNED-PUBLIC-VERIFIER-SDK-FIXTURE-RESULT-01.json",
+      "source_sha256": {
+        "backend/gg_consensus.py": "783c6c0778eb4d3361c38fda17d122c7463313ddcd6ec314a9f20d5d05b55679",
+        "backend/gg_owned_public_verification.py": "7d4bd4b883b42d3e2ae9caef993bdbd883989e7ef9dc8179203bab36f085ae0f",
+        "support/gg-cli/build_release.py": "8776a02f4c530d0c2ed2091dffe155acffcbeaf3133e8de83d6ae3829854b55a"
+      },
+      "source_tests": 33,
+      "source_test_seconds": 3.96,
+      "extracted_headless_package_tests": 6,
+      "extracted_headless_package_seconds": 22.25,
+      "actual_sdk_fixture_seconds": 1.725734,
+      "actual_sdk_cases": [
+        "existing public epoch0 proof verified",
+        "changed state root rejected",
+        "explicit cancellation rejected",
+        "killed exact verifier rejected",
+        "owner close fenced until positive cleanup",
+        "same disposable profile identity reopened cold"
+      ],
+      "job_processes": 7,
+      "scratch_cleaned": true,
+      "limits": [
+        "LIGHT transport lifetime and readiness are declared synthetic seams; full real authenticated transport acceptance pending.",
+        "Epoch0 fixture does not prove actual committee-transition history.",
+        "No user key, monetary call, native node start or network in this fixture.",
+        "Older broad public-WASM regression attempt timed out during its90s public Go fixture build and remains incomplete."
+      ],
+      "job_forced_retirements": 0,
+      "intentional_fault_injection": "One exact verifier was deliberately killed for the crash-rejection case; zero forced parent-Job retirement is not a claim that every child exited normally."
+    },
+    "progress_visible_pointer_2026_11_13": {
+      "state": "SOURCE_FIXED17_TESTS_PASS_LIVE_PAYMENT_USABILITY_INCOMPLETE",
+      "evidence": "YELLOW-POINTER-USABILITY-ATTEMPT-01.json",
+      "source_sha256": {
+        "backend/chat_surface_host.py": "1fcb3e89f1304e3b8dc60dcdf43258b527633e1354cb62b877677e05e6f33a9c",
+        "tests/test_desktop_operator_observation.py": "3e258103b3fd38e63a329088d1d881d6a18495209f96a0f44d9e17a93572a93a"
+      },
+      "observed_native_global_applied": "84",
+      "visible_cmd_opened": true,
+      "shell_line_sent": false,
+      "new_payment_sent": false,
+      "app_restart_performed": false,
+      "layout_changed": false,
+      "next": "User-owned normal restart required to load source; then genuine account-enabled native payment path must be tested visibly. Existing DAG view has no native send form; CMD interactive route remains unverified."
+    },
+    "progress_external_owned_source_2026_11_13": {
+      "state": "MONOTONIC_FLOOR_SOURCE_AND_HEADLESS_TESTS_PASS_REAL_TRANSPORT_PENDING",
+      "evidence": "OWNED-EXTERNAL-INTEGRATION-2026-11-13.json",
+      "source_hashes": {
+        "backend/gg_external_payment_sender.py": "5d28e6b95d6b39af61e09ff034f7d34410b7a5dbb5602117cafbcbdb6e4295bf",
+        "backend/gg_external_payment_relay.py": "36560c35f4c1cbba88efc0e60b613ad6785fe7d4179c4bc7bd4b9a2699d2f59d",
+        "tests/test_external_payment_sender.py": "fb4c8e696f0da9ef3ee8380d45b30a025a7672d3ae33cf5b39c1db1e9dbd8d00",
+        "tests/test_external_payment_relay.py": "5d765f54ff7208ea64de42be3ccb65e67dd759080165a64bba9d29b18fb87898",
+        "support/gg-cli/build_release.py": "52b45f885494ee17a8297b75f4ec64df69de76442d8c481d71559e7a82bfd9f5"
+      },
+      "tests": {
+        "command": ".venv-windows/Scripts/python.exe -X utf8 -B -m unittest tests.test_external_payment_sender tests.test_external_payment_relay",
+        "tests": 106,
+        "passed": 105,
+        "skipped": 1,
+        "seconds": 23.108,
+        "skip": "POSIX-only secure_open unsupported-mode test on Windows"
+      },
+      "headless_package": {
+        "command": ".venv-windows/Scripts/python.exe -X utf8 -B support/gg-cli/test_release.py",
+        "passed": 6,
+        "seconds": 17.26,
+        "source_scope": "Final frozen floor-fixed36560c35 adapter and full CLI source graph."
+      },
+      "boundaries": [
+        "Mandatory exact explicit owned verifier/owner/genesis/binary/deadline/cancel Event for SDK-bearing delivery and observation.",
+        "Retained exact original and durable ATTEMPTED before first account upload; lost replies do not authorize retransmission.",
+        "Interrupted/uncertain shared transport framing poisons only captured transport; delayed kill cannot outlive its request/control ownership.",
+        "Window journal is presently Windows-only; other platforms fail closed for this optional helper.",
+        "Source tests use declared SDK/transport/context seams; saved-certificate LIGHT startup still has generic verification path.",
+        "Actual encrypted transport and independent wallet signing/funding/APPLIED/cold acceptance remain pending.",
+        "Verified reads retain the highest saved-profile/node-cache floor, persist certificate before cache, verify both proofs before conflict evidence, and reject expired return after metadata commit."
+      ],
+      "monotonic_floor_fix": {
+        "found_by": "Root source comparison against original Light.certified_state",
+        "problem": "Owned raw read verified incoming SDK proof but omitted saved-profile and node-cache monotonic floor.",
+        "changes": [
+          "Compare highest saved/cached floor and validate node packet/tip association.",
+          "SDK-verify both incoming and prior before recording same-height conflict.",
+          "Persist verified profile certificate before advancing node cache.",
+          "Keep prior cache on durable commit error.",
+          "A cancellation/deadline during valid floor commit returns no public proof; valid monotonic metadata can remain committed.",
+          "Same existing absolute deadline clips node/profile lock acquisition."
+        ],
+        "new_relay_cases": 11,
+        "root_relay_tests": 31,
+        "root_relay_seconds": 6.817,
+        "independent_relay_tests": 31,
+        "independent_relay_seconds": 6.832
+      }
+    },
+    "progress_owned_encrypted_readonly_2026_11_13": {
+      "state": "PASS_WITH_DECLARED_STARTUP_SCOPE_LIMIT",
+      "evidence": "OWNED-ADAPTER-READONLY-RESULT-06.json",
+      "evidence_sha256": "28ebc4b43d4c7ab588b45516cec27dbbd38d64e0d2cc5df7bd144db653501655",
+      "source_sha256": {
+        "backend/gg_external_payment_sender.py": "5d28e6b95d6b39af61e09ff034f7d34410b7a5dbb5602117cafbcbdb6e4295bf",
+        "backend/gg_external_payment_relay.py": "36560c35f4c1cbba88efc0e60b613ad6785fe7d4179c4bc7bd4b9a2699d2f59d",
+        "tests/test_external_payment_sender.py": "fb4c8e696f0da9ef3ee8380d45b30a025a7672d3ae33cf5b39c1db1e9dbd8d00",
+        "tests/test_external_payment_relay.py": "5d765f54ff7208ea64de42be3ccb65e67dd759080165a64bba9d29b18fb87898",
+        "support/gg-cli/build_release.py": "52b45f885494ee17a8297b75f4ec64df69de76442d8c481d71559e7a82bfd9f5"
+      },
+      "global_applied": "84",
+      "warm_receipt_height": 15626,
+      "cold_receipt_height": 15699,
+      "two_accounts_and_exact_payout_match_native_D": true,
+      "cold_opening_floor_preserved": true,
+      "actual_cancel_seconds": 0.029017,
+      "same_cancel_budget_seconds": 3,
+      "owned_phase_global_history_calls": 0,
+      "generic_startup_history_calls": 2,
+      "economic_calls": 0,
+      "preserved_signed_original_count": 87,
+      "all_processes_kernel_terminal": true,
+      "job_processes": 40,
+      "job_forced_retirements": 0,
+      "scratch_cleaned": true,
+      "combined_runtime_peak_bytes": 499721064,
+      "elapsed_seconds": 118.514153,
+      "limits": [
+        "Controlled server response gate for interruption; not uninstrumented WAN resilience.",
+        "Two generic saved-certificate startup calls explicitly counted/retired; full lifecycle isolation remains open.",
+        "No wallet creation/account signing/admission/upload/monetary call in this read-only test.",
+        "Old04/05 remain incomplete; their missing condition/cause is not rewritten using this later passingrun.",
+        "This is selected-proof/local-peer acceptance, not public trustless/physical/capacity/independent-security acceptance."
+      ]
+    },
+    "progress_external_existing_queue_resolution_2026_11_13": {
+      "state": "PASS_READONLY_RESOLUTION_ECONOMIC_ACCEPTANCE_STILL_INCOMPLETE",
+      "evidence": "INDEPENDENT-WALLET-RESOLUTION-RESULT-01.json",
+      "command": ".venv-windows/Scripts/python.exe -X utf8 -B independent_wallet_readonly_resolution.py --execute --plan INDEPENDENT-WALLET-RESOLUTION-PLAN-03.json --output INDEPENDENT-WALLET-RESOLUTION-RESULT-01.json",
+      "elapsed_seconds": 54.421978,
+      "same_checkpoint_height": 15876,
+      "unique_APPLIED_payments": "85",
+      "four_native_exact_receipt_verifications": 340,
+      "native_accounts_verified": 12,
+      "LIGHT_accounts_verified": 3,
+      "LIGHT_funding_receipts_verified": 1,
+      "wallet_nonce": "0",
+      "wallet_balance_atomic": "1000000",
+      "external_original": "Same authenticated DELIVERED original and signed receiver admission retained; not executed at this checkpoint.",
+      "economic_calls": 0,
+      "all_originals_and_public_files_unchanged": true,
+      "all_job_processes_terminal": 22,
+      "forced_job_retirements": 0,
+      "scratch_cleaned": true,
+      "runtime_peak_bytes": 499970255,
+      "prior_failed_wallet_acceptance": "INDEPENDENT-WALLET-RESULT-01.json remains INCOMPLETE; no execute-claim reuse or resend.",
+      "limits": "One PC, original four fixed validators/quorum3. No all-lifecycle-owned, WAN, independent-operator, capacity or universal-security acceptance. One generic LIGHT constructor check counted separately; host generic lifecycle is unmeasured."
+    },
+    "progress_external_existing_queue_continuation_2026_11_13": {
+      "state": "PASS_EXISTING_ORIGINAL_FIRST_PRODUCTION_AND_COLD_WALLET",
+      "evidence": "INDEPENDENT-WALLET-BQUEUE-RESULT-01.json",
+      "plan": "INDEPENDENT-WALLET-BQUEUE-PLAN-01.json",
+      "command": ".venv-windows/Scripts/python.exe -X utf8 -B independent_wallet_bqueue_continuation.py --execute --plan INDEPENDENT-WALLET-BQUEUE-PLAN-01.json --output INDEPENDENT-WALLET-BQUEUE-RESULT-01.json",
+      "elapsed_seconds": 97.820041,
+      "unique_APPLIED_payments": "86",
+      "fresh_creator_cores": 1,
+      "first_creator_POST_dispatches": 1,
+      "new_account_signatures": 0,
+      "client_reuploads": 0,
+      "new_funding": 0,
+      "warm_checkpoint_height": 15965,
+      "cold_checkpoint_height": 16040,
+      "verified_receipts_each_phase": 344,
+      "verified_accounts_each_phase": 12,
+      "LIGHT_verified_accounts_each_phase": 3,
+      "LIGHT_exact_new_receipts_each_phase": 1,
+      "sender_nonce": "1",
+      "sender_remaining_balance_atomic": "499484",
+      "amount_atomic": "500000",
+      "fee_atomic": "516",
+      "recipient_increase_atomic": "500000",
+      "book_state": "APPLIED",
+      "book_observe_warm": 1,
+      "book_observe_cold": 0,
+      "cold_DPAPI_wallet_readonly_open": true,
+      "all_old_account_originals_and_other_pending_preserved": true,
+      "old_failed_acceptance": "INDEPENDENT-WALLET-RESULT-01.json remains INCOMPLETE; its consumed claim was not reused. This is a separate first-production continuation of the already delivered exact original.",
+      "claim_policy": "Continuation claim consumed; never execute this plan again.",
+      "all_job_processes_terminal": 42,
+      "forced_job_retirements": 0,
+      "scratch_cleaned": true,
+      "runtime_peak_bytes": 509598106,
+      "raw_evidence_retention": "REPORT_BASED: raw scratch bundles were cleaned; necessary active chain, encrypted wallet, signed originals, receiver queue, protected attempts and compact reports retained. A later audit is a new run.",
+      "limits": "One physical Windows PC, original four fixed validators/quorum3. No WAN/physical-mobile/independent-operator/target-capacity/universal-security acceptance. Generic LIGHT constructor checks counted separately; host generic lifecycle unmeasured. Duration includes full warm/cold proof and shutdown, not transaction latency/TPS."
+    },
+    "progress_native_payment_ui_source_2026_11_13": {
+      "state": "SOURCE_APPLIED_TARGETED_REGRESSIONS_PASS_NATIVE_MOUSE_PENDING",
+      "source_reference": "ROOT-INTEGRATION-01.json",
+      "reviewed_files": 11,
+      "common_engine": "ClientSession.transfer; no new payment engine or consensus rule. existing_only=True refuses missing records before reserve/sign/POST.",
+      "ui": "One action after explicit Details opens a modal. Initial outer geometry and facts unchanged at975x630/1050x650/480x550.",
+      "approval": "Existing TASK_SCOPED YELLOW chat gate; exact payment/current owner-generation/source binding, normal human ja; no automatic grant.",
+      "safety": "Durable same-request restore; no automatic new UUID, signing or resend. Dedicated existing-only receipt resolution with newly sealed current fence; source origin bound to canonical Publisher filename/PID/start.",
+      "root_backend_regression": {
+        "tests": 191,
+        "passed": 191,
+        "seconds": 27.136
+      },
+      "root_gui_regression_initial": {
+        "tests": 61,
+        "passed": 59,
+        "errors": 2,
+        "seconds": 17.458,
+        "failure": "Existing UI __new__ worker fixture omitted the real constructor cancellation Event."
+      },
+      "root_gui_fixture_correction": {
+        "change": "Add only threading.Event to old serializer fixture.",
+        "affected_tests": 2,
+        "passed": 2,
+        "seconds": 1.564
+      },
+      "before_apply_geometry_and_dialog": {
+        "tests": 12,
+        "passed": 12,
+        "root_seconds": 7.746,
+        "baseline_dashboard_sha256": "ed628e0b2080567225804a0168ad5e767f67059c572eb5b2ad49e078ce323958",
+        "candidate_dashboard_sha256": "dbbee58e0459d099223f4b0f09a4b2b6f3638539734f1b74943251f2bee3a972",
+        "scope": "Private installed-Qt synthetic facade, genuine before-apply old-vs-new comparison; not after-apply self-comparison or a physical mouse/native payment test."
+      },
+      "native_economic_gate": "Prior separate INDEPENDENT-WALLET-BQUEUE-RESULT-01.json PASS86 warm/cold. UI glue and restrictive existing_only changes came afterward; native wire/cryptography/SDK unchanged.",
+      "actual_current_ui_backend_readiness": "PASS_SEPARATE_PHASE03_READONLY; MOUSE_PENDING",
+      "native_ui_mouse_acceptance": "PENDING_USER_RESTART",
+      "restart_owner": "USER",
+      "app_restarted": false,
+      "known_fail_closed_limit": "After restart, a never-dispatched saved draft with no durable Session request stays read-only/manual-review locked. No universal automatic restart recovery is claimed.",
+      "whole_goal_complete": false
+    },
+    "progress_native_ui_windows_identity_2026_11_13": {
+      "state": "WINDOWS_VENV_IDENTITY_FIX_SOURCE_TESTED_RECHECK_PENDING",
+      "native_mouse_acceptance": "PENDING_USER_RESTART",
+      "attempt01": {
+        "status": "INCOMPLETE",
+        "evidence": "NATIVE-PAYMENT-UI-READINESS-RESULT-01.json",
+        "seconds": 24.210428,
+        "error": "GG_UI_READINESS_RUNTIME_GROWTH",
+        "readiness": "UNKNOWN; violating measurement and child report not retained.",
+        "processes_terminal": 16,
+        "forced_job_retirements": 0,
+        "old_monetary_originals_and_immutable31_preserved": true
+      },
+      "attempt02": {
+        "status": "INCOMPLETE",
+        "evidence": "NATIVE-PAYMENT-UI-READINESS-RESULT-02.json",
+        "seconds": 92.203383,
+        "parent_error": "GG_UI_READINESS_RUNTIME_GROWTH",
+        "controller_error": "GG_UI_READINESS_WORK_DEADLINE",
+        "observed_peak_bytes": 532097751,
+        "growth_threshold_bytes": 529930544,
+        "hard_cap_bytes": 536870912,
+        "processes_terminal": 17,
+        "forced_job_retirements": 0,
+        "old_monetary_originals_and_immutable31_preserved": true
+      },
+      "source_root_cause": "Windows venv python.exe is a redirector: Popen.pid identified the launcher while the genuine Publisher/worker used a different PID. The strict origin and worker checks therefore rejected the normal helper.",
+      "fix": "Only Windows venv spawn chooses sys._base_executable and explicitly supplies __PYVENV_LAUNCHER__=sys.executable, matching installed CPython multiprocessing. Existing helper argv/root/instance/lifetime/cap and strict ownership checks remain.",
+      "verification": {
+        "controller_tests": 26,
+        "seconds": 0.963,
+        "all_passed": true,
+        "real_harmless_child": "PID equals Popen; same sys.prefix, sys.executable and installed Crypto dependency; no native/helper/profile/payment actor."
+      },
+      "source_hashes": {
+        "backend/gg_local_testnet.py": "ccd1f01fa369f3480e29d378891a352809aab4b503847682e239b792974dcd81",
+        "tests/test_local_testnet_controller.py": "cdfcd9a8cc669f11e9a9f5786dd10c675d8ccb81f8cee30eb48a08c5665083a4"
+      },
+      "scratch_cleaned_both_attempts": true,
+      "attempt_claims_permanently_consumed": true,
+      "source_sdk_and_genesis_unchanged": true,
+      "whole_goal_complete": false
+    },
+    "progress_native_ui_backend_actual_2026_11_14": {
+      "state": "PASS_ACTUAL_CANONICAL_HELPER_READONLY_UI_BACKEND",
+      "evidence": "NATIVE-PAYMENT-UI-READINESS-RESULT-03.json",
+      "seconds": 33.682964,
+      "basis": "ACTUAL_CANONICAL_HELPER_CACHED_SDK_READINESS_NOT_MOUSE_OR_FULL_RECEIPT_REPLAY",
+      "four_online_SDK_nodes": true,
+      "unique_APPLIED_count": "86",
+      "four_genuine_Publisher_origins": true,
+      "producer_objects_open": false,
+      "B_selected4_slot0_eligible": true,
+      "unselected_A26_and_legacy_C0_excluded": true,
+      "new_economic_actions": 0,
+      "control_commands": [
+        "START",
+        "STOP"
+      ],
+      "helper_exit_code": 0,
+      "all_job_processes_terminal": 15,
+      "forced_job_retirements": 0,
+      "immutable31_and_old_monetary_journals_preserved": true,
+      "scratch_cleaned": true,
+      "observed_peak_bytes": 519364010,
+      "hard_cap_bytes": 536870912,
+      "prior01_02": "Remain INCOMPLETE and permanently claimed. Windows venv PID mismatch was fixed before this separate phase; no failure is relabelled.",
+      "raw_evidence": "REPORT_BASED after owned scratch cleanup; necessary active chain/wallet/originals/public history remain. This is SDK-cached liveness/ownership evidence, not another full receipt audit or a visible mouse payment.",
+      "native_mouse_acceptance": "PENDING_USER_RESTART",
+      "app_restarted": false,
+      "whole_goal_complete": false
+    }
+  },
+  "progress_client_committee_expiry_2026_11_14": {
+    "state": "CLIENT_NATIVE_WINDOW_COMPATIBILITY_FIX_SOURCE_APPLIED",
+    "facts": [
+      "Existing native execution applies committee operations at certified state height H+1 and accepts inclusive expiry through execution_height+65536.",
+      "Client previously rejected the last already-native-valid height. Signed expiry bytes, quorum, consent, roots and budget checks are unchanged."
+    ],
+    "decision": "Use one named execution_height=H+1 for the client expiry comparison and existing activation plan. No native, consensus, genesis or governance-policy rule change.",
+    "source": "backend/gg_protocol_operations.py",
+    "source_sha256": "d850855fe347fa46f110ad5931769703166a863f77802ed4c07801acc191fef2",
+    "root_regressions": {
+      "tests": 32,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 1.76,
+      "command": ".venv-windows/Scripts/python.exe -X utf8 -B -m unittest tests.test_protocol_committee_expiry tests.test_protocol_operation_submission tests.test_account_operation_submission"
+    },
+    "independent_review": "Candidate4PASS plus6 additional high-height/signature/overflow probes; no required fix.",
+    "limits": [
+      "SDK certificate lookup is explicitly mocked in portable boundary fixtures; live native committee admission/activation was not performed.",
+      "Current source now differs from previously frozen CURRENT-ARTIFACTS-05. Those delivered files remain valid versioned evidence and await a subsequent current-source package build.",
+      "LIGHT ownership proposal remains unapplied while its lifecycle and error cleanup are reviewed."
+    ],
+    "whole_goal_complete": false
+  },
+  "progress_cli_light_owned_verification_2026_11_14": {
+    "state": "SOURCE_APPLIED_CURRENT_REGRESSIONS_PASS_REAL_LIGHT_ACCEPTANCE_PENDING",
+    "source_hashes": {
+      "backend/gg_protocol_light.py": "531aa1a5137412946c5a117bd2dc53e22013e62c8e1e2024c476c55a4217ba58",
+      "backend/gg_protocol_runtime.py": "b8453cbf401670c3a46e72ed0cb3fda012a0d76b9ccb783ce5a8836316f9ea0a",
+      "backend/gg_owned_public_verification.py": "0986f63c5ec720a087920a54bb2ae51c055df2695458c6df8bd080ac72fb0523",
+      "backend/gg_external_payment_relay.py": "1ccd58182175a6b82dcbe7c8739d3b0e47f2b3695c12c0a628e2a6d0e11c570f",
+      "backend/gg_committee_history.py": "567ef080011bba780870e9dd9f016bbf70a721d70c7b89fe6dd69ec1a7a03ca6"
+    },
+    "facts": [
+      "Normal LIGHT saved certificate is retained unpublished until genuine transport readiness and owned SDK verification; its historical floor is enforced before fresh state.",
+      "Whole ordinary online LIGHT poll/account-proof path uses a finite owner/profile/transport-bound verification scope. Exact initialized constructor cleanup duties are retained before effects.",
+      "Stop signals verifier and transport resources before worker joins. Expired/pending scope cannot silently renew; blocked LIGHT rejects readiness, start and new transport admission while cleanup remains usable.",
+      "Actual legacy committee-history cache use is tracked in local caller scopes; owned-only LIGHT close does not close sibling global histories.",
+      "Online account opening passes the exact current verification check into existing per-original replay checkpoints."
+    ],
+    "decisions": [
+      "No native binary/genesis/quorum/signature/certificate rule change, trust shortcut or new authority.",
+      "Existing unowned callers keep default behavior; offline account opening and legacy economic worker paths are explicitly not claimed as fully owned.",
+      "No safe size-only SDK consensus-WAL reduction was demonstrated, so active WAL/history remain untouched."
+    ],
+    "root_regression": {
+      "command": ".venv-windows/Scripts/python.exe -X utf8 -B -m unittest tests.test_light_verification_lifecycle tests.test_owned_public_verification tests.test_external_payment_relay tests.test_protocol_transport_history tests.test_protocol_shutdown_lifecycle tests.test_owned_continuous_recovery tests.test_protocol_integrated_profiles tests.test_native_resources tests.test_protocol_committee_expiry tests.test_protocol_operation_submission tests.test_account_operation_submission tests.test_protocol_pool_wait tests.test_protocol_pool_stale tests.test_protocol_mining_wait tests.test_protocol_inbox_drain",
+      "executions": 263,
+      "distinct_cases": 253,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 19.717,
+      "count_note": "Ten imported PoolStaleWorkTests ran twice across module loading; counted once for distinct coverage."
+    },
+    "earlier_failed_regression": {
+      "tests": 203,
+      "passed": 200,
+      "errors": 3,
+      "seconds": 14.646,
+      "cause": "One synthetic LIGHT orchestration node lacked the new verification seam; two pre-existing SimpleNamespace process fixtures were unhashable under unchanged stop-control contracts. Only fixtures changed; assertions preserved.",
+      "affected_modules_after_fixture_correction": {
+        "tests": 43,
+        "passed": 43,
+        "seconds": 1.093
+      }
+    },
+    "independent_source_review": "28 portable policy fixtures passed; no native/transport acceptance inferred.",
+    "limitations": [
+      "Actual ordinary LIGHT warm/cold/inflight-cancel acceptance pending on same existing chain; private readonly harness is preparation only.",
+      "A large cold committee history can exceed the finite per-operation bound; no hidden renewal or checkpoint trust was added.",
+      "Individual synchronous OS/SQLite/vault operations are cooperative, not hard realtime preemption.",
+      "Physical phone/Termux and independent security review remain pending.",
+      "Versioned artifact05 predates these source changes and must not be represented as their current package acceptance."
+    ],
+    "whole_goal_complete": false,
+    "earlier_main_regression": {
+      "command": ".venv-windows/Scripts/python.exe -X utf8 -B -m unittest tests.test_light_verification_lifecycle tests.test_owned_public_verification tests.test_external_payment_relay tests.test_protocol_transport_history tests.test_protocol_shutdown_lifecycle tests.test_owned_continuous_recovery tests.test_protocol_integrated_profiles tests.test_native_resources tests.test_protocol_committee_expiry tests.test_protocol_operation_submission tests.test_account_operation_submission",
+      "tests": 204,
+      "passed": 204,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 14.712
+    },
+    "lock_order_fix": {
+      "state": "SOURCE_APPLIED_REGRESSIONS_PASS_NATIVE_ACCEPTANCE_PENDING",
+      "finding": "Whole LIGHT polling held node N before waiting for account A; sender/operation code held A before requesting N. A bounded real2-thread policy fixture reproduced the cycle.",
+      "change": "LIGHT background polling acquires account A nonblocking and keeps cached views when busy. Scoped commands acquire existing A nonblocking before N, or return ACCOUNT_BUSY without context/IPC. Full nodes retain blocking account observation.",
+      "independent_portable_cases": 31,
+      "SDK_or_monetary_execution": false,
+      "limits": "Real threads/RLocks/control flow with explicit SDK/transport policy seams; not live/native acceptance."
+    }
+  },
+  "initial_goal_current_facts_snapshot": [
+    "The latest retained source-review baseline reports 430 Python/Qt passes and four headless package probes; this is not a post-hardening real-native payment acceptance.",
+    "The existing native chain has a prior complete60-payment series and a later INCOMPLETE11-of20 series, total72; one already attempted signed original remains unresolved. Existing genesis and previous originals were preserved.",
+    "The latest explicit user goal requires a Desktop plus independent GG-CLI application-node live test on this computer before physical multi-device expansion.",
+    "The 200-300blocks/s times5000TX/block target, higher/lower resource-aware rates, open clients, mining/pools, explicit trust assumptions and low-resource roles remain required and unproven where no matching acceptance exists.",
+    "No new genesis, nonce reset, public activation, real-funds spending, Desktop restart or Git publication is implied by the acceptance plan."
+  ],
+  "adaptive_carrier_update_2026_11_15": {
+    "intent": "Hardware-independent discovery and adaptation within supported source-registered drivers; preserve same GG originals and native admission.",
+    "decisions": [
+      "Incremental binary/text/KISS host-framing streams; no AX.25 or RF compatibility assertion.",
+      "OpenedAdapter instances come only from the owning source integration after actual approved target connection, not discovery JSON.",
+      "Choose once by source priority/name; adapt MTU to verified local payload and worst-case encoded frame cost.",
+      "Freeze independent pin; exclusive adapter lease and single-use session; recheck target/authority/cancel/deadline around every I/O.",
+      "Mandatory owner publication claim before output; no retry/fallback/resigning after any ambiguous write."
+    ],
+    "assumptions": [
+      "Registered driver and host callbacks are trusted application code; they must enforce exact live task/target/generation, durable publication policy and bounded cancellable I/O.",
+      "The owner retains and closes physical resources; this layer borrows one already open adapter."
+    ],
+    "unresolved": [
+      "Physical adapter opening and host authority wiring are not implemented here.",
+      "No active standalone carrier CLI command or gateway admission is enabled.",
+      "Actual supported GSM/radio/phone transport and quorum receipts remain unverified.",
+      "Permanent absence of all valid quorum paths remains unresolved."
+    ],
+    "bounds": {
+      "adapters": 32,
+      "frame_mtu": [
+        64,
+        512
+      ],
+      "wire_bytes": 4194304,
+      "frames": 32768,
+      "absolute_foreground_deadline_max_seconds": 604800,
+      "stream_feed_bytes": 65536
+    },
+    "whole_goal_complete": false
+  },
+  "actual04_and_light_account_scope_2026_11_15": {
+    "state": "ACTUAL_INCOMPLETE_SOURCE_SCOPE_FIX_VERIFIED_NOT_RETESTED",
+    "preserved_existing_genesis": true,
+    "actual_new_signatures": 1,
+    "actual_new_submission_commands": 1,
+    "new_payment_receipt": "UNRESOLVED_NOT_APPLIED_CLAIMED",
+    "second_payment_started": false,
+    "actual_current_source_gui_pairing": "PAIRED_RELAY_READY",
+    "temporary_node_c_client_revocation": "PENDING_STOPPED_HOST",
+    "all_actors_stopped": true,
+    "old_public_files_unchanged": 30,
+    "next_actual_work": "Read-only exact original receipt/account reconciliation and temporary-client revocation before any new payment. No resend/re-sign/nonce reset. Fresh finite actor approval required.",
+    "source_fix": "Keep initial account proof and AccountProfile re-verification in same node.verification() context, preserving account-before-node lock order and claim boundary.",
+    "verification": "7distinct offline cases resolved as6first-pass+1fixture-only rerun. Not actual SDK/quorum proof.",
+    "actual04_stall_cause": "NOT_PROVEN; audit observed account-lock busy, exact transfer stage not retained.",
+    "whole_goal_complete": false
+  },
+  "progress_current_source_2026_11_16": {
+    "schema": "gg.dagoblin.current-source-progress.v1",
+    "status": "ORIGINAL_TESTNET_GOAL_NOT_COMPLETE",
+    "whole_goal_complete": false,
+    "S0_final_inventory": {
+      "private_evidence": "GOVERNANCE-COLD-FINAL-DELIVERY-2026-11-16.json in the existing private implementation-output report directory",
+      "source_tests_reused": [
+        "NATIVE-CURRENT-SOURCE-SUMMARY-2026-11-16.json",
+        "ORIGINALS-SNAPSHOT-VERIFY-2026-11-16.json"
+      ],
+      "preservation": [
+        "KNOWN-UPGRADE20-POSTSTOP-2026-11-16.json",
+        "KNOWN-COLD21-EXECUTION-2026-11-16.json"
+      ],
+      "native_scope": "502 named Windows native parent tests, 1465 unique pass-event names; eight explicitly optional skipped cases remain unaccepted coverage. Current authenticated-original snapshot change passed 25 affected Python cases. Unchanged code is not retested for documentation-only changes.",
+      "distribution": "One final source catalog and inspected Windows/Linux/Termux source archives, plus locally checked forward/reverse GG-W/GG-CLI source patches; no install, Git commit, push or public activation."
+    },
+    "known_policy_successor": {
+      "evidence": [
+        "KNOWN-UPGRADE20-RESULT-2026-11-16.json",
+        "KNOWN-UPGRADE20-POSTSTOP-2026-11-16.json",
+        "KNOWN-COLD21-SUMMARY-2026-11-16.json",
+        "KNOWN-COLD21-EXECUTION-2026-11-16.json"
+      ],
+      "warm": "Actual20: four genuine CLI validators independently verified one v8-to-v9 decision, strict three-of-four readiness/ballot evidence and one new fee authorization.",
+      "cold": "Actual21: same four genuine CLI validators independently verified the same decided/active policy and unchanged prior original/receipt history after cold reopen, with zero financial or governance-effect calls.",
+      "driver_limits": "Actual20 remains INCOMPLETE because its controller never released the cold phase. Actual21 completes only that missing read-only substage in a separate finite plan. Neither consumed execution may be rerun.",
+      "whole_S5_complete": false
+    },
+    "current_quorum23": {
+      "evidence": "CURRENT-QUORUM23-SUMMARY-2026-11-16.json",
+      "state": "PASS_CURRENT_SOURCE_LOCAL_QUORUM_CASE",
+      "source_scope": "Installed native01af and active v9, bound by the named report; four original validators on one PC.",
+      "facts": "4-to3-to2-to3-to4;12.254s with two live nodes and no certificate above stopped-signer ceiling; both original profiles rejoined. Protected histories, signer floors and global monetary count remained unchanged; no financial calls.",
+      "limits": "Final common checkpoint was not clock-current/payment-ready after the audit. Individual native helper stop modes are unmeasured; exact Job terminality/positive EOF and zero forced Job retirements were observed. Not whole S4, physical independence or key-compromise acceptance.",
+      "whole_S4_complete": false
+    },
+    "known_v9_wallet27": {
+      "evidence": "WALLET27-SUMMARY-2026-11-16.json",
+      "state": "PASS_RETAINED_WALLET_KNOWN_V9_WARM_AND_COLD",
+      "seconds": 161.239,
+      "facts": "Same retained key; zero new keys; one new zero-fee nonce0 authorization, one claim and one outbound. One local pre-admission lock wait and five bounded work chunks preceded SDK WALLET_REGISTERED/account-nonce1 and recipient-EXISTS proofs. Separate cold cohort reverified the same exact original/receipt with zero effects. Both old expired originals remain preserved and never replayed.",
+      "limits": "Scripted genuine CLI integration and four original validators on one PC; no GUI/menu human input, capacity/endurance or physical independence. Exact Jobs were terminal with positive EOF and zero forced retirements; individual helper native stop modes remain unmeasured.",
+      "whole_S5_complete": false
+    },
+    "S4_S5_evidence_reconciliation": {
+      "as_of": "2026-11-16",
+      "scope": "Documentation-only correction of existing version-bound evidence; no new actors, tests, economic attempts, authority or acceptance predicates.",
+      "native_evidence": "NATIVE-CURRENT-SOURCE-SUMMARY-2026-11-16.json:502 completed named Windows native parents and1465 unique pass-event names; eight optional skipped cases remain unaccepted coverage. Earlier failed harness records and report-based limits remain preserved.",
+      "operational_specification": "Version0.3 documents strict whole-predecessor >2/3 plus matching readiness, currently three of four equal-weight validators. No admin/assistant bypass, general migration or key-recovery executor is granted or implemented.",
+      "earlier_attempts_preserved": [
+        "KNOWN-UPGRADE17-SUMMARY-2026-11-16.json remains INCOMPLETE before the first governance signature; KNOWN-UPGRADE18-SUMMARY-2026-11-16.json remains INCOMPLETE at readiness wait with no governance effects.",
+        "KNOWN-UPGRADE20-SUMMARY-2026-11-16.json retains successful warm v9 evidence and its unlaunched cold phase. Separate actual21 supplies that read-only cold substage without rewriting actual20 as a complete driver pass.",
+        "CURRENT-QUORUM22-SUMMARY-2026-11-16.json remains INCOMPLETE at its harness cache-path failure; actual23 does not relabel that failed attempt.",
+        "WALLET24-SUMMARY-2026-11-16.json retains its one claimed outbound and missing reply/error; its runtime rejection cause remains unknown. WALLET25-SUMMARY-2026-11-16.json supplies later certified expired absence, not the missing original reply.",
+        "WALLET26-SUMMARY-2026-11-16.json retains one new signature, zero work/claim/outbound and certified expired absence. Its underlying pre-work exception was not retained and remains unknown; actual27 does not retrospectively attribute it to the independently fixed lock race."
+      ],
+      "pool_scope": "POOL-LIFECYCLE-RESULT-03.json remains the historical native2d one-share/income/payout/cold-book result; it is not promoted to current-source full pool/economics acceptance.",
+      "remaining": "S3 visual acceptance, remaining adversarial/antirollback/key-compromise and independent security evidence, broader current mining/pool/committee acceptance, sustained capacity/endurance and physical-device gates remain subject to their unchanged predicates. Unsupported general recovery is a stated limitation, not an implied feature build.",
+      "final_delivery_after_this_edit": "PENDING_ROOT_CATALOG_AND_SOURCE_PACKAGE_REFRESH; prior S0 preservation/provenance remains PASS, while this documentation change awaits its final artifact binding.",
+      "whole_S4_complete": false,
+      "whole_S5_complete": false
+    },
+    "remaining_required_gates": [
+      "Loaded Desktop current-source parity and gold-pointer end-user acceptance; user controls application restart.",
+      "Remaining fault/key-compromise/antirollback and independently scoped security acceptance.",
+      "Current-source sustained target-capacity and resource/endurance evidence; retain 200?300 block/s times 5000 unique executed transactions/block as a target, not a measured claim.",
+      "Physical Windows/Linux/mobile peers and supported actual carrier hardware/gateway integration.",
+      "Remaining S0?S8 obligations retain their existing acceptance predicates; no broad stage passes by inference."
+    ],
+    "operational_specification": "upgrade-emergency-response-draft-2026-11-13.md version0.3 describes supported current-testnet operations, strict whole-predecessor quorum/matching readiness and fail-closed limitations; unavailable general emergency/migration/key-recovery capabilities are not promised as implemented."
   }
 }

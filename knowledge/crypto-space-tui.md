@@ -40,9 +40,10 @@ Det som förts över som designprinciper:
 
 ## Implementerat
 
-`CryptoSpaceFrame.qml` används av både CRYPTO och MP. Marknad, Portfölj,
-Marketplace, Botar och Nätverk/labb ligger i samma sidomeny. Specialverktygen
-samlas i en meny. MP-fliken kan gå tillbaka till rätt CRYPTO-avsnitt. Inbäddad
+`CryptoSpaceFrame.qml` används av både CRYPTO och MP. Översikt, Marknad,
+Marketplace, Botar och Nätverk ligger i den gemensamma flikraden. Nätverk
+öppnar DAGoblin. Lokalt EVM-testnät, Signerat labb och Validatorlabb nås via
+Verktyg under Nätverk. MP-fliken kan gå tillbaka till rätt CRYPTO-avsnitt. Inbäddad
 MP använder samma befintliga skal. Äldre SOL/KAS- och analysfunktioner finns
 kvar, med borttagen dubbel navigation och kompaktare portföljsammanfattning.
 

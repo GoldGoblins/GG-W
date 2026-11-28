@@ -18,33 +18,55 @@ from PySide6.QtCore import QObject, Signal, Slot
 SAMPLE_SECONDS = 1 / 75
 
 
-def dag_source():
-    from backend import gg_parallel_dag, lan_dag_runtime
+def _owned_dag_source(owned_protocol):
+    from backend import lan_dag_runtime
     manager = lan_dag_runtime.active_manager()
-    if manager is not None:return manager
+    if manager is not None:
+        return manager
+    if owned_protocol is not None and owned_protocol.active:
+        return owned_protocol
+    return None
+
+
+def dag_source(owned_protocol=None):
+    from backend import gg_parallel_dag
     from backend.local_node_observation import active_source
-    return active_source() or gg_parallel_dag
+    return _owned_dag_source(owned_protocol) or active_source() or gg_parallel_dag
 
 
-def observe(page):
+def observe(page, *, owned_protocol=None, desktop_source_observed_at=None):
     if page == 'TESTNET':
         from backend import gg_testnet
         return gg_testnet.telemetry_snapshot()
     if page == 'DAG':
-        source = dag_source()
-        # Capture the revision first: a concurrent admission may cause one
-        # extra read, but cannot hide a newer graph behind a newer revision.
-        revision = source.telemetry_revision()
-        view = source.view() if hasattr(source, 'view') else None
-        body = view['parallel_dag'] if view is not None else source.snapshot()
-        if body is None:
-            if view is None:
-                from backend import gg_parallel_dag
-                body=gg_parallel_dag.snapshot()
         from backend.local_node_observation import source_reader
-        sources = view['local_node_sources'] if view is not None else source_reader().view()['local_node_sources']
-        from backend import lan_dag_runtime
-        sources={**sources,'view_available':lan_dag_runtime.active_manager() is None}
+        owner = _owned_dag_source(owned_protocol)
+        desktop_protocol = owner is not None and owner is owned_protocol
+        if owner is not None:
+            # A concurrent update can trigger one extra read. The revision
+            # must never be newer than the snapshot it describes.
+            revision = owner.telemetry_revision()
+            body = owner.snapshot()
+            if desktop_protocol and (body.get('protocol_network') or {}).get('active') is not True:
+                return observe(page,desktop_source_observed_at=desktop_source_observed_at)
+            sources = source_reader().view()['local_node_sources']
+        else:
+            # Keep the fallback decision, selected body and source catalog
+            # tied to one Reader sample even as history appears on disk.
+            view = source_reader().view(include_revision=True)
+            sources = view['local_node_sources']
+            body = view['parallel_dag']
+            revision = view['revision']
+            if not sources['sources'] and sources['selection'] != 'EXPLICIT':
+                from backend import gg_parallel_dag
+                revision = gg_parallel_dag.telemetry_revision()
+                body = gg_parallel_dag.snapshot()
+        sources = {**sources, 'view_available': owner is None}
+        if desktop_source_observed_at is not None:
+            sources['desktop_source_observed_at']=desktop_source_observed_at
+        if desktop_protocol:
+            sources['desktop_protocol']=True
+            sources['desktop_protocol_generation']=body['protocol_network'].get('connection_generation',0)
         return {'network_page': page, 'revision': revision, 'parallel_dag': body,
                 'local_node_sources':sources, 'observed_monotonic':time.monotonic()}
     return None
@@ -54,9 +76,10 @@ class NetworkTelemetryRuntime(QObject):
     updated = Signal(str)
     _ready = Signal()
 
-    def __init__(self, parent=None, *, source=observe, interval=SAMPLE_SECONDS):
+    def __init__(self, parent=None, *, source=observe, interval=SAMPLE_SECONDS, owned_protocol=None):
         super().__init__(parent)
         self._source = source
+        self._owned_protocol = owned_protocol
         self._interval = max(SAMPLE_SECONDS, float(interval))
         self._condition = threading.Condition()
         self._view = ''
@@ -141,14 +164,20 @@ class NetworkTelemetryRuntime(QObject):
                 continue
             try:
                 unchanged_dag = False
+                owned = None
+                stamp = None
                 if page == 'DAG' and self._source is observe:
-                    unchanged_dag = previous == (page, generation, dag_source().telemetry_revision())
+                    if self._owned_protocol is not None:
+                        stamp = time.monotonic()
+                        owned = self._owned_protocol()
+                    unchanged_dag = previous == (page, generation, dag_source(owned).telemetry_revision())
                 if unchanged_dag:
                     # Keep the real 75Hz observation cadence, but do not copy
                     # 128 unchanged proposals/parent lists on every read.
                     fingerprint, raw = previous, None
                 else:
-                    value = self._source(page)
+                    value = (self._source(page,owned_protocol=owned,desktop_source_observed_at=stamp)
+                             if stamp is not None else self._source(page))
                     fingerprint = (page, generation, value.get('revision')) if value else None
                     raw = json.dumps(value, separators=(',', ':'), allow_nan=False) if value and fingerprint != previous else None
             except Exception as error:

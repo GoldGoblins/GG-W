@@ -42,9 +42,12 @@ GGParallelDagDashboard {id:dashboard;anchors.fill:parent;state:testWindow.packet
         assert not root.property('canStartOwn') and not root.property('canStartDefaultStress')
         assert js('metricAt(0).value')==body['certified_blocks']
         assert js('metricAt(1).value')==body['certified_transactions']
-        assert js('metricAt(2).value')==body['rejected_transactions']
+        assert js('metricAt(2).name')=='OMSATT GG'
+        assert js('metricAt(2).value')=='—'
         assert named('dagCanonicalFinality').property('value')=='SDK-certifierat tillstånd'
-        assert named('dagFinancialApplied').property('value')==body['certified_transactions']
+        applied=int(body['certified_transactions']);rejected=int(body['rejected_transactions'])
+        assert named('dagPaymentOutcomeBar').isVisible() is bool(applied+rejected)
+        if applied+rejected:assert js('appliedPaymentFraction')==applied/(applied+rejected)
         own=body['own_financial_accounts']
         if own:
             value=named('dagFinancialAccount').property('value')

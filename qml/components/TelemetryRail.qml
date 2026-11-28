@@ -17,13 +17,11 @@ Item {
     }
     property string bridgeState: "CONNECTED"
     property bool compactMode: true
-    property var snippetModel: null
-    property string activeSnippet: ""
+    readonly property Item vaultContainer: vaultFrame.contentItem
     property string chatSessionsJson: "[]"
     property string activeChatSession: ""
     property string cryptoStatusJson: "{}"
     property var cryptoSnapshot: null
-    signal snippetChosen(string path)
     signal chatSessionChosen(string sessionId, string engine)
     signal cryptoAccountChosen(string pubkey)
 
@@ -266,8 +264,8 @@ Item {
     }
 
     GgFrame { property string uiColorScope: "ui.widget.TelemetryRail.GgFrame.3";
-        id: snippetFrame
-        objectName: "telemetrySnippetList"
+        id: vaultFrame
+        objectName: "telemetryDataVault"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: topStack.bottom
@@ -278,56 +276,12 @@ Item {
                 (root.height - topStack.height - 20) * 2 / 5
             )
         )
-        leftLegend: "SNIPPETS"
-        rightLegend: "SITE"
+        leftLegend: "DATAVALV"
         backgroundColor: RuntimeTheme.GGTheme.panel
         borderColor: root.frameBorder
         radius: root.frameRadius
         compact: true
 
-        Flickable {
-            id: snippetFlick
-            width: parent.width
-            height: Math.max(72, snippetFrame.height - 28)
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            flickableDirection: Flickable.VerticalFlick
-            contentWidth: width
-            contentHeight: snippetColumn.height
-            interactive: contentHeight > height
-
-            Column {
-                id: snippetColumn
-                width: snippetFlick.width
-                spacing: 6
-
-                Repeater {
-                    model: root.snippetModel
-
-                    delegate: GGText { colorKey: "ui.TelemetryRail.11";
-                        required property string path
-                        width: snippetColumn.width
-                        text: path
-                        color: path === root.activeSnippet
-                            ? RuntimeTheme.GGTheme.text
-                            : RuntimeTheme.GGTheme.dim
-                        font.family: "monospace"
-                        font.pixelSize: 12
-                        font.bold: path === root.activeSnippet
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideMiddle
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.snippetChosen(path)
-                        }
-                    }
-                }
-            }
-
-            ScrollBar.vertical: GgScrollBar { property string uiColorScope: "ui.widget.TelemetryRail.GgScrollBar.4";}
-        }
     }
 
     GgFrame { property string uiColorScope: "ui.widget.TelemetryRail.GgFrame.5";
@@ -335,12 +289,12 @@ Item {
         objectName: "telemetryChatList"
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: snippetFrame.bottom
+        anchors.top: vaultFrame.bottom
         anchors.topMargin: 10
         height: Math.max(
             56,
             Math.round(
-                (root.height - snippetFrame.y - snippetFrame.height - 10) / 2
+                (root.height - vaultFrame.y - vaultFrame.height - 10) / 2
             )
         )
         leftLegend: "CHATS"

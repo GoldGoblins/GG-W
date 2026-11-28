@@ -1726,14 +1726,20 @@ def _sample_rows(rows: list[dict[str, Any]], cap: int) -> list[dict[str, Any]]:
 def _collect_cameras() -> tuple[list[dict[str, Any]], dict[str, Any]]:
     rows = _load_bundled_cctv()
     errors: list[str] = []
-    for url, parser in (
-        (TFL_CAM_URL, _normalize_tfl_cameras),
-        (FIN_CAM_URL, _normalize_digitraffic_cameras),
+    provider_rows = 0
+    for name, url, parser in (
+        ("TfL", TFL_CAM_URL, _normalize_tfl_cameras),
+        ("Digitraffic", FIN_CAM_URL, _normalize_digitraffic_cameras),
     ):
         try:
-            rows.extend(parser(_read_json(url, timeout=10.0)))
+            records = parser(_read_json(url, timeout=10.0))
         except Exception as exc:
-            errors.append(_bounded_text(exc, 80))
+            errors.append(f"{name}: {_bounded_text(exc, 80)}")
+            continue
+        if not records:
+            errors.append(f"{name}: no usable camera records")
+        provider_rows += len(records)
+        rows.extend(records)
     seen: set[str] = set()
     unique: list[dict[str, Any]] = []
     for row in rows:
@@ -1747,6 +1753,7 @@ def _collect_cameras() -> tuple[list[dict[str, Any]], dict[str, Any]]:
         "total": len(unique),
         "mode": "PUBLIC_SNAPSHOTS",
         "error": "; ".join(errors),
+        "stale": provider_rows == 0,
     }
 
 
@@ -2415,7 +2422,11 @@ def _commit_source(source_id: str, result: Any, error: str, stamp: str) -> None:
             row["feeds"] = extras.get("feeds", [])
             _collections["news"] = rows[:MAX_NEWS_ROWS]
             _rebuild_geo_lod("news", _collections["news"])
-        # The collector returned our own cache, not a new observation.
+        elif source_id == "cameras" and not _collections["cameras"]:
+            _collections["cameras"] = rows[:MAX_CAMERA_ROWS]
+            _rebuild_camera_index(_collections["cameras"])
+            row["count"] = int(extras.get("total") or len(rows))
+        # Cached data and bundled references do not refresh the source timestamp.
         return
     row["last_updated"] = stamp
     row["last_success_at"] = stamp

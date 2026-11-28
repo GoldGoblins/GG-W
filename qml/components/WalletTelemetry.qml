@@ -20,7 +20,10 @@ Item {
     readonly property var localKey:(wallet.local_wallets || []).filter(function(a){return a.account_id===root.accountId && !!root.selectedAccount.address && a.pubkey===root.selectedAccount.address})[0] || ({})
     readonly property bool localVaultAvailable:!!localKey.pubkey && localKey.vault_available===true
     readonly property var networks:(wallet.networks || []).filter(function(n){return (root.selectedAccount.chain_id ? n.id===root.selectedAccount.chain_id : !root.chainId || n.id===root.chainId) && (wallet.accounts || []).some(function(a){return a.chain_id===n.id})})
-    readonly property var events:(wallet.events || []).slice(-14).reverse()
+    readonly property var events:(wallet.events || []).filter(function(event){
+        return (!event.account_id || !root.accountId || event.account_id===root.accountId)
+            && (!event.chain_id || !(root.selectedAccount.chain_id || root.chainId) || event.chain_id===(root.selectedAccount.chain_id || root.chainId))
+    }).slice(-14).reverse()
     readonly property var operation:state.ui_operation || ({})
     readonly property bool operationVisible:operation.state==="running" || operation.state==="approval_required" || !!operation.error
     readonly property bool walletMode:!showAccounts && !!accountId

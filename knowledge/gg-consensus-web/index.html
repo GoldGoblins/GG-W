@@ -5,18 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GG · Certifikatkontroll</title>
   <link rel="stylesheet" href="/style.css">
+  <script src="/proof-policy.js" defer></script>
   <script src="/viewer.js" defer></script>
 </head>
 <body>
   <header><span>GG AI DESKTOP</span><span class="gold">NÄTVERK / CERTIFIKAT</span><span id="connection">Läser lokal förankring…</span></header>
   <main>
     <section class="workspace">
-      <div class="heading"><div><p class="eyebrow">LÄTT KLIENT · LOKAL KONTROLL</p><h1>Kontrollera en saldobild</h1></div><span class="badge" id="network-symbol">Läser nät</span></div>
-      <p class="intro">Klistra in ett offentligt bevispaket från GG. Certifikatet och saldot kontrolleras här i webbläsaren med samma CometBFT-kod som i GG.</p>
+      <div class="heading"><div><p class="eyebrow">LÄTT KLIENT · LOKAL KONTROLL</p><h1>Kontrollera ett nätverksbevis</h1></div><span class="badge" id="network-symbol">Läser nät</span></div>
+      <p class="intro">Klistra in ett offentligt bevispaket från GG. För ett kontobevis väljer du också vilken walletadress som ska verifieras.</p>
+      <label for="wallet-address">WALLETADRESS FÖR KONTOBEVIS</label>
+      <input id="wallet-address" type="text" maxlength="66" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="0x…">
       <label for="packet">OFFENTLIGT BEVISPAKET <span id="packet-size">0 / 256 KiB</span></label>
       <textarea id="packet" spellcheck="false" autocomplete="off" placeholder="Klistra in JSON från GG NÄTVERK…" maxlength="262144"></textarea>
       <div class="actions"><button id="verify" disabled>Kontrollera certifikat →</button><button id="clear" class="quiet">Rensa</button><span id="elapsed"></span></div>
-      <section class="result" aria-live="polite"><div class="section-title"><span>RESULTAT</span><span id="result-status">Väntar på bevispaket</span></div><p id="result-title">Ingen saldobild har kontrollerats.</p><dl id="result-details"></dl></section>
+      <section class="result" aria-live="polite"><div class="section-title"><span>RESULTAT</span><span id="result-status">Väntar på bevispaket</span></div><p id="result-title">Inget bevis har kontrollerats.</p><dl id="result-details"></dl></section>
     </section>
     <aside>
       <section><div class="section-title"><span>FÖRANKRING</span><span class="dot"></span></div><dl><dt>Källa</dt><dd>Den här GG-sessionen</dd><dt>Kedja</dt><dd id="chain">—</dd><dt>Validatorer</dt><dd id="validator-trust">Läser förankring</dd><dt>Kontroll</dt><dd>CometBFT SDK · WebAssembly</dd><dt>Bevispaket</dt><dd>Högst 256 KiB</dd><dt>Tidsgräns</dt><dd>3 sekunder</dd></dl><p>Förankringen låses när sidan öppnas. Ett nytt nät kräver en ny sida från GG.</p></section>

@@ -15,6 +15,7 @@ self.onmessage = async event => {
     if (!result || typeof result !== "object" || JSON.stringify(result).length > 8192) throw new Error("GG_PROOF_INVALID");
     result.wasm_linear_memory_bytes = instance.instance.exports.mem.buffer.byteLength;
     result.verified_account = GGProofPolicy.verifiedAccount(raw, result);
+    result.verified_holder = GGProofPolicy.verifiedHolder(event.data.trust, result);
     self.postMessage(result);
   } catch (error) {
     self.postMessage({ verified: false, error: GGProofPolicy.publicError(error) });

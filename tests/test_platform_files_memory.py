@@ -5,11 +5,20 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock,patch
 
 from backend import platform_files as files
 
 
 class PlatformFileTests(unittest.TestCase):
+    def test_posix_descriptor_uses_fstat_for_private_mode(self):
+        system=SimpleNamespace(name='posix',fstat=Mock(return_value=SimpleNamespace(st_mode=0o100600)),
+            stat=Mock(side_effect=AssertionError('descriptor used as a path')))
+        with patch.object(files,'os',system):
+            self.assertTrue(files.mode_matches(3,0o600))
+        system.fstat.assert_called_once_with(3)
+
     def test_regular_file_exclusive_append_truncate_and_no_inheritance(self):
         with tempfile.TemporaryDirectory(prefix='gg-protected-file-test-') as temporary:
             path=Path(temporary)/'fixture'

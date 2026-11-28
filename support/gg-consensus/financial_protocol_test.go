@@ -282,6 +282,42 @@ func TestPublicProtocol5000DistinctPaymentsCertifiedAttributionAndColdReplay(t *
 	} else {
 		assertPublicCanonicalJSON(t, result)
 	}
+	t.Run("selected proof reads resume after congestion", func(t *testing.T) {
+		ctx := context.Background()
+		originalSelector := financialOriginalCoreSelector{Block: id, MaxBytes: 4096, Offset: 0}
+		original, err := backend.OriginalCore(ctx, originalSelector)
+		if err != nil {
+			t.Fatal(err)
+		}
+		queries := []struct {
+			path     string
+			selector any
+			busy     string
+			proof    any
+		}{
+			{"/gg/financial-dag/block-proof", id, "GG_FINANCIAL_BLOCK_BUSY", blockProof},
+			{"/gg/financial-dag/receipt", financialReceiptSelector{Block: id, Index: index}, "GG_FINANCIAL_RECEIPT_BUSY", receipt},
+			{"/gg/protocol/original-core-chunk", originalSelector, "GG_ORIGINAL_CORE_BUSY", original},
+		}
+		for range cap(backend.store.receiptSlots) {
+			backend.store.receiptSlots <- struct{}{}
+		}
+		for _, query := range queries {
+			reply, err := app.Query(ctx, &abci.RequestQuery{Path: query.path, Height: state.Height, Data: canonical(query.selector)})
+			if err != nil || reply.Code != 3 || reply.Log != query.busy || reply.Height != state.Height || len(reply.Value) != 0 {
+				t.Errorf("%s did not identify proof read congestion: %v", query.path, err)
+			}
+		}
+		for range cap(backend.store.receiptSlots) {
+			<-backend.store.receiptSlots
+		}
+		for _, query := range queries {
+			reply, err := app.Query(ctx, &abci.RequestQuery{Path: query.path, Height: state.Height, Data: canonical(query.selector)})
+			if err != nil || reply.Code != 0 || reply.Height != state.Height || !bytes.Equal(reply.Value, canonical(query.proof)) {
+				t.Errorf("%s did not restore the exact selected proof: %v", query.path, err)
+			}
+		}
+	})
 	assertPublicCanonicalJSON(t, state)
 	assertPublicCanonicalJSON(t, financialRecentSelector{Limit: 16, Start: 1})
 	for _, mutate := range []func(*financialCertifiedBlock){func(p *financialCertifiedBlock) { p.Creator.WorkerKey = publicFixtureAddress(payer) }, func(p *financialCertifiedBlock) { p.Creator.Parents = []string{strings.Repeat("e", 64)} }, func(p *financialCertifiedBlock) { p.Creator.Rank++ }} {
@@ -310,6 +346,80 @@ func TestPublicProtocol5000DistinctPaymentsCertifiedAttributionAndColdReplay(t *
 	discovery, err = reopened.financial.(*financialNativeApplication).RecentBlocks(context.Background(), reopened.state, financialRecentSelector{Start: 1, Limit: 1})
 	if err != nil || discovery.Blocks[0].Block != id {
 		t.Fatal("cold canonical order index", err)
+	}
+}
+
+func TestPublicProtocolAccountWitnessAcrossUnchangedCertifiedTree(t *testing.T) {
+	ctx := context.Background()
+	app, backend, keys, producers, _ := publicProtocolSDKFixture(t)
+	address := app.genesis.FinancialAccounts.Allocations[0].Address
+	commitFinancialSDK(t, app, nil)
+	previous := copyState(app.state)
+	queryAccount := func(height int64) *abci.ResponseQuery {
+		t.Helper()
+		result, err := app.Query(ctx, &abci.RequestQuery{Path: "/gg/financial-dag/account-proof", Height: height, Data: canonical(address)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if future := queryAccount(previous.Height + 1); future.Code != 2 || future.Log != "GG_HEIGHT_NOT_RETAINED" ||
+		future.Height != previous.Height || len(future.Value) != 0 {
+		t.Fatalf("future account proof did not report the lower committed height: %+v", future)
+	}
+	for i := 0; i < cap(backend.store.receiptSlots); i++ {
+		backend.store.receiptSlots <- struct{}{}
+	}
+	busy := queryAccount(previous.Height)
+	for i := 0; i < cap(backend.store.receiptSlots); i++ {
+		<-backend.store.receiptSlots
+	}
+	if busy.Code != 3 || busy.Log != "GG_FINANCIAL_ACCOUNT_BUSY" || busy.Height != previous.Height || len(busy.Value) != 0 {
+		t.Fatalf("account proof did not distinguish exhausted read slots: %+v", busy)
+	}
+	var witness financialCertifiedAccount
+	reply := queryAccount(previous.Height)
+	if reply.Code != 0 || reply.Height != previous.Height || decodeStrict(reply.Value, &witness) != nil {
+		t.Fatalf("released read slots did not restore exact-height account proof service: %+v", reply)
+	}
+	verify := func(proof financialCertifiedAccount) (map[string]any, error) {
+		packet := publicFixturePacket(t, app, keys)
+		packet.FinancialAccount, packet.ExpectedFinancialAccount = &proof, address
+		return verifyInput(packet)
+	}
+	if result, err := verify(witness); err != nil || result["financial_account_verified"] != true {
+		t.Fatal("initial member proof failed SDK verification", err)
+	}
+	commitFinancialSDK(t, app, nil)
+	if app.state.StateRoot == previous.StateRoot || app.state.AccountRoot != previous.AccountRoot ||
+		!bytes.Equal(canonical(app.state.AccountTree), canonical(previous.AccountTree)) {
+		t.Fatal("empty commit changed the account tree or did not change the certified state")
+	}
+	if _, err := verify(witness); err == nil {
+		t.Fatal("the older witness wrapper was accepted at the newer height")
+	}
+	latest := witness
+	latest.Height, latest.StateRoot = app.state.Height, app.state.StateRoot
+	if result, err := verify(latest); err != nil || result["financial_account_verified"] != true {
+		t.Fatal("same member path failed under the unchanged certified account root", err)
+	}
+	worker := publicFixtureKey("account-witness-tree-worker")
+	payment := publicFixturePayment(backend.current, keys[address], publicFixtureAddress(worker), 0, "7")
+	_, raw, _ := publicFixtureBlock(t, backend.current, producers[0], worker, []Envelope{payment})
+	commitFinancialSDK(t, app, publicFixtureBatch(t, backend.current, nil, raw))
+	if app.state.FinancialDAG.Applied != 1 || app.state.AccountRoot == previous.AccountRoot {
+		t.Fatal("applied payment did not change the certified account root")
+	}
+	latest.Height, latest.StateRoot = app.state.Height, app.state.StateRoot
+	if _, err := verify(latest); err == nil {
+		t.Fatal("older member path was accepted after a payment changed the tree")
+	}
+	fresh, err := backend.Account(ctx, app.state, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := verify(fresh); err != nil || result["financial_account_verified"] != true {
+		t.Fatal("fresh member proof failed after applied payment", err)
 	}
 }
 
@@ -497,5 +607,80 @@ func TestPublicProtocolGovernanceUsesAccountSignaturesAndSDKHPlusTwo(t *testing.
 	defer reopened.Close()
 	if !bytes.Equal(snapshot, canonical(reopened.state)) {
 		t.Fatal("cold H+2 decision recovery changed committee")
+	}
+}
+
+func TestPublicProtocolRegistryStateProofBindsRequestedHeightAndSelector(t *testing.T) {
+	ctx := context.Background()
+	app, backend, keys, producers, _ := publicProtocolSDKFixture(t)
+	payer := keys[app.genesis.FinancialAccounts.Allocations[0].Address]
+	worker := publicFixtureKey("registry-state-proof-worker")
+	for nonce := uint64(0); nonce < 2; nonce++ {
+		payment := publicFixturePayment(backend.current, payer, publicFixtureAddress(worker), nonce, "7")
+		_, block, _ := publicFixtureBlock(t, backend.current, producers[0], worker, []Envelope{payment})
+		commitFinancialSDK(t, app, publicFixtureBatch(t, backend.current, nil, block))
+	}
+	member := protocolRegistrySelector{Namespace: "producers", Key: publicFixtureAddress(producers[0])}
+	absent := protocolRegistrySelector{Namespace: "producers", Key: publicFixtureAddress(publicFixtureKey("unregistered-proof-fixture"))}
+	query := func(path string, height int64, data []byte) *abci.ResponseQuery {
+		t.Helper()
+		reply, err := app.Query(ctx, &abci.RequestQuery{Path: path, Height: height, Data: data})
+		if err != nil || reply == nil {
+			t.Fatal("native query did not return a reply", err)
+		}
+		return reply
+	}
+	const path = "/gg/financial-dag/registry-state-proof"
+	for _, height := range []int64{0, 1, 2} {
+		for _, selector := range []protocolRegistrySelector{member, absent} {
+			data := canonical(selector)
+			state := query("/gg/state", height, nil)
+			witness := query("/gg/financial-dag/registry-proof", height, data)
+			combined := query(path, height, data)
+			if state.Code != 0 || witness.Code != 0 || combined.Code != 0 ||
+				state.Height != witness.Height || state.Height != combined.Height || len(combined.Value) > 256*1024 {
+				t.Fatalf("query changed height, bounds or response status at %d", height)
+			}
+			var value financialRegistryStateProof
+			if decodeStrict(combined.Value, &value) != nil || value.Schema != "gg.financial.registry-state-proof.v1" ||
+				!bytes.Equal(state.Value, canonical(value.State)) || !bytes.Equal(witness.Value, canonical(value.Registry)) {
+				t.Fatalf("combined reply differs from exact separate values at %d", height)
+			}
+			_, present, err := checkFinancialCertifiedRegistry(ctx, value.Registry, value.State, app.genesis, selector)
+			if err != nil || present != (selector == member) {
+				t.Fatalf("registry selection or absence differs at %d: %v", height, err)
+			}
+			if height == 1 {
+				if _, _, err := checkFinancialCertifiedRegistry(ctx, value.Registry, app.state, app.genesis, selector); err == nil {
+					t.Fatal("historical witness accepted on a different state")
+				}
+			} else {
+				packet := publicFixturePacket(t, app, keys)
+				packet.FinancialRegistry, packet.ExpectedFinancialRegistry = &value.Registry, &selector
+				result, err := verifyInput(packet)
+				if err != nil || result["financial_registry_verified"] != true {
+					t.Fatal("independent SDK verification rejected the returned proof", err)
+				}
+			}
+		}
+	}
+	if invalid := query(path, 2, []byte("{} ")); invalid.Code != 3 || invalid.Log != "GG_FINANCIAL_REGISTRY_SELECTOR" || len(invalid.Value) != 0 {
+		t.Fatal("combined query accepted a noncanonical selector")
+	}
+	if unavailable := query(path, 3, canonical(member)); unavailable.Code != 2 || unavailable.Log != "GG_HEIGHT_NOT_RETAINED" || unavailable.Height != 2 || len(unavailable.Value) != 0 {
+		t.Fatal("combined query substituted a different height")
+	}
+	for i := 0; i < cap(backend.store.receiptSlots); i++ {
+		backend.store.receiptSlots <- struct{}{}
+	}
+	busy := query(path, 2, canonical(member))
+	for i := 0; i < cap(backend.store.receiptSlots); i++ {
+		<-backend.store.receiptSlots
+	}
+	if busy.Code != 3 || busy.Log != "GG_FINANCIAL_REGISTRY_BUSY" || busy.Height != 2 || len(busy.Value) != 0 {
+		t.Fatal("combined query did not distinguish exhausted read slots")
+	}
+	if next := query(path, 2, canonical(member)); next.Code != 0 || next.Height != 2 || len(next.Value) == 0 {
+		t.Fatal("released read slots did not restore exact-height proof service")
 	}
 }

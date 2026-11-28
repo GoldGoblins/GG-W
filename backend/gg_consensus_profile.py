@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 from copy import deepcopy
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -21,29 +22,244 @@ from backend.gg_ed25519 import Keypair,verify_signature
 from backend.gg_node_store import pack,unpack,_private_path
 from backend import gg_node_vault as vault
 from backend.gg_consensus_membership import make_invite,validate_invite,anchor_from_bundle,SIG
-from backend.platform_files import is_link,secure_open,set_private_mode,sync_directory
+from backend.platform_files import is_link,mode_matches,owned_by_current_user,secure_open,set_private_mode,sync_directory
 from backend.platform_support import file_locks
 
 ROOT=Path(DATA_HOME).expanduser().resolve()/'goldgoblins/consensus-validators'
 NAME=re.compile(r'[A-Za-z][A-Za-z0-9_-]{0,31}')
 ROLES=('consensus_validator','consensus_node','consensus_account')
 HEAD=b'GG-CONSENSUS-PROFILE-STATE-v1\0'
+STARTUP_AUDIT_DOMAIN=b'GG-VALIDATOR-STARTUP-AUDIT-v1\0'
+STARTUP_AUDIT_SCHEMA='gg.native.owned-audit-checkpoint.v1'
+STARTUP_AUDIT_FILE='startup-audit.json'
+STARTUP_AUDIT_CANDIDATE='financial-checkpoint-candidate.json'
+STARTUP_AUDIT_CACHE_SLOTS=('financial-checkpoint-cache-a.json','financial-checkpoint-cache-b.json')
+STARTUP_AUDIT_LEGACY_CACHE='financial-checkpoint-cache.json'
+STARTUP_AUDIT_CACHE_MAX=32*1024*1024
+STARTUP_AUDIT_HASH=re.compile(r'[0-9a-f]{64}')
+STARTUP_AUDIT_TIME=re.compile(r'0|[1-9][0-9]{0,18}')
+STARTUP_AUDIT_FIELDS=frozenset(('schema genesis_hash source certificate_height certificate_block '
+    'state_root journal time_ns next_segment cache_sha256 archives').split())
+STARTUP_AUDIT_MAX=4096
 SQL="CREATE TABLE state(id INTEGER PRIMARY KEY CHECK(id=1),record BLOB NOT NULL CHECK(typeof(record)='blob'))"
 MAX_RECORD=1024*1024
 APP_ID=0x47474331
 
 
-def profile_path(name):
+def profile_path(name, *, directory=None):
     if not isinstance(name,str) or not NAME.fullmatch(name):raise ValueError('GG_VALIDATOR_PROFILE_NAME')
-    root=Path(ROOT).absolute()
-    if str(root).startswith(('\\\\','//')) or any(is_link(path) for path in (root,*root.parents)):
+    if directory is not None and not Path(directory).is_absolute():raise ValueError('GG_VALIDATOR_PROFILE_PATH')
+    root=Path(ROOT if directory is None else directory).absolute()
+    if '..' in root.parts or str(root).startswith(('\\\\','//')) or any(is_link(path) for path in (root,*root.parents)):
         raise ValueError('GG_VALIDATOR_PROFILE_PATH')
     return root/name
 
 
-class ValidatorProfile:
-    def __init__(self,name):
-        self.name=name;self.root=profile_path(name);self._lock=threading.RLock()
+class _OwnedStartupAudit:
+    _startup_audit_domain=STARTUP_AUDIT_DOMAIN
+    _startup_audit_key_field='validator_key'
+
+    def supports_startup_audit(self):
+        return True
+
+    def _startup_audit_native_binding(self):
+        if (self._closed or self._failed or getattr(self,'_native_pipe_closing',False)
+                or self._lease is None or self._db is None or self._body is None
+                or self._body['fault'] or not self._body['native_started']):
+            raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_CONTEXT')
+        native=self.root/'native'
+        if any(is_link(path) for path in (native,*native.parents)):
+            raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_CONTEXT')
+        identity=native.lstat()
+        if not stat.S_ISDIR(identity.st_mode):
+            raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_CONTEXT')
+        _private_path(self.root,0o700)
+        _private_path(native,0o700)
+        return {'native_root':str(native),'native_identity':[identity.st_dev,identity.st_ino]}
+
+    def _checked_startup_audit(self,receipt,context,*,exact_floor=False):
+        from backend.gg_financial_dag import source_hash
+        pin,(height,block),state_root,binding=context
+        if (type(exact_floor) is not bool or type(receipt) is not dict or set(receipt)!=STARTUP_AUDIT_FIELDS
+                or type(receipt['schema']) is not str or receipt['schema']!=STARTUP_AUDIT_SCHEMA
+                or any(type(receipt[key]) is not str or not STARTUP_AUDIT_HASH.fullmatch(receipt[key])
+                    for key in ('genesis_hash','source','certificate_block','state_root','journal','cache_sha256'))
+                or receipt['genesis_hash']!=pin['genesis_hash']
+                or receipt['source']!=source_hash(pin['genesis']['financial_dag'])
+                or type(receipt['certificate_height']) is not int or not 1<=receipt['certificate_height']<=height
+                or exact_floor and receipt['certificate_height']!=height
+                or receipt['certificate_height']==height
+                    and (receipt['certificate_block']!=block or receipt['state_root']!=state_root)
+                or type(receipt['time_ns']) is not str or not STARTUP_AUDIT_TIME.fullmatch(receipt['time_ns'])
+                or int(receipt['time_ns'])>=2**63):
+            raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_RECORD')
+        archives=receipt['archives']
+        if (type(archives) is not dict or set(archives)!={'segments','digest'}
+                or type(archives['segments']) is not int or not 0<=archives['segments']<2**63
+                or type(archives['digest']) is not str or not STARTUP_AUDIT_HASH.fullmatch(archives['digest'])
+                or type(receipt['next_segment']) is not int or not 1<=receipt['next_segment']<=archives['segments']+1):
+            raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_RECORD')
+        record=deepcopy(receipt)
+        message=self._startup_audit_domain+pack({'binding':binding,'receipt':record})
+        return record,message
+
+    def validate_startup_audit(self,receipt,*,exact_floor=False):
+        """Bind the native receipt to this already verified and retained SDK floor."""
+        with self._lock:
+            try:
+                record,_=self._checked_startup_audit(receipt,self._startup_audit_context(),exact_floor=exact_floor)
+            except (OSError,ValueError,TypeError,KeyError):
+                raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_INVALID') from None
+            return record
+
+    @staticmethod
+    def _same_startup_audit_file(path,info):
+        current=path.lstat()
+        return (stat.S_ISREG(current.st_mode) and current.st_nlink==1 and os.path.samestat(info,current)
+            and (info.st_size,info.st_mtime_ns)==(current.st_size,current.st_mtime_ns))
+
+    def _read_startup_audit(self,context):
+        path=self.root/STARTUP_AUDIT_FILE
+        try:
+            fd=secure_open(path,os.O_RDONLY)
+        except FileNotFoundError:
+            return None
+        with os.fdopen(fd,'rb') as stream:
+            info=os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or not 0<info.st_size<=STARTUP_AUDIT_MAX
+                    or not mode_matches(stream.fileno(),0o600)):
+                return None
+            raw=stream.read(STARTUP_AUDIT_MAX+1)
+            if len(raw)!=info.st_size or not self._same_startup_audit_file(path,info):
+                raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_CHANGED')
+        try:
+            envelope=unpack(raw)
+            if (type(envelope) is not dict or set(envelope)!={'receipt','signature'}
+                    or type(envelope['signature']) is not str or not SIG.fullmatch(envelope['signature'])):
+                return None
+            record,message=self._checked_startup_audit(envelope['receipt'],context)
+            verify_signature(bytes.fromhex(context[3][self._startup_audit_key_field]),message,bytes.fromhex(envelope['signature']))
+            return record
+        except (ValueError,TypeError,KeyError):
+            return None
+
+    def public_startup_audit(self):
+        """Return an optional signed receipt for this exact still-owned native root."""
+        with self._lock:
+            try:
+                return self._read_startup_audit(self._startup_audit_context())
+            except (OSError,ValueError,TypeError,KeyError):
+                return None
+
+    @classmethod
+    def _read_startup_audit_cache(cls,path):
+        try:
+            fd=secure_open(path,os.O_RDONLY)
+        except FileNotFoundError:
+            return None
+        with os.fdopen(fd,'rb') as stream:
+            info=os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or not 0<info.st_size<=STARTUP_AUDIT_CACHE_MAX
+                    or not mode_matches(stream.fileno(),0o600)
+                    or os.name!='nt' and not owned_by_current_user(stream.fileno())):
+                raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_CACHE_INVALID')
+            digest=hashlib.sha256()
+            remaining=info.st_size
+            while remaining:
+                data=stream.read(min(remaining,64*1024))
+                if not data:
+                    raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_CACHE_CHANGED')
+                digest.update(data)
+                remaining-=len(data)
+            if stream.read(1) or not cls._same_startup_audit_file(path,info):
+                raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_CACHE_CHANGED')
+        return digest.hexdigest(),info
+
+    def _prepare_startup_audit_cache(self,record,previous,context,root_info):
+        from backend.gg_consensus_wal_archive import _rename
+        slots=tuple(self.root/name for name in STARTUP_AUDIT_CACHE_SLOTS)
+        active=None
+        for slot in slots:
+            cache=self._read_startup_audit_cache(slot)
+            if cache is None:
+                continue
+            digest,info=cache
+            if digest==record['cache_sha256']:
+                return slot,info
+            if active is None and previous is not None and digest==previous['cache_sha256']:
+                active=slot
+        legacy=self.root/STARTUP_AUDIT_LEGACY_CACHE
+        try:
+            cache=self._read_startup_audit_cache(legacy)
+        except (OSError,ValueError):
+            cache=None
+        if cache is not None and cache[0]==record['cache_sha256']:
+            return legacy,cache[1]
+        staged=self.root/STARTUP_AUDIT_CANDIDATE
+        cache=self._read_startup_audit_cache(staged)
+        if cache is None or cache[0]!=record['cache_sha256']:
+            raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_CACHE_INVALID')
+        _,info=cache
+        if (not os.path.samestat(root_info,self.root.lstat()) or context!=self._startup_audit_context()
+                or not self._same_startup_audit_file(staged,info)):
+            raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_CACHE_CHANGED')
+        # Retain the slot named by the old signed receipt until its replacement is durable.
+        inactive=slots[1] if active==slots[0] else slots[0]
+        _rename(staged,inactive,replace=True)
+        return inactive,info
+
+    def remember_startup_audit(self,receipt,*,candidate=False):
+        """Persist a receipt from the verified native attempt without writing SQLite."""
+        from backend.gg_consensus_wal_archive import _rename
+        with self._lock:
+            temporary=None
+            try:
+                if type(candidate) is not bool:
+                    return False
+                context=self._startup_audit_context()
+                root_info=self.root.lstat()
+                record,message=self._checked_startup_audit(receipt,context)
+                path=self.root/STARTUP_AUDIT_FILE
+                try:
+                    info=path.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+                        return False
+                    _private_path(path,0o600)
+                previous=self._read_startup_audit(context)
+                if previous is not None:
+                    height,old_height=record['certificate_height'],previous['certificate_height']
+                    if (height<old_height or height==old_height
+                            and (record['certificate_block'],record['state_root'])
+                                !=(previous['certificate_block'],previous['state_root'])):
+                        return False
+                if candidate:
+                    cache_path,cache_info=self._prepare_startup_audit_cache(record,previous,context,root_info)
+                signer=self._startup_audit_signer()
+                stage=self.root/('.startup-audit-'+secrets.token_hex(12)+'.tmp')
+                descriptor=secure_open(stage,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                temporary=stage
+                with os.fdopen(descriptor,'wb') as stream:
+                    stream.write(pack({'receipt':record,'signature':signer.sign_message(message).hex()}))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                if candidate and (not os.path.samestat(root_info,self.root.lstat())
+                        or context!=self._startup_audit_context() or not self._same_startup_audit_file(cache_path,cache_info)):
+                    return False
+                _rename(temporary,path,replace=True)
+                return True
+            except (OSError,ValueError,TypeError,KeyError):
+                return False
+            finally:
+                if temporary is not None:
+                    try:temporary.unlink(missing_ok=True)
+                    except OSError:pass
+
+class ValidatorProfile(_OwnedStartupAudit):
+    def __init__(self,name,*,directory=None):
+        self.name=name;self.root=profile_path(name,directory=directory);self._lock=threading.RLock()
         self._db=None;self._lease=None;self._keys=[];self._body=None;self._failed=False;self._closed=False
 
     def __repr__(self):return '<GG protected validator profile>'
@@ -115,8 +331,8 @@ class ValidatorProfile:
             profile.close();raise
 
     @classmethod
-    def open(cls,name):
-        profile=cls(name)
+    def open(cls,name,*,directory=None):
+        profile=cls(name,directory=directory)
         try:
             profile._acquire(create=False);profile._connect(create=False)
             if (dict(profile._db.execute("SELECT name,sql FROM sqlite_master WHERE type='table'"))!={'state':SQL}
@@ -154,15 +370,15 @@ class ValidatorProfile:
                 if key.pubkey().hex()!=row['public']:raise ValueError('GG_VALIDATOR_VAULT_INVALID')
                 profile._keys.append(key)
             profile._body=body
-            if body['anchor'] is not None:profile._validate_anchor(body['anchor'])
-            elif body['native_started']:raise ValueError('GG_VALIDATOR_ANCHOR_REQUIRED')
+            anchor=profile._validate_anchor(body['anchor']) if body['anchor'] is not None else None
+            if anchor is None and body['native_started']:raise ValueError('GG_VALIDATOR_ANCHOR_REQUIRED')
             if 'admitted_observers' in body:profile._observer_document(body['admitted_observers'])
             if 'protocol_governance' in body:
                 from backend.gg_protocol_operations import validate_governance_record
                 validate_governance_record(body['protocol_governance'],profile.public_invite()['body'])
             if body['certificate'] is not None:
                 if not body['native_started'] and body.get('conflict_evidence') is None:raise ValueError('GG_VALIDATOR_CERTIFICATE_CONTEXT')
-                profile._certificate_tip(body['certificate'])
+                profile._certificate_tip(body['certificate'],anchor=anchor)
             if body.get('conflict_evidence') is not None:profile._validate_conflict(body['conflict_evidence'])
             if body.get('pending_checkpoint') is not None:profile._validate_pending(body['pending_checkpoint'])
             previous=body.get('last_checkpoint')
@@ -239,20 +455,28 @@ class ValidatorProfile:
                 if not isinstance(error,Exception):raise
                 raise ValueError('GG_VALIDATOR_STORE_WRITE_FAILED') from None
 
-    def _validate_anchor(self,anchor):
+    def _validate_anchor(self,anchor,*,verified_pin=None):
         if isinstance(anchor,dict) and anchor.get('schema')=='gg.native.protocol-profile-anchor.v1':
             from backend import gg_financial_protocol as protocol
             if set(anchor)!={'schema','pin','membership_context'}:raise ValueError('GG_VALIDATOR_PROTOCOL_ANCHOR')
-            pin=protocol.validate_pin(anchor['pin']);committee=pin['genesis']['protocol']['committee']
+            if verified_pin is None:
+                pin=protocol.validate_pin(anchor['pin'])
+            else:
+                if type(verified_pin) is not protocol.VerifiedProtocolPin:
+                    raise ValueError('GG_VALIDATOR_PROTOCOL_ANCHOR')
+                pin=verified_pin.document()
+                if pack(pin)!=pack(anchor['pin']):raise ValueError('GG_VALIDATOR_PROTOCOL_ANCHOR')
+            committee=pin['genesis']['protocol']['committee']
             if anchor['membership_context'] is not None:
                 context=anchor['membership_context'];packet={**deepcopy(context),**pin,'schema':'gg.consensus.proof.v1'}
-                protocol.verify_selected(packet,pin);committee=context['state']['protocol']['committee']
+                protocol.verify_selected(packet,pin if verified_pin is None else verified_pin)
+                committee=context['state']['protocol']['committee']
                 if context['state']['protocol'].get('pending_committee'):committee=context['state']['protocol']['pending_committee']['next']
             own=self._body['invite']['body']
             if not any(all(member[key]==own[key] for key in ('validator_key','node_key','account_key','owner_peer_key')) for member in committee['members']):
                 raise ValueError('GG_VALIDATOR_NOT_A_MEMBER')
             return pin
-        if not isinstance(anchor,dict) or set(anchor)!={'bundle','coordinator','genesis_hash'}:raise ValueError('GG_VALIDATOR_ANCHOR')
+        if verified_pin is not None or not isinstance(anchor,dict) or set(anchor)!={'bundle','coordinator','genesis_hash'}:raise ValueError('GG_VALIDATOR_ANCHOR')
         if self._body['schema']=='gg.consensus.profile.v2':raise ValueError('GG_VALIDATOR_PROTOCOL_ANCHOR_REQUIRED')
         derived=anchor_from_bundle(anchor['bundle'],anchor['coordinator'])
         if derived['genesis_hash']!=anchor['genesis_hash']:raise ValueError('GG_VALIDATOR_ANCHOR')
@@ -330,9 +554,9 @@ class ValidatorProfile:
             anchor=self._body['anchor']
             publish_admissions(self.root/'native',self._body['admitted_observers'],anchor['bundle'],anchor['coordinator'])
 
-    def _certificate_tip(self,packet):
+    def _certificate_tip(self,packet,*,anchor=None):
         """Structural pin only; the controller MUST also run the SDK verifier."""
-        anchor=self.anchor()
+        if anchor is None:anchor=self.anchor()
         if anchor is not None and anchor['genesis']['schema']=='gg.native.genesis.v7':
             from backend.gg_dag_checkpoint import certificate_tip
             return certificate_tip(packet,anchor)
@@ -349,40 +573,58 @@ class ValidatorProfile:
             return height+1,block.lower()
         except (KeyError,TypeError,ValueError):raise ValueError('GG_VALIDATOR_CERTIFICATE_CONTEXT') from None
 
-    def remember_certificate(self,packet):
+    def remember_certificate(self,packet,*,verified_pin=None):
         """Persist an SDK-verified controller observation before publishing it."""
         with self._lock:
             if self._closed or self._failed or self._body['fault']:raise ValueError(self._body['fault'] or 'GG_VALIDATOR_STORE_NOT_WRITABLE')
             if not self._body['native_started']:raise ValueError('GG_VALIDATOR_NATIVE_START_REQUIRED')
-            tip=self._certificate_tip(packet);previous=self._body['certificate']
+            anchor=self.anchor() if verified_pin is None else self._validate_anchor(self._body['anchor'],verified_pin=verified_pin)
+            tip=self._certificate_tip(packet,anchor=anchor);previous=self._body['certificate']
             if previous is not None:
-                old=self._certificate_tip(previous)
+                old=self._certificate_tip(previous,anchor=anchor)
                 if tip[0]<old[0]:raise ValueError('GG_VALIDATOR_CERTIFICATE_REWIND')
                 if tip[0]==old[0]:
                     if tip!=old:
                         from backend.gg_dag_checkpoint import make_conflict_evidence
-                        self.remember_conflict(make_conflict_evidence(previous,packet,self.anchor()))
+                        self.remember_conflict(make_conflict_evidence(previous,packet,anchor))
                         raise ValueError('GG_CONSENSUS_CONFLICTING_CERTIFICATE')
                     return
             self._write({'certificate':deepcopy(packet)})
 
+    def _startup_audit_context(self):
+        binding=self._startup_audit_native_binding()
+        anchor=self._body['anchor']
+        certificate=self._body['certificate']
+        if (anchor is None or anchor['schema']!='gg.native.protocol-profile-anchor.v1'
+                or certificate is None):
+            raise ValueError('GG_VALIDATOR_STARTUP_AUDIT_CONTEXT')
+        pin=anchor['pin']  # Verified at protected bind/open.
+        floor=self._certificate_tip(certificate,anchor=pin)
+        member=self._body['invite']['body']
+        binding.update(validator_key=member['validator_key'],node_key=member['node_key'],
+            owner_peer_key=member['owner_peer_key'])
+        return pin,floor,certificate['state']['state_root'],binding
+
+    def _startup_audit_signer(self):
+        return self.native_signers()[0]
+
     def _validate_conflict(self,evidence):
         from backend.gg_dag_checkpoint import validate_conflict_evidence,CONFLICT
-        validate_conflict_evidence(evidence,self.anchor())
+        anchor=self.anchor();validate_conflict_evidence(evidence,anchor)
         certificate=self._body['certificate']
         if (self._body['fault']!=CONFLICT or certificate is None
-                or evidence['height']>self._certificate_tip(certificate)[0]):raise ValueError('GG_VALIDATOR_CONFLICT_CONTEXT')
+                or evidence['height']>self._certificate_tip(certificate,anchor=anchor)[0]):raise ValueError('GG_VALIDATOR_CONFLICT_CONTEXT')
 
     def remember_conflict(self,evidence):
         """Both packets must be SDK-verified by the controller BEFORE this write."""
         from backend.gg_dag_checkpoint import validate_conflict_evidence,CONFLICT
         with self._lock:
             if self._closed or self._failed:raise ValueError('GG_VALIDATOR_STORE_NOT_WRITABLE')
-            validate_conflict_evidence(evidence,self.anchor())
+            anchor=self.anchor();validate_conflict_evidence(evidence,anchor)
             if self._body.get('conflict_evidence') is not None:return
             previous=self._body['certificate']
             candidates=([previous] if previous is not None else [])+[evidence['certificates'][0]]
-            packet=max(candidates,key=lambda packet:self._certificate_tip(packet)[0])
+            packet=max(candidates,key=lambda packet:self._certificate_tip(packet,anchor=anchor)[0])
             self._write({'certificate':deepcopy(packet),'fault':CONFLICT,'conflict_evidence':deepcopy(evidence)})
 
     def public_conflict(self):return deepcopy(self._body.get('conflict_evidence'))

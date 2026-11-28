@@ -63,11 +63,8 @@ Item {
         if (root.page === "WALLET" && walletOverview.showLab) return "GG-LABB · LOKALT"
         if (["MARKET","WALLET","MARKETPLACE"].indexOf(root.page)>=0) return root.width<700 ? "OMNI · LÄSLÄGE" : "ALLA NÄTVERK · PUBLIK DATA"
         if (root.page === "OMNI" && omniHub.page === "CONSENSUS") return root.width < 700 ? "GG · VALIDATORER" : "GG · FYRA LOKALA VALIDATORER"
-        if (root.page === "OMNI" && omniHub.page === "TESTNET") return root.width < 700 ? "GG · TESTNÄT" : "GG TESTNÄT · LOKAL EVM"
-        if (root.page === "OMNI" && omniHub.page === "DAG") {
-            var dag = omniHub.networkState.parallel_dag || ({})
-            return (dag.lan_setup || {}).active ? "DAGoblin · PRIVAT LAN-LABB" : "DAGoblin · LOKALT PROTOKOLLABB"
-        }
+        if (root.page === "OMNI" && omniHub.page === "TESTNET") return "LOKALT EVM-TESTNÄT"
+        if (root.page === "OMNI" && omniHub.page === "DAG") return omniHub.dagNetworkLabel
         if (root.page === "OMNI" && (omniHub.page === "LAB" || omniHub.page === "NODE")) return "GG LABB · EN PROCESS"
         if (root.page === "OMNI") return root.width < 700 ? "OMNI · LÄS / LABB" : "FLERA NÄTVERK · LÄS / LOKALT LABB"
         if (root.page === "PUMP") return "MAINNET · LÄSLÄGE"
@@ -389,7 +386,7 @@ Item {
             Qt.callLater(root.pullChart)
     }
 
-    onStatusJsonChanged: {
+    onStatusChanged: {
         var w = root.status.wallet || {}
         root.walletLabelChanged(String(w.label || "WALLET · DISCONNECTED"))
     }
@@ -906,8 +903,7 @@ Item {
             else
                 root.refresh()
             var st = String((root.status.backtest_job || {}).state || "")
-            if (wasBacktestRunning && st === "done") {
-                root.page = "BACKTEST"
+            if (wasBacktestRunning && st === "done" && root.page === "BACKTEST") {
                 root.botTab = "trader"
                 root.botTape = "bt0"
             }
@@ -975,21 +971,30 @@ Item {
             root.botTab = "trader"
     }
 
+    readonly property var viewPosition: ({ page: root.page, networkPage: omniHub.page })
+
+    function restoreViewPosition(position) {
+        omniHub.page = position.networkPage
+        root.page = position.page
+    }
+
     function navigateSpace(section) {
-        if(section==="BOTS"){page="OMNI";omniHub.page="BOTS"}
-        else if(section==="NETWORK"){page="OMNI";omniHub.page="CONSENSUS"}
+        var networkPage=({NETWORK:"DAG",NETWORK_TESTNET:"TESTNET",NETWORK_LAB:"LAB",NETWORK_VALIDATORS:"CONSENSUS"})[section]
+        if(typeof networkPage==="string"){omniHub.page=networkPage;page="OMNI"}
+        else if(section==="BOTS"){omniHub.page="BOTS";page="OMNI"}
+        else if(section==="OMNI"){omniHub.page="WALLET";page="OMNI"}
         else page=section
     }
     CryptoSpaceFrame { property string uiColorScope: "ui.widget.CryptoSurface.CryptoSpaceFrame.2";
         id:spaceFrame;objectName:"cryptoPrimarySpace";anchors.fill:parent;visible:root.unified
-        detailsAvailable:root.page==="WALLET" || (root.page==="OMNI" && omniHub.networkPage)
+        detailsAvailable:root.page==="WALLET" || (root.page==="OMNI" && omniHub.detailsAvailable)
         detailsChecked:root.page==="WALLET" ? walletOverview.detailsVisible : omniHub.detailsVisible
         onDetailsToggleRequested:if(root.page==="WALLET")walletOverview.toggleDetails();else omniHub.toggleDetails()
         surfaceHost:root.surfaceHost
         operation:root.page==="MARKET" ? marketExplorer.operation : root.page==="MARKETPLACE" ? mpContent.operation : root.page==="WALLET" ? walletOverview.operation : root.page==="OMNI" ? omniHub.operation : root.operation
         events:root.page==="MARKET" ? marketExplorer.state.events || [] : root.page==="MARKETPLACE" ? (mpContent.status.public_catalog || {}).events || [] : root.page==="OMNI" || root.page==="WALLET" ? omniHub.state.events || [] : root.ledger
         section:root.page==="OMNI" ? (omniHub.page==="BOTS" ? "BOTS" : "NETWORK") : root.page
-        title:root.page==="OMNI" ? ({BOTS:"Botar",CONSENSUS:"GG validatorer",TESTNET:"GG testnät",DAG:"Parallellt DAG-labb",LAB:"Nätverkslabb",WALLET:"Konton & tillgångar",NFT:"NFT-inspektör",ACTIVITY:"Aktivitet",NODE:"Nod"}[omniHub.page] || "Nätverk") : root.page==="MARKETPLACE" ? "Marketplace" : root.navLabel(root.page)
+        title:root.page==="OMNI" ? ({BOTS:"Botar",CONSENSUS:"Validatorlabb",TESTNET:"Lokalt EVM-testnät",DAG:"DAGoblin",SCAN:"GGScan",LAB:"Signerat labb",WALLET:"Konton & tillgångar",NFT:"NFT-inspektör",ACTIVITY:"Aktivitet",NODE:"Nod"}[omniHub.page] || "Nätverk") : root.page==="MARKETPLACE" ? "Marketplace" : root.navLabel(root.page)
         context:["MARKET","WALLET","MARKETPLACE"].indexOf(root.page)>=0 ? "Publik data / lokalt paper" : root.networkLabel()
         onNavigate:function(section){root.navigateSpace(section)}
     }
@@ -1349,7 +1354,7 @@ Item {
                 anchors.fill:parent;visible:root.page==="MARKET";surfaceHost:root.surfaceHost
                 onWalletRequested:root.page="WALLET"
                 onBotsRequested:{root.page="OMNI";omniHub.page="BOTS"}
-                onNetworkRequested:{root.page="OMNI";omniHub.page="LAB"}
+                onNetworkRequested:root.navigateSpace("NETWORK")
             }
             OmniWalletPanel { property string uiColorScope: "ui.widget.CryptoSurface.OmniWalletPanel.13";
                 id:walletOverview

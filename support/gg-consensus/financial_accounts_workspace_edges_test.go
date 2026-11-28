@@ -23,6 +23,29 @@ func workspaceEdgeKeys(start, count int) []string {
 	return keys
 }
 
+func TestAccountWorkspaceAmountMatchesExistingDecimalGrammar(t *testing.T) {
+	values := []string{"", "0", "00", "01", "1", "10", "18446744073709551614", "18446744073709551615",
+		"18446744073709551616", "184467440737095516160", "9999999999999999999x", "١٢", "１", "1\n"}
+	for octet := 0; octet < 256; octet++ {
+		char := string([]byte{byte(octet)})
+		values = append(values, char, char+"1", "1"+char+"2", "1"+char)
+	}
+	for _, value := range values {
+		for _, maximum := range []uint64{0, 10, 1<<63 - 1, ^uint64(0)} {
+			var want uint64
+			var valid bool
+			if uintPattern.MatchString(value) {
+				var err error
+				want, err = strconv.ParseUint(value, 10, 64)
+				valid = err == nil && want <= maximum
+			}
+			if got, ok := financialAccountAmount(value, maximum); got != want || ok != valid {
+				t.Fatalf("value %q maximum %d: got (%d, %t), want (%d, %t)", value, maximum, got, ok, want, valid)
+			}
+		}
+	}
+}
+
 func TestAccountWorkspaceExplicitLLLRRRRLAfterEverySetAndFrozenAlias(t *testing.T) {
 	ctx := context.Background()
 	keys := workspaceEdgeKeys(970000, 3)
@@ -159,7 +182,7 @@ func TestAccountWorkspaceExplicitEqualHeightRotationTiesMatchImmutableBalance(t 
 				t.Fatal("fixture does not exercise equal-height branch")
 			}
 			originalHeavy := canonical(*heavy.node)
-			expected, err := base.balance(ctx, account, left, right)
+			expected, err := base.balance(ctx, addressCheckedAccount(account), left, right)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -169,7 +192,7 @@ func TestAccountWorkspaceExplicitEqualHeightRotationTiesMatchImmutableBalance(t 
 			if err != nil {
 				t.Fatal(err)
 			}
-			node, err := work.allocate(account, financialAccountWorkspaceRef{base: left}, financialAccountWorkspaceRef{base: right})
+			node, err := work.allocate(addressCheckedAccount(account), financialAccountWorkspaceRef{base: left}, financialAccountWorkspaceRef{base: right})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -281,7 +304,7 @@ func TestAccountWorkspaceExactByteEligibilityAndAllocationBoundary(t *testing.T)
 				t.Fatal(index, exists, err)
 			}
 			balance, _ := financialAccountAmount(account.Balance, base.rules.MaxTotal)
-			batch.rows[address] = &protocolAccountDelta{address: address, balance: balance, originalBalance: balance, nonce: account.Nonce + 1, exists: true, wasPresent: true, dirty: true}
+			batch.rows[address] = &protocolAccountDelta{balance: balance, originalBalance: balance, nonce: account.Nonce + 1, exists: true, wasPresent: true, dirty: true}
 		}
 		return batch
 	}
@@ -352,7 +375,7 @@ func TestAccountWorkspaceExactByteEligibilityAndAllocationBoundary(t *testing.T)
 			t.Fatal(err)
 		}
 		balance, _ := financialAccountAmount(account.Balance, overflow.rules.MaxTotal)
-		dense.rows[address] = &protocolAccountDelta{address: address, balance: balance, originalBalance: balance, nonce: account.Nonce + 1, exists: true, wasPresent: true, dirty: true}
+		dense.rows[address] = &protocolAccountDelta{balance: balance, originalBalance: balance, nonce: account.Nonce + 1, exists: true, wasPresent: true, dirty: true}
 	}
 	denseAddresses := workspaceAddresses(dense)
 	eligible, bound, err := dense.workspaceEligibility(ctx, denseAddresses, financialAccountWorkspaceBytes)

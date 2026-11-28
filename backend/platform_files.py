@@ -150,7 +150,8 @@ def _windows_security_matches(path_or_fd, *, private):
 def mode_matches(path, mode):
     """POSIX modes on Linux; real ownership and writable state on Windows."""
     if os.name != "nt":
-        return stat.S_IMODE(os.stat(path, follow_symlinks=False).st_mode) == mode
+        info = os.fstat(path) if isinstance(path, int) else os.stat(path, follow_symlinks=False)
+        return stat.S_IMODE(info.st_mode) == mode
     if not _windows_security_matches(path, private=(mode & 0o077 == 0)):
         return False
     info = os.fstat(path) if isinstance(path, int) else os.stat(path, follow_symlinks=False)
@@ -217,8 +218,18 @@ def set_private_mode(path, mode):
         kernel.LocalFree(descriptor)
 
 
-def secure_open(path, flags, mode=0o600):
+def secure_open(path, flags, mode=0o600, *, deny_delete=False):
+    """Open a private no-follow file, optionally retaining its Windows name.
+
+    deny_delete opens the original Windows handle without FILE_SHARE_DELETE;
+    it is unsupported on POSIX, where a held file descriptor does not prevent
+    pathname replacement. Existing callers retain their original share mode.
+    """
+    if type(deny_delete) is not bool:
+        raise ValueError("deny_delete must be a boolean")
     if os.name != "nt":
+        if deny_delete:
+            raise NotImplementedError("Delete-denying file ownership requires Windows")
         return os.open(path, flags | NOFOLLOW, mode)
     import ctypes
     from ctypes import wintypes
@@ -247,7 +258,7 @@ def secure_open(path, flags, mode=0o600):
     descriptor = _private_security_descriptor() if flags & os.O_CREAT and mode & 0o077 == 0 else None
     attributes = _SecurityAttributes(ctypes.sizeof(_SecurityAttributes), descriptor, False) if descriptor else None
     try:
-        handle = create(os.fspath(path), access, 7, ctypes.byref(attributes) if attributes else None, disposition, 0x00200000, None)
+        handle = create(os.fspath(path), access, 3 if deny_delete else 7, ctypes.byref(attributes) if attributes else None, disposition, 0x00200000, None)
         creation_error = ctypes.get_last_error()
     finally:
         if descriptor:

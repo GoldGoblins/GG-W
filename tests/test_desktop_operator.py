@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 if str(PROJECT) not in sys.path:
@@ -61,6 +62,46 @@ class DesktopOperatorTests(unittest.TestCase):
         op.write_result(result)
         stored = json.loads((op.ROOT / op.RESULT_NAME).read_text(encoding="utf-8"))
         self.assertEqual(stored["reason_code"], "MOVED")
+
+    def test_snapshot_with_no_new_capture_does_not_attach_the_previous_one(self) -> None:
+        view = op.ROOT / op.VIEW_NAME
+        view.write_bytes(b"previous capture")
+        command = op.make_command("SNAPSHOT", visual=True)
+        with patch("backend.sensitive_ui_guard.active", return_value=False):
+            observed = op.make_result(command, ok=True, reason_code="OBSERVED")
+            captured = op.make_result(command, ok=True, reason_code="SNAPSHOT", image=str(view))
+        self.assertEqual(observed["image"], "")
+        self.assertEqual(captured["image"], str(view))
+
+    def test_watcher_never_sees_incomplete_command(self) -> None:
+        command=op.make_command("SNAPSHOT")
+        original=op.os.fdopen
+        observed=[]
+        class WatchedWriter:
+            def __init__(self,stream):self.stream=stream
+            def __enter__(self):self.stream.__enter__();return self
+            def __exit__(self,*args):return self.stream.__exit__(*args)
+            def __getattr__(self,name):return getattr(self.stream,name)
+            def write(self,data):
+                observed.append(op.take_command())
+                return self.stream.write(data)
+        with patch.object(op.os,'fdopen',side_effect=lambda *args,**kw:WatchedWriter(original(*args,**kw))):
+            op._write_exclusive(op.ROOT/op.COMMAND_NAME,op._canonical(command))
+        self.assertEqual(observed,[None])
+        self.assertEqual(op.take_command(),command)
+        self.assertFalse(list(op.ROOT.glob('.*.tmp')))
+
+    def test_atomic_publisher_never_overwrites_competing_command(self) -> None:
+        target=op.ROOT/op.COMMAND_NAME
+        fsync=op.os.fsync
+        def competing_writer(fd):
+            fsync(fd)
+            target.write_bytes(b'other complete command')
+        with patch.object(op.os,'fsync',side_effect=competing_writer):
+            with self.assertRaisesRegex(op.DesktopOperatorError,'FILE_EXISTS'):
+                op._write_exclusive(target,b'new command')
+        self.assertEqual(target.read_bytes(),b'other complete command')
+        self.assertFalse(list(op.ROOT.glob('.*.tmp')))
 
 
 if __name__ == "__main__":

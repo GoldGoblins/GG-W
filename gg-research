@@ -8,7 +8,7 @@ import time
 
 PROJECT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT))
-from backend import research_jobs, research_lab, research_desk, research_learning, research_workbench
+from backend import research_jobs, research_lab, research_desk, research_learning, research_workbench, research_evaluation
 
 
 def main():
@@ -17,10 +17,25 @@ def main():
     sub.add_parser('tools')
     sub.add_parser('history')
     sub.add_parser('self-test')
+    s = sub.add_parser('evaluation-suite', help='Prepare requests with reference answer fields omitted')
+    s.add_argument('path')
+    s = sub.add_parser('evaluate', help='Compare result packets with the exact frozen local suite')
+    s.add_argument('suite')
+    s.add_argument('results')
+    s = sub.add_parser('evaluation-gate', help='Recommend a named candidate only after frozen TRAIN/HOLDOUT case nonregression')
+    s.add_argument('suite')
+    s.add_argument('results')
+    s.add_argument('--baseline', required=True)
+    s.add_argument('--candidate', required=True)
     s = sub.add_parser('workbench', help='Data-only workbench operation with a JSON object on stdin')
     s.add_argument('operation', choices=sorted(research_workbench._OPERATIONS))
     s = sub.add_parser('check', help='Run one declared local unittest and retain its version-bound receipt')
     s.add_argument('requirement_id')
+    s = sub.add_parser('repository', help='Bounded cross-language read set, licenses and manifest inventory; no target execution')
+    s.add_argument('path')
+    s.add_argument('--source-url', default='')
+    s.add_argument('--source-revision', default='')
+    s.add_argument('--compact-session')
     for name in ['analyze', 'search', 'function', 'decompile', 'xrefs', 'php_analyze']:
         s = sub.add_parser(name)
         s.add_argument('path')
@@ -39,7 +54,17 @@ def main():
     s = sub.add_parser('methods')
     s.add_argument('query')
     args = p.parse_args()
-    if args.command == 'workbench':
+    if args.command in {'evaluation-suite', 'evaluate'}:
+        try:
+            result = (research_evaluation.prepare(research_evaluation.read_json(args.path))
+                      if args.command == 'evaluation-suite' else
+                      research_evaluation.evaluate_files(args.suite, args.results))
+        except (OSError, ValueError, TypeError) as exc:
+            result = {'status': 'ERROR', 'reason': type(exc).__name__}
+    elif args.command == 'evaluation-gate':
+        result = research_evaluation.evaluate_gate_files(args.suite, args.results,
+            baseline=args.baseline, candidate=args.candidate)
+    elif args.command == 'workbench':
         try:
             raw = sys.stdin.read(1024 * 1024 + 1)
             if len(raw) > 1024 * 1024:
@@ -49,6 +74,9 @@ def main():
         except (ValueError, TypeError, OSError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) and str(exc).replace('_', '').isupper() else type(exc).__name__
             result = {'status': 'ERROR', 'reason': reason}
+    elif args.command == 'repository':
+        from backend.research_repository import audit
+        result = audit(args.path, source_url=args.source_url, source_revision=args.source_revision)
     elif args.command == 'check':
         try:
             result = research_workbench.run_requirement(args.requirement_id)
@@ -75,7 +103,7 @@ def main():
             while result.get('status') in research_jobs.BUSY and time.monotonic() < deadline:
                 time.sleep(0.25)
                 result = research_jobs.status(result['job_id'])
-    exit_status = int(result.get('status') in {'ERROR', 'FAIL', 'CANCELLED', 'STALE', 'UNVERIFIED', 'NO_TESTS', 'INCOMPLETE', 'TIMEOUT', 'OUTPUT_LIMIT', 'INVALID_OUTPUT', 'INTERRUPTED'})
+    exit_status = int(result.get('status') in {'ERROR', 'FAIL', 'CANCELLED', 'STALE', 'UNVERIFIED', 'NO_TESTS', 'INCOMPLETE', 'TIMEOUT', 'OUTPUT_LIMIT', 'INVALID_OUTPUT', 'INTERRUPTED', 'NOT_RECOMMENDED'})
     if getattr(args, 'compact_session', None):
         try:
             original_json = json.dumps(result, ensure_ascii=False, indent=2)

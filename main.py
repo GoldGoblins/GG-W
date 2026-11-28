@@ -84,7 +84,6 @@ except Exception:
         raise SystemExit(2)
     raise
 
-from backend import shell_load
 
 from backend import local_ai_contract as contract
 from backend import autonomy_contract as autonomy_contract
@@ -115,6 +114,7 @@ from backend.natural_safe_tool import parse_natural_safe_tool_command
 from backend.resident_chat_qt import ResidentChatTransport
 from backend.grok_worker_contract import (
     ENGINE_GPT_TUI,
+    ENGINE_FLOW_TUI,
     ENGINE_GROK_TUI,
     ENGINE_GROK_WORKER,
     ENGINE_LOCAL_QWEN,
@@ -158,7 +158,7 @@ def prompt_for_resident_engine(
     engine_target: str,
 ) -> str:
     """Choose the prompt representation that is safe for the target UI."""
-    if engine_target == ENGINE_GPT_TUI:
+    if engine_target in {ENGINE_GPT_TUI, ENGINE_FLOW_TUI}:
         # GPTUI has its shared profile layer in Codex developer instructions;
         # sending the compiled Workbench prompt here would render all of it
         # as an ordinary, visible user message.
@@ -189,7 +189,7 @@ def build_effective_prompt(
     try:
         from backend.omni_gpt_profiles import build_context as build_omni_context
 
-        full_context = engine_target == ENGINE_GPT_TUI
+        full_context = engine_target in {ENGINE_GPT_TUI, ENGINE_FLOW_TUI}
         omni_context = build_omni_context(
             text,
             max_chars=(14_000 if full_context else LOCAL_OMNI_CONTEXT_MAX_CHARS),
@@ -205,7 +205,7 @@ def build_effective_prompt(
         )
     prompt_limit = (
         GPT_TUI_PROMPT_MAX_CHARS
-        if engine_target == ENGINE_GPT_TUI
+        if engine_target in {ENGINE_GPT_TUI, ENGINE_FLOW_TUI}
         else PRIMARY_PROMPT_MAX_CHARS
     )
     return (
@@ -2362,7 +2362,6 @@ def qml_initial_properties(config: dict[str, object]) -> dict[str, object]:
         ],
         "liveAidDraftBlocking": live_aid["draft_blocking"],
         "shadowVerificationMode": live_aid["real_checker"],
-        "shellLoadQueueJson": json.dumps(shell_load.queue()),
     }
 
 def discover_nvidia_render() -> Path:
@@ -5854,45 +5853,6 @@ _CHAT_ACTION_WORDS = (
     "restore ",
 )
 
-_CHAT_TARGET_WORDS = (
-    "webb",
-    "webbändring",
-    "webbplats",
-    "sajt",
-    "site",
-    "wordpress",
-    "wp-admin",
-    "wp admin",
-    "one.com",
-    "goldgoblins",
-    "produktion",
-    "produktions",
-    "live",
-    "server",
-    "sftp",
-    "ssh",
-    "nätverk",
-    "network",
-    "domän",
-    "dns",
-    "e-post",
-    "email",
-    "kunddata",
-    "orderdata",
-    "lösenord",
-    "password",
-    "credential",
-    "behörighet",
-    "mandat",
-    "scope",
-    "fil",
-    "kod",
-    "app",
-    "desktop",
-    "qml",
-    "main.py",
-)
-
 _CHAT_EXTERNAL_TARGET_WORDS = (
     "webb",
     "webbändring",
@@ -5906,12 +5866,10 @@ _CHAT_EXTERNAL_TARGET_WORDS = (
     "goldgoblins.se",
     "produktion",
     "produktions",
-    "live",
-    "server",
+    "production",
+    "mainnet",
     "sftp",
     "ssh",
-    "nätverk",
-    "network",
     "dns",
     "e-post",
     "email",
@@ -5919,60 +5877,43 @@ _CHAT_EXTERNAL_TARGET_WORDS = (
     "orderdata",
 )
 
-
 def parse_chat_action_request(text: str) -> dict[str, object] | None:
-    """Recognize a concrete action request written in ordinary chat.
+    """Capture chat instructions for explicit external actions.
 
-    This is deliberately a narrow ingress detector, not an authority grant.
-    It creates a task-bound approval request for high-impact natural language
-    so the user can approve it with ``ja`` or reject it with ``nej``.  A vague
-    conversation such as "gör si" is left as ordinary chat until a target or
-    effect is named.
+    Local conversation goes directly to the chat engine. Protected operators
+    still check their own bound authorization before taking an effect.
     """
+    import re
+
     normalized = " ".join(str(text or "").strip().casefold().split())
     if not normalized or len(normalized) > 4096:
         return None
-    if normalized.endswith("?") or normalized.startswith(
-        ("hur ", "vad ", "vilka ", "varför ", "how ", "what ", "why ")
+    question_tail = normalized[len(normalized.rstrip("?!.,…\"'”’ ")):]
+    if "?" in question_tail or normalized.startswith(
+        ("hur ", "vad ", "vilka ", "varför ", "har du ", "har ni ", "har vi ",
+         "how ", "what ", "why ", "have you ", "did you ", "has it ")
     ):
         return None
     if not any(word in normalized for word in _CHAT_ACTION_WORDS):
         return None
-    if not any(word in normalized for word in _CHAT_TARGET_WORDS):
+    if not any(word in normalized for word in _CHAT_EXTERNAL_TARGET_WORDS) and not re.search(
+        r'\b(?:vps|huvudnät\w*)\b', normalized
+    ):
         return None
 
-    external = any(
-        word in normalized for word in _CHAT_EXTERNAL_TARGET_WORDS
-    )
     allowed_hosts = [
         host
         for host in ("goldgoblins.se", "one.com")
         if host in normalized
     ]
     return {
-        "risk_class": "RED" if external else "YELLOW",
-        "capability_human_id": (
-            "chat.task-scoped.external"
-            if external
-            else "chat.task-scoped.local"
-        ),
+        "risk_class": "RED",
+        "capability_human_id": "chat.task-scoped.external",
         "effect_class": "TASK_SCOPED_EFFECTS",
-        "persistent_write": (
-            "TASK_SCOPED_AFTER_CHAT_APPROVAL"
-            if external
-            else "TASK_SCOPED_LOCAL_WRITE"
-        ),
-        "network": (
-            "TASK_SCOPED_AFTER_CHAT_APPROVAL"
-            if external
-            else "NONE"
-        ),
-        "sudo": (
-            "TASK_SCOPED_AFTER_CHAT_APPROVAL"
-            if external
-            else "NO"
-        ),
-        "external": external,
+        "persistent_write": "TASK_SCOPED_AFTER_CHAT_APPROVAL",
+        "network": "TASK_SCOPED_AFTER_CHAT_APPROVAL",
+        "sudo": "TASK_SCOPED_AFTER_CHAT_APPROVAL",
+        "external": True,
         "allowed_hosts": allowed_hosts,
         "summary": normalized[:512],
     }
@@ -6072,7 +6013,12 @@ class ChatBridge(QObject):
     def initialize_startup_task_state(self) -> None:
         try:
             runtime = private_runtime_root()
-            ledger_parent = STATE_ROOT.parent
+            # Fresh installations belong inside the owned application state
+            # directory. The vendor parent may legitimately be admin-owned on
+            # Windows. Keep an existing v2 ledger in place; never drop records
+            # or relax its ownership checks to repair startup.
+            old_ledger = STATE_ROOT.parent / "workbench-control-v2"
+            ledger_parent = STATE_ROOT.parent if old_ledger.exists() or old_ledger.is_symlink() else STATE_ROOT
             ledger_parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._task_ledger = control_contract.TaskLedger(
                 ledger_parent / "workbench-control-v2",
@@ -6083,6 +6029,9 @@ class ChatBridge(QObject):
                 mandate_root
             )
             self._live_mandate_store.initialize()
+            task_scoped_action_grant.revoke_blocked_runtime_scope(
+                self._live_mandate_store, self._task_ledger
+            )
             self._recover_selfdev_records(runtime)
             self._block_unrecoverable_autonomy_records()
         except Exception as exc:
@@ -6105,6 +6054,129 @@ class ChatBridge(QObject):
         set_wallet_handler = getattr(surface_host, 'set_wallet_action_approval_handler', None)
         if callable(set_wallet_handler):
             set_wallet_handler(self._capture_wallet_operation)
+        set_flow_handler = getattr(surface_host, 'set_flow_action_approval_handler', None)
+        if callable(set_flow_handler):
+            set_flow_handler(self._capture_flow_operation)
+        set_local_handler = getattr(surface_host, 'set_local_testnet_approval_handler', None)
+        if callable(set_local_handler):
+            set_local_handler(self._capture_local_testnet_operation)
+        set_plan_handler = getattr(surface_host, 'set_testnet_plan_approval_handler', None)
+        if callable(set_plan_handler):
+            set_plan_handler(self._capture_testnet_plan_operation)
+        set_local_cancel = getattr(surface_host, 'set_local_testnet_cancel_handler', None)
+        if callable(set_local_cancel):
+            set_local_cancel(self._cancel_local_testnet_operations)
+
+    def _capture_local_testnet_operation(self, action: str, payment: dict | None = None,
+                                        options: dict | None = None) -> None:
+        from backend import gg_local_testnet
+        from backend.chat_capture_diagnostics import CaptureFailure
+        try:
+            if action == 'start':
+                options = gg_local_testnet.start_options(options)
+            request = gg_local_testnet.approval_request(action, payment=payment, options=options)
+        except Exception as error:
+            raise CaptureFailure(error, 'capture.request') from None
+        try:
+            reference, object_id = self._tui_chat_context()
+        except Exception as error:
+            raise CaptureFailure(error, 'capture.context') from None
+        scope = dict(risk_class='YELLOW', capability_human_id='local.dagoblin.'+action,
+            effect_class='LOCAL_TESTNET_OPERATION', external=False, persistent_write='OWNED_LOCAL_TESTNET',
+            network='NONE' if action=='storage_apply' else 'TASK_SCOPED_LOOPBACK',
+            allowed_hosts=[], summary=request['summary'], local_testnet_action=action)
+        if action in ('client_payment','client_payment_resolve'):
+            scope['local_testnet_payment'] = copy.deepcopy(payment)
+        if action == 'start':
+            scope['local_testnet_options'] = copy.deepcopy(options)
+        if action == 'storage_apply':
+            scope['local_testnet_review_sha256'] = request['context']['sha256']
+        self._capture_chat_native_mandate(user_text=request['summary'], chat_scope=scope,
+            workspace_context=request['context'], context_reference=reference, workspace_object_id=object_id)
+
+    def _testnet_plan_request(self, plan_path: str) -> dict:
+        from backend import gg_testnet_plan_approval
+        host = getattr(self._resident_chat, '_surface_host', None)
+        protocol = host._active_desktop_protocol() if host is not None else None
+        accounts = protocol.accounts if protocol is not None else None
+        owner = getattr(protocol, 'owner', None)
+        return gg_testnet_plan_approval.approval_request(plan_path, current_gui_pid=os.getpid(),
+            desktop_accounts=accounts, desktop_owner=owner)
+
+    def _capture_testnet_plan_operation(self, plan_path: str) -> dict:
+        """Stage exactly the prepared local test, never a payment or approval."""
+        request = self._testnet_plan_request(plan_path)
+        revision = request['context']['sha256']
+        for pending in self._pending_mandates.values():
+            existing_plan = pending.get('local_testnet_plan')
+            if not existing_plan or Path(str(existing_plan)) != Path(request['plan_path']):
+                continue
+            if pending['action_intent']['target_source_revision'] != revision:
+                raise RuntimeError('TESTNET_PLAN_TARGET_CHANGED')
+            record = self._live_mandate_store.get(str(pending['request_capture_sha256']))
+            task = self._task_ledger.get(action_task_continuity.resident_task_id(pending['action_intent']))
+            status = pending.get('status')
+            if (status == 'WAITING_APPROVAL' and record and record['status'] == 'PENDING'
+                    and task and task['status'] == 'WAITING_FOR_USER'):
+                return dict(status='APPROVAL_REQUIRED', summary=request['summary'])
+            if (status == 'APPROVED_VALID' and record and record['status'] == 'APPROVED'
+                    and task and task['status'] == 'APPROVED'
+                    and pending.get('operator_ready') and pending.get('execution_state') == 'UNUSED'):
+                authorization = task_scoped_action_grant.runtime_authorize_effect(
+                    pending['action_intent']['effect_class'], store_root=self._live_mandate_store.root)
+                if authorization is None or authorization != pending.get('task_scoped_authorization'):
+                    raise RuntimeError('TESTNET_PLAN_ACTIVE_SCOPE_CHANGED')
+                return dict(status='APPROVED_VALID', summary=request['summary'])
+            raise RuntimeError('TESTNET_PLAN_ALREADY_CLOSED')
+        reference, object_id = self._tui_chat_context()
+        scope = dict(risk_class='YELLOW', capability_human_id='local.dagoblin.gui_cli_payment_plan',
+            effect_class='LOCAL_TESTNET_GUI_CLI_ACCEPTANCE', external=False,
+            persistent_write='OWNED_LOCAL_TESTNET', network='TASK_SCOPED_LOOPBACK', sudo='NO',
+            allowed_hosts=[], summary=request['summary'], local_testnet_plan=request['plan_path'])
+        pending_id = self._capture_chat_native_mandate(user_text=request['summary'], chat_scope=scope,
+            workspace_context=request['context'], context_reference=reference, workspace_object_id=object_id)
+        if self._pending_mandates[pending_id].get('status') != 'WAITING_APPROVAL':
+            raise RuntimeError('TESTNET_PLAN_CAPTURE_INCOMPLETE')
+        return dict(status='APPROVAL_REQUIRED', summary=request['summary'])
+
+    def _cancel_local_testnet_operations(self) -> None:
+        for pending in self._pending_mandates.values():
+            if pending.get('local_testnet_action') and pending.get('status') == 'WAITING_APPROVAL':
+                pending['status'] = 'REJECTED'
+                store = getattr(self, '_live_mandate_store', None)
+                if store is not None:
+                    record = store.get(str(pending['request_capture_sha256']))
+                    if record and record['status'] == 'PENDING':
+                        live_mandate_store.reject(store, request_capture_sha256=str(pending['request_capture_sha256']),
+                            approval_scope_revision=str(pending['approval_scope_revision']))
+        self._clear_local_testnet_pending()
+
+    def _clear_local_testnet_pending(self, action='') -> None:
+        host = getattr(getattr(self, '_resident_chat', None), '_surface_host', None)
+        clear = getattr(host, 'clear_local_testnet_approval_pending', None)
+        if callable(clear):
+            clear(action)
+
+    def _capture_flow_operation(self, run_id: str) -> None:
+        """Bind a FLOW run to the same human chat gate as other desktop work."""
+        from backend import flow_tui
+        request = flow_tui.service().approval_request(run_id)
+        context_reference, workspace_object_id = self._tui_chat_context()
+        scope = {'risk_class': 'YELLOW', 'capability_human_id': 'flow.readonly',
+            'effect_class': 'FLOW_MODEL_READONLY', 'external': False,
+            'persistent_write': 'PRIVATE_FLOW_RESULTS', 'network': 'TASK_SCOPED',
+            'allowed_hosts': [], 'summary': request['summary'], 'flow_operation': run_id}
+        pending_id = self._capture_chat_native_mandate(user_text=request['summary'],
+            chat_scope=scope, workspace_context=request['context'],
+            context_reference=context_reference, workspace_object_id=workspace_object_id)
+        self._pending_mandates[pending_id]['flow_operation'] = run_id
+
+    def _clear_flow_pending(self, run_id: str) -> None:
+        transport = getattr(self, '_resident_chat', None)
+        host = getattr(transport, '_surface_host', None)
+        clear = getattr(host, 'clear_flow_approval_pending', None)
+        if callable(clear):
+            clear(run_id)
 
     def _capture_wallet_operation(self, identifier: str) -> None:
         """Route a public wallet operation into the same ordinary ja/nej gate."""
@@ -6134,7 +6206,7 @@ class ChatBridge(QObject):
             )
         except GrokWorkerContractError:
             return False
-        return engine_target in {ENGINE_GPT_TUI, ENGINE_GROK_TUI}
+        return engine_target in {ENGINE_GPT_TUI, ENGINE_GROK_TUI, ENGINE_FLOW_TUI}
 
     def _tui_chat_context(self) -> tuple[str, str]:
         workspace = self._root.findChild(QObject, "workspaceSurface")
@@ -6214,6 +6286,13 @@ class ChatBridge(QObject):
         for pending in self._pending_mandates.values():
             if pending.get('status') != 'WAITING_APPROVAL' or pending.get('approval_mode') != 'CHAT_NATIVE_TASK_SCOPED':
                 continue
+            if pending.get('flow_operation'):
+                from backend import flow_tui
+                run_id = str(pending['flow_operation'])
+                if flow_tui.service().store.run(run_id)['state'] in {'COMPLETED', 'FAILED', 'CANCELLED'}:
+                    pending['status'] = 'EXPIRED'
+                    self._clear_flow_pending(run_id)
+                    continue
             if pending.get('wallet_operation'):
                 from backend import wallet_approval
                 if not wallet_approval.is_available(str(pending['wallet_operation'])):
@@ -6241,6 +6320,14 @@ class ChatBridge(QObject):
             if pending.get("approval_mode") != "CHAT_NATIVE_TASK_SCOPED":
                 continue
             pending["status"] = "SUPERSEDED"
+            if pending.get('local_testnet_action'):
+                self._clear_local_testnet_pending(str(pending['local_testnet_action']))
+            if pending.get('flow_operation'):
+                from backend import flow_tui
+                run_id = str(pending['flow_operation'])
+                if run_id != str((keep or {}).get('flow_operation') or ''):
+                    flow_tui.service().runtime.cancel(run_id)
+                self._clear_flow_pending(run_id)
             if pending.get('wallet_operation'):
                 from backend import wallet_approval
                 wallet_approval.cancel(str(pending['wallet_operation']))
@@ -6259,7 +6346,7 @@ class ChatBridge(QObject):
         GPTUI's ordinary submitted lines go through the same Workbench
         ingress as the composer. Its shared OmniGPT/Idékompass layer is
         injected into Codex's hidden developer instructions at session start.
-        Concrete task requests and the user's ja/nej gate are handled for
+        Explicit external requests and the user's ja/nej gate are handled for
         both TUIs.  The finite visual slash commands are shared with the
         composer; all other slash commands remain native.
         """
@@ -6267,6 +6354,7 @@ class ChatBridge(QObject):
         if terminal_key not in {
             "ws.tui.gpt",
             "ws.tui.grok",
+            "ws.tui.flow",
         }:
             return False
         value = str(text or "").strip()
@@ -6292,34 +6380,33 @@ class ChatBridge(QObject):
                 )
         elif action_request is not None:
             # Never eat the native line for a new task.  The TUI keeps the
-            # text the user typed.  Only live/external requests also create
-            # a ja/nej gate in the background.
-            if action_request.get("external") and action_request.get("risk_class") == "RED":
-                context_reference, workspace_object_id = self._tui_chat_context()
+            # text the user typed. Only a protected external request creates
+            # a chat gate here; local operators capture exact actions themselves.
+            context_reference, workspace_object_id = self._tui_chat_context()
 
-                def capture_live() -> None:
-                    try:
-                        self._capture_chat_native_mandate(
-                            user_text=value,
-                            chat_scope=action_request,
-                            workspace_context=_chat_identity_workspace_context(
-                                workspace_object_id
-                            ),
-                            context_reference=context_reference,
-                            workspace_object_id=workspace_object_id,
-                        )
-                        self._show_tui_notice(
-                            terminal_key,
-                            "GG: Live-uppgift väntar på ja eller nej.",
-                        )
-                    except Exception:
-                        return
+            def capture_task() -> None:
+                try:
+                    pending_id = self._capture_chat_native_mandate(
+                        user_text=value,
+                        chat_scope=action_request,
+                        workspace_context=_chat_identity_workspace_context(
+                            workspace_object_id
+                        ),
+                        context_reference=context_reference,
+                        workspace_object_id=workspace_object_id,
+                    )
+                    if self._pending_mandates[pending_id]['status'] == 'WAITING_APPROVAL':
+                        self._show_tui_notice(terminal_key, "GG: Uppgiften väntar på ja eller nej.")
+                    else:
+                        self._show_tui_notice(terminal_key, "GG: Uppgiften är redan godkänd.")
+                except Exception:
+                    self._show_tui_notice(terminal_key, 'GG: Uppgiftens godkännande kunde inte förberedas.')
 
-                QTimer.singleShot(0, capture_live)
+            QTimer.singleShot(0, capture_task)
             return False
         if chat_approval is None and resume_request is not None:
             if self._latest_chat_native_pending(
-                {"WAITING_APPROVAL", "APPROVED_VALID", "EXECUTION_RUNNING"}
+                {"APPROVED_VALID", "EXECUTION_RUNNING"}
             ) is None:
                 return False
         elif (
@@ -6927,6 +7014,13 @@ class ChatBridge(QObject):
                     "user-controlled login and 2FA",
                 ]
             )
+        elif capability_id == 'chat.task-scoped.local':
+            scope = [normalized, 'the exact named local workspace target and source revision',
+                'only the explicitly named local effects after ordinary chat approval',
+                'verification and rollback for persistent local changes']
+            forbidden_scope = ['approval bypass', 'target scope drift', 'cross-task grant reuse',
+                'grant replay', 'unbounded background autonomy', 'automatic authority expansion',
+                'unnamed network or production effects', 'secret values in chat, logs or files']
 
         if chat_scope.get('wallet_operation'):
             # The wallet descriptor binds this operation's concrete inputs.
@@ -6937,6 +7031,64 @@ class ChatBridge(QObject):
             forbidden_scope = ['approval bypass', 'approval scope drift', 'target scope drift',
                 'cross-task grant reuse', 'grant replay', 'unbounded background autonomy',
                 'automatic authority expansion', 'passwords or private keys in chat, logs or approval records']
+
+        if chat_scope.get('flow_operation'):
+            scope = [normalized, 'the exact queued FLOW run and its finite call/concurrency/time budgets',
+                'Codex read-only workers, fresh review and synthesis into private local results',
+                'existing user-controlled provider authentication; no source writes or deployment']
+            forbidden_scope = ['approval bypass', 'target scope drift', 'cross-task grant reuse',
+                'unbounded background autonomy', 'automatic authority expansion',
+                'source writes or deployment', 'secret values in chat, logs or approval records']
+
+        if chat_scope.get('local_testnet_action'):
+            if chat_scope['local_testnet_action']=='storage_apply':
+                scope = [normalized, 'the exact reviewed old WAL prefix of four stopped owned testnet profiles',
+                    'at most300 seconds and32MiB additional temporary file content at a time',
+                    'lossless hash-verified archives and replay-floor preservation; resumable exact operation only',
+                    'no node startup, keys, new genesis, payments, mining or network activity']
+            elif chat_scope['local_testnet_action'] in ('client_payment', 'client_payment_resolve'):
+                effect = ('one exact new test payment with bounded work and one protected submission'
+                    if chat_scope['local_testnet_action'] == 'client_payment' else
+                    'read the exact existing payment receipt; no new signature, mining or resubmission')
+                scope = [normalized, 'the exact captured payment identity and public inputs',
+                    'the existing separately approved owned DAGoblin TESTNET helper and its four loopback validators',
+                    'at most 45 seconds for this payment action; no helper start, new profiles or change to its approved resource budget',
+                    effect, 'verified native consensus receipt required for APPLIED']
+            else:
+                limits = chat_scope.get('local_testnet_options') or {}
+                seconds = limits.get('seconds', 900)
+                max_bytes = limits.get('max_bytes', 512 * 1024**2)
+                scope = [normalized, 'owned DAGoblin TESTNET profiles and four loopback validators only',
+                    f'127.0.0.1, at most {seconds} seconds and {max_bytes / 1024**2:g} MiB state; preserve existing unrelated profiles',
+                    'signed local test payments, bounded proof work and verified native consensus receipts']
+            forbidden_scope = ['approval bypass', 'cross-task grant reuse', 'target scope drift',
+                'public or mainnet activation', 'remote device startup', 'real funds',
+                'secret values in chat, logs or approval records', 'unbounded background autonomy']
+
+        if chat_scope.get('local_testnet_plan'):
+            from backend.gg_testnet_plan_approval import (FIVE_WALLET_OBJECT_ID, FIVE_WALLET_SCOPE,
+                FIVE_WALLET_RECOVERY_OBJECT_ID, FIVE_WALLET_RECOVERY_SCOPE)
+            recovery_run = object_id == FIVE_WALLET_RECOVERY_OBJECT_ID
+            if object_id == FIVE_WALLET_OBJECT_ID:
+                scope = [normalized, *FIVE_WALLET_SCOPE]
+            elif recovery_run:
+                scope = [normalized, *FIVE_WALLET_RECOVERY_SCOPE]
+            else:
+                scope = [normalized, 'the exact prepared public GUI/CLI plan, frozen inputs and source revision',
+                    'existing same-genesis DAGoblin TESTNET profiles, four loopback validators and unchanged CLI wallet',
+                    '900 seconds total including 60 seconds cleanup; at most two existing validator cohorts',
+                    'one new visible GUI payment of 1 atomic test unit; displayed fee at most 516; one confirm click',
+                    'one bounded visual checkpoint; independent CLI baseline, warm and cold original receipt verification',
+                    '1 GiB testnet state, 512 MiB CLI state, 512 MiB scratch, 256 KiB results; at least 10 GiB free']
+            scope.append('ordinary human ja/yes activates the existing task gate; no automatic actor or payment dispatch')
+            forbidden_scope = ['approval bypass', 'approval scope drift', 'automatic authority expansion',
+                'grant replay', 'cross-task grant reuse', 'target scope drift',
+                'mainnet or public network activation', 'real funds', 'new keys, genesis or profiles',
+                'payment cancellation and any resends or renewals outside the approved exact creator cores'
+                    if recovery_run else 'old payment resend, cancellation, renewal or retries',
+                'account intake or hidden API payment',
+                'remote device startup', 'GG restart, reload or close', 'source writes, deployment or push',
+                'secret values or private authority fields in chat or logs', 'unbounded background autonomy']
 
         ready_core = {
             "owner": "GG",
@@ -6971,6 +7123,19 @@ class ChatBridge(QObject):
                 "ordinary chat cannot expand the approved scope",
             ],
         }
+        # The assistant may borrow FLOW only from this explicitly approved
+        # task. One finite budget is shared by all of its delegations.
+        native_flow = False
+        try:
+            native_flow = normalize_engine_target(self._root.property('engineTarget')) in {ENGINE_GPT_TUI, ENGINE_FLOW_TUI}
+        except (AttributeError, RuntimeError, GrokWorkerContractError):
+            pass
+        flow_budget = None
+        if (native_flow and not chat_scope.get('wallet_operation') and not chat_scope.get('flow_operation')
+                and not chat_scope.get('local_testnet_action') and not chat_scope.get('local_testnet_plan')):
+            from backend.flow_tui import configured_task_budget, FLOW_BUDGET_PREFIX
+            flow_budget = configured_task_budget()
+            ready_core['scope'].append(FLOW_BUDGET_PREFIX + json.dumps(flow_budget, sort_keys=True, separators=(',', ':')))
         approval_scope = {
             "ready_core": copy.deepcopy(ready_core),
             "selected_action_node_id": selected_action,
@@ -7109,30 +7274,67 @@ class ChatBridge(QObject):
         context_reference: str,
         workspace_object_id: str,
     ) -> str:
-        mandate_result, action_intent = self._build_chat_native_mandate(
-            user_text=user_text,
-            chat_scope=chat_scope,
-            workspace_context=workspace_context,
-        )
-        pending_id = self._capture_pending_mandate(
+        from backend.chat_capture_diagnostics import CaptureFailure
+        try:
+            mandate_result, action_intent = self._build_chat_native_mandate(
+                user_text=user_text,
+                chat_scope=chat_scope,
+                workspace_context=workspace_context,
+            )
+        except Exception as error:
+            raise CaptureFailure(error, 'capture.build') from None
+        from backend.flow_tui import budget_from_request
+        flow_budget = budget_from_request(mandate_result.get('approval_request') or {})
+        return self._capture_pending_mandate(
             mandate_result=mandate_result,
             action_intent=action_intent,
             user_text=user_text,
             route_decision=None,
+            chat_scope=chat_scope,
             context_reference=context_reference,
             workspace_object_id=workspace_object_id,
             approval_summary=str(
                 chat_scope.get("summary") or user_text[:512]
-            ),
+            ) + ((' FLOW kan användas för läsning och granskning: högst '
+                  + str(flow_budget['max_calls']) + ' agentanrop totalt, '
+                  + str(flow_budget['max_inflight']) + ' samtidigt, '
+                  + str(flow_budget['deadline_s']) + ' sekunder.')
+                 if flow_budget else ''),
         )
-        pending = self._pending_mandates[pending_id]
-        pending["approval_mode"] = "CHAT_NATIVE_TASK_SCOPED"
-        pending["chat_scope"] = copy.deepcopy(chat_scope)
-        if chat_scope.get('wallet_operation'):
-            pending['wallet_operation'] = str(chat_scope['wallet_operation'])
-        pending["operator_ready"] = False
-        self._supersede_older_chat_native_mandates(keep=pending)
-        return pending_id
+
+    def _can_reuse_chat_mandate(
+        self,
+        candidate: dict[str, object],
+        existing: dict[str, object],
+        store: live_mandate_store.MandateStore | None,
+    ) -> bool:
+        if (store is None or candidate.get('approval_mode') != 'CHAT_NATIVE_TASK_SCOPED'
+                or any(candidate.get(key) for key in (
+                    'wallet_operation', 'flow_operation', 'local_testnet_action', 'local_testnet_plan'))
+                or any(candidate.get(key) != existing.get(key) for key in (
+                    'approval_mode', 'session_id', 'context_reference', 'workspace_object_id',
+                    'manifest_sha256', 'approval_scope_revision', 'chat_scope', 'action_intent'))):
+            return False
+        status = existing.get('status')
+        if status not in {'WAITING_APPROVAL', 'APPROVED_VALID', 'EXECUTION_RUNNING'}:
+            return False
+        record = store.get(str(existing['request_capture_sha256']))
+        if (not record or record['pending_id'] != existing['pending_id']
+                or record['approval_scope_revision'] != existing['approval_scope_revision']
+                or record['action_intent_binding_sha256'] != existing['action_intent']['binding_sha256']):
+            return False
+        task = self._task_ledger.get(action_task_continuity.resident_task_id(existing['action_intent']))
+        if not task:
+            return False
+        if status == 'WAITING_APPROVAL':
+            return record['status'] == 'PENDING' and task['status'] == 'WAITING_FOR_USER'
+        if (record['status'] != 'APPROVED' or not existing.get('operator_ready')
+                or task['status'] not in {'APPROVED', 'RUNNING'}
+                or task['action_replay_state'] not in {'UNUSED', 'DISPATCHED'}):
+            return False
+        authorization = task_scoped_action_grant.runtime_authorize_effect(
+            str(existing['action_intent']['effect_class']), store_root=store.root)
+        return authorization is not None and authorization == existing.get('task_scoped_authorization')
 
     def _capture_pending_mandate(
         self,
@@ -7144,7 +7346,9 @@ class ChatBridge(QObject):
         context_reference: str,
         workspace_object_id: str,
         approval_summary: str | None = None,
+        chat_scope: dict[str, object] | None = None,
     ) -> str:
+        from backend.chat_capture_diagnostics import CaptureFailure, capture_diagnostic
         if mandate_result.get("status") != "VALIDATED":
             raise RuntimeError("PENDING_MANDATE_SOURCE_NOT_VALIDATED")
         if mandate_result.get("mandate_requirement") != "EXPLICIT_REQUIRED":
@@ -7188,14 +7392,17 @@ class ChatBridge(QObject):
                 raise RuntimeError("PENDING_ACTION_INTENT_FIELD_MISSING:" + field)
 
         pending_id = "mandate-" + uuid.uuid4().hex
-        manifest_sha256 = hashlib.sha256(
-            (PROJECT / "SOURCE-MANIFEST.json").read_bytes()
-        ).hexdigest()
+        try:
+            manifest_sha256 = hashlib.sha256(
+                (PROJECT / "SOURCE-MANIFEST.json").read_bytes()
+            ).hexdigest()
+        except Exception as error:
+            raise CaptureFailure(error, 'capture.manifest') from None
 
         pending = {
             "pending_id": pending_id,
             "session_id": self._mandate_session_id,
-            "status": "WAITING_APPROVAL",
+            "status": "CAPTURE_PENDING",
             "context_reference": context_reference,
             "workspace_object_id": workspace_object_id,
             "manifest_sha256": manifest_sha256,
@@ -7228,41 +7435,97 @@ class ChatBridge(QObject):
             "execution_safe_tool_request_sha256": None,
             "execution_evidence_path": None,
         }
-        self._pending_mandates[pending_id] = pending
         try:
-            action_task_continuity.capture_action_task(
-                self._task_ledger,
-                pending,
+            if chat_scope is not None:
+                pending['approval_mode'] = 'CHAT_NATIVE_TASK_SCOPED'
+                pending['chat_scope'] = copy.deepcopy(chat_scope)
+                for name in ('wallet_operation', 'flow_operation', 'local_testnet_action','local_testnet_review_sha256', 'local_testnet_plan'):
+                    if chat_scope.get(name):
+                        pending[name] = str(chat_scope[name])
+                if chat_scope.get('local_testnet_payment') is not None:
+                    pending['local_testnet_payment'] = copy.deepcopy(chat_scope['local_testnet_payment'])
+                if chat_scope.get('local_testnet_options') is not None:
+                    pending['local_testnet_options'] = copy.deepcopy(chat_scope['local_testnet_options'])
+                pending['operator_ready'] = False
+            store = getattr(self, '_live_mandate_store', None)
+            existing = next((value for value in self._pending_mandates.values()
+                if value.get('request_capture_sha256') == request_capture), None)
+            if existing is not None and self._can_reuse_chat_mandate(pending, existing, store):
+                if existing['status'] != 'WAITING_APPROVAL':
+                    self._append('GG MANDATE', 'VALID', 'Uppgiften är redan godkänd.',
+                        context_reference + ' · ' + workspace_object_id, 'PASS', 20)
+                return str(existing['pending_id'])
+            if existing is not None or store is not None and store.get(request_capture) is not None:
+                raise RuntimeError('CHAT_APPROVAL_CAPTURE_ALREADY_EXISTS')
+        except Exception as error:
+            raise CaptureFailure(error, 'capture.preflight') from None
+        self._pending_mandates[pending_id] = pending
+        stage = 'capture.ledger'
+        try:
+            action_task_continuity.capture_action_task(self._task_ledger, pending)
+            stage = 'capture.store'
+            if store is not None:
+                live_mandate_store.put_pending(store, pending)
+            stage = 'capture.notice'
+            self._append(
+                "GG MANDATE",
+                "APPROVAL_REQUIRED",
+                (
+                    "Godkännande krävs innan den här åtgärden kan fortsätta.\n"
+                    "ÅTGÄRD: "
+                    + str(pending["approval_summary"])
+                    + "\nRISK: "
+                    + str(action_intent["risk_floor"])
+                    + "\n\nSvara bara `ja` för att godkänna eller `nej` för att avvisa.\n"
+                    + "Jag kopplar svaret automatiskt till just den här uppgiften."
+                ),
+                context_reference + " · " + workspace_object_id,
+                "WAITING_FOR_USER",
+                32,
             )
-            if getattr(self, "_live_mandate_store", None) is not None:
-                live_mandate_store.put_pending(
-                    self._live_mandate_store,
-                    pending,
-                )
-        except Exception:
-            self._pending_mandates.pop(
-                pending_id,
-                None,
-            )
-            raise
-
-        self._append(
-            "GG MANDATE",
-            "APPROVAL_REQUIRED",
-            (
-                "Godkännande krävs innan den här åtgärden kan fortsätta.\n"
-                "ÅTGÄRD: "
-                + str(pending["approval_summary"])
-                + "\nRISK: "
-                + str(action_intent["risk_floor"])
-                + "\n\nSvara bara `ja` för att godkänna eller `nej` för att avvisa.\n"
-                + "Jag kopplar svaret automatiskt till just den här uppgiften."
-            ),
-            context_reference + " · " + workspace_object_id,
-            "WAITING_FOR_USER",
-            32,
-        )
-        return pending_id
+            stage = 'capture.supersede'
+            if chat_scope is not None:
+                self._supersede_older_chat_native_mandates(keep=pending)
+            stage = 'capture.activate'
+            activated = copy.deepcopy(pending)
+            activated['status'] = 'WAITING_APPROVAL'
+            action_task_continuity.capture_action_task(self._task_ledger, activated)
+            pending['status'] = 'WAITING_APPROVAL'
+            return pending_id
+        except Exception as error:
+            # Ineligibility precedes every cleanup attempt. Retain the audit.
+            pending['status'] = 'BLOCKED_CAPTURE_FAILED'
+            pending['operator_ready'] = False
+            pending['capture_failure'] = capture_diagnostic(error, stage)
+            invalidation_errors = []
+            if store is not None:
+                try:
+                    latest = store.get(request_capture)
+                    owned = (latest is not None and latest['pending_id'] == pending_id
+                        and latest['approval_scope_revision'] == scope_revision
+                        and latest['action_intent_binding_sha256'] == action_intent['binding_sha256'])
+                    if owned:
+                        if latest['status'] != 'PENDING':
+                            raise RuntimeError('CHAT_CAPTURE_INVALIDATION_STATE')
+                        live_mandate_store.revoke(store, request_capture_sha256=request_capture,
+                            approval_scope_revision=scope_revision)
+                        closed = store.get(request_capture)
+                        if (closed is None or closed['pending_id'] != pending_id or closed['status'] != 'REVOKED'
+                                or closed['approval_scope_revision'] != scope_revision
+                                or closed['action_intent_binding_sha256'] != action_intent['binding_sha256']):
+                            raise RuntimeError('CHAT_CAPTURE_INVALIDATION_UNPROVEN')
+                except Exception as cleanup_error:
+                    invalidation_errors.append(('capture.invalidate_store', cleanup_error))
+            pending['route_why'] = 'CHAT_APPROVAL_CAPTURE_FAILED:' + stage
+            pending['capture_failure'] = CaptureFailure(error, stage, invalidation_errors).capture_diagnostic
+            if self._task_ledger is not None:
+                try:
+                    action_task_continuity.capture_action_task(self._task_ledger, pending)
+                except Exception as cleanup_error:
+                    invalidation_errors.append(('capture.invalidate_ledger', cleanup_error))
+            failure = CaptureFailure(error, stage, invalidation_errors)
+            pending['capture_failure'] = failure.capture_diagnostic
+            raise failure from None
 
     def _approve_chat_native_mandate(
         self,
@@ -7375,6 +7638,59 @@ class ChatBridge(QObject):
         if callable(persist_action_approval):
             persist_action_approval()
 
+        from backend.flow_tui import budget_from_request
+        approved_flow_budget = budget_from_request(request)
+        if approved_flow_budget and not pending.get('flow_operation') and not pending.get('wallet_operation') and not pending.get('local_testnet_action') and not pending.get('local_testnet_plan'):
+            from backend import flow_tui
+            flow_tui.service().register_parent_approval(approved_record, request, store_root=store.root)
+
+        if pending.get('local_testnet_plan'):
+            # The prepared controller reads the exact approved binding itself.
+            # Approval never starts actors, opens WEB or injects a second task
+            # into the user's already active chat motor.
+            self._append('GG DAGOBLIN', 'VALID',
+                'Godkänt. Det exakt förberedda lokala GUI/CLI-provet kan fortsätta inom sina gränser.',
+                context_reference + ' · ' + workspace_object_id, 'PASS', 20)
+            return
+
+        if pending.get('local_testnet_action'):
+            action = str(pending['local_testnet_action'])
+            host = getattr(getattr(self, '_resident_chat', None), '_surface_host', None)
+            resume = getattr(host, 'resume_local_testnet_operation', None)
+            if not callable(resume):
+                raise RuntimeError('LOCAL_TESTNET_APPROVAL_REQUIRED')
+            if action in ('client_payment','client_payment_resolve'):
+                resume(action, payment=copy.deepcopy(pending.get('local_testnet_payment')))
+            elif action == 'start':
+                resume(action, options=copy.deepcopy(pending.get('local_testnet_options')))
+            elif action == 'storage_apply':
+                resume(action,review_sha256=pending.get('local_testnet_review_sha256'))
+            else:
+                resume(action)
+            pending['status'] = 'EXECUTION_RUNNING'
+            pending['execution_state'] = 'DISPATCHED'
+            action_task_continuity.record_action_dispatch(self._task_ledger, pending)
+            self._append('GG DAGOBLIN', 'VALID', 'Godkänt. Den lokala testnätsåtgärden utförs.',
+                context_reference + ' · ' + workspace_object_id, 'RUNNING', 20)
+            return
+
+        if pending.get('flow_operation'):
+            from backend import flow_tui
+            run_id = str(pending['flow_operation'])
+            flow_tui.service().bind_approval(run_id, approved_record, store_root=store.root)
+            transport = getattr(self, '_resident_chat', None)
+            surface_host = getattr(transport, '_surface_host', None)
+            resume = getattr(surface_host, 'resume_flow_operation', None)
+            if not callable(resume):
+                raise RuntimeError('FLOW_APPROVAL_REQUIRED')
+            resume(run_id)
+            pending['status'] = 'EXECUTION_RUNNING'
+            pending['execution_state'] = 'DISPATCHED'
+            action_task_continuity.record_action_dispatch(self._task_ledger, pending)
+            self._append('GG FLOW', 'VALID', 'Godkänt. FLOW startar den granskade Codex-körningen.',
+                context_reference + ' · ' + workspace_object_id, 'RUNNING', 20)
+            return
+
         if pending.get('wallet_operation'):
             from backend import wallet_approval
             identifier = str(pending['wallet_operation'])
@@ -7428,10 +7744,11 @@ class ChatBridge(QObject):
         pending: dict[str, object],
         context_reference: str,
         workspace_object_id: str,
+        resume_text: str | None = None,
     ) -> None:
         """Continue the approved instruction through the selected chat motor."""
-        if pending.get('wallet_operation'):
-            raise RuntimeError('WALLET_OPERATION_ALREADY_DISPATCHED')
+        if pending.get('wallet_operation') or pending.get('flow_operation') or pending.get('local_testnet_action') or pending.get('local_testnet_plan'):
+            raise RuntimeError('BOUND_OPERATION_REQUIRES_OWN_DISPATCH')
         transport = getattr(self, "_resident_chat", None)
         submit = getattr(transport, "submit", None)
         if not callable(submit):
@@ -7443,7 +7760,9 @@ class ChatBridge(QObject):
         engine_target = normalize_engine_target(
             self._root.property("engineTarget")
         )
-        if engine_target == ENGINE_GPT_TUI:
+        if resume_text is not None:
+            prompt = resume_text
+        elif engine_target in {ENGINE_GPT_TUI, ENGINE_FLOW_TUI}:
             # GPTUI has a hidden developer-instruction layer configured when
             # its Codex session starts. Keep this PTY user turn human-sized;
             # the full Workbench context must never be echoed into the TUI.
@@ -7591,7 +7910,26 @@ class ChatBridge(QObject):
                 pending["status"] = "BLOCKED_STALE"
                 raise RuntimeError("MANIFEST_CHANGED_AFTER_MANDATE_REQUEST")
 
-            if pending.get('wallet_operation'):
+            if pending.get('local_testnet_plan'):
+                if parsed.get('action') == 'REJECT':
+                    workspace = {'sha256': pending['action_intent']['target_source_revision']}
+                else:
+                    workspace = self._testnet_plan_request(str(pending['local_testnet_plan']))['context']
+            elif pending.get('local_testnet_action'):
+                from backend import gg_local_testnet
+                if parsed.get('action') == 'REJECT':
+                    workspace = {'sha256': pending['action_intent']['target_source_revision']}
+                else:
+                    workspace = gg_local_testnet.approval_request(str(pending['local_testnet_action']),
+                        payment=copy.deepcopy(pending.get('local_testnet_payment')),
+                        options=copy.deepcopy(pending.get('local_testnet_options')))['context']
+            elif pending.get('flow_operation'):
+                from backend import flow_tui
+                if parsed.get('action') == 'REJECT':
+                    workspace = {'sha256': pending['action_intent']['target_source_revision']}
+                else:
+                    workspace = flow_tui.service().approval_request(str(pending['flow_operation']))['context']
+            elif pending.get('wallet_operation'):
                 from backend import wallet_approval
                 if parsed.get('action') == 'REJECT':
                     # A human can always reject the queued operation, even
@@ -7646,6 +7984,12 @@ class ChatBridge(QObject):
 
             if parsed.get("action") == "REJECT":
                 pending["status"] = "REJECTED"
+                if pending.get('local_testnet_action'):
+                    self._clear_local_testnet_pending(str(pending['local_testnet_action']))
+                if pending.get('flow_operation'):
+                    from backend import flow_tui
+                    flow_tui.service().runtime.cancel(str(pending['flow_operation']))
+                    self._clear_flow_pending(str(pending['flow_operation']))
                 if pending.get('wallet_operation'):
                     from backend import wallet_approval
                     wallet_approval.cancel(str(pending['wallet_operation']))
@@ -7875,6 +8219,9 @@ class ChatBridge(QObject):
                 from backend import wallet_approval
                 pending['status'] = 'BLOCKED_STALE'
                 wallet_approval.cancel(str(pending['wallet_operation']))
+            if pending.get('local_testnet_action'):
+                pending['status'] = 'BLOCKED_STALE'
+                self._clear_local_testnet_pending(str(pending['local_testnet_action']))
             self._append(
                 "GG SYSTEM",
                 "MANDATE",
@@ -7909,7 +8256,7 @@ class ChatBridge(QObject):
         }
         if action == "APPROVE":
             parsed["approver_id"] = "GG_CHAT"
-        if pending.get('wallet_operation'):
+        if pending.get('wallet_operation') or pending.get('flow_operation') or pending.get('local_testnet_action') or pending.get('local_testnet_plan'):
             # The visible wallet target is independent of whichever chat
             # pane the user selected to answer the latest ja/nej question.
             context_reference = str(pending['context_reference'])
@@ -7923,8 +8270,14 @@ class ChatBridge(QObject):
         statuses: set[str],
     ) -> dict[str, object] | None:
         for pending in reversed(list(self._pending_mandates.values())):
-            if pending.get('wallet_operation'):
+            if pending.get('wallet_operation') or pending.get('local_testnet_action') or pending.get('local_testnet_plan'):
                 continue
+            if pending.get('flow_operation'):
+                from backend import flow_tui
+                run = flow_tui.service().store.run(str(pending['flow_operation']))
+                if run['state'] in {'COMPLETED', 'FAILED', 'CANCELLED'}:
+                    pending['status'] = run['state']
+                    continue
             if pending.get("approval_mode") != "CHAT_NATIVE_TASK_SCOPED":
                 continue
             if str(pending.get("status") or "") in statuses:
@@ -7941,46 +8294,17 @@ class ChatBridge(QObject):
 
         ``prova igen``/``klar`` is intentionally narrower than approval: it
         can only continue an existing task that was already approved in this
-        Workbench session.  A waiting task is never approved implicitly.
+        Workbench session. Unbound follow-ups remain ordinary chat.
         """
         resume = parse_chat_resume_request(resume_text)
         if resume is None:
             return False
 
-        waiting = self._latest_chat_native_pending({"WAITING_APPROVAL"})
-        if waiting is not None:
-            self._append(
-                "GG MANDATE",
-                "APPROVAL_REQUIRED",
-                (
-                    "Den senaste uppgiften väntar fortfarande på ditt "
-                    "godkännande. Svara bara `ja` eller `nej`; `"
-                    + resume
-                    + "` godkänner inte automatiskt."
-                ),
-                context_reference + " · " + workspace_object_id,
-                "WAITING_FOR_USER",
-                32,
-            )
-            return True
-
         pending = self._latest_chat_native_pending(
-            {"APPROVED_VALID", "EXECUTION_RUNNING"}
+            {"WAITING_APPROVAL", "APPROVED_VALID", "EXECUTION_RUNNING"}
         )
-        if pending is None:
-            self._append(
-                "GG SYSTEM",
-                "CHAT",
-                (
-                    "Jag har ingen redan godkänd chat-uppgift att återuppta. "
-                    "Skriv bara vad som ska göras i chatten, så skapar jag "
-                    "en vanlig ja/nej-begäran automatiskt."
-                ),
-                context_reference + " · " + workspace_object_id,
-                "WAITING",
-                28,
-            )
-            return True
+        if pending is None or pending.get("status") == "WAITING_APPROVAL":
+            return False
 
         if (
             context_reference != pending.get("context_reference")
@@ -8004,16 +8328,33 @@ class ChatBridge(QObject):
                 pending["status"] = "BLOCKED_STALE"
                 raise RuntimeError("MANIFEST_CHANGED_AFTER_MANDATE_REQUEST")
 
+            if pending.get('flow_operation'):
+                from backend import flow_tui
+                run_id = str(pending['flow_operation'])
+                current = flow_tui.service().status().get('run') or {}
+                if current.get('id') != run_id:
+                    raise RuntimeError('FLOW_SELECT_APPROVED_RUN_FIRST')
+                status = flow_tui.service().resume()
+                state = status['run']['state']
+                message = ('FLOW fortsätter inom samma godkända uppgift.' if state == 'RUNNING'
+                           else 'FLOW är pausat. Se körningens budget och godkännande i FLOW-vyn.')
+                self._append('GG FLOW', 'RESUME', message,
+                    context_reference + ' · ' + workspace_object_id, state, 20)
+                return True
+
+            if (pending.get("session_id") != self._mandate_session_id or
+                    not self._can_reuse_chat_mandate(pending, pending, self._live_mandate_store)):
+                raise RuntimeError("CHAT_TASK_APPROVAL_INACTIVE")
+
+            continuation = (
+                "Användaren skrev ”" + resume + "”. Fortsätt den pågående uppgiften "
+                "inom samma mål och uttryckligen godkända omfattning. Kontrollera "
+                "utfallet innan du försöker igen om en åtgärd kan ha genomförts. "
+                "Återanvänd godkännandet för säkra omförsök inom uppgiften."
+            )
             if self._active():
                 accepted = self._resident_chat.accept_followup(
-                    (
-                        "The user says the visible login/2FA handoff is "
-                        "complete ("
-                        + resume
-                        + "). Resume the already approved task now. Keep "
-                        "the same task scope, use the visible WEB path, "
-                        "and never request or record a password or secret."
-                    ),
+                    continuation,
                     context_reference,
                     workspace_object_id,
                 )
@@ -8022,10 +8363,7 @@ class ChatBridge(QObject):
                 self._append(
                     "GG MANDATE",
                     "RESUME",
-                    (
-                        "Jag fortsätter den redan godkända uppgiften efter "
-                        "den synliga login/2FA-handofferingen."
-                    ),
+                    "Den pågående uppgiften fortsätter.",
                     context_reference + " · " + workspace_object_id,
                     "RUNNING",
                     30,
@@ -8037,6 +8375,7 @@ class ChatBridge(QObject):
                 pending=pending,
                 context_reference=context_reference,
                 workspace_object_id=workspace_object_id,
+                resume_text=continuation,
             )
             return True
         except Exception as exc:
@@ -9355,10 +9694,8 @@ class ChatBridge(QObject):
             )
             return
 
-        # Every concrete action written in ordinary chat is a chat-native
-        # task. Capture it before engine dispatch or local source routing so
-        # the same ja/nej flow covers local writes as well as production,
-        # one.com, network and other external effects.
+        # Capture explicit external actions before engine dispatch. Ordinary
+        # local work proceeds through the normal conversation.
         early_chat_scope = parse_chat_action_request(value)
         if early_chat_scope is not None:
             self._shutdown_resident_idle_for_task()
@@ -9518,7 +9855,6 @@ class ChatBridge(QObject):
                 route_decision,
                 workspace_context,
             )
-            chat_scope = parse_chat_action_request(value)
 
         except Exception as exc:
             self._append(
@@ -9530,32 +9866,6 @@ class ChatBridge(QObject):
                 "BLOCKED",
                 20,
             )
-            return
-
-        if chat_scope is not None and (
-            bool(chat_scope.get("external")) or action_proposal is None
-        ):
-            try:
-                self._shutdown_resident_idle_for_task()
-                self._capture_chat_native_mandate(
-                    user_text=value,
-                    chat_scope=chat_scope,
-                    workspace_context=workspace_context,
-                    context_reference=context_reference,
-                    workspace_object_id=workspace_object_id,
-                )
-            except Exception as exc:
-                self._append(
-                    "GG SYSTEM",
-                    "MANDATE",
-                    "Chatmandat kunde inte skapas: "
-                    + type(exc).__name__
-                    + ":"
-                    + str(exc),
-                    context_reference + " · " + workspace_object_id,
-                    "BLOCKED",
-                    26,
-                )
             return
 
         try:
@@ -9747,7 +10057,7 @@ class ChatBridge(QObject):
             )
             return
 
-        if engine_target == ENGINE_GPT_TUI:
+        if engine_target in {ENGINE_GPT_TUI, ENGINE_FLOW_TUI}:
             # Participant handoff prompts are compiled for the host-side
             # worker path. GPTUI must still receive only a normal-sized user
             # turn because its shared profile is already hidden at session
@@ -12032,12 +12342,24 @@ class DesktopStartupCoordinator(QObject):
         self._first_frame_seen = False
         self._bridge_setup_scheduled = False
         self._workspace_wait_started = 0.0
-        self._startup_steps: list[tuple[str, Callable[[], None]]] = []
+        self._startup_steps: list[tuple[str, Callable[[], None]]] = [
+            ("Ansluter Live Aid", self._create_live_aid_bridge),
+            ("Ansluter chattbryggan", self._create_chat_bridge),
+            ("Läser in arbetsytans kommandon", self._initialize_machine_graph),
+            ("Verifierar lokala källor och körverktyg", self._initialize_information_state),
+            ("Läser in sparade uppgifter", self._initialize_task_state),
+            ("Ansluter chattens sessioner och paneler", self._initialize_resident_chat),
+            ("Kopplar chattens och arbetsytans kontroller", self._wire_bridge_signals),
+        ]
         self._startup_step_index = 0
         self._chat_bridge: ChatBridge | None = None
         self._live_aid_bridge: LiveAidQtBridge | None = None
 
     def start(self) -> bool:
+        self._root.setProperty(
+            "startupServiceLabels",
+            [label for label, _ in self._startup_steps] + ["Gör arbetsytan redo"],
+        )
         frame_swapped = getattr(self._root, "frameSwapped", None)
         if frame_swapped is None:
             self._fail("Qt did not expose the desktop render signal")
@@ -12096,9 +12418,8 @@ class DesktopStartupCoordinator(QObject):
             "STARTING LOCAL SERVICES…",
             "Connecting chat, task ledger and desktop bridges",
         )
-        # Give Qt Quick a turn to paint the new stage before bridge setup does
-        # its synchronous local store reads and recovery work.
-        QTimer.singleShot(100, self._initialize_bridges)
+        # Return to the event loop before running local bridge setup.
+        QTimer.singleShot(0, self._initialize_bridges)
 
     @Slot()
     def _initialize_bridges(self) -> None:
@@ -12108,24 +12429,6 @@ class DesktopStartupCoordinator(QObject):
             self._wait_for_workspace()
             return
 
-        self._startup_steps = [
-            ("Create Live Aid bridge", self._create_live_aid_bridge),
-            ("Create chat bridge", self._create_chat_bridge),
-            ("Build workbench command graph", self._initialize_machine_graph),
-            (
-                "Verify local source and runner fingerprints",
-                self._initialize_information_state,
-            ),
-            (
-                "Load task ledger and recover pending work",
-                self._initialize_task_state,
-            ),
-            (
-                "Connect saved chat sessions and desktop surfaces",
-                self._initialize_resident_chat,
-            ),
-            ("Wire chat, task and stop signals", self._wire_bridge_signals),
-        ]
         self._startup_step_index = 0
         self._run_startup_step()
 
@@ -12220,7 +12523,7 @@ class DesktopStartupCoordinator(QObject):
         self._root.setProperty("startupStepBusy", True)
         self._set_qml_status("STARTING LOCAL SERVICES…", str(label))
         QTimer.singleShot(
-            100,
+            0,
             lambda: self._perform_startup_step(
                 self._startup_step_index,
                 str(label),
@@ -12268,7 +12571,7 @@ class DesktopStartupCoordinator(QObject):
         if self._startup_step_index >= len(self._startup_steps):
             self._finish_startup()
             return
-        QTimer.singleShot(100, self._run_startup_step)
+        self._run_startup_step()
 
     def _finish_startup(self) -> None:
         self._root.setProperty("startupStepNumber", len(self._startup_steps) + 1)
@@ -12278,7 +12581,7 @@ class DesktopStartupCoordinator(QObject):
             "FINISHING STARTUP…",
             "Binding workspace and utility surfaces",
         )
-        QTimer.singleShot(100, self._mark_startup_ready)
+        QTimer.singleShot(0, self._mark_startup_ready)
 
     @Slot()
     def _mark_startup_ready(self) -> None:

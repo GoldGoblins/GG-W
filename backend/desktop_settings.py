@@ -37,6 +37,7 @@ DEFAULTS = {
     # state only; registering a folder never grants execution or write access.
     "workspaceFolders": [],
     "workspaceTrusted": True,
+    "dataVaultFolders": [],
 }
 
 _ROOT_KEYS = {
@@ -55,6 +56,7 @@ _ROOT_KEYS = {
     "desktopShell": "desktopShell",
     "workspaceFolders": "workspaceFolders",
     "workspaceTrusted": "workspaceTrusted",
+    "dataVaultFolders": "dataVaultFolders",
 }
 
 
@@ -126,6 +128,13 @@ def normalize_settings(raw: object) -> dict[str, object]:
             if value and value not in clean_folders:
                 clean_folders.append(value)
     out["workspaceFolders"] = clean_folders
+    vault_folders = data.get("dataVaultFolders")
+    if isinstance(vault_folders, list):
+        out["dataVaultFolders"] = list(dict.fromkeys(
+            folder for folder in vault_folders
+            if isinstance(folder, str) and 0 < len(folder) <= 1024 and "\0" not in folder
+            and Path(folder).is_absolute() and not folder.startswith(('\\\\', '//'))
+        ))
     trusted = data.get("workspaceTrusted", DEFAULTS["workspaceTrusted"])
     out["workspaceTrusted"] = bool(trusted)
     out["schema"] = SCHEMA

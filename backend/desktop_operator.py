@@ -24,8 +24,8 @@ ACTIVE_NAME = "command.active.json"
 RESULT_NAME = "result.json"
 VIEW_NAME = "view.png"
 
-ACTIONS = ("MOVE", "CLICK", "HOVER", "TYPE", "KEY", "SNAPSHOT", "FIND")
-GREEN_ACTIONS = frozenset({"MOVE", "HOVER", "SNAPSHOT", "FIND"})
+ACTIONS = ("MOVE", "CLICK", "HOVER", "TYPE", "KEY", "SNAPSHOT", "FIND", "REQUEST_TESTNET_APPROVAL")
+GREEN_ACTIONS = frozenset({"MOVE", "HOVER", "SNAPSHOT", "FIND", "REQUEST_TESTNET_APPROVAL"})
 YELLOW_ACTIONS = frozenset({"CLICK", "TYPE", "KEY"})
 KEYS = frozenset(
     {
@@ -107,11 +107,23 @@ def _canonical(value: Any) -> bytes:
 def _write_exclusive(path: Path, data: bytes) -> None:
     if path.exists() or path.is_symlink():
         raise DesktopOperatorError("FILE_EXISTS:" + path.name)
-    fd = secure_open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
+    pending = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
+    fd = secure_open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            if os.name == "nt":
+                os.rename(pending, path)  # Windows rename refuses an existing destination.
+            else:
+                os.link(pending, path, follow_symlinks=False)  # Atomic no-clobber publication.
+        except FileExistsError:
+            raise DesktopOperatorError("FILE_EXISTS:" + path.name) from None
+    finally:
+        pending.unlink(missing_ok=True)
+    sync_directory(path.parent)
 
 
 def risk_class_for(action: str) -> str:
@@ -167,6 +179,15 @@ def validate_command(value: Any) -> dict[str, Any]:
     authorization = _validate_task_scoped_authorization(
         value.get("task_scoped_authorization")
     )
+    plan_path = str(value.get('plan_path') or '')
+    if action == 'REQUEST_TESTNET_APPROVAL':
+        # A proposal is data only. It cannot carry, create or replay approval.
+        if (not plan_path or len(plan_path) > 4096 or '\x00' in plan_path
+                or not Path(plan_path).is_absolute() or '..' in Path(plan_path).parts
+                or name or text or authorization is not None or visual or coord_x or coord_y):
+            raise DesktopOperatorError('TESTNET_PROPOSAL_INVALID')
+    elif plan_path:
+        raise DesktopOperatorError('TESTNET_PROPOSAL_ACTION_REQUIRED')
     authority = (
         _authority_fields({"task_scoped_authorization": authorization})
         if authorization is not None
@@ -185,6 +206,7 @@ def validate_command(value: Any) -> dict[str, Any]:
         **authority,
         "visible_cursor": True,
         "visual": visual,
+        **({'plan_path': plan_path} if plan_path else {}),
     }
 
 
@@ -197,9 +219,10 @@ def make_command(
     y: int = 0,
     button: str = "left",
     visual: bool = False,
+    plan_path: str = "",
     task_scoped_authorization: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    if task_scoped_authorization is None:
+    if task_scoped_authorization is None and action != 'REQUEST_TESTNET_APPROVAL':
         task_scoped_authorization = (
             task_scoped_action_grant.runtime_authorize_effect(
                 "desktop." + str(action or "").strip().lower()
@@ -216,6 +239,7 @@ def make_command(
             "y": y,
             "button": button,
             "visual": visual,
+            "plan_path": plan_path,
             "task_scoped_authorization": task_scoped_authorization,
         }
     )
@@ -239,7 +263,7 @@ def make_result(
     if blocked:
         ok=False;reason_code='SENSITIVE_UI_ACTIVE';text='';names=[];image=''
     view = ROOT / VIEW_NAME
-    if not blocked and not image and view.is_file():
+    if not blocked and not image and command.get('action') not in {'SNAPSHOT', 'REQUEST_TESTNET_APPROVAL'} and view.is_file():
         image = str(view)
     authority = _authority_fields(command)
     return {
@@ -377,6 +401,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_find = sub.add_parser("find")
     p_find.add_argument("query")
+    p_testnet = sub.add_parser('request-testnet-approval', help='Propose the exact prepared local GUI/CLI test; never approve or execute it')
+    p_testnet.add_argument('--plan', required=True)
     args = parser.parse_args(argv)
     timeout = args.timeout or 25.0
     action = str(args.action)
@@ -429,6 +455,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif action == "find":
             result = submit(make_command("FIND", text=args.query), timeout=timeout)
+        elif action == 'request-testnet-approval':
+            result = submit(make_command('REQUEST_TESTNET_APPROVAL', plan_path=args.plan), timeout=timeout)
         else:
             raise DesktopOperatorError("ACTION_INVALID")
     except DesktopOperatorError as exc:

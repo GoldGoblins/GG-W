@@ -76,7 +76,7 @@ func newFinancialArchiveReplay(genesis Genesis, anchor string) (*financialArchiv
 		freezeFinancialLineage(execution, cursor.lineageScratch.read)
 	}
 	if execution.source.hasGeneralAccounts() {
-		rules, err := financialAccountRulesFor(genesis, anchor)
+		rules, err := financialAccountStorageRulesFor(genesis, anchor)
 		if err != nil {
 			_ = cursor.close()
 			return nil, err
@@ -216,6 +216,18 @@ func checkedFinancialArchiveCertificate(value dagArchiveCertificate, request fin
 	return value, block, nil
 }
 
+func financialArchiveHeaderAt(raw []byte, request financialArchiveCommand, height int64) (*types.Header, error) {
+	header, err := checkedFinancialSDKHeader(raw, request.Genesis, height)
+	if err != nil {
+		return nil, err
+	}
+	if height == request.MinimumCertificateHeight && request.MinimumCertificateBlock != "" &&
+		hex.EncodeToString(header.Hash()) != request.MinimumCertificateBlock {
+		return nil, errors.New("GG_FINANCIAL_ARCHIVE_CERTIFICATE_CONFLICT")
+	}
+	return header, nil
+}
+
 func financialArchiveResult(cursor *financialArchiveReplay, certificate dagArchiveCertificate, block, whole, content string) map[string]any {
 	value := cursor.state.FinancialDAG
 	return map[string]any{"schema": "gg.financial.archive.result.v1", "verified": true, "verification_scope": financialArchiveScope,
@@ -285,8 +297,11 @@ func readFinancialArchiveUsing(ctx context.Context, input io.Reader, request fin
 	if err != nil {
 		return nil, err
 	}
-	currentHeader, err := checkedFinancialSDKHeader(headerRaw, request.Genesis, 1)
-	if err != nil || financialSDKStateBinding(currentHeader, cursor.state) != nil {
+	currentHeader, err := financialArchiveHeaderAt(headerRaw, request, 1)
+	if err != nil {
+		return nil, err
+	}
+	if financialSDKStateBinding(currentHeader, cursor.state) != nil {
 		return nil, errFinancialSDKBinding
 	}
 	if cursor.sdkRecovery != nil && cursor.sdkRecovery.checkHeader(currentHeader) != nil {
@@ -308,8 +323,11 @@ func readFinancialArchiveUsing(ctx context.Context, input io.Reader, request fin
 		if err != nil {
 			return nil, err
 		}
-		nextHeader, headerErr := checkedFinancialSDKHeader(headerRaw, request.Genesis, height+1)
-		if headerErr != nil || financialSDKJournalBinding(currentHeader, nextHeader, entry, cursor.state) != nil {
+		nextHeader, headerErr := financialArchiveHeaderAt(headerRaw, request, height+1)
+		if headerErr != nil {
+			return nil, headerErr
+		}
+		if financialSDKJournalBinding(currentHeader, nextHeader, entry, cursor.state) != nil {
 			return nil, errFinancialSDKBinding
 		}
 		if cursor.sdkRecovery != nil && cursor.sdkRecovery.advance(currentHeader, nextHeader, cursor.state) != nil {
@@ -428,8 +446,11 @@ func exportFinancialArchive(ctx context.Context, output io.Writer, request finan
 	if err != nil {
 		return nil, err
 	}
-	currentHeader, err := checkedFinancialSDKHeader(headerRaw, request.Genesis, 1)
-	if err != nil || financialSDKStateBinding(currentHeader, cursor.state) != nil {
+	currentHeader, err := financialArchiveHeaderAt(headerRaw, request, 1)
+	if err != nil {
+		return nil, err
+	}
+	if financialSDKStateBinding(currentHeader, cursor.state) != nil {
 		return nil, errFinancialSDKBinding
 	}
 	if cursor.sdkRecovery != nil && cursor.sdkRecovery.checkHeader(currentHeader) != nil {
@@ -454,8 +475,11 @@ func exportFinancialArchive(ctx context.Context, output io.Writer, request finan
 		if err != nil {
 			return nil, err
 		}
-		nextHeader, headerErr := checkedFinancialSDKHeader(headerRaw, request.Genesis, height+1)
-		if headerErr != nil || financialSDKJournalBinding(currentHeader, nextHeader, entry, cursor.state) != nil {
+		nextHeader, headerErr := financialArchiveHeaderAt(headerRaw, request, height+1)
+		if headerErr != nil {
+			return nil, headerErr
+		}
+		if financialSDKJournalBinding(currentHeader, nextHeader, entry, cursor.state) != nil {
 			return nil, errFinancialSDKBinding
 		}
 		if cursor.sdkRecovery != nil && cursor.sdkRecovery.advance(currentHeader, nextHeader, cursor.state) != nil {

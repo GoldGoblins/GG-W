@@ -51,6 +51,7 @@ def _pack(value):
 def _pin(trust):
     from backend.gg_dag_segmented import validate_native_pin
     from backend.gg_financial_dag import account_address
+    from backend.gg_financial_wire import MAX_PAYMENTS
     names={'expected_financial_account','expected_financial_receipt','expected_financial_registry','expected_financial_block','expected_financial_reward'}
     if not isinstance(trust,dict) or set(trust)-{'genesis','genesis_hash'}-names:raise ValueError('GG_PROOF_PIN_MISMATCH')
     pinned=validate_native_pin({name:trust[name] for name in ('genesis','genesis_hash') if name in trust})
@@ -63,12 +64,14 @@ def _pin(trust):
         elif name=='expected_financial_block':digest(value)
         elif name=='expected_financial_receipt':
             if (not isinstance(value,dict) or set(value)!={'block','index','transaction_id'} or type(value['index']) is not int
-                    or not 0<=value['index']<5000):raise ValueError('GG_PROOF_PIN_MISMATCH')
+                    or not 0<=value['index']<MAX_PAYMENTS):raise ValueError('GG_PROOF_PIN_MISMATCH')
             digest(value['block']);digest(value['transaction_id'])
         elif name=='expected_financial_registry':
             if (not isinstance(value,dict) or set(value)!={'namespace','key'} or value['namespace'] not in
-                    ('producers','roles','epoch_work','rewards','operations')):raise ValueError('GG_PROOF_PIN_MISMATCH')
+                    ('producers','roles','epoch_work','rewards','operations','holder_fees')):raise ValueError('GG_PROOF_PIN_MISMATCH')
             digest(value['key'])
+            if value['namespace']=='holder_fees' and trust.get('expected_financial_account')!=value['key']:
+                raise ValueError('GG_PROOF_PIN_MISMATCH')
         else:
             if (not isinstance(value,dict) or set(value)!={'index','address'} or type(value['index']) is not str
                     or not re.fullmatch(r'[1-9][0-9]{0,19}',value['index']) or int(value['index'])>2**64-1):raise ValueError('GG_PROOF_PIN_MISMATCH')
@@ -80,17 +83,19 @@ def _pin(trust):
 def _light_fingerprint():
     # Match the builder's exact ordered public verifier graph; native-only
     # transport/store files stay out. Fingerprint serialization stays strict.
-    files=[SOURCES/'go.mod',SOURCES/'go.sum',SOURCES/'toolchain.json',SOURCES/'install_toolchain.py',SOURCES/'sdk_overlay.py',SOURCES/'sdk_patches.json',SOURCES/'ledger.go',SOURCES/'canonical_stream.go',SOURCES/'canonical_financial_hex.go',SOURCES/'financial_decoded_payments.go',SOURCES/'signature_profile.go',SOURCES/'dag_execution.go',SOURCES/'dag_execution_policy.go',SOURCES/'dag_segmented_execution.go',SOURCES/'dag_segmented_state.go',SOURCES/'dag_segmented_proof.go',SOURCES/'dag_segmented_base_proof.go',SOURCES/'dag_segmented_closed_proof.go',SOURCES/'dag_tx_verify.go',SOURCES/'dag_history.go',SOURCES/'dag_order_root.go',SOURCES/'dag_proof.go',SOURCES/'financial_accounts.go',SOURCES/'financial_accounts_workspace.go',SOURCES/'financial_registry.go',SOURCES/'financial_protocol.go',SOURCES/'financial_protocol_money.go',SOURCES/'financial_protocol_money_batch.go',SOURCES/'financial_payment_codec.go',SOURCES/'financial_protocol_block.go',SOURCES/'financial_protocol_operations.go',SOURCES/'financial_protocol_proof.go',SOURCES/'financial_protocol_block_proof.go',SOURCES/'financial_protocol_reward.go',SOURCES/'financial_economy.go',SOURCES/'financial_mining.go',SOURCES/'financial_admission.go',SOURCES/'financial_committee_proof.go',SOURCES/'financial_account_model.go',SOURCES/'financial_account_proof.go',SOURCES/'financial_execution.go',SOURCES/'financial_dag.go',SOURCES/'financial_state.go',SOURCES/'financial_receipt.go',SOURCES/'financial_producer.go',SOURCES/'membership.go',SOURCES/'verify.go',SOURCES/'light/wasm_main.go']
+    files=[SOURCES/'go.mod',SOURCES/'go.sum',SOURCES/'toolchain.json',SOURCES/'install_toolchain.py',SOURCES/'sdk_overlay.py',SOURCES/'sdk_patches.json',SOURCES/'ledger.go',SOURCES/'canonical_stream.go',SOURCES/'canonical_financial_hex.go',SOURCES/'financial_decoded_payments.go',SOURCES/'signature_profile.go',SOURCES/'dag_execution.go',SOURCES/'dag_execution_policy.go',SOURCES/'dag_segmented_execution.go',SOURCES/'dag_segmented_state.go',SOURCES/'dag_segmented_proof.go',SOURCES/'dag_segmented_base_proof.go',SOURCES/'dag_segmented_closed_proof.go',SOURCES/'dag_tx_verify.go',SOURCES/'dag_history.go',SOURCES/'dag_order_root.go',SOURCES/'dag_proof.go',SOURCES/'financial_accounts.go',SOURCES/'financial_accounts_workspace.go',SOURCES/'financial_registry.go',SOURCES/'financial_protocol.go',SOURCES/'financial_protocol_wallets.go',SOURCES/'financial_protocol_rule_upgrades.go',SOURCES/'financial_protocol_holder_fees.go',SOURCES/'financial_protocol_holder_positions.go',SOURCES/'financial_protocol_holder_claim.go',SOURCES/'financial_protocol_money.go',SOURCES/'financial_protocol_supply.go',SOURCES/'financial_protocol_money_batch.go',SOURCES/'financial_payment_codec.go',SOURCES/'financial_protocol_block.go',SOURCES/'financial_protocol_operations.go',SOURCES/'financial_protocol_proof.go',SOURCES/'financial_protocol_block_proof.go',SOURCES/'financial_protocol_reward.go',SOURCES/'financial_economy.go',SOURCES/'financial_mining.go',SOURCES/'financial_admission.go',SOURCES/'financial_committee_proof.go',SOURCES/'financial_account_model.go',SOURCES/'financial_account_proof.go',SOURCES/'financial_execution.go',SOURCES/'financial_dag.go',SOURCES/'financial_state.go',SOURCES/'financial_receipt.go',SOURCES/'financial_producer.go',SOURCES/'membership.go',SOURCES/'verify.go',SOURCES/'light/wasm_main.go']
     entries={path.relative_to(SOURCES).as_posix():hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
     return hashlib.sha256(_pack(entries)).hexdigest()
 
 
 def _checked_artifacts():
     manifest_path=TOOLS/'light-manifest.json'
-    if not manifest_path.is_file() or manifest_path.stat().st_size>8192:
+    if not manifest_path.is_file() or manifest_path.stat().st_size>16*1024:
         raise ValueError('GG_LIGHT_BUILD_REQUIRED')
     manifest=json.loads(manifest_path.read_text(encoding='utf-8'))
-    if manifest.get('dependency_patches')!=json.loads((SOURCES/'sdk_patches.json').read_text(encoding='utf-8'))['patches']:
+    from backend.gg_consensus import _sdk_patch_receipt_matches
+    patches = json.loads((SOURCES/'sdk_patches.json').read_text(encoding='utf-8'))['patches']
+    if not _sdk_patch_receipt_matches(manifest, patches):
         raise ValueError('GG_LIGHT_REBUILD_REQUIRED')
     if (manifest.get('schema')!='gg.consensus.light-build.v1' or manifest.get('source_sha256')!=_light_fingerprint()
         or manifest.get('cometbft')!='v0.40.0' or manifest.get('goos')!='js' or manifest.get('goarch')!='wasm'):
@@ -109,14 +114,29 @@ def _checked_artifacts():
     return manifest
 
 
+def _prefill(pinned,packet):
+    if packet is None:return None
+    if (type(packet) is not dict or packet.get('genesis_hash')!=pinned['genesis_hash']
+            or packet.get('genesis')!=pinned['genesis'] or 'committee_trust_path' in packet):
+        raise ValueError('GG_PROOF_PIN_MISMATCH')
+    for kind in ('account','receipt','registry','block','reward'):
+        field='financial_'+kind;selector='expected_'+field
+        if ((field in packet)!=(selector in pinned) or packet.get(selector)!=pinned.get(selector)):
+            raise ValueError('GG_PROOF_PIN_MISMATCH')
+    raw=_pack(packet)
+    if not 0<len(raw)<=MAX_PACKET_BYTES:raise ValueError('GG_PROOF_LIMIT')
+    return raw
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads=True
     allow_reuse_address=False
     request_queue_size=4
 
-    def __init__(self,trust):
+    def __init__(self,trust,packet=None):
         self.slots=threading.BoundedSemaphore(MAX_CONNECTIONS)
         self.trust_json=_pack(trust)
+        self.packet_json=packet
         super().__init__(('127.0.0.1',0),_Handler)
 
     def get_request(self):
@@ -172,6 +192,10 @@ class _Handler(BaseHTTPRequestHandler):
             data=self.server.trust_json;self._headers(200,'application/json; charset=utf-8',len(data))
             if not head:self.wfile.write(data)
             return
+        if self.path=='/proof.json' and self.server.packet_json is not None:
+            data=self.server.packet_json;self._headers(200,'application/json; charset=utf-8',len(data))
+            if not head:self.wfile.write(data)
+            return
         entry=_PUBLIC_FILES.get(self.path)
         folder=ASSETS
         if entry is None:entry=_TOOL_FILES.get(self.path);folder=TOOLS
@@ -207,17 +231,18 @@ def snapshot():
     with _LOCK:return _snapshot()
 
 
-def start(trust):
+def start(trust,*,packet=None):
     """Explicitly open a fresh public session pin. No browser is launched here."""
     global _server,_thread,_trust
-    pinned=_pin(trust);manifest=_checked_artifacts()
+    pinned=_pin(trust);prefill=_prefill(pinned,packet);manifest=_checked_artifacts()
     # A fresh listener means an already open page can never silently acquire a
     # different trust anchor by fetching from a reused server endpoint.
     with _LOCK:
         stop()
         pinned['schema']='gg.consensus.web-trust.v1'
         pinned['verifier_wasm_bytes']=manifest['wasm_bytes']
-        _server=_Server(pinned);_trust=pinned
+        if prefill is not None:pinned['proof_available']=True
+        _server=_Server(pinned,prefill);_trust=pinned
         _thread=threading.Thread(target=_server.serve_forever,name='GG-public-certificate-viewer',daemon=True)
         _thread.start()
         return _snapshot()

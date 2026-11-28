@@ -3,12 +3,60 @@
 package main
 
 import (
+	"encoding/binary"
 	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
 	"strings"
 	"unsafe"
 )
+
+func financialRecoveryImmutableDirectoryState(root, path string) (result ownedNamespaceDirectoryState, failure error) {
+	relative, err := filepath.Rel(root, path)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return result, errFinancialHistory
+	}
+	parts := []string{}
+	if relative != "." {
+		parts = strings.Split(relative, string(filepath.Separator))
+	}
+	if len(parts) > 2 {
+		return result, errFinancialHistory
+	}
+	current := root
+	for index := 0; index <= len(parts); index++ {
+		if index > 0 {
+			current = filepath.Join(current, parts[index-1])
+		}
+		expected, err := financialHistoryWindowsPath(current)
+		if err != nil {
+			return result, err
+		}
+		handle, err := financialHistoryOpenDirectory(expected)
+		if err != nil {
+			if index > 0 && os.IsNotExist(err) {
+				return ownedNamespaceDirectoryState{}, nil
+			}
+			return result, errFinancialHistory
+		}
+		identity, ie := financialHistoryInspectDirectory(handle)
+		final, pe := financialHistoryFinalDirectoryPath(handle)
+		var info windows.ByHandleFileInformation
+		statErr := windows.GetFileInformationByHandle(handle, &info)
+		closeErr := windows.CloseHandle(handle)
+		if ie != nil || pe != nil || final != expected || statErr != nil || closeErr != nil ||
+			info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return result, errFinancialHistory
+		}
+		if index == len(parts) {
+			result.present = true
+			binary.BigEndian.PutUint64(result.identity[:8], identity.Volume)
+			copy(result.identity[8:], identity.ID[:])
+			binary.BigEndian.PutUint64(result.modified[:8], uint64(info.LastWriteTime.HighDateTime)<<32|uint64(info.LastWriteTime.LowDateTime))
+		}
+	}
+	return result, nil
+}
 
 // Only add the extended filesystem namespace to an already verified absolute
 // target. Reject device namespaces, ADS and legacy name-normalization edges;
@@ -280,6 +328,75 @@ func financialRecoveryOpenDirectory(path string) (*os.File, func() error, error)
 	}
 	return file, check, nil
 }
+
+// Live SDK directories require a fresh stable scan if only namespace time
+// changed. The caller retains full-ID anchors across retries. Immutable callers
+// continue using financialRecoveryOpenDirectory without this classification.
+func financialRecoveryOpenLiveDirectory(path string) (*os.File, func() error, error) {
+	ops := financialHistoryDirectoryDefaultIO()
+	ops.open = func(path string) (windows.Handle, error) {
+		name, err := windows.UTF16PtrFromString(path)
+		if err != nil {
+			return windows.InvalidHandle, errFinancialHistory
+		}
+		return windows.CreateFile(name, windows.FILE_LIST_DIRECTORY|windows.FILE_READ_ATTRIBUTES,
+			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
+			windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	}
+	return financialRecoveryWindowsOpenLiveDirectory(path, ops)
+}
+
+func financialRecoveryWindowsOpenLiveDirectory(path string, ops financialHistoryDirectoryIO) (*os.File, func() error, error) {
+	expected, err := financialHistoryWindowsPath(path)
+	if err != nil || ops.open == nil || ops.inspect == nil || ops.path == nil || ops.close == nil {
+		return nil, nil, errFinancialHistory
+	}
+	handle, err := ops.open(expected)
+	if err != nil {
+		return nil, nil, errFinancialHistory
+	}
+	file := os.NewFile(uintptr(handle), path)
+	before, err := ops.inspect(handle)
+	info, ie := file.Stat()
+	if err != nil || ie != nil {
+		_ = file.Close()
+		return nil, nil, errFinancialHistory
+	}
+	check := func() (failure error) {
+		actual, e := ops.inspect(handle)
+		final, fe := ops.path(handle)
+		after, ae := file.Stat()
+		if e != nil || fe != nil || ae != nil || actual != before || final != expected {
+			return errFinancialHistory
+		}
+		current, e := ops.open(expected)
+		if e != nil {
+			return errFinancialHistory
+		}
+		defer func() {
+			if ops.close(current) != nil {
+				failure = errFinancialHistory
+			}
+		}()
+		identity, e := ops.inspect(current)
+		resolved, pe := ops.path(current)
+		if e != nil || pe != nil || identity != before || resolved != expected {
+			return errFinancialHistory
+		}
+		if !info.ModTime().Equal(after.ModTime()) {
+			return errOwnedNamespaceDrift
+		}
+		return nil
+	}
+	if err = check(); err != nil {
+		if file.Close() != nil {
+			return nil, nil, errFinancialHistory
+		}
+		return nil, nil, err
+	}
+	return file, check, nil
+}
+
 func financialRecoveryOpenFile(path string) (*os.File, os.FileInfo, error) {
 	expected, err := financialHistoryWindowsPath(path)
 	if err != nil {
@@ -317,6 +434,38 @@ func financialRecoveryInspectFile(path string) (failure error) {
 	}
 	handle, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
+		return errFinancialHistory
+	}
+	defer func() {
+		if windows.CloseHandle(handle) != nil {
+			failure = errFinancialHistory
+		}
+	}()
+	var state windows.ByHandleFileInformation
+	final, e := financialHistoryFinalDirectoryPath(handle)
+	if windows.GetFileInformationByHandle(handle, &state) != nil || state.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|windows.FILE_ATTRIBUTE_DIRECTORY) != 0 || state.NumberOfLinks != 1 || e != nil || final != expected {
+		return errFinancialHistory
+	}
+	return nil
+}
+
+// Only the original no-follow OPEN's not-found error is retryable. An observed
+// link/path/identity/API failure never changes class if the name later vanishes.
+func financialRecoveryInspectLiveFile(path string) (failure error) {
+	expected, err := financialHistoryWindowsPath(path)
+	if err != nil {
+		return err
+	}
+	name, err := windows.UTF16PtrFromString(expected)
+	if err != nil {
+		return errFinancialHistory
+	}
+	handle, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return errOwnedNamespaceDrift
+		}
 		return errFinancialHistory
 	}
 	defer func() {

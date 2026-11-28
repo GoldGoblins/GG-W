@@ -6,6 +6,9 @@ QtObject {
     property var backend: null
     property var hostOverlay: null
     readonly property int revision: backend ? backend.revision : 0
+    // Shared by text bindings. Only changed customizations cross into QML.
+    readonly property var presentationStyles: Object.assign(Object.create(null),
+        backend ? JSON.parse(backend.presentationStylesJson) : {})
     property var popup: null
     property var selectionOwner: null
     property bool applicationVisible: true
@@ -25,23 +28,36 @@ QtObject {
     // GGText; none of that menu tree is needed before a user opens it.
     property var popupFactory: null
     function colorFor(key, fallback) {
-        var dependency=revision
-        if(backend && key && backend.scaleFor(key,"solid")==="deadline")return backend.deadlineColor(key,String(fallback),nowMillis)
-        return backend && key ? backend.colorFor(key,String(fallback)) : fallback
+        var entry = presentationStyles[key]
+        if (entry && entry.scale === "deadline")
+            return backend.deadlineColor(key, String(fallback), nowMillis)
+        return entry && entry.color ? entry.color : fallback
     }
     function styleFor(key,text) {
         var dependency=revision
         if(!backend || !key)return {color:"",scale:"solid",ranges:[]}
         try{return JSON.parse(backend.styleFor(key,String(text)))}catch(error){return {color:"",scale:"solid",ranges:[]}}
     }
-    function hasColor(key) {var style=styleFor(key,"");return !!style.color || style.scale!=="solid"}
-    function scaleFor(key,fallback) {var dependency=revision;return backend && key ? backend.scaleFor(key,fallback || "solid") : fallback || "solid"}
-    function colorForValue(key,fallback,fraction) {var dependency=revision;if(backend && key && backend.scaleFor(key,"solid")==="deadline")return backend.deadlineColor(key,String(fallback),nowMillis);return backend && key ? backend.colorForValue(key,String(fallback),fraction) : fallback}
+    function hasColor(key) {
+        var entry = presentationStyles[key]
+        return !!entry && (!!entry.color || (!!entry.scale && entry.scale !== "solid"))
+    }
+    function scaleFor(key, fallback) {
+        var entry = presentationStyles[key]
+        return (entry && entry.scale) || fallback || "solid"
+    }
+    function colorForValue(key, fallback, fraction) {
+        var entry = presentationStyles[key]
+        if (entry && entry.scale === "deadline")
+            return backend.deadlineColor(key, String(fallback), nowMillis)
+        if (entry && (entry.scale === "risk" || entry.scale === "progress"))
+            return backend.colorForValue(key, String(fallback), fraction)
+        return entry && entry.color ? entry.color : fallback
+    }
     function hasRanges(key,text) {return styleFor(key,text).ranges.length>0}
     function hasRangeStyle(key) {
-        var dependency=revision
-        if(!backend || !key)return false
-        return typeof backend.hasRangeStyle==="function"?backend.hasRangeStyle(key):true
+        var entry = presentationStyles[key]
+        return !!entry && entry.hasRanges
     }
     function formatted(key,text) {
         var dependency=revision

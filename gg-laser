@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Query GG's local Laser for source files and Knowledge objects."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+
+PROJECT = Path(__file__).resolve().parent
+sys.path[:0] = [str(PROJECT), str(PROJECT / "backend")]
+
+from backend.platform_support import configure_stdio, workspace_root
+
+
+def object_summary(node):
+    citations = {}
+    for claim in node["claims"]:
+        for citation in claim["citations"]:
+            title = citation.get("source_title")
+            if isinstance(title, str) and title:
+                key = title, citation["page"]
+                citations[key] = citations.get(key, True) and citation["stale"]
+    result = {
+        "label": node["label"], "kind": node["kind"], "summary": node["summary"],
+        "occurrences": [{field: entry[field] for field in ("title", "label", "stale")}
+                        for entry in node["occurrences"]],
+        "relations": [{field: entry[field] for field in ("kind", "label", "stale")}
+                      for entry in node["relations"]],
+        "sources": [{"title": title, "page": page, "stale": stale} for (title, page), stale in citations.items()],
+        "mentions": [{field: entry[field] for field in ("title", "page")}
+                     for entry in node["mentions"]],
+    }
+    if "reference" in node:
+        result["reference"] = {field: node["reference"][field] for field in ("chapter", "section")}
+    return result
+
+
+def source_lookup(query):
+    from backend import grok_knowledge_tree
+    from backend.application_paths import resource_path
+    from backend.platform_files import is_link
+
+    result = grok_knowledge_tree.lookup(query, allow_hash_calls=False)
+    if result["status"] != "READY":
+        return {"status": result["status"], "domain": "SOURCE", "reason": "SOURCE_LOOKUP_UNAVAILABLE"}
+    workspace = workspace_root()
+    sources = {}
+    for entry in result["neighborhood"]["sources"]:
+        relative = entry["path"]
+        path = workspace / relative
+        if not path.is_file():
+            path = resource_path(relative, workspace=workspace)
+        if is_link(path):
+            continue
+        try:
+            resolved = path.resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
+        if resolved == path and resolved.is_relative_to(workspace) and resolved.is_file():
+            sources[resolved.relative_to(workspace).as_posix()] = None
+    if not sources:
+        return {"status": "MISS_CLOSED", "domain": "SOURCE", "reason": "NO_LOCAL_SOURCE_MATCH"}
+    return {"status": "READY", "domain": "SOURCE", "origin": result["neighborhood"]["origin"],
+            "sources": list(sources)}
+
+
+def lookup(command, query, root):
+    if command != "source" and len(query) <= 160:
+        from backend import knowledge_objects
+
+        result = knowledge_objects.detail(query, root=root)
+        if result["status"] == "OBJECT_READY":
+            return {"status": "READY", "domain": "KNOWLEDGE", "object": object_summary(result["object"])}
+        reason = result.get("reason")
+        if reason not in {"OBJECT_NOT_FOUND", "OBJECT_ALIAS_AMBIGUOUS"}:
+            return {"status": "ERROR", "domain": "KNOWLEDGE", "reason": "OBJECT_LOOKUP_UNAVAILABLE"}
+        if reason == "OBJECT_ALIAS_AMBIGUOUS" or command == "object":
+            suggestions = knowledge_objects.search(query, root=root)[:8]
+            return {"status": "MISS_CLOSED", "domain": "KNOWLEDGE", "reason": reason,
+                    "suggestions": [{"label": item["label"], "kind": item["kind"]} for item in suggestions]}
+    return source_lookup(query)
+
+
+def main():
+    configure_stdio()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, help="Optional isolated Knowledge store")
+    parser.add_argument("command", choices=("lookup", "source", "object"))
+    parser.add_argument("query", help="A source query or a Knowledge object name")
+    args = parser.parse_args()
+    query = " ".join(args.query.split())
+    limit = 160 if args.command == "object" else 1024
+    if not query or len(query) > limit:
+        result = {"status": "ERROR", "reason": "QUERY_INVALID"}
+    else:
+        try:
+            result = lookup(args.command, query, args.root)
+        except (OSError, ValueError, RuntimeError, ImportError):
+            result = {"status": "ERROR", "reason": "LASER_LOOKUP_UNAVAILABLE"}
+    print(json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+    return {"READY": 0, "MISS_CLOSED": 1}.get(result["status"], 2)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

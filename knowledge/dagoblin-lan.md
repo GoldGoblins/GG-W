@@ -229,6 +229,14 @@ LAN-panelen har ett totalreglage och separata tak för CPU, GPU, RAM och nätver
 på den egna noden. Reglagen ändrar nodens DAG-arbete, inte operativsystemets
 globala inställningar eller de andra apparaternas inställningar. Texten under
 varje reglage visar teoretiskt relativt behov vid den aktuella flaskhalsen.
+Skriv det önskade procenttalet bredvid reglaget och tryck Enter för att ändra
+budgeten under drift. I GG-CLI:s nätverksflik öppnar `c` resursvyn. Välj en
+resurs med piltangenterna eller Tab. Det valda procenttalet visas inom
+hakparenteser. Tryck Enter för att skriva 1–100 % eller justera en procentenhet
+med `+` eller `-`. Båda gränssnitten använder `lan.resources`.
+För en körande Windows SDK-nod öppnar `c` nodens CPU-styrning. Övre gränsen
+för SDK-gruppen följer startprofilen och ett eventuellt yttre Windows-tak
+visas separat. `protocol.node_cpu percent=5` använder samma ändring i CLI.
 Kapaciteterna räknas först om till samma arbetslast i TX/s. Exempel: CPU
 6 000 TX/s och nätverk 10 000 TX/s med nätverkstaket 10 % ger ett gemensamt
 teoretiskt tak på 1 000 TX/s och ett relativt CPU-behov på cirka 16,7 %.

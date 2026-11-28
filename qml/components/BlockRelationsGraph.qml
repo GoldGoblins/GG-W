@@ -12,6 +12,7 @@ Item {
     implicitHeight: 154
     clip: true
     property var graph: ({})
+    property var producerColorIndices: ({})
     property var measurements: []
     property var surfaceHost: null
     property string selectedHash: ""
@@ -49,14 +50,14 @@ Item {
     readonly property var selectedBlock: lookup(selectedHash)
     readonly property var measurementColumns: mapMeasurements()
     readonly property var metrics: graph.metrics || ({})
-    readonly property real pointStreamRate: Number(dagMode ? metrics.proposal_bps || metrics.bps || 0 : metrics.bps || 0)
+    readonly property real pointStreamRate: certifiedSummaryWindow && stale ? 0 : Number(dagMode ? metrics.proposal_bps || metrics.bps || 0 : metrics.bps || 0)
     readonly property real pointPitch: Math.max(1,(width-58)/Math.max(1,displayLimit-1))
     readonly property bool coherentFlow: pointMode && isFinite(pointStreamRate) && pointStreamRate>=20
     property real _flowOffset:0
     property real _coordinateOrigin:0
     property real _coordinateTip:0
     property bool _coordinateInitialized:false
-    readonly property string speedCaption: certifiedSummaryWindow ? "Observerade block/s " + metric(metrics.bps) + " · Observerad utförd TX/s " + metric(metrics.tps) : dagMode ? "Förslag/s " + metric(metrics.proposal_bps) + " · Validerade TX/s " + metric(metrics.tx_validation_rate) : "Block/s " + metric(metrics.bps) + " · TX/s " + metric(metrics.tps) + " · API p95 " + metric(metrics.ttf_p95_ms) + " ms"
+    readonly property string speedCaption: certifiedSummaryWindow ? "Observerade block/s " + metric(stale ? null : metrics.bps) + " · Observerad utförd TX/s " + metric(stale ? null : metrics.tps) : dagMode ? "Förslag/s " + metric(metrics.proposal_bps) + " · Validerade TX/s " + metric(metrics.tx_validation_rate) : "Block/s " + metric(metrics.bps) + " · TX/s " + metric(metrics.tps) + " · API p95 " + metric(metrics.ttf_p95_ms) + " ms"
     function metric(value) { return typeof value === "number" && isFinite(value) && value >= 0 ? value.toFixed(value < 10 ? 2 : 1) : "—" }
     property var _allRows: []
     property var _allByHash: ({})
@@ -87,6 +88,9 @@ Item {
     }
     function exactCounter(value) {
         return typeof value==="string" && /^(0|[1-9][0-9]{0,18})$/.test(value) && (value.length<19 || value<="9223372036854775807")
+    }
+    function compareExactCounter(left,right) {
+        return left.length-right.length || (left<right ? -1 : left>right ? 1 : 0)
     }
     function rankLabel(rank) {return _rankLabels[String(rank)] || String(rank)}
     function lookup(value) {
@@ -148,15 +152,42 @@ Item {
                 certificate_verified:!dagMode && r.certificate_verified===true,
                 canonical_membership_verified:dagMode && !genesis && r.canonical_membership_verified===true && (certifiedWindow || Number.isSafeInteger(graph.canonical_certificate_height) && graph.canonical_certificate_height>0 && Number.isSafeInteger(r.canonical_index) && r.canonical_index>0 && r.canonical_index<=graph.canonical_members),
                 signature_verified:dagMode && !genesis && r.signature_verified===true,
+                canonical_index:certifiedWindow ? r.canonical_index : "",
                 genesis:genesis,producer_sequence:sequence,
                 admission_index:dagMode ? r.admission_index===undefined ? i : r.admission_index : r.height,
                 source_index:i,
                 proposer_index:genesis ? -1 : typeof r.proposer_index==="number" && r.proposer_index>=0 && r.proposer_index<(dagMode ? producerCount : 16) && r.proposer_index%1===0 ? r.proposer_index : -1})
         }
-        rows.sort(function(a,b){return dagMode && pointMode ? a.admission_index-b.admission_index || a.source_index-b.source_index : a.rank-b.rank || a.producer_sequence-b.producer_sequence || a.proposer_index-b.proposer_index || a.hash.localeCompare(b.hash)})
+        if(certifiedSummaryWindow && pointMode) {
+            rows.sort(function(a,b){return compareExactCounter(a.canonical_index,b.canonical_index) || a.source_index-b.source_index})
+            // Native summaries number each retained window from zero. Align
+            // their local display ordinals by a shared real block, so rolling
+            // past 128 keeps the conveyor moving without converting SDK IDs.
+            var coordinateBase=0,coordinateMatched=false
+            if(rows.length && _allRows.length && _allRows[_allRows.length-1].canonical_index && compareExactCounter(rows[rows.length-1].canonical_index,_allRows[_allRows.length-1].canonical_index)>=0) {
+                for(i=rows.length-1;i>=0;i--) {
+                    var previous=_allByHash[rows[i].hash]
+                    if(previous && previous.canonical_index===rows[i].canonical_index && Number.isSafeInteger(previous.admission_index)) {
+                        coordinateBase=previous.admission_index-i;coordinateMatched=true;break
+                    }
+                }
+            }
+            if(!coordinateMatched || coordinateBase<0 || !Number.isSafeInteger(coordinateBase+rows.length)) {
+                coordinateBase=0;_coordinateInitialized=false
+            }
+            for(i=0;i<rows.length;i++)rows[i].admission_index=coordinateBase+i
+        } else rows.sort(function(a,b){return dagMode && pointMode ? a.admission_index-b.admission_index || a.source_index-b.source_index : a.rank-b.rank || a.producer_sequence-b.producer_sequence || a.proposer_index-b.proposer_index || a.hash.localeCompare(b.hash)})
         var allByHash={},allEdges=[],edgeSeen={},successors={}
         for(i=0;i<rows.length;i++)allByHash[rows[i].hash]=rows[i]
-        var supplied=tail(graph.edges,dagMode ? 896 : 128)
+        // A retained DAG row already carries its checked parent references.
+        // Reconstruct the links even when a snapshot omits the derived table.
+        var supplied=dagMode ? [] : tail(graph.edges,128)
+        if(dagMode) {
+            for(i=0;i<rows.length;i++) {
+                var row=rows[i]
+                for(var j=0;j<row.parent_hashes.length;j++)supplied.push({from:row.parent_hashes[j],to:row.hash})
+            }
+        }
         for(i=0;i<supplied.length;i++) {
             var from=hash(supplied[i].from), to=hash(supplied[i].to), parent=allByHash[from], child=allByHash[to]
             if(!parent || !child || edgeSeen[from+to] || !validParent(parent,child))continue
@@ -197,8 +228,12 @@ Item {
         _signature=signature;_rows=visibleRows;_edges=edges
         if(pointMode && motionActive && flowDelta>0 && !coordinateReset) {
             flowAnimation.stop()
-            _flowOffset=Math.min(Math.min(8,2*pointPitch),_flowOffset+flowDelta)
-            flowAnimation.duration=horizontalMotionMs(0)
+            // Preserve the screen position of retained certified points when
+            // several proofs arrive together. Only the shared layer moves.
+            var certifiedFlow=certifiedSummaryWindow && !stale
+            var travel=_flowOffset+flowDelta
+            _flowOffset=certifiedFlow ? Math.min(plot.width,travel) : Math.min(Math.min(8,2*pointPitch),travel)
+            flowAnimation.duration=certifiedFlow ? Math.min(420,180+Math.round(flowDelta/pointPitch)*20) : horizontalMotionMs(0)
             flowAnimation.from=_flowOffset;flowAnimation.start()
         } else if(!pointMode || coordinateReset) {flowAnimation.stop();_flowOffset=0}
         var lanes=[]
@@ -273,7 +308,7 @@ Item {
             nodes:work.nodes-work.layout,edges:work.edges-work.nodes,selection:Date.now()-work.edges}
     }
     function validParent(parent,child) {
-        return dagMode ? child.parent_hashes.indexOf(parent.hash)>=0 && parent.rank<child.rank : child.parent_hash===parent.hash && child.height===parent.height+1
+        return dagMode ? (certifiedWindow ? compareExactCounter(parent.rank_text,child.rank_text)<0 : parent.rank<child.rank) : child.parent_hash===parent.hash && child.height===parent.height+1
     }
     function dagWindow(rows) {
         if(pointMode) {
@@ -336,7 +371,9 @@ Item {
             }
             frontier=next
         }
-        _reachable=marked
+        var keys=Object.keys(marked)
+        if(keys.length!==Object.keys(_reachable).length || keys.some(function(key){return !_reachable[key]}))
+            _reachable=marked
     }
     function selectBlock(value) {
         value=hash(value)
@@ -361,7 +398,11 @@ Item {
         var phase=typeof sequenceArg==="number" && sequenceArg>=0 ? sequenceArg : index
         return pointMode && dagMode && typeof phase==="number" ? baseline+Math.sin(phase*1.7)*Math.min(5,plot.height/32) : baseline
     }
-    function proposerColor(lane) {return RuntimeTheme.GGColorContext.colorFor("ui.graph.block.producer."+Math.max(0,lane),lane<0 ? RuntimeTheme.GGTheme.blue : RuntimeTheme.GGTheme.color([0,2,1,4,5,3,6,7,8,9,10,11,12,13,14,15][lane%16]))}
+    function producerColorIndex(lane) {
+        var mapped=producerColorIndices[lane]
+        return Number.isInteger(mapped) ? mapped : lane
+    }
+    function proposerColor(lane) {return RuntimeTheme.GGTheme.producerColor(producerColorIndex(lane))}
     function producerName(index){
         var rows=graph.producer_identities||[]
         for(var i=0;i<rows.length;i++)if(rows[i].index===index)return String(rows[i].display_name)+(rows[i].local===true?" · egen":"")
@@ -486,15 +527,22 @@ Item {
             model:edgeModel
             delegate:Shape {
                 id:edgeShape
+                objectName:"relationEdge"
                 required property string fromHash
                 required property string toHash
                 property var fromNode:root.nodeItem(fromHash)
                 property var toNode:root.nodeItem(toHash)
-                anchors.fill:parent;visible:!!fromNode && !!toNode;z:0
+                readonly property bool selectedRelation:root.dagMode && !root.followTip && fromHash===root.selectedHash
+                readonly property bool emphasized:root.dagMode && !root.followTip ? selectedRelation
+                    : !!(root._reachable[fromHash] && root._reachable[toHash]) || (root.dagMode && toHash===root.selectedHash)
+                readonly property color parentColor:fromNode ? fromNode.producerColor : RuntimeTheme.GGTheme.muted
+                anchors.fill:parent;visible:!!fromNode && !!toNode;z:selectedRelation ? .75 : root.dagMode && emphasized ? .5 : 0
                 preferredRendererType:root.edgeRendererType
                 ShapePath {
-                    strokeColor:root._reachable[edgeShape.fromHash] && root._reachable[edgeShape.toHash] ? RuntimeTheme.GGTheme.cyan : root.pointMode ? Qt.rgba(RuntimeTheme.GGTheme.muted.r,RuntimeTheme.GGTheme.muted.g,RuntimeTheme.GGTheme.muted.b,root.dagMode?.28:.55) : RuntimeTheme.GGTheme.edge
-                    strokeWidth:root.pointMode ? root._reachable[edgeShape.toHash] ? 1 : .65 : root._reachable[edgeShape.toHash] ? 1.5 : 1
+                    strokeColor:edgeShape.selectedRelation ? RuntimeTheme.GGTheme.negative : root.dagMode ? Qt.alpha(edgeShape.parentColor,edgeShape.emphasized ? 1 : .74)
+                        : edgeShape.emphasized ? RuntimeTheme.GGTheme.cyan : root.pointMode ? Qt.alpha(RuntimeTheme.GGTheme.muted,.55) : RuntimeTheme.GGTheme.edge
+                    strokeWidth:edgeShape.selectedRelation ? 2.2 : root.dagMode ? (edgeShape.emphasized ? 1.7 : 1.1)
+                        : root.pointMode ? (root._reachable[edgeShape.toHash] ? 1 : .65) : (root._reachable[edgeShape.toHash] ? 1.5 : 1)
                     fillColor:"transparent";capStyle:ShapePath.RoundCap
                     startX:edgeShape.fromNode ? edgeShape.fromNode.x+edgeShape.fromNode.width*(root.pointMode?.5:1) : 0
                     startY:edgeShape.fromNode ? edgeShape.fromNode.y+edgeShape.fromNode.height/2 : 0
@@ -531,6 +579,7 @@ Item {
                 required property bool genesis
                 required property bool signatureChecked
                 required property bool verified
+                readonly property color producerColor:root.proposerColor(proposerIndex)
                 readonly property bool moving:moveX.running || moveY.running || appear.running || birth.running || enterX.running || enterY.running
                 readonly property int horizontalDuration:root.horizontalMotionMs(index)
                 onHorizontalDurationChanged:if(horizontalDuration===0)moveX.complete()
@@ -539,9 +588,8 @@ Item {
                 property real arrivalYOffset:0
                 readonly property bool isTip:root.dagMode ? blockRank===root._maxRank : index===root._rows.length-1
                 objectName:"relationBlock";width:root.pointMode ? 10 : root.dagMode ? Math.min(48,Math.max(24,(plot.width-60)/Math.max(1,root._columnCount-1)-10)) : Math.min(50,Math.max(40,(plot.width-40)/Math.max(1,root.shownCount)-10));height:root.pointMode ? 10 : root.dagMode ? Math.min(28,Math.max(root.producerCount>4?6:12,(plot.height-14)/root.producerCount-4)) : root.compactGraph ? Math.min(36,Math.max(30,plot.height-14)) : Math.min(28,Math.max(18,(plot.height-8)/Math.max(1,root._lanes.length)-2))
-                // The fixed right margin exceeds the shared slide (<=8px)
-                // plus the new block entrance (<=12px). No all-node clamp
-                // may depend on the moving parent: that dirties every path.
+                // Certified arrivals slide with the shared layer. Independent
+                // proposal entrances stay within the right margin.
                 x:root.nodeX(index,gridColumn)-width/2+(root.coherentFlow?Math.max(-.75*root.pointPitch,Math.min(.75*root.pointPitch,arrivalOffset)):arrivalOffset)
                 y:Math.max(0,Math.min(plot.height-height,root.nodeY(proposerIndex,index,blockHeight,producerSequence)-height/2+arrivalYOffset))
                 // Live-follow highlights data without moving keyboard focus
@@ -558,16 +606,18 @@ Item {
                 NumberAnimation {id:birth;target:node;property:"birthPulse";from:1;to:0;duration:620}
                 NumberAnimation {id:enterX;target:node;property:"arrivalOffset";from:root.entranceOffset(node.blockHash,false);to:0;duration:420;easing.type:Easing.OutCubic}
                 NumberAnimation {id:enterY;target:node;property:"arrivalYOffset";from:root.entranceOffset(node.blockHash,true);to:0;duration:420;easing.type:Easing.OutCubic}
-                Component.onCompleted:if(root.motionActive){appear.start();birth.start();if(root.pointMode && index>=root.shownCount-24){enterX.start();enterY.start()}}
+                Component.onCompleted:if(root.motionActive){appear.start();birth.start();if(root.pointMode && !root.certifiedSummaryWindow && index>=root.shownCount-24){enterX.start();enterY.start()}}
                 Rectangle {
                     id:nodePaint
+                    objectName:"relationBlockMarker"
                     anchors.centerIn:parent
                     width:root.pointMode ? root.selectedHash===node.blockHash?8:5+2*node.birthPulse : parent.width
                     height:root.pointMode ? width : parent.height
                     radius:root.pointMode?width/2:1
-                    color:root.pointMode ? root.proposerColor(node.proposerIndex) : root.dagMode ? Qt.darker(root.proposerColor(node.proposerIndex),root.selectedHash===node.blockHash ? 3.5 : 5.5-node.birthPulse) : Qt.rgba(root.proposerColor(node.proposerIndex).r,root.proposerColor(node.proposerIndex).g,root.proposerColor(node.proposerIndex).b,root.selectedHash===node.blockHash ? .24 : node.isTip ? .16+.25*node.birthPulse : .04+.18*node.birthPulse)
-                    border.width:root.dagMode&&node.verified?2:1;border.color:root.selectedHash===node.blockHash ? RuntimeTheme.GGTheme.bright : root.dagMode&&node.verified?RuntimeTheme.GGTheme.positive:node.verified || node.isTip || root.dagMode && node.signatureChecked ? root.proposerColor(node.proposerIndex) : root._reachable[node.blockHash] ? RuntimeTheme.GGTheme.cyan : RuntimeTheme.GGTheme.edge
-                    GGColorTarget {colorKey:"ui.graph.block.producer."+Math.max(0,node.proposerIndex)}
+                    color:root.pointMode ? node.producerColor : root.dagMode ? Qt.darker(node.producerColor,root.selectedHash===node.blockHash ? 3.5 : 5.5-node.birthPulse) : Qt.alpha(node.producerColor,root.selectedHash===node.blockHash ? .24 : node.isTip ? .16+.25*node.birthPulse : .04+.18*node.birthPulse)
+                    border.width:root.dagMode && root.pointMode && root.selectedHash!==node.blockHash ? 0 : 1
+                    border.color:root.selectedHash===node.blockHash ? RuntimeTheme.GGTheme.bright : root.dagMode || node.verified || node.isTip ? node.producerColor : root._reachable[node.blockHash] ? RuntimeTheme.GGTheme.cyan : RuntimeTheme.GGTheme.edge
+                    GGColorTarget {colorKey:"ui.graph.block.producer."+Math.max(0,root.producerColorIndex(node.proposerIndex))}
                 }
                 // Points have no caption. Do not allocate and shape a hidden
                 // GGText/selection-handler tree for every real incoming block.
@@ -589,7 +639,7 @@ Item {
                 Keys.onLeftPressed:if(index>0)root.selectBlock(root._rows[index-1].hash)
                 Keys.onRightPressed:if(index+1<root._rows.length)root.selectBlock(root._rows[index+1].hash)
                 Keys.onPressed:function(event){if(event.key===Qt.Key_C){root.copySelected();event.accepted=true}}
-                Loader {objectName:"blockPlainTooltipLoader";active:hit.containsMouse
+                Loader {objectName:"blockPlainTooltipLoader";active:hit.containsMouse && (!root.dagMode || root.followTip || root.selectedHash!==node.blockHash)
                     sourceComponent:PlainTip {parent:node;visible:true;text:root.dagMode ? node.genesis ? "Publikt genesisankare, ingen finalitetsstämpel" : root.producerName(node.proposerIndex)+" · rank "+node.blockRankText+" · sekvens "+node.producerSequenceText+"\n"+(node.transactionCount<0 ? "Okänt antal" : node.transactionCount)+(root.certifiedSummaryWindow?" TX i SDK-summering\n":" lokala testposter\n")+(node.verified?"SDK-verifierat kanoniskt medlemskap":"Signatur kontrollerad · EJ FINALISERAT") : "Block "+node.blockHeight+" · "+(node.transactionCount<0 ? "okänt" : node.transactionCount)+" tx\n"+(node.proposerIndex>=0 ? "Validator "+(node.proposerIndex+1)+"\n" : "Lokal nod\n")+(node.verified ? "SDK-verifierat certifikat" : "Observerad noddata")}
                 }
             }
@@ -604,7 +654,10 @@ Item {
     }
     GGText { colorKey: "ui.BlockRelationsGraph.7";
         x:0;anchors.bottom:parent.bottom;width:Math.max(0,parent.width-detailButton.width-liveButton.width-12);height:20
-        text:root.width<650 ? root.speedCaption : root.selectedBlock ? (root.dagMode ? "R" : "H")+(root.certifiedWindow?root.selectedBlock.rank_text:root.selectedBlock.height)+" · "+root.selectedHash.slice(0,8)+"… · "+Math.max(0,root.highlightedCount-1)+" efterföljare" : root.dagMode ? (root.certifiedSummaryWindow?"SDK-summeringar · verifierade föräldrareferenser":root.certifiedWindow?"Verifierade original · begränsat historikfönster":"Verkliga föräldrar · högst 7 efterföljarled · ej finalitet") : "Verkliga länkar · högst 7 efterföljare"
+        text:root.width<650 && (!root.dagMode || root.followTip) ? root.speedCaption
+            : root.selectedBlock ? (root.dagMode ? "R" : "H")+(root.certifiedWindow?root.selectedBlock.rank_text:root.selectedBlock.height)+" · "+root.selectedHash.slice(0,8)+"… · "
+                +(root.dagMode?"Föräldrar "+root.selectedBlock.parent_hashes.length+" · ":"")+"Efterföljare "+Math.max(0,root.highlightedCount-1)
+            : root.dagMode ? (root.certifiedSummaryWindow?"SDK-summeringar · verifierade föräldrareferenser":root.certifiedWindow?"Verifierade original · begränsat historikfönster":"Verkliga föräldrar · högst 7 efterföljarled · ej finalitet") : "Verkliga länkar · högst 7 efterföljare"
         color:RuntimeTheme.GGTheme.muted;font.family:"monospace";font.pixelSize:9;elide:Text.ElideRight;textFormat:Text.PlainText
     }
     CryptoButton { property string uiColorScope: "ui.control.BlockRelationsGraph.1";

@@ -1995,5 +1995,88 @@
       "source_unchanged": true,
       "owned_processes_terminal": true
     }
+  },
+  "user_direction_2026_11_13": {
+    "schema": "gg.dagoblin.user-direction.v1",
+    "confirmed_at": "2026-11-13",
+    "status": "USER_CONFIRMED_DESIGN_REQUIREMENTS_NOT_CAPACITY_ACCEPTANCE",
+    "capacity": {
+      "blocks_per_second_range": [
+        200,
+        300
+      ],
+      "transactions_per_block": 5000,
+      "derived_transactions_per_second_range": [
+        1000000,
+        1500000
+      ],
+      "lower_and_higher_rates_supported_as_design_goal": true,
+      "arbitrary_global_tps_ceiling": null,
+      "measured_target_achieved": false,
+      "counting": "UNIQUE_SDK_VERIFIED_APPLIED_PAYMENTS_NOT_PROPOSALS_OR_REPLICA_SUMS",
+      "actual_hardware_and_network_resources_set_supported_rate": true
+    },
+    "security": {
+      "no_reduced_signature_nonce_balance_quorum_or_data_checks": true,
+      "immutable_existing_genesis_and_history": true,
+      "no_automatic_duplicate_owned_submission": true,
+      "local_send_attempts_are_separate_from_peer_gossip_and_monetary_execution": true,
+      "zero_security_cost_assumed": false,
+      "optimization_must_preserve_validation_results": true,
+      "security_and_performance_regressions_must_be_measured_and_reported": true
+    },
+    "resource_design": {
+      "low_resource_participation_required": true,
+      "phones_cli_first": "ANDROID_TERMUX_PHYSICAL_RUNTIME_ACCEPTANCE_PENDING",
+      "desktop_is_optional_interface": true,
+      "distinct_light_full_validator_and_worker_roles": true,
+      "hardware_fpgas_asics_optional_not_security_authority": true,
+      "mobile_transaction_bytes_goal": "MINIMAL_RELEVANT_DATA; FEW_BYTES_IS_UNPROVEN_AND_MUST_SEPARATE_FULL_TRANSACTION_FROM_BATCH_AMORTIZED_OVERHEAD",
+      "current_ed25519_signature_bytes": 64,
+      "mobile_does_not_fetch_or_execute_all_global_payloads": true,
+      "measure_mobile_bytes_per_own_payment_and_receipt_cpu_ram_and_latency": true
+    },
+    "layers": [
+      "HARDWARE",
+      "COMMON_PROTOCOL_CORE",
+      "CLI_FUNCTIONAL_INTERFACE",
+      "OPTIONAL_GG_DESKTOP_MOBILE_WEB3_WEB2_INTERFACES"
+    ],
+    "open_ecosystem": {
+      "independent_wallets_sites_and_services": true,
+      "user_assets_require_valid_owner_authorization": true,
+      "arbitrary_contracts_amm_and_atomic_exchange_not_currently_implemented": true,
+      "interface_customization_requires_no_consensus_vote": true,
+      "shared_validation_changes_require_signed_versioned_governance_activation": true,
+      "admin_emergency_upgrade_policy": "NEW_DESIGN_REQUIREMENT_NOT_A_QUORUM_OR_SIGNING_BYPASS",
+      "assistant_has_no_independent_admin_key_or_standing_authority": true
+    }
+  },
+  "reference_update_2026_11_15": {
+    "status": "PRIMARY_SOURCE_COMPARISON_NOT_MATCHED_BENCHMARK",
+    "document": "network-and-offline-comparison-2026-11-15.md",
+    "systems": [
+      "Kaspa/Crescendo",
+      "Solana/Alpenglow and txv1",
+      "Sui/Mysticeti",
+      "Bitchat/Cashu"
+    ],
+    "baseline_rule": "Published protocol targets, consensus laboratory throughput and user-end-to-end verified payment results stay distinct; no better/worse ratio without comparable actual runs.",
+    "current_GG_source": "Native client encrypted TCP counters and common CLI source verified offline; actual own-payment bytes/latency/RAM and physical radio/phone acceptance unmeasured.",
+    "user_offline_requirement": "Payments and other transactions over GSM/radio or phone links; originating phone need not reconnect. Permanent absence of all valid-quorum paths remains an unresolved finality requirement.",
+    "selected_transport_direction": "Reuse current signed originals, operation authorizations and SDK proofs over carrier adapters. Reaching a valid GG quorum may use local/radio paths without internet. Transport ACK is never APPLIED. No new mint/admin key/quorum weakening.",
+    "permanent_isolation": "Do not claim ordinary copied software plus no communicating trusted state prevents all double-spends. Secure hardware changes trust/compatibility and is not currently selected or implemented.",
+    "actual_Radio_SMS_BLE_actors_started": false,
+    "comparison_hardware_note": "Compare same roles/retention; a mobile light client is not a cheaper full validator by definition.",
+    "adversarial_cases": [
+      "same original to isolated recipients",
+      "reordered/duplicated/truncated/corrupt fragments",
+      "wrong genesis and stale proof",
+      "power loss and cloned/rolled-back wallet state",
+      "sender never returns but receiver/gateway can submit",
+      "no bearer ever reaches a valid quorum"
+    ],
+    "user_modularity_requirement": "Discover and adapt supported installed carriers automatically; no manual model selection as prerequisite to the common core. Passive presence is not a verified connection.",
+    "source_foundation": "Pinned public envelope + explicitGG2 framing + source-registered passive adapter plans + stateless CLI. Physical drivers/gateway acceptance remain open."
   }
 }

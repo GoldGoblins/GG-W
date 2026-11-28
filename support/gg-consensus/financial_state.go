@@ -27,7 +27,7 @@ type financialApplication interface {
 	Close() error
 }
 
-func validateFinancialCommitment(value financialDagCommitment, genesis Genesis, anchor string) error {
+func validateFinancialCommitment(value financialDagCommitment, genesis Genesis, anchor string, active ...*protocolRuleUpgrades) error {
 	if genesis.FinancialDAG == nil || genesis.FinancialDAG.validateShape(genesis) != nil || !pubPattern.MatchString(anchor) ||
 		validateFinancialVersionFields(value, *genesis.FinancialDAG) != nil || value.Anchor != anchor || value.SourceHash != genesis.FinancialDAG.hash() ||
 		value.Epoch < 1 || value.Epoch > dagSegmentCounterMax || value.Blocks > dagSegmentCounterMax || value.Blocks < value.Epoch-1 ||
@@ -42,7 +42,7 @@ func validateFinancialCommitment(value financialDagCommitment, genesis Genesis, 
 		value.Epoch == 1 && uint64(value.ActiveBlocks) != value.Blocks {
 		return errFinancialDag
 	}
-	if generalFinancialAccounts(genesis) && validateFinancialAccountRoot(value.AccountTree, genesis, anchor, value.Applied) != nil {
+	if generalFinancialAccounts(genesis) && validateFinancialAccountRoot(value.AccountTree, genesis, anchor, value.Applied, active...) != nil {
 		return errFinancialDag
 	}
 	when, ok := dagDecimalNs(value.TimeNs)

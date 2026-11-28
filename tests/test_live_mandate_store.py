@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import importlib.util
 
@@ -329,6 +330,104 @@ class LiveMandateStoreTests(unittest.TestCase):
         self.assertNotIn("autonomous one.com login", task["forbidden_scope"])
         self.assertNotIn("agent-held credentials", task["forbidden_scope"])
         self.assertIn("GENERAL_ACTION_AUTHORITY other than TASK_SCOPED", task["forbidden_scope"])
+
+class RuntimeActionContinuityTests(unittest.TestCase):
+    """Only owned temporary stores/ledgers; never load desktop user state."""
+
+    def setUp(self) -> None:
+        from backend import control_plane_contract
+        from backend.test_artifact_budget import ArtifactBudget
+
+        temporary = tempfile.TemporaryDirectory(prefix="gg-runtime-continuity-")
+        self.addCleanup(temporary.cleanup)
+        self.budget = ArtifactBudget(Path(temporary.name))
+        self.budget.__enter__()
+        self.addCleanup(self.budget.__exit__, None, None, None)
+        self.state = self.budget.path / "state"
+        self.state.mkdir()
+        self.store = store_mod.MandateStore(self.state / "mandate-store")
+        self.store.initialize()
+        self.ledger = control_plane_contract.TaskLedger(self.state / "workbench-control-v2")
+        for name, value in (("STATE_ROOT", self.state), ("DEFAULT_MANDATE_ROOT", self.store.root)):
+            setting = patch.object(grant_mod, name, value)
+            setting.start()
+            self.addCleanup(setting.stop)
+        self.capture, self.scope = "c" * 64, "d" * 64
+        store_mod.put_pending(self.store, _pending(capture=self.capture, scope=self.scope))
+        self.approved = store_mod.approve(self.store,
+            request_capture_sha256=self.capture, approval_scope_revision=self.scope,
+            approver_id="human:fixture", mandate_assertion_sha256="e" * 64,
+            evaluation_receipt=_receipt(self.capture, self.scope, "e" * 64))
+        grant_mod.publish_runtime_scope(grant_mod.issue_from_approved_record(self.approved),
+            store_root=self.store.root)
+
+    def action(self, **overrides):
+        fields = dict(original_intent="Fixture exact operation", why="Fixture exact operation",
+            source_task_id=self.approved["task_id"], action_binding_sha256="b" * 64,
+            state_base_revision="1" * 64, continuity_sha256="2" * 64,
+            mandate_sha256="3" * 64, evidence_sha256="4" * 64, effects_sha256="5" * 64,
+            action_replay_state="UNUSED")
+        fields.update(overrides)
+        # The visible chat workspace can differ from an operation's target.
+        return self.ledger.create("task-" + "b" * 32, "ACTION", "APPROVED",
+            "Fixture exact operation", "@current", "ws.tui.fixture", **fields)
+
+    def test_live_exact_action_authorizes_without_reloading_ledger(self):
+        from backend import control_plane_contract
+        self.action()
+        with patch.object(control_plane_contract, "TaskLedger",
+                side_effect=AssertionError("runtime must not reload/mutate a ledger")):
+            for kwargs in ({}, {"store_root": self.store.root}):
+                token = grant_mod.runtime_authorize_effect("desktop.click", **kwargs)
+                self.assertIsNotNone(token)
+                self.assertEqual(token["task_id"], self.approved["task_id"])
+        self.assertFalse(grant_mod.revoke_blocked_runtime_scope(self.store, self.ledger))
+        self.assertEqual(self.store.get(self.capture), self.approved)
+
+    def test_restart_blocked_approved_store_denies_default_and_explicit_default(self):
+        from backend import control_plane_contract
+        self.action()
+        restarted = control_plane_contract.TaskLedger(self.ledger.root)
+        self.assertEqual(restarted.get("task-" + "b" * 32)["action_replay_state"], "RESTART_BLOCKED")
+        before = (self.store.root / grant_mod.RUNTIME_NAME).read_bytes()
+        for kwargs in ({}, {"store_root": self.store.root},
+                {"store_root": self.store.root / ".." / "mandate-store"}):
+            self.assertIsNone(grant_mod.runtime_authorize_effect("desktop.click", **kwargs))
+        self.assertEqual(self.store.get(self.capture), self.approved)
+        self.assertTrue(grant_mod.revoke_blocked_runtime_scope(self.store, restarted))
+        self.assertEqual(self.store.get(self.capture)["status"], "REVOKED")
+        self.assertEqual((self.store.root / grant_mod.RUNTIME_NAME).read_bytes(), before)
+        self.assertIsNone(grant_mod.runtime_authorize_effect("desktop.type"))
+
+    def test_source_mismatch_is_denied_without_revoking_other_approval(self):
+        self.action(source_task_id="chat-another-fixture", action_replay_state="RESTART_BLOCKED")
+        self.assertFalse(grant_mod.revoke_blocked_runtime_scope(self.store, self.ledger))
+        self.assertIsNone(grant_mod.runtime_authorize_effect("desktop.click"))
+        self.assertEqual(self.store.get(self.capture), self.approved)
+
+    def test_full_binding_mismatch_is_not_revoked(self):
+        self.action(action_binding_sha256="f" * 64, action_replay_state="RESTART_BLOCKED")
+        self.assertFalse(grant_mod.revoke_blocked_runtime_scope(self.store, self.ledger))
+        self.assertIsNone(grant_mod.runtime_authorize_effect("desktop.click"))
+        self.assertEqual(self.store.get(self.capture), self.approved)
+
+    def test_separate_owned_store_keeps_independent_lifecycle(self):
+        separate = store_mod.MandateStore(self.budget.path / "separate-store")
+        store_mod.put_pending(separate, _pending(capture=self.capture, scope=self.scope))
+        approved = store_mod.approve(separate,
+            request_capture_sha256=self.capture, approval_scope_revision=self.scope,
+            approver_id="human:fixture", mandate_assertion_sha256="e" * 64,
+            evaluation_receipt=_receipt(self.capture, self.scope, "e" * 64))
+        grant_mod.publish_runtime_scope(grant_mod.issue_from_approved_record(approved),
+            store_root=separate.root)
+        token = grant_mod.runtime_authorize_effect("desktop.click", store_root=separate.root)
+        self.assertIsNotNone(token)
+
+    def test_unowned_runtime_root_fails_closed(self):
+        self.action()
+        with patch.object(grant_mod, "owned_by_current_user", return_value=False):
+            self.assertIsNone(grant_mod.runtime_authorize_effect("desktop.click"))
+
 
 if __name__ == "__main__":
     unittest.main()

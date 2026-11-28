@@ -94,6 +94,25 @@ class CodexWalletLimits(unittest.TestCase):
             self.assertEqual(wallet.snapshot(self.path)["limit_percent"], 84)
             self.assertEqual(consume.call_count, 1)
 
+    def test_resume_validation_warms_the_usage_cache_without_a_second_read(self):
+        first = self.initial()
+        wallet._SNAPSHOT_CACHE.clear()
+        self.assertEqual(wallet.snapshot(self.path, validate_contents=True), first)
+        with patch.object(Path, "open", side_effect=AssertionError("Validated rollout reread")):
+            self.assertEqual(wallet.snapshot(self.path), first)
+        self.append({"rate_limits": {"primary": {"used_percent": 84}}})
+        with patch.object(wallet, "_consume", wraps=wallet._consume) as consume:
+            self.assertEqual(wallet.snapshot(self.path)["limit_percent"], 84)
+            self.assertEqual(consume.call_count, 1)
+
+    def test_resume_validation_checks_bad_records_even_with_usage_cached(self):
+        for invalid in (b"not JSON\n{}\n", b'{"incomplete":'):
+            with self.subTest(invalid=invalid):
+                self.path.write_bytes(b"{}\n" + invalid)
+                wallet.snapshot(self.path)
+                with self.assertRaises(ValueError):
+                    wallet.snapshot(self.path, validate_contents=True)
+
     def test_partial_appended_line_is_retried_only_after_completion(self):
         self.initial()
         row = json.dumps({"payload": {"rate_limits": {"primary": {"used_percent": 85}}}}).encode()

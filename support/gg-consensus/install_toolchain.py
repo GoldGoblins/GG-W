@@ -54,6 +54,11 @@ def sdk_overlay_flags(target,environment,executable=None):
     return sdk_overlay_module().overlay_flags(target,environment)
 
 
+def dependency_patches_sha256():
+    records = sdk_overlay_module().patch_records()
+    return hashlib.sha256(json.dumps(records, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+
+
 def source_fingerprint():
     """Public source freshness check; this never installs or executes anything."""
     entries={path.name:hashlib.sha256(path.read_bytes()).hexdigest() for path in source_files()}
@@ -61,7 +66,7 @@ def source_fingerprint():
 
 
 def light_source_files():
-    return [SOURCE/'go.mod',SOURCE/'go.sum',SOURCE/'toolchain.json',SOURCE/'install_toolchain.py',SOURCE/'sdk_overlay.py',SOURCE/'sdk_patches.json',SOURCE/'ledger.go',SOURCE/'canonical_stream.go',SOURCE/'canonical_financial_hex.go',SOURCE/'financial_decoded_payments.go',SOURCE/'signature_profile.go',SOURCE/'dag_execution.go',SOURCE/'dag_execution_policy.go',SOURCE/'dag_segmented_execution.go',SOURCE/'dag_segmented_state.go',SOURCE/'dag_segmented_proof.go',SOURCE/'dag_segmented_base_proof.go',SOURCE/'dag_segmented_closed_proof.go',SOURCE/'dag_tx_verify.go',SOURCE/'dag_history.go',SOURCE/'dag_order_root.go',SOURCE/'dag_proof.go',SOURCE/'financial_accounts.go',SOURCE/'financial_accounts_workspace.go',SOURCE/'financial_registry.go',SOURCE/'financial_protocol.go',SOURCE/'financial_protocol_money.go',SOURCE/'financial_protocol_money_batch.go',SOURCE/'financial_payment_codec.go',SOURCE/'financial_protocol_block.go',SOURCE/'financial_protocol_operations.go',SOURCE/'financial_protocol_proof.go',SOURCE/'financial_protocol_block_proof.go',SOURCE/'financial_protocol_reward.go',SOURCE/'financial_economy.go',SOURCE/'financial_mining.go',SOURCE/'financial_admission.go',SOURCE/'financial_committee_proof.go',SOURCE/'financial_account_model.go',SOURCE/'financial_account_proof.go',SOURCE/'financial_execution.go',SOURCE/'financial_dag.go',SOURCE/'financial_state.go',SOURCE/'financial_receipt.go',SOURCE/'financial_producer.go',SOURCE/'membership.go',SOURCE/'verify.go',SOURCE/'light/wasm_main.go']
+    return [SOURCE/'go.mod',SOURCE/'go.sum',SOURCE/'toolchain.json',SOURCE/'install_toolchain.py',SOURCE/'sdk_overlay.py',SOURCE/'sdk_patches.json',SOURCE/'ledger.go',SOURCE/'canonical_stream.go',SOURCE/'canonical_financial_hex.go',SOURCE/'financial_decoded_payments.go',SOURCE/'signature_profile.go',SOURCE/'dag_execution.go',SOURCE/'dag_execution_policy.go',SOURCE/'dag_segmented_execution.go',SOURCE/'dag_segmented_state.go',SOURCE/'dag_segmented_proof.go',SOURCE/'dag_segmented_base_proof.go',SOURCE/'dag_segmented_closed_proof.go',SOURCE/'dag_tx_verify.go',SOURCE/'dag_history.go',SOURCE/'dag_order_root.go',SOURCE/'dag_proof.go',SOURCE/'financial_accounts.go',SOURCE/'financial_accounts_workspace.go',SOURCE/'financial_registry.go',SOURCE/'financial_protocol.go',SOURCE/'financial_protocol_wallets.go',SOURCE/'financial_protocol_rule_upgrades.go',SOURCE/'financial_protocol_holder_fees.go',SOURCE/'financial_protocol_holder_positions.go',SOURCE/'financial_protocol_holder_claim.go',SOURCE/'financial_protocol_money.go',SOURCE/'financial_protocol_supply.go',SOURCE/'financial_protocol_money_batch.go',SOURCE/'financial_payment_codec.go',SOURCE/'financial_protocol_block.go',SOURCE/'financial_protocol_operations.go',SOURCE/'financial_protocol_proof.go',SOURCE/'financial_protocol_block_proof.go',SOURCE/'financial_protocol_reward.go',SOURCE/'financial_economy.go',SOURCE/'financial_mining.go',SOURCE/'financial_admission.go',SOURCE/'financial_committee_proof.go',SOURCE/'financial_account_model.go',SOURCE/'financial_account_proof.go',SOURCE/'financial_execution.go',SOURCE/'financial_dag.go',SOURCE/'financial_state.go',SOURCE/'financial_receipt.go',SOURCE/'financial_producer.go',SOURCE/'membership.go',SOURCE/'verify.go',SOURCE/'light/wasm_main.go']
 
 
 def light_fingerprint():
@@ -92,7 +97,7 @@ def build_light_verifier(target=TARGET):
             'wasm_sha256':hashlib.sha256(artifact.read_bytes()).hexdigest(),'wasm_bytes':artifact.stat().st_size,
             'runtime_sha256':hashlib.sha256(runtime.read_bytes()).hexdigest(),'runtime_bytes':runtime.stat().st_size,
             'go':compiler['go'],'cometbft':lock['cometbft'],'goos':'js','goarch':'wasm',
-            'cgo_enabled':False,'build_flags':['-p','2','-mod=readonly','-trimpath','-ldflags=-s -w'],'dependency_patches':sdk_overlay_module().patch_records()}
+            'cgo_enabled':False,'build_flags':['-p','2','-mod=readonly','-trimpath','-ldflags=-s -w'],'dependency_patches_sha256':dependency_patches_sha256()}
         runtime_copy=target/'wasm_exec.js.tmp';shutil.copyfile(runtime,runtime_copy)
         os.replace(artifact,target/'verifier.wasm');os.replace(runtime_copy,target/'wasm_exec.js')
         receipt=target/'light-manifest.json.tmp'
@@ -149,7 +154,7 @@ def write_build_metadata(executable,binary,build,target=TARGET,environment=None)
         'goos':compiler['goos'],'goarch':compiler['goarch'],
         'cometbft':lock['cometbft'],'cgo_enabled':False,'build_flags':native_build_flags(compiler['goos']),
         'compatibility_flags':['-checklinkname=0'] if compiler['goos']=='android' else [],
-        'notices':'notices/modules.json','dependency_patches':sdk_overlay_module().patch_records()}
+        'notices':'notices/modules.json','dependency_patches_sha256':dependency_patches_sha256()}
     if compiler['goos']=='android':
         manifest.update(compatibility_reason='Pinned transitive wlynxg/anet v0.0.5 references private net.zoneCache; upstream requires this Android link compatibility flag on Go>=1.23. libp2p remains disabled; SDK cryptographic checks remain enabled.',
                         compatibility_upstream=ANDROID_COMPATIBILITY_URL,experimental=True,target_execution_tested=False)

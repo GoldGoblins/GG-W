@@ -49,9 +49,12 @@ class ChatShutdownTests(unittest.TestCase):
             return run
 
         host._crypto_ui = SimpleNamespace(close=action("crypto"))
+        host._media_catalog = None
+        host.mediaCancelVideoSource = action('media_source')
         host._tmog_sampler = SimpleNamespace(close=action("telemetry"))
         host._gpt_storage_guard = SimpleNamespace(poll=lambda: None, terminate=action("guard"))
         host._flow_tui_stop = action("flow")
+        host._close_flow_operator = action('flow_operator')
         def close_terminal(key):
             host._sessions.pop(key)
             action("terminal_" + key)()
@@ -69,6 +72,7 @@ class ChatShutdownTests(unittest.TestCase):
         with patch("backend.site_jobs.cancel", side_effect=action("jobs")), \
              patch("backend.site_database.stop_mysqld", side_effect=lambda **kwargs: action("database")()) as database, \
              patch("backend.game_engine_host.shutdown", side_effect=action("game")), \
+             patch("backend.crypto_host.close_pump", side_effect=action("pump")), \
              patch("backend.media_host.stop", side_effect=action("media")):
             ChatSurfaceHost.shutdown(host)
         database.assert_called_once_with(timeout=3.0, only_started=True)
@@ -77,7 +81,7 @@ class ChatShutdownTests(unittest.TestCase):
         host, events, action = self.make_host()
         self.run_shutdown(host, action)
         self.assertFalse(host._sessions)
-        self.assertEqual(events[-3:], ["osint", "game", "media"])
+        self.assertEqual(events[-4:], ["game", "pump", "media_source", "media"])
         self.assertEqual(host._shutdown_errors, ())
         self.assertFalse(host._startup_chat_restoring)
         self.assertFalse(host._startup_chat_blocking)
@@ -87,7 +91,7 @@ class ChatShutdownTests(unittest.TestCase):
     def test_failed_child_does_not_abandon_remaining_resources(self):
         host, events, action = self.make_host({"crypto", "guard", "terminal_first", "_media_embed"})
         self.run_shutdown(host, action)
-        self.assertEqual(events[-3:], ["osint", "game", "media"])
+        self.assertEqual(events[-4:], ["game", "pump", "media_source", "media"])
         self.assertIn("terminal_second", events)
         self.assertIn("_draw_embed", events)
         self.assertFalse(host._sessions)

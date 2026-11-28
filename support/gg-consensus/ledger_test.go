@@ -16,6 +16,7 @@ import (
 
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmted "github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/secp256k1"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	cmtversion "github.com/cometbft/cometbft/proto/tendermint/version"
@@ -267,6 +268,38 @@ func TestSDKCertifiedProofVerifiesExecutionFromTwoAdjacentCommits(t *testing.T) 
 	input.SignedHeader, _ = cmtjson.Marshal(header)
 	if _, err := verifyInput(input); err == nil {
 		t.Fatal("2/4 quorum accepted")
+	}
+}
+
+func TestSDKCertificateRequiresEd25519InBothValidatorSets(t *testing.T) {
+	input := publicFixture(t)
+	valid := validatorSet(input.Genesis)
+	if _, err := verifyHeaderWithSets(input.SignedHeader, input.Genesis, valid, valid); err != nil {
+		t.Fatal("valid Ed25519 certificate rejected", err)
+	}
+	otherKey := secp256k1.GenPrivKeySecp256k1([]byte("validator-key-policy-test")).PubKey()
+	mixed := valid.Copy()
+	mixed.Validators[0] = types.NewValidator(otherKey, 1)
+	short := valid.Copy()
+	short.Validators[0] = &types.Validator{PubKey: cmted.PubKey{1}}
+	missing := valid.Copy()
+	missing.Validators[0] = nil
+	for _, tc := range []struct {
+		name          string
+		current, next *types.ValidatorSet
+	}{
+		{"mixed current", mixed, valid},
+		{"mixed next", valid, mixed},
+		{"short key", short, valid},
+		{"missing validator", valid, missing},
+		{"empty set", valid, &types.ValidatorSet{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			header, err := verifyHeaderWithSets(input.SignedHeader, input.Genesis, tc.current, tc.next)
+			if header != nil || err == nil || err.Error() != "GG_HEADER_VALIDATOR_KEY_TYPE" {
+				t.Fatalf("expected rejection by validator key policy, got %v", err)
+			}
+		})
 	}
 }
 

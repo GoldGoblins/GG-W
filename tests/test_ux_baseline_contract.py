@@ -265,11 +265,9 @@ def main() -> int:
         "function finishShellLoad(",
         "function hydrateDesktopShell(",
         "function applyCryptoWalletLabel(",
-        "function loadNextShellFile(",
-        "Qt.createComponent(",
+        "function requestShellReload(",
         'objectName: "workspaceLoader"',
         "asynchronous: true",
-        "shellLoadQueueJson",
         'text: "LOCAL · ALPHA"',
         'objectName: "topBarWalletChip"',
         "body.width * root.alphaChatWidthRatio",
@@ -328,13 +326,13 @@ def main() -> int:
     )
 
     for marker in (
-        'objectName: "telemetrySnippetList"',
-        "signal snippetChosen(string path)",
-        'leftLegend: "SNIPPETS"',
+        'objectName: "telemetryDataVault"',
+        "readonly property Item vaultContainer: vaultFrame.contentItem",
+        'leftLegend: "DATAVALV"',
         "* 2 / 5",
         'objectName: "grokWallet"',
         'objectName: "telemetryChatList"',
-        "snippetFrame.height - 10) / 2",
+        "vaultFrame.height - 10) / 2",
         'leftLegend: "CHATS"',
         'rightLegend: "MEMORY"',
         'objectName: "telemetryCryptoWallet"',
@@ -350,7 +348,7 @@ def main() -> int:
     ):
         require(
             marker in telemetry,
-            "Telemetry snippet rail marker missing: " + marker,
+            "Telemetry rail marker missing: " + marker,
         )
 
     for marker in (
@@ -662,9 +660,10 @@ def main() -> int:
         and "names = self._desk_list_names" in host_py[host_py.index('if action == "SNAPSHOT"') : host_py.index('if action == "KEY"')],
         "Desk FIND still walks Chromium internals.",
     )
+    snapshot = host_py[host_py.index('if action == "SNAPSHOT"') : host_py.index('if action == "KEY"')]
     require(
-        "grabWindow" in host_py[host_py.index("def _desk_grab") : host_py.index("def _desk_send_move")],
-        "Desk snapshot still skips QQuickWindow.grabWindow.",
+        "self._desk_grab_qml(path)" in snapshot and "self._desk_grab_screen(path)" in snapshot,
+        "Desk snapshot must queue scene capture and retain the screen fallback.",
     )
     require(
         "WebPane {" not in workspace_surface,

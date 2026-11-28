@@ -8,6 +8,7 @@ from copy import deepcopy
 import math
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import threading
@@ -22,6 +23,35 @@ START_BASE_STORE_BYTES=16*1024**2
 START_REPLAY_BYTES_PER_SECOND=4*1024**2
 START_INVENTORY_MAX_ENTRIES=4096
 START_INVENTORY_MAX_DEPTH=16
+RECOVERY_COUNTER_LIMIT=2**63-1
+RECOVERY_STEP_PHASES={
+    'ARCHIVE_SEGMENTS':'VERIFY_HISTORY',
+    'STORE_RECORDS':'VERIFY_HISTORY',
+    'CHECKPOINT_HEIGHTS':'VERIFY_HISTORY',
+    'HISTORY_REPLAY':'VERIFY_HISTORY',
+    'FLOOR_CATCHUP':'SDK_START',
+}
+
+
+def parse_recovery_step_progress(value,phase,*,published=False):
+    """Validate one measured step without treating it as a readiness signal."""
+    if type(value) is not dict or set(value)!={'step','done','total'}:
+        return None
+    step=value['step']
+    if type(step) is not str:
+        return None
+    expected_phase=RECOVERY_STEP_PHASES.get(step)
+    if expected_phase is None or expected_phase!=phase:
+        return None
+    done,total=value['done'],value['total']
+    if published:
+        if any(type(count) is not str or re.fullmatch(r'0|[1-9][0-9]{0,18}',count) is None
+               for count in (done,total)):
+            return None
+        done,total=int(done),int(total)
+    if type(done) is not int or type(total) is not int or not 0<total<=RECOVERY_COUNTER_LIMIT or not 0<=done<=total:
+        return None
+    return step,done,total
 
 
 def owned_recovery_preflight(root):
@@ -42,12 +72,13 @@ def owned_recovery_preflight(root):
 
 class OwnedRecoveryProgress:
     """One attempt's untrusted progress lease; completed work is not a proof."""
-    LIMIT=2**63-1
+    LIMIT=RECOVERY_COUNTER_LIMIT
     FIELDS=frozenset(('schema pid genesis_hash root attempt resource_profile phase '
         'work_done processed_height verified_through native_node_ready').split())
 
     def __init__(self,*,pid,genesis_hash,root,attempt,resource_profile,archive=False,clock=time.monotonic):
         self._clock=clock;self._expires=clock()+12;self._work=0;self._phase=-1;self._height=None;self._verified=None
+        self._step_progress=None
         self._binding={'schema':'gg.native.owned-recovery-progress.v1','pid':pid,
             'genesis_hash':genesis_hash,'root':str(root),'attempt':attempt,
             'resource_profile':deepcopy(resource_profile),'native_node_ready':False}
@@ -65,7 +96,7 @@ class OwnedRecoveryProgress:
             raise ValueError('GG_OWNED_RECOVERY_INCOMPLETE')
 
     def accept(self,frame):
-        if (not isinstance(frame,dict) or set(frame)!=self.FIELDS
+        if (not isinstance(frame,dict) or set(frame)-{'step_progress'}!=self.FIELDS
                 or not valid_readiness(frame.get('resource_profile'))
                 or any(type(frame.get(key)) is not type(value) or frame[key]!=value
                        for key,value in self._binding.items())):
@@ -79,13 +110,25 @@ class OwnedRecoveryProgress:
                 or index==self._phase and height is not None and self._height is not None and height<self._height
                 or verified is not None):
             raise ValueError('GG_OWNED_RECOVERY_PROGRESS')
+        step_progress=None
+        if 'step_progress' in frame:
+            step_progress=parse_recovery_step_progress(frame['step_progress'],phase)
+            if step_progress is None:
+                raise ValueError('GG_OWNED_RECOVERY_PROGRESS')
+            name,done,total=step_progress
+            prior=self._step_progress
+            if prior is not None and name==prior[0] and (done<prior[1] or total!=prior[2]):
+                raise ValueError('GG_OWNED_RECOVERY_PROGRESS')
         if self.expired():raise ValueError('GG_OWNED_RECOVERY_STALLED')
         if work>self._work:
             self._work=work;self._expires=self._clock()+START_MAX_SECONDS
         if height is not None or index!=self._phase:self._height=height
-        self._phase=index;self._verified=verified
-        return {'phase':phase,'work_done':str(work),'processed_height':str(self._height) if self._height is not None else None,
+        self._phase=index;self._verified=verified;self._step_progress=step_progress
+        result={'phase':phase,'work_done':str(work),'processed_height':str(self._height) if self._height is not None else None,
             'verified_through':str(verified) if verified is not None else None}
+        if step_progress is not None:
+            result['step_progress']={'step':name,'done':str(done),'total':str(total)}
+        return result
 
 
 def native_pipe_creation_flags():

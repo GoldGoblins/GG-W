@@ -23,11 +23,22 @@ type financialAccountRules struct {
 	MaxAccounts uint64 `json:"max_accounts,string"`
 	MaxTotal    uint64 `json:"max_total_atomic,string"`
 	Schema      string `json:"schema"`
+
+	// The tree identity remains bound to the original genesis rules. The
+	// validation limit may be raised by a certified monetary rule.
+	certifiedMaxTotal uint64
+}
+
+func (rules financialAccountRules) limit() uint64 {
+	if rules.certifiedMaxTotal != 0 {
+		return rules.certifiedMaxTotal
+	}
+	return rules.MaxTotal
 }
 
 func (rules financialAccountRules) valid() bool {
 	return rules.Schema == "gg.financial.account-rules.v1" && canonicalFinancialHex(rules.Genesis) &&
-		rules.MaxAccounts > 0 && rules.MaxAccounts <= 1<<32 && rules.MaxTotal > 0
+		rules.MaxAccounts > 0 && rules.MaxAccounts <= 1<<32 && rules.MaxTotal > 0 && rules.limit() >= rules.MaxTotal
 }
 func (rules financialAccountRules) hash() string {
 	return hashHex(append([]byte("GG-FINANCIAL-ACCOUNT-RULES-v1\x00"), canonical(rules)...))
@@ -76,6 +87,10 @@ type checkedFinancialAccountNode struct {
 	link  financialAccountLink
 	rules *checkedFinancialAccountRules
 }
+
+// Immutable updates carry the exact address checked at set or by tree.load.
+type addressCheckedAccount Account
+
 type financialAccountRef struct {
 	link        financialAccountLink
 	node        *financialAccountNode
@@ -97,8 +112,13 @@ type financialAccountProof struct {
 }
 
 func financialAccountAmount(value string, maximum uint64) (uint64, bool) {
-	if len(value) == 0 || len(value) > 20 || !uintPattern.MatchString(value) {
+	if len(value) == 0 || len(value) > 20 || len(value) > 1 && value[0] == '0' {
 		return 0, false
+	}
+	for index := 0; index < len(value); index++ {
+		if value[index] < '0' || value[index] > '9' {
+			return 0, false
+		}
 	}
 	amount, err := strconv.ParseUint(value, 10, 64)
 	return amount, err == nil && amount <= maximum
@@ -126,7 +146,7 @@ func validFinancialAccountLink(link financialAccountLink, rules financialAccount
 	if link.Count > rules.MaxAccounts || link.Height < 1 || link.Height > financialAccountPathMax || !canonicalFinancialHex(link.Hash) || link.Hash == financialAccountEmpty(rulesHash).Hash {
 		return false
 	}
-	if _, ok := financialAccountAmount(link.Total, rules.MaxTotal); !ok {
+	if _, ok := financialAccountAmount(link.Total, rules.limit()); !ok {
 		return false
 	}
 	// AVL height has both a minimum node count (Fibonacci recurrence) and
@@ -145,10 +165,10 @@ func validFinancialAccountNodeShape(node financialAccountNode, rules financialAc
 		!validFinancialAccountLink(node.Left, rules, rulesHash) || !validFinancialAccountLink(node.Right, rules, rulesHash) {
 		return false
 	}
-	balance, ok := financialAccountAmount(node.Account.Balance, rules.MaxTotal)
-	left, lok := financialAccountAmount(node.Left.Total, rules.MaxTotal)
-	right, rok := financialAccountAmount(node.Right.Total, rules.MaxTotal)
-	if !ok || !lok || !rok || left > rules.MaxTotal-balance || right > rules.MaxTotal-balance-left ||
+	balance, ok := financialAccountAmount(node.Account.Balance, rules.limit())
+	left, lok := financialAccountAmount(node.Left.Total, rules.limit())
+	right, rok := financialAccountAmount(node.Right.Total, rules.limit())
+	if !ok || !lok || !rok || left > rules.limit()-balance || right > rules.limit()-balance-left ||
 		node.Left.Count >= rules.MaxAccounts || node.Right.Count > rules.MaxAccounts-1-node.Left.Count {
 		return false
 	}
@@ -181,6 +201,10 @@ func checkFinancialAccountNodeValue(node financialAccountNode, rules *checkedFin
 	if rules == nil || !validFinancialAccountNodeShape(node, rules.value, rules.hash) {
 		return nil, nil, errFinancialAccount
 	}
+	return sealFinancialAccountNode(node, rules)
+}
+
+func sealFinancialAccountNode(node financialAccountNode, rules *checkedFinancialAccountRules) (*checkedFinancialAccountNode, []byte, error) {
 	raw := canonical(node)
 	if len(raw) == 0 || len(raw) > financialAccountNodeMaxBytes {
 		return nil, nil, errFinancialAccount
@@ -197,11 +221,18 @@ func (checked *checkedFinancialAccountNode) public() financialAccountNode {
 	return node
 }
 func (checked *checkedFinancialAccountNode) matches(node financialAccountNode, expected financialAccountLink, rules *checkedFinancialAccountRules) bool {
-	if checked == nil || checked.rules == nil || rules == nil || checked.rules.value != rules.value || checked.rules.hash != rules.hash || checked.link != expected {
+	if checked == nil || checked.rules == nil || rules == nil || checked.rules.hash != rules.hash || checked.link != expected {
+		return false
+	}
+	previous := checked.rules.value
+	limit := previous.limit()
+	previous.certifiedMaxTotal = rules.value.certifiedMaxTotal
+	if previous != rules.value {
 		return false
 	}
 	node.checked = nil
-	return node == checked.value
+	return node == checked.value && (limit <= rules.value.limit() ||
+		validFinancialAccountLink(expected, rules.value, rules.hash) && validFinancialAccountNodeShape(node, rules.value, rules.hash))
 }
 func decodeOwnedFinancialAccountNode(raw []byte, rules financialAccountRules) (financialAccountNode, financialAccountLink, error) {
 	var node financialAccountNode
@@ -288,10 +319,15 @@ func (tree financialAccountTree) load(ctx context.Context, ref financialAccountR
 	return &node, left, right, nil
 }
 func (tree financialAccountTree) get(ctx context.Context, address string) (Account, bool, error) {
-	// Identical validated search to proof(), without allocating a public path.
 	if !financialAccountAddress(address) {
 		return Account{}, false, errFinancialAccount
 	}
+	return tree.getWithCheckedAddress(ctx, address)
+}
+
+// The caller has already authenticated this exact address. Every loaded node
+// still passes the same checked search and ancestor bounds as proof().
+func (tree financialAccountTree) getWithCheckedAddress(ctx context.Context, address string) (Account, bool, error) {
 	ref, lower, upper := tree.root, "", ""
 	for depth := 0; ; depth++ {
 		if depth > financialAccountPathMax {
@@ -318,14 +354,22 @@ func (tree financialAccountTree) get(ctx context.Context, address string) (Accou
 	}
 }
 func (tree financialAccountTree) make(account Account, left, right financialAccountRef) (financialAccountRef, error) {
+	if !financialAccountAddress(account.Address) {
+		return financialAccountRef{}, errFinancialAccount
+	}
+	return tree.makeWithCheckedAddress(addressCheckedAccount(account), left, right)
+}
+
+func (tree financialAccountTree) makeWithCheckedAddress(account addressCheckedAccount, left, right financialAccountRef) (financialAccountRef, error) {
 	if !tree.rulesBound() || !validFinancialAccountLink(left.link, tree.rules, tree.rulesHash) || !validFinancialAccountLink(right.link, tree.rules, tree.rulesHash) {
 		return financialAccountRef{}, errFinancialAccount
 	}
-	balance, ok := financialAccountAmount(account.Balance, tree.rules.MaxTotal)
-	a, aok := financialAccountAmount(left.link.Total, tree.rules.MaxTotal)
-	b, bok := financialAccountAmount(right.link.Total, tree.rules.MaxTotal)
-	if !ok || !aok || !bok || a > tree.rules.MaxTotal-balance || b > tree.rules.MaxTotal-balance-a ||
-		left.link.Count >= tree.rules.MaxAccounts || right.link.Count > tree.rules.MaxAccounts-1-left.link.Count {
+	balance, ok := financialAccountAmount(account.Balance, tree.rules.limit())
+	a, aok := financialAccountAmount(left.link.Total, tree.rules.limit())
+	b, bok := financialAccountAmount(right.link.Total, tree.rules.limit())
+	if !ok || !aok || !bok || a > tree.rules.limit()-balance || b > tree.rules.limit()-balance-a ||
+		left.link.Count >= tree.rules.MaxAccounts || right.link.Count > tree.rules.MaxAccounts-1-left.link.Count ||
+		left.link.Height-right.link.Height > 1 || right.link.Height-left.link.Height > 1 {
 		return financialAccountRef{}, errFinancialAccount
 	}
 	height := left.link.Height
@@ -334,14 +378,14 @@ func (tree financialAccountTree) make(account Account, left, right financialAcco
 	}
 	node := financialAccountNode{Account: financialAccountLeaf{Address: account.Address, Balance: account.Balance, Nonce: account.Nonce}, Count: left.link.Count + right.link.Count + 1, Height: height + 1,
 		Left: left.link, Right: right.link, Rules: tree.rulesHash, Schema: "gg.financial.account-node.v1", Total: strconv.FormatUint(a+balance+b, 10)}
-	checked, _, err := checkFinancialAccountNodeValue(node, tree.checked)
+	checked, _, err := sealFinancialAccountNode(node, tree.checked)
 	if err != nil {
 		return financialAccountRef{}, errFinancialAccount
 	}
 	node = checked.public()
 	return financialAccountRef{link: checked.link, node: &node, left: &left, right: &right}, nil
 }
-func (tree financialAccountTree) balance(ctx context.Context, account Account, left, right financialAccountRef) (financialAccountRef, error) {
+func (tree financialAccountTree) balance(ctx context.Context, account addressCheckedAccount, left, right financialAccountRef) (financialAccountRef, error) {
 	switch difference := left.link.Height - right.link.Height; {
 	case difference > 1:
 		child, a, b, err := tree.load(ctx, left, "", account.Address)
@@ -352,11 +396,11 @@ func (tree financialAccountTree) balance(ctx context.Context, account Account, l
 			return financialAccountRef{}, errFinancialAccount
 		}
 		if a.link.Height >= b.link.Height {
-			lower, err := tree.make(account, b, right)
+			lower, err := tree.makeWithCheckedAddress(account, b, right)
 			if err != nil {
 				return financialAccountRef{}, err
 			}
-			return tree.make(child.Account.account(), a, lower)
+			return tree.makeWithCheckedAddress(addressCheckedAccount(child.Account.account()), a, lower)
 		}
 		middle, c, d, err := tree.load(ctx, b, child.Account.Address, account.Address)
 		if err != nil {
@@ -365,15 +409,15 @@ func (tree financialAccountTree) balance(ctx context.Context, account Account, l
 		if middle == nil {
 			return financialAccountRef{}, errFinancialAccount
 		}
-		afterLeft, err := tree.make(child.Account.account(), a, c)
+		afterLeft, err := tree.makeWithCheckedAddress(addressCheckedAccount(child.Account.account()), a, c)
 		if err != nil {
 			return financialAccountRef{}, err
 		}
-		afterRight, err := tree.make(account, d, right)
+		afterRight, err := tree.makeWithCheckedAddress(account, d, right)
 		if err != nil {
 			return financialAccountRef{}, err
 		}
-		return tree.make(middle.Account.account(), afterLeft, afterRight)
+		return tree.makeWithCheckedAddress(addressCheckedAccount(middle.Account.account()), afterLeft, afterRight)
 	case difference < -1:
 		child, a, b, err := tree.load(ctx, right, account.Address, "")
 		if err != nil {
@@ -383,11 +427,11 @@ func (tree financialAccountTree) balance(ctx context.Context, account Account, l
 			return financialAccountRef{}, errFinancialAccount
 		}
 		if b.link.Height >= a.link.Height {
-			lower, err := tree.make(account, left, a)
+			lower, err := tree.makeWithCheckedAddress(account, left, a)
 			if err != nil {
 				return financialAccountRef{}, err
 			}
-			return tree.make(child.Account.account(), lower, b)
+			return tree.makeWithCheckedAddress(addressCheckedAccount(child.Account.account()), lower, b)
 		}
 		middle, c, d, err := tree.load(ctx, a, account.Address, child.Account.Address)
 		if err != nil {
@@ -396,20 +440,20 @@ func (tree financialAccountTree) balance(ctx context.Context, account Account, l
 		if middle == nil {
 			return financialAccountRef{}, errFinancialAccount
 		}
-		afterLeft, err := tree.make(account, left, c)
+		afterLeft, err := tree.makeWithCheckedAddress(account, left, c)
 		if err != nil {
 			return financialAccountRef{}, err
 		}
-		afterRight, err := tree.make(child.Account.account(), d, b)
+		afterRight, err := tree.makeWithCheckedAddress(addressCheckedAccount(child.Account.account()), d, b)
 		if err != nil {
 			return financialAccountRef{}, err
 		}
-		return tree.make(middle.Account.account(), afterLeft, afterRight)
+		return tree.makeWithCheckedAddress(addressCheckedAccount(middle.Account.account()), afterLeft, afterRight)
 	default:
-		return tree.make(account, left, right)
+		return tree.makeWithCheckedAddress(account, left, right)
 	}
 }
-func (tree financialAccountTree) put(ctx context.Context, ref financialAccountRef, account Account, depth int, lower, upper string) (financialAccountRef, error) {
+func (tree financialAccountTree) put(ctx context.Context, ref financialAccountRef, account addressCheckedAccount, depth int, lower, upper string) (financialAccountRef, error) {
 	if depth >= financialAccountPathMax {
 		return financialAccountRef{}, errFinancialAccount
 	}
@@ -419,10 +463,10 @@ func (tree financialAccountTree) put(ctx context.Context, ref financialAccountRe
 	}
 	if node == nil {
 		empty := financialAccountRef{link: financialAccountEmpty(tree.rulesHash)}
-		return tree.make(account, empty, empty)
+		return tree.makeWithCheckedAddress(account, empty, empty)
 	}
 	if account.Address == node.Account.Address {
-		return tree.make(account, left, right)
+		return tree.makeWithCheckedAddress(account, left, right)
 	}
 	if account.Address < node.Account.Address {
 		left, err = tree.put(ctx, left, account, depth+1, lower, node.Account.Address)
@@ -432,13 +476,17 @@ func (tree financialAccountTree) put(ctx context.Context, ref financialAccountRe
 	if err != nil {
 		return financialAccountRef{}, err
 	}
-	return tree.balance(ctx, node.Account.account(), left, right)
+	return tree.balance(ctx, addressCheckedAccount(node.Account.account()), left, right)
 }
 func (tree financialAccountTree) set(ctx context.Context, account Account) (financialAccountTree, error) {
 	if !financialAccountAddress(account.Address) {
 		return tree, errFinancialAccount
 	}
-	if _, ok := financialAccountAmount(account.Balance, tree.rules.MaxTotal); !ok {
+	return tree.setWithCheckedAddress(ctx, addressCheckedAccount(account))
+}
+
+func (tree financialAccountTree) setWithCheckedAddress(ctx context.Context, account addressCheckedAccount) (financialAccountTree, error) {
+	if _, ok := financialAccountAmount(account.Balance, tree.rules.limit()); !ok {
 		return tree, errFinancialAccount
 	}
 	root, err := tree.put(ctx, tree.root, account, 0, "", "")
@@ -525,7 +573,7 @@ func verifyFinancialAccountProof(ctx context.Context, proof financialAccountProo
 // Pure atomic transition after upstream account-signature authentication. It
 // publishes no SDK receipt/finality. Error/cancellation returns the original root.
 func (tree financialAccountTree) transfer(ctx context.Context, sender, recipient string, amount, nonce uint64) (financialAccountTree, string, error) {
-	if !financialAccountAddress(sender) || !financialAccountAddress(recipient) || sender == recipient || amount == 0 || amount > tree.rules.MaxTotal {
+	if !financialAccountAddress(sender) || !financialAccountAddress(recipient) || sender == recipient || amount == 0 || amount > tree.rules.limit() {
 		return tree, "", errFinancialAccount
 	}
 	from, exists, err := tree.get(ctx, sender)
@@ -553,9 +601,9 @@ func (tree financialAccountTree) transfer(ctx context.Context, sender, recipient
 		}
 		to = Account{Address: recipient, Balance: "0"}
 	}
-	available, _ := financialAccountAmount(from.Balance, tree.rules.MaxTotal)
-	destination, _ := financialAccountAmount(to.Balance, tree.rules.MaxTotal)
-	if available < amount || destination > tree.rules.MaxTotal-amount {
+	available, _ := financialAccountAmount(from.Balance, tree.rules.limit())
+	destination, _ := financialAccountAmount(to.Balance, tree.rules.limit())
+	if available < amount || destination > tree.rules.limit()-amount {
 		return tree, "REJECTED_FUNDS", nil
 	}
 	from.Balance, from.Nonce = strconv.FormatUint(available-amount, 10), from.Nonce+1

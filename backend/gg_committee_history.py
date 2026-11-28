@@ -7,6 +7,7 @@ JSON flag, cache head nor a peer-selected filesystem path grants trust.
 import atexit
 from collections import OrderedDict
 from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 import os
 from pathlib import Path
@@ -22,15 +23,29 @@ import time
 
 from backend.application_paths import DATA_HOME
 from backend.gg_node_store import pack,unpack,_private_path
-from backend.platform_files import is_link,secure_open,set_private_mode,sync_directory
+from backend.platform_files import is_link,mode_matches,owned_by_current_user,secure_open,set_private_mode,sync_directory
 from backend.platform_support import file_locks
 
 MAX_FRAME=256*1024+1024
 MAX_RECORDS=1000000
 MAX_BYTES=8*1024**3
+RECENT_VERIFIED_PROOF_LIMIT=8
 ROOT=Path(DATA_HOME)/'goldgoblins/public-committee-history'
 _CACHE=OrderedDict()
 _CACHE_LOCK=threading.RLock()
+
+
+_LEGACY_USAGE = ContextVar('gg_legacy_public_verification_usage', default=None)
+
+
+@contextmanager
+def legacy_usage(callback):
+    """Observe only this caller's actual legacy cache use; grants no trust."""
+    token = _LEGACY_USAGE.set(callback)
+    try:
+        yield
+    finally:
+        _LEGACY_USAGE.reset(token)
 
 
 class _NativeStream:
@@ -52,12 +67,15 @@ class _NativeStream:
             chunks.append(raw);remaining-=len(raw)
         return b''.join(chunks)
 
+    def _check_live(self):
+        if self.closed or self.process.poll() is not None:raise ValueError('GG_COMMITTEE_VERIFIER_UNAVAILABLE')
+        if self.stamp is not None:
+            info=self.binary.stat()
+            if (info.st_size,info.st_mtime_ns)!=self.stamp:raise ValueError('GG_CONSENSUS_BINARY_CHANGED')
+
     def call(self,action,**values):
         with self._lock:
-            if self.closed or self.process.poll() is not None:raise ValueError('GG_COMMITTEE_VERIFIER_UNAVAILABLE')
-            if self.stamp is not None:
-                info=self.binary.stat()
-                if (info.st_size,info.st_mtime_ns)!=self.stamp:raise ValueError('GG_CONSENSUS_BINARY_CHANGED')
+            self._check_live()
             raw=pack({'schema':'gg.native.committee-verifier-request.v1','action':action,**values})
             if len(raw)>MAX_FRAME:raise ValueError('GG_CONSENSUS_PROOF_LIMIT')
             process=self.process
@@ -99,7 +117,7 @@ class _NativeStream:
 class CommitteeHistory:
     def __init__(self,pin,binary,stamp):
         self.pin=deepcopy(pin);self.binary=Path(binary);self.stamp=stamp;self.epoch=0;self.bytes=0;self.closed=False
-        self._historical=None;self._historical_epoch=0
+        self._historical=None;self._historical_epoch=0;self._verified=OrderedDict()
         self._lock=threading.RLock();anchor=pin['genesis_hash']
         if type(anchor) is not str or len(anchor)!=64 or any(char not in '0123456789abcdef' for char in anchor):raise ValueError('GG_COMMITTEE_HISTORY_PIN')
         self.root=Path(ROOT).absolute()/anchor
@@ -114,10 +132,16 @@ class CommitteeHistory:
 
     @contextmanager
     def _disk_lock(self):
-        self._check_path();path=self.root/'history.lock';fd=secure_open(path,os.O_RDWR|os.O_CREAT,0o600)
+        self._check_path();path=self.root/'history.lock'
+        # Only creation needs a new Windows security descriptor. Validate
+        # the mode/ACL of the exact open handle before using the lock.
+        try:fd=secure_open(path,os.O_RDWR,0o600,deny_delete=os.name=='nt')
+        except FileNotFoundError:fd=secure_open(path,os.O_RDWR|os.O_CREAT,0o600,deny_delete=os.name=='nt')
         try:
             info=os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_size not in (0,1):raise ValueError('GG_COMMITTEE_HISTORY_LOCK')
+            if not mode_matches(fd,0o600) or os.name!='nt' and not owned_by_current_user(fd):
+                raise ValueError('GG_NODE_PROFILE_PATH')
             until=time.monotonic()+6
             while True:
                 try:file_locks.flock(fd,file_locks.LOCK_EX|file_locks.LOCK_NB);break
@@ -125,7 +149,6 @@ class CommitteeHistory:
                     if time.monotonic()>=until:raise ValueError('GG_COMMITTEE_HISTORY_BUSY') from None
                     time.sleep(.025)
             if os.fstat(fd).st_size==0:os.write(fd,b'0');os.fsync(fd)
-            _private_path(path,0o600)
             yield
         finally:os.close(fd)
 
@@ -143,8 +166,19 @@ class CommitteeHistory:
         if pack(value)!=raw:raise ValueError('GG_COMMITTEE_HISTORY_RECORD')
         return raw,value
 
+    def _next_transition_published(self):
+        if self.epoch>=MAX_RECORDS:return False
+        path=self._path(self.epoch+1)
+        try:info=path.lstat()
+        except FileNotFoundError:
+            if not self.root.is_dir():raise ValueError('GG_COMMITTEE_HISTORY_PATH') from None
+            return False
+        if not stat.S_ISREG(info.st_mode) or getattr(info,'st_file_attributes',0)&0x400:
+            raise ValueError('GG_COMMITTEE_HISTORY_RECORD')
+        return True
+
     def _sync(self):
-        while self.epoch<MAX_RECORDS and self._path(self.epoch+1).exists():
+        while self._next_transition_published():
             raw,value=self._read(self.epoch+1)
             if self.bytes+len(raw)>MAX_BYTES:raise ValueError('GG_COMMITTEE_HISTORY_LIMIT')
             result=self._stream.call('transition',transition=value)
@@ -193,38 +227,106 @@ class CommitteeHistory:
                 return self._read(epoch)[1]
 
     def verify(self,payload):
+        return self._verify_with_journal(lambda _epoch:payload,live=False)
+
+    def verify_after_journal_read(self,read_proof,*,predecessor=None):
+        """Select a live proof after preparing the exact committed trust view."""
+        return self._verify_with_journal(read_proof,live=True,predecessor=predecessor)
+
+    def _prepare_proof(self,payload):
+        packet=deepcopy(payload);transitions=packet.pop('committee_transitions',[])
+        if not isinstance(transitions,list) or len(transitions)>128:raise ValueError('GG_CONSENSUS_PROOF_LIMIT')
+        for index,value in enumerate(transitions,1):
+            try:epoch=value['state']['protocol']['pending_committee']['next']['epoch']
+            except (KeyError,TypeError):raise ValueError('GG_COMMITTEE_HISTORY_RECORD') from None
+            if epoch!=str(index):raise ValueError('GG_COMMITTEE_HISTORY_GAP')
+            self._append(value)
+        state=packet['state']['protocol'];needed=int(state['committee']['epoch'])
+        if state.get('pending_committee') is not None:needed=int(state['pending_committee']['next']['epoch'])
+        raw=pack(packet)
+        if len(raw)>MAX_FRAME:raise ValueError('GG_CONSENSUS_PROOF_LIMIT')
+        return packet,needed,raw
+
+    def _cache_proof_result(self,key,checked):
+        self._verified[key]=pack(checked)
+        while len(self._verified)>RECENT_VERIFIED_PROOF_LIMIT:self._verified.popitem(last=False)
+
+    def _verify_with_journal(self,read_proof,*,live,predecessor=None):
         with self._lock:
             if self.closed:raise ValueError('GG_COMMITTEE_HISTORY_CLOSED')
             with self._disk_lock():
-                self._sync();packet=deepcopy(payload);transitions=packet.pop('committee_transitions',[])
-                if not isinstance(transitions,list) or len(transitions)>128:raise ValueError('GG_CONSENSUS_PROOF_LIMIT')
-                for index,value in enumerate(transitions,1):
-                    try:epoch=value['state']['protocol']['pending_committee']['next']['epoch']
-                    except (KeyError,TypeError):raise ValueError('GG_COMMITTEE_HISTORY_RECORD') from None
-                    if epoch!=str(index):raise ValueError('GG_COMMITTEE_HISTORY_GAP')
-                    self._append(value)
-                state=packet['state']['protocol'];needed=int(state['committee']['epoch'])
-                if state.get('pending_committee') is not None:needed=int(state['pending_committee']['next']['epoch'])
-                if not 0<=needed<=self.epoch:raise ValueError('GG_COMMITTEE_HISTORY_GAP')
-                if needed==self.epoch:return self._stream.call('verify',proof=packet)['result']
-                # Old protected certificates retain their historical meaning. A
-                # separate bounded native context checks them without rewinding
-                # the live verifier or treating an old certificate as contact.
-                previous=self._historical
-                if previous is None or previous.closed or previous.process.poll() is not None or self._historical_epoch>needed:
-                    if previous is not None:previous.close()
-                    previous=_NativeStream(self.pin,self.binary,self.stamp);self._historical=previous;self._historical_epoch=0
-                for epoch in range(self._historical_epoch+1,needed+1):
-                    previous.call('transition',transition=self._read(epoch)[1]);self._historical_epoch=epoch
-                return previous.call('verify',proof=packet)['result']
+                root_identity=self.root.stat(follow_symlinks=False)
+                self._sync()
+                if predecessor is not None:
+                    prior,receive=predecessor
+                    packet,needed,raw=self._prepare_proof(prior)
+                    stream=self._stream_at(needed);key=(self.epoch,raw)
+                    cached=self._verified.get(key)
+                    if cached is not None:
+                        stream._check_live();self._verified.move_to_end(key)
+                        checked=unpack(cached)
+                    else:
+                        checked=stream.call('verify',proof=packet)['result']
+                        self._cache_proof_result(key,checked)
+                    self._check_path()
+                    if not os.path.samestat(root_identity,self.root.stat(follow_symlinks=False)):
+                        raise ValueError('GG_COMMITTEE_HISTORY_PATH')
+                    receive(checked)
+                payload=read_proof(self.epoch)
+                if live and payload is None:return None
+                packet,needed,raw=self._prepare_proof(payload)
+                stream=self._stream_at(needed)
+                # Only byte-identical proofs may share a result. A journal
+                # transition changes the key even for a historical proof.
+                key=(self.epoch,raw)
+                cached=self._verified.get(key)
+                if cached is not None:
+                    if live:
+                        self._check_path()
+                        if not os.path.samestat(root_identity,self.root.stat(follow_symlinks=False)):
+                            raise ValueError('GG_COMMITTEE_HISTORY_PATH')
+                    stream._check_live();self._verified.move_to_end(key)
+                    return unpack(cached)
+            # The immutable proof and this process's verifier stay protected by
+            # the local lock. Other processes can read or extend the journal
+            # while the native verifier checks the signatures.
+            checked=stream.call('verify',proof=packet)['result']
+            # A writer publishes the complete record atomically. With no
+            # successor on disk, this observation orders the read before any
+            # later append. A published successor needs the full lock again.
+            self._check_path()
+            if not os.path.samestat(root_identity,self.root.stat(follow_symlinks=False)):
+                raise ValueError('GG_COMMITTEE_HISTORY_PATH')
+            if self._next_transition_published():
+                with self._disk_lock():
+                    self._sync()
+                    checked=self._stream_at(needed).call('verify',proof=packet)['result']
+                    key=(self.epoch,raw)
+            self._cache_proof_result(key,checked)
+            return checked
+
+    def _stream_at(self,needed):
+        """Select the exact committee while both journal locks are held."""
+        if not 0<=needed<=self.epoch:raise ValueError('GG_COMMITTEE_HISTORY_GAP')
+        if needed==self.epoch:return self._stream
+        # Historical certificates are verified without rewinding live trust.
+        previous=self._historical
+        if previous is None or previous.closed or previous.process.poll() is not None or self._historical_epoch>needed:
+            if previous is not None:previous.close()
+            previous=_NativeStream(self.pin,self.binary,self.stamp);self._historical=previous;self._historical_epoch=0
+        for epoch in range(self._historical_epoch+1,needed+1):
+            previous.call('transition',transition=self._read(epoch)[1]);self._historical_epoch=epoch
+        return previous
 
     def close(self):
         with self._lock:
-            self.closed=True;self._stream.close()
+            self.closed=True;self._verified.clear();self._stream.close()
             if self._historical is not None:self._historical.close();self._historical=None
 
 
 def history(pin,binary,stamp):
+    observer=_LEGACY_USAGE.get()
+    if observer is not None:observer()
     key=(str(Path(binary).resolve()),stamp,pin['genesis_hash'])
     with _CACHE_LOCK:
         current=_CACHE.get(key)

@@ -6,6 +6,7 @@ hash work, worker signatures and the protected pool journal run normally. The
 separate four-SDK integration verifies the real node/proof boundary.
 """
 import base64
+from collections import OrderedDict
 from contextlib import ExitStack
 from copy import deepcopy
 import hashlib
@@ -15,7 +16,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock,patch
+from unittest.mock import ANY,Mock,patch
 
 from backend import gg_protocol_runtime as runtime,gg_protocol_producer as producer
 from backend import gg_financial_protocol as protocol,gg_financial_economy as economy
@@ -52,6 +53,10 @@ class PoolStaleWorkTests(unittest.TestCase):
             self.lookup_calls.append(deepcopy(packet))
             return {'financial_registry_exists':True,'financial_registry_value':base64.b64encode(pack(self.record)).decode()}
         self.stack.enter_context(patch.object(protocol,'verify_selected',side_effect=selected_record))
+        # Work-window arithmetic is covered separately with full structures.
+        self.window={'ready':True,'reason':'READY','certificate_height':11,
+            'rotation_height':40,'epoch_end_ns':1_700_000_010_000_000_000}
+        self.stack.enter_context(patch.object(producer,'assess_work_window',return_value=self.window))
         self.job=protocol.derive_block_job(self.core,self.packet,self.pin,self.key,self.worker.pubkey().hex(),'f'*64)
         self.solution,_,_=economy.mine_work(self.job.document(),self.worker,0,1)
         self.assertIsNotNone(self.solution)
@@ -61,10 +66,13 @@ class PoolStaleWorkTests(unittest.TestCase):
         self.share={'assignment':self.assignment,'solution':deepcopy(self.solution)}
         self.db=sqlite3.connect(':memory:');self.addCleanup(self.db.close)
         self.db.execute('CREATE TABLE protocol_work(identifier TEXT PRIMARY KEY,packet BLOB,wire BLOB)')
-        self.db.execute('CREATE TABLE protocol_cores(identifier TEXT,producer TEXT,sequence INTEGER,core BLOB)')
+        self.db.execute('CREATE TABLE protocol_cores(identifier TEXT,producer TEXT,sequence INTEGER,core BLOB,wire_hash TEXT,wire_bytes INTEGER)')
         self.db.execute('CREATE INDEX protocol_active ON protocol_cores(producer,sequence) WHERE core IS NOT NULL')
-        self.db.execute('INSERT INTO protocol_cores VALUES(?,?,?,?)',(self.identifier,self.key,1,pack(self.core)))
-        self.profile=SimpleNamespace(_lock=threading.RLock(),_db=self.db,_meta={'protocol_producer':{'work':{}}})
+        raw=pack(self.core)
+        self.db.execute('INSERT INTO protocol_cores VALUES(?,?,?,?,?,?)',
+            (self.identifier,self.key,1,raw,hashlib.sha256(raw).hexdigest(),len(raw)))
+        self.profile=SimpleNamespace(_lock=threading.RLock(),_db=self.db,_meta={'protocol_producer':{
+            'schema':producer.SCHEMA,'producer_keys':[self.key],'broadcast':{self.identifier:'UNSENT'},'work':{}}})
         from backend.gg_protocol_node import OwnedProtocolNode
         self.node=OwnedProtocolNode.__new__(OwnedProtocolNode)
         # Declared lifecycle seam only; real process_ready and cancellation
@@ -73,17 +81,22 @@ class PoolStaleWorkTests(unittest.TestCase):
         self.profile._closed=False;self.profile._failed=False
         self.node.owner=PoolLifecycleOwnerFixture();self.node.profile=self.profile
         self.node._closed=False;self.node._recovering=False;self.node._epoch_stopping=False
-        self.node._start_gate=threading.Lock();self.node._stop_signal=threading.Event();self.node.settings={}
+        self.node._start_gate=threading.Lock();self.node._stop_signal=threading.Event();self.node._lock=threading.RLock();self.node.settings={}
         self.node._node={'process':process,'_ready':{'process':process}}
         self.node.anchor=self.pin;self.node.binary=Path('PUBLIC-SDK-LOOKUP-POLICY-SEAM');self.node._stamp=None
         self.live=deepcopy(self.packet);self.node.selected_proof=lambda *args,**kwargs:deepcopy(self.live)
         self.engine=producer.ProtocolProducer.__new__(producer.ProtocolProducer)
         self.engine.profile=self.profile;self.engine.node=self.node;self.engine.anchor=self.pin;self.engine._check=lambda:None
-        self.engine.original=lambda identifier:pack(self.core)
-        self.engine.reconcile=lambda key:(deepcopy(self.live),deepcopy(self.record))
-        def save(state,retain):retain();self.profile._meta['protocol_producer']=deepcopy(state)
-        self.engine._save=save;self.engine.submit_pending=lambda key:{'state':'TEST_ONLY_ADMISSION_SEAM','SDK_selected':False}
-        self.controller=runtime.ProtocolRuntime();self.controller.node=self.node;self.controller.producer=self.engine
+        self.engine._work_verification=None
+        self.engine._verified_epoch_positions=OrderedDict()
+        self.engine._attempted_work_diagnostics=OrderedDict()
+        # Reconciliation is an explicit policy seam: accept the request's
+        # packet/check options, but return this fixture's live rotation state.
+        self.engine.reconcile=lambda key,**options:(deepcopy(self.live),deepcopy(self.record))
+        def save(state,retain=lambda:None):retain();self.profile._meta['protocol_producer']=deepcopy(state)
+        self.engine._save=save;self.engine.submit_pending=lambda key,**options:{'state':'TEST_ONLY_ADMISSION_SEAM','SDK_selected':False}
+        self.controller=runtime.ProtocolRuntime();self.controller.owner=self.profile
+        self.controller.node=self.node;self.controller.producer=self.engine
         self.controller._check_work=lambda:None
 
     def change(self,name):
@@ -116,15 +129,58 @@ class PoolStaleWorkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'^GG_MINING_WORK_INVALID$'):self.controller._pool_accept_share(self.book,bad)
         self.assertFalse(any(self.book._rows('SHARE','0')))
 
-    def test_second_certified_lookup_rotation_after_admission_is_retryable(self):
-        def advance_on_attach(key):
+    def test_rotation_after_share_retention_acknowledges_without_work_or_broadcast(self):
+        def advance_on_attach(key,**options):
             self.change('epoch');return deepcopy(self.live),deepcopy(self.record)
         self.engine.reconcile=advance_on_attach
-        with self.assertRaisesRegex(ValueError,'^GG_POOL_JOB_STALE$'):self.controller._pool_accept_share(self.book,self.share)
+        self.engine.submit_pending=Mock(side_effect=AssertionError('stale work must not POST'))
+        result=self.controller._pool_accept_share(self.book,self.share)
+        self.assertEqual(result,{'state':'SHARE_RETAINED','network_work':True,'money_earned_asserted':False,
+            'creator_work':{'state':'STALE_WORK_NOT_BROADCAST','block':self.identifier,
+                'SDK_selected':False,'payments_executed_asserted':False}})
+        self.engine.submit_pending.assert_not_called()
         self.assertEqual(len(list(self.book._rows('SHARE','0'))),1)
         self.assertEqual(self.db.execute('SELECT count(*) FROM protocol_work').fetchone()[0],0)
+        self.assertEqual(self.profile._meta['protocol_producer']['broadcast'][self.identifier],'UNSENT')
         # A retained low-difficulty share is accounting, never certified money.
         self.assertEqual(self.book._get('INCOME','1'),None)
+
+    def test_cancel_after_retention_still_blocks_stale_ack_without_broadcast(self):
+        rotated=False
+        def advance_on_attach(key,**options):
+            nonlocal rotated
+            self.change('epoch');rotated=True
+            return deepcopy(self.live),deepcopy(self.record)
+        def check():
+            if rotated:raise ValueError('GG_PROTOCOL_TARGET_STOPPED')
+        self.engine.reconcile=advance_on_attach
+        self.engine.submit_pending=Mock(side_effect=AssertionError('cancelled work must not POST'))
+        with self.assertRaisesRegex(ValueError,'^GG_PROTOCOL_TARGET_STOPPED$'):
+            self.controller._pool_accept_share(self.book,self.share,check=check)
+        self.engine.submit_pending.assert_not_called()
+        self.assertEqual(len(list(self.book._rows('SHARE','0'))),1)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM protocol_work').fetchone()[0],0)
+        self.assertEqual(self.profile._meta['protocol_producer']['broadcast'][self.identifier],'UNSENT')
+
+    def test_non_stale_attach_error_after_retention_still_propagates_without_broadcast(self):
+        self.engine.submit_pending=Mock(side_effect=AssertionError('invalid work must not POST'))
+        with patch.object(self.engine,'attach_work',side_effect=ValueError('GG_MINING_WORK_INVALID')) as attach:
+            with self.assertRaisesRegex(ValueError,'^GG_MINING_WORK_INVALID$'):
+                self.controller._pool_accept_share(self.book,self.share)
+        attach.assert_called_once();self.engine.submit_pending.assert_not_called()
+        self.assertEqual(len(list(self.book._rows('SHARE','0'))),1)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM protocol_work').fetchone()[0],0)
+        self.assertIsNone(self.book._get('INCOME','1'))
+
+    def test_stale_error_from_submit_is_not_misclassified_as_retained_stale_attach(self):
+        self.engine.submit_pending=Mock(side_effect=ValueError('GG_POOL_JOB_STALE'))
+        check=Mock()
+        with self.assertRaisesRegex(ValueError,'^GG_POOL_JOB_STALE$'):
+            self.controller._pool_accept_share(self.book,self.share,check=check)
+        self.engine.submit_pending.assert_called_once_with(self.key,packet=self.live,check=check,claim_creator_payments=ANY)
+        self.assertEqual(len(list(self.book._rows('SHARE','0'))),1)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM protocol_work').fetchone()[0],1)
+        self.assertIsNone(self.book._get('INCOME','1'))
 
     def test_exact_fresh_context_keeps_old_optional_attach_call_compatible(self):
         for options in ({},{'expected_job':self.job}):
@@ -137,32 +193,59 @@ class PoolStaleWorkTests(unittest.TestCase):
     def ready_submission(self):
         self.engine.attach_work(self.identifier,self.solution)
         self.live['state']['financial_dag']['checkpoint']='0'
+        self.live['signed_header']={'commit':{'block_id':{'hash':'f'*64}}}
         self.engine.submit_pending=producer.ProtocolProducer.submit_pending.__get__(self.engine)
 
     def test_cached_broadcast_preserves_original_and_work_without_selection_claim(self):
         self.ready_submission()
         originals=list(self.db.execute('SELECT * FROM protocol_cores'));work=list(self.db.execute('SELECT * FROM protocol_work'))
         state=deepcopy(self.profile._meta)
-        with patch.object(self.node,'_rpc',side_effect=BroadcastPreviouslySeen()):
+        def cached_broadcast(method,request,*,before_post):
+            self.assertEqual(method,'broadcast_tx_sync')
+            before_post()
+            raise BroadcastPreviouslySeen()
+        # This policy fixture has no status endpoint; declare READY separately
+        # so the cached response applies only to the creator POST under test.
+        with patch.object(self.node,'check_broadcast_ready',return_value=True),\
+                patch.object(self.node,'_rpc',side_effect=cached_broadcast):
             result=self.engine.submit_pending(self.key)
         self.assertEqual(result,{'state':'BROADCAST_PREVIOUSLY_SEEN','blocks':1,'SDK_selected':False,'payments_executed_asserted':False})
         self.assertEqual(list(self.db.execute('SELECT * FROM protocol_cores')),originals)
         self.assertEqual(list(self.db.execute('SELECT * FROM protocol_work')),work)
+        state['protocol_producer']['broadcast'][self.identifier]='ATTEMPTED'
         self.assertEqual(self.profile._meta,state)
         for error in (ValueError('GG_VALIDATOR_RPC_UNAVAILABLE'),ValueError('GG_VALIDATOR_BROADCAST_PREVIOUSLY_SEEN')):
-            with patch.object(self.node,'_rpc',side_effect=error),self.assertRaises(ValueError) as failure:
+            with patch.object(self.node,'_rpc',side_effect=error) as broadcast,self.assertRaisesRegex(ValueError,'BROADCAST_ALREADY_ATTEMPTED'):
                 self.engine.submit_pending(self.key)
-            self.assertIs(failure.exception,error)
+            broadcast.assert_not_called()
 
     def test_cached_broadcast_allows_next_bounded_mining_reconciliation(self):
         self.ready_submission();controller=self.controller;controller.owner=self.profile
-        controller._schedule_inbox=lambda:None;controller._fill_drain=lambda key:None
-        self.engine.mine=Mock();self.engine.reconcile=Mock(wraps=self.engine.reconcile)
-        with patch.object(self.node,'_rpc',side_effect=BroadcastPreviouslySeen()) as broadcast, \
-                patch.object(controller._mine_cancel,'wait',side_effect=[False,True]):
+        controller._schedule_inbox=lambda:None;controller._fill_drain=lambda key,*,check:None
+        self.engine.mine=Mock(return_value={'state':'DURABLE_NETWORK_WORK'})
+        self.engine.reconcile=Mock(wraps=self.engine.reconcile)
+        def cached_broadcast(method,request,*,before_post):
+            self.assertEqual(method,'broadcast_tx_sync')
+            self.assertEqual(self.profile._meta['protocol_producer']['broadcast'][self.identifier],'UNSENT')
+            before_post()
+            self.assertEqual(self.profile._meta['protocol_producer']['broadcast'][self.identifier],'ATTEMPTED')
+            raise BroadcastPreviouslySeen()
+        # This fixture has no SDK status endpoint. Its declared READY seam is
+        # separate from the one cached broadcast; status must never receive a
+        # broadcast-only error and terminate before the protected attempt.
+        with patch.object(runtime,'assess_work_window',return_value=self.window), \
+                patch.object(self.node,'check_broadcast_ready',return_value=True) as ready, \
+                patch.object(self.node,'_rpc',side_effect=cached_broadcast) as broadcast, \
+                patch.object(controller._mine_cancel,'wait',side_effect=[False,True]) as wait:
             controller._mine(self.key,5)
-        self.assertEqual(broadcast.call_count,2);self.assertEqual(self.engine.reconcile.call_count,4)
+        self.assertEqual(broadcast.call_count,1);self.assertEqual(self.engine.reconcile.call_count,3)
+        self.assertEqual(self.engine.mine.call_count,1)
+        ready.assert_called_once_with(expected_head=(self.node._node,(11,'f'*64)),submission_window=self.window)
+        self.assertEqual([call.args for call in wait.call_args_list],[(.25,),(.25,)])
+        self.assertEqual(self.profile._meta['protocol_producer']['broadcast'][self.identifier],'ATTEMPTED')
+        self.assertEqual(controller._mine_last_submission['state'],'BROADCAST_PREVIOUSLY_SEEN')
         self.assertEqual(controller._mine_error,'');self.assertIsNone(controller._mine_until)
+        self.assertEqual(controller._mine_wait,'WAITING_FOR_CREATOR_SELECTION')
         self.assertIsNotNone(self.db.execute('SELECT core FROM protocol_cores').fetchone()[0])
         self.assertEqual(self.db.execute('SELECT count(*) FROM protocol_work').fetchone()[0],1)
 

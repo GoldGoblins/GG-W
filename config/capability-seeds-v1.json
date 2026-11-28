@@ -1201,7 +1201,7 @@
       "kind": "STATE_SERVICE",
       "source_path": "projects/gg-ai-desktop/backend/grok_knowledge_tree.py",
       "manifest_key": "backend/grok_knowledge_tree.py",
-      "content_sha256": "c27b1e3267f015b67583b53f5ba836786bf8126dc6859e5bdf47f3f0e994a252",
+      "content_sha256": "7da7857da9780c447424a0c32d0dbd6d8b9bfbaf53eb59408359786a0ea7ccf2",
       "entrypoint_kind": "python_symbol",
       "entrypoint": "lookup",
       "contract": {

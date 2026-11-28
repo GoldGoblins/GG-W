@@ -1,5 +1,50 @@
 # DAGoblin: operatörsceremoni för ett privat TESTNET
 
+## Vanliga funktioner i den gemensamma klienten
+
+`gg-cli` öppnar den numrerade menyn. De vanliga flödena behöver inte en AI eller
+handskrivna startplaner när nätverket är sparat. Desktop visar samma kärna i
+den befintliga resursrutan:
+
+| Val | Funktion |
+| --- | --- |
+| 14–17 | Ny enhet, explicit parning, borttagning och offentliga anslutningsfiler |
+| 18 | Återanslut samma nätverk och wallets |
+| 19–20 | Ändlig egen mining och stopp |
+| 21–22 | Light-poolarbete med granskade signerade villkor och stopp |
+| 23 | Egen pool, delning, certifierad inkomst, utbetalningsoriginal, sändning och kvitton |
+| 24 | Egen producentregistrering med avgifts-/arbetsgranskning |
+| 25 | Certifierad policy, offentliga förslag, egna röster, import och export |
+
+**90/10-utdelning:** välj `25 → 12` i CLI eller **Skapa förslag om
+90/10-utdelning** under Styrning i Desktop. Ange giltighet och aktiveringshöjd.
+Granskningen använder den certifierade walletpolicyn. Godkännandet sparar ett
+osignerat förslag. Använd de separata valen för röst, beredskap och inlämning.
+Certifierad styrningsstatus visar när regeln har aktiverats. Walletens
+kontodetaljer visar därefter verifierad upplupen utdelning och anspråkets kvitto.
+
+En vanlig fullnod som registrerat en egen producent kan exportera en
+producentcertifierad anslutningsfil. Light verifierar ägare, nodsignatur och
+registerbevis; parningen ger ingen rösträtt. Ett tidigare verifierat
+identitetsbevis räcker för lokal återkallelse när kvorum saknas. All aktuell
+ekonomi och policy kräver fortfarande aktuella SDK-bevis.
+
+Pooldelning öppnar en granskad transportpolicy och vid behov det egna
+producenthandtaget, utan att starta en kontinuerlig miner. Den kan utfärda
+blockjobb åt uttryckligen parade arbetare. Stoppa delning bevarar andra
+klienter, spärrar, adress och intagspolicy. Kontononce och producentoriginal
+återställs aldrig för att få ett nytt försök att gå igenom.
+
+Utbetalning sker i skilda steg: registrera certifierad inkomst, granska/signera
+exakta utbetalningsoriginal, bekräfta en engångssändning av valt original och
+kontrollera SDK-kvitton. Ett ofärdigt lokalt arbetsförsök är osänt; ett oklart
+RPC-resultat är inte tillstånd att skicka igen. Kontrollerade delkvitton
+bevaras. Poolens skuld minskar först genom det befintliga skyddade PAID-beviset.
+
+De nya flödena är under användarens bygg-först-ordning. Deras källkod ska inte
+beskrivas som körverifierad före den senare samlade verifieringsfasen. Resten
+av dokumentet beskriver även den detaljerade operatörsvägen och äldre prov.
+
 Målet är fyra riktiga SDK-väljare på Windows/Linux och en separat Termux-klient
 som kan verifiera kvitton, skicka kontotransaktioner och arbeta åt en pool.
 Varje väljare har en egen skyddad ägare, validerarprofil, nodnyckel och
@@ -222,12 +267,33 @@ ny bok skapas, eller en existerande bok öppnas endast om operatör, avgift och
 övriga bindningar stämmer. Den återställs inte automatiskt. Inkomster måste
 komma från certifierat nätverkstillstånd och bestå efter kall omstart.
 
-Telefonens plan kan först göras utan workerjobb:
+Telefonens plan kan först göras utan workerjobb. Följande optionsfil öppnar och
+binder det egna kontot till samma genesis; den finansierar inte kontot:
 
 ```text
-python gg-cli.py --command "protocol.start_plan owner_profile=Phone profile=PhoneLight bootstrap_path=ceremony/bootstrap.json role=LIGHT endpoint_path=ceremony/relay.json output_dir=ceremony/phone-run"
+python -c "from backend.gg_protocol_setup import write_public; write_public('ceremony/phone-options.json', {'account_profiles':['PhonePay']})"
+python gg-cli.py --command "protocol.start_plan owner_profile=Phone profile=PhoneLight bootstrap_path=ceremony/bootstrap.json role=LIGHT endpoint_path=ceremony/relay.json options_path=ceremony/phone-options.json output_dir=ceremony/phone-run"
 python gg-cli.py --foreground --command "protocol.run path=ceremony/phone-run/run.json"
 ```
+
+För fortsatta kontokommandon i samma terminal kan den sista raden i stället vara:
+
+```text
+python gg-cli.py --interactive --duration-seconds 300 --command "protocol.run path=ceremony/phone-run/run.json"
+```
+
+Tryck `:` och skriv exempelvis `protocol.account_observe profile=PhonePay`.
+Granskning, signering och inlämning med `protocol.account_review`,
+`protocol.account_sign` och `protocol.submit_account` sker i samma session.
+Använd nya betalningar efter verifierad finansiering; en redan försökt eller
+okänd sändning får inte upprepas. Ett inlämnings-ACK är inte ett betalningskvitto.
+Kräv SDK-verifierat `APPLIED` och kontobevis mot samma genesis.
+
+Tidsgränsen börjar när terminalvyn tar över den startade tjänsten. Den får vara
+1–86400 sekunder och kräver ett uttryckligt nodstartkommando och en riktig
+terminal. `q`, Ctrl+C eller tidsgränsen stänger bara den egna CLI-sessionens
+resurser; profiler och signerade original bevaras. En separat engångsprocess
+kan inte fortsätta en tidigare sessions granskning eller styra dess nod.
 
 För ett ändligt workerprov anges en separat kanonisk optionsfil, skapad från
 ett offentligt utkast med samma exportfunktion, med exempelvis
@@ -243,6 +309,10 @@ offentliga observationerna från användarens redan körande processer. Det
 öppnar inga skyddade profiler och startar ingen extra nod. Vid flera lokala
 CLI-processer väljs noden i DAG-flikens källväljare, med ägarprofil, nativeprofil
 och roll. Nätverkets räknare summeras inte mellan källorna.
+
+Välj uttryckligen den önskade Desktop-källan innan en ytterligare oberoende
+CLI-process ansluts. Flera tillgängliga källor kan kräva ett källval; den nya
+klienten ska inte automatiskt ersätta ett redan valt konto eller en vald nod.
 
 Valet binds till exakt process och offentlig nod-, nätverks- och kontoidentitet.
 Om processen försvinner, stoppas eller byter identitet töms visningen och den
@@ -262,6 +332,102 @@ stoppförsök. Ingen annan process ska samtidigt öppna de journalerna.
 
 ## Avgränsad fysisk acceptans
 
+### Enklare parning genom CLI-menyn eller Desktop
+
+På en redan körande validator finns nu följande gemensamma arbetsflöde:
+
+1. Värden väljer **17. Skapa anslutningsfiler**. Ange en privat LAN-adress
+   om en annan dator eller telefon ska ansluta. Samma befintliga signerade
+   bootstrap och ett signerat relaykort exporteras; ingen klient släpps in och
+   ingen lyssnare startas av exporten.
+2. Den nya enheten får de två offentliga filerna och väljer **14. Lägg till
+   nätverk / ny enhet**. Efter granskningen skapas en egen lokal nodidentitet,
+   en offentlig klientfil och en ihågkommen Light-anslutning. Privata nycklar,
+   genesis och gamla profiler överförs inte.
+3. Värden får tillbaka den offentliga klientfilen och väljer **15. Para ny
+   enhet**. Granskningen visar namn, tillåtna funktioner och om proof-relayn
+   behöver öppnas om. Bekräftelsen sparar den granskade behörigheten i ägarens
+   skyddade journal och använder den befintliga relay-livscykeln. Noden och
+   GG-applikationen startas inte om.
+4. Enheten väljer **Anslut som Light**. Först aktuell autentiserad kontakt och
+   SDK-bevis får visas som ansluten. Ny wallet skapas därefter genom nätets
+   befintliga registreringsflöde; parningen skapar ingen wallet eller mining.
+
+**16. Ta bort parad enhet** visar namn att välja mellan. En beständig spärr
+överstyr även gamla manuella allowlistor. Borttagning är möjlig utan ett nytt
+SDK-kvorum och får inte stoppas av klientens upptagna kö. Redan auktoriserade
+betalningar behåller sina original och kvittokontroller. En osäker relaystängning
+får inte följas av en andra lyssnare eller ett automatiskt återförsök.
+
+Samma kommandon används av Desktops befintliga Ledger-ruta under dess
+resursinställningar: `protocol.host_invite_export`, `protocol.host_clients`,
+`protocol.host_pair_review`, `protocol.host_remove_review`,
+`protocol.host_pair_confirm` och `protocol.host_pair_cancel`.
+
+En ny delning tar emot nätverksbevis och självständigt signerade operationer,
+inklusive walletregistrering. Betalningsmottagning och mining startas inte av
+parningen. Befintlig uttrycklig relaypolicy bevaras. Validering av klientens
+signaturer och transportidentitet är inte ett uppdrag att signera för dess wallet
+och ger ingen konsensusröst.
+
+Skyddad `protocol_host`-metadata är auktoritativ; en exporterad `host.json` är
+bara offentlig cache och får inte återinföra en borttagen klient. Äldre program
+som inte känner metadatan avvisar profilen. Detta är inte ett nytt skydd mot
+återställning av hela den betrodda disken.
+
+Det här flödet förbereder fysisk Light-parning till de befintliga validatorerna.
+En faktisk telefonkörning och full betalnings-/workeracceptans återstår. Hosting
+från godtycklig REPLICA behöver separat verifierbar upptäckt; gamla signerade
+P2P-adresser ändras inte av denna parning. Det mer detaljerade operatörsflödet
+nedan finns kvar för avancerad konfiguration.
+
+### Ny fysisk LIGHT-klient på den befintliga lokala kedjan
+
+Den befintliga signerade genesisen och bootstrapen kan behållas medan de fyra
+väljarna fortsätter på samma dator. En ny dator eller Termux-telefon får egen
+LIGHT-identitet och eget konto, med noll rösträtt. Kvorum är fortfarande tre av
+fyra lokala väljare; en extra klient skapar inget nytt fysiskt felområde för dem.
+Detta är ett förberett arbetsflöde. Bindning till privat LAN och eventuella
+brandväggsåtgärder hör till en separat, uttryckligen godkänd uppgift.
+
+1. Överför den **befintliga** offentliga bootstrapfilen till den nya enheten.
+   Använd klient-/kontokommandona i avsnitt 4 med nya lokala profilnamn och
+   enhetens verkliga privata adress. Skapa ingen ny kontext eller genesis.
+   Återför endast de signerade offentliga klient- och kontokorten.
+2. Om hjälparen äger alla fyra validatorer: stoppa endast nod A genom dess
+   befintliga nodstyrning och invänta att dess process och profilleaser är
+   frigjorda. Kontrollera att B, C och D fortfarande certifierar. Den separata
+   server-CLI:n kan därefter överta **samma** `LocalOwnerA`, `LocalVoteA` och
+   `LocalGovA` under hjälparens ursprungliga `XDG_DATA_HOME=<hjälparrot>/data`.
+   Använd samma installerade, verifierade kärna via `GG_CONSENSUS_TOOLS`.
+   Öppna aldrig A:s skyddade profiler samtidigt i två processer.
+3. Exportera ett nytt signerat relaykort med `protocol.relay_endpoint_export`,
+   A:s befintliga ägar-/väljarprofil, samma bootstrap, datorns faktiska privata
+   LAN-adress och en separat ledig relayport. Använd ett nytt filnamn utanför
+   den oförändrade bootstrapinventeringen. Exporten startar ingen lyssnare.
+4. Skapa en **ny** serverplan enligt avsnitt 5 med A:s befintliga profiler.
+   Ange `producer=true`, ett ändligt miningjobb och en relay med det nya
+   `endpoint_path`, den nya enhetens signerade `client_card_paths` och policyn
+   `accept_accounts=true`, `accept_operations=false`, `producer_slot=0`.
+   Planen verifierar korten och härleder nyckelallowlistan. Starta planen i
+   ändlig foreground/interaktiv CLI; A:s befintliga konsensus-P2P-adresser
+   förblir lokala. Relaystarten sker i den process som nu äger A.
+5. Överför det signerade relaykortet till enheten. Skapa dess LIGHT-plan med
+   samma bootstrap, detta `endpoint_path` och det egna kontot i
+   `account_profiles`. Kör exempelvis med `--interactive --duration-seconds 300`
+   och `--command "protocol.run path=<den-nya-klientplanen>/run.json"`.
+   Verifiera nya betalningar och kall återöppning enligt acceptanskraven nedan.
+
+Den gamla ägarprofilens `allowed_cidr=127.0.0.0/8` är inte relayns IP-baserade
+åtkomstlista. Prooftransporten kontrollerar privat, uttrycklig endpoint och
+autentiserad klientnyckelallowlista separat. Ändra därför inte ägarprofilen
+eller bootstrapens signerade loopbackadresser för att lägga till denna relay.
+Skyddade profiler, privata nycklar och signerhistorik stannar på ursprungsenheten.
+
+Fysisk PC-/Termux-körning av denna kedja återstår att verifiera. Kapacitetsmålen
+200–300 block/s och 5000 transaktioner/block är separata mätmål; detta arbetsflöde
+utgör inget kapacitetsbevis eller godkännande för mainnet.
+
 Nästa fysiska körning ska använda dessa operatörsexporter hela vägen. Kontrollera
 samma granskade genesis på alla enheter, fyra verkliga väljare och korrekt
 plattform/ägare för producent och block. Gör en verklig kontobetalning till
@@ -277,3 +443,40 @@ vara tydligt och får inte bokföras som genomförd betalning. Avsluta samtliga
 foregroundprocesser efter provet. Resultatet är ett ändligt funktionstest mellan
 enheterna; målet 5000 TX/block och hundratals block/s kräver en separat uppmätt
 kapacitetskörning. Detta recept aktiverar inget offentligt testnet eller mainnet.
+
+## Utgånget miningarbete och uttrycklig återhämtning
+
+Producenten kontrollerar verklig tid och marginal till arbetsankarets och
+epokens byte före sitt första sändningsförsök. Ett mottagningsbesked kan ändå
+följas av utebliven certifiering om nätverket byter arbetskontext under
+transporten. Det är inte ett betalningskvitto och får inte visas som genomfört.
+
+På producentens egen vanliga nod finns CLI-menyval 13, **Förnya producentens
+arbetsbevis**. Samma kommandon används av Desktop under nätverksrutans
+resursinställningar. Välj producent, granska antal betalningar, belopp och
+befintliga avgiftstak, och bekräfta uttryckligen ett ytterligare sändningsförsök.
+Light-klienten kan inte förnya någon annans skyddade producentoriginal.
+
+`protocol.work_renew_review`, `protocol.work_renew_confirm` och
+`protocol.work_renew_cancel` hanterar denna separata granskning. Det nya
+arbetsbeviset omsluter exakt samma producentoriginal, betalnings-ID:n och
+betalningssignaturer. Ingen ny betalnings- eller avgiftsauktorisering skapas.
+Den osignerade arbetsutmaningen hämtas på nytt vid bekräftelsen; ändrad
+transaktion, nod, ägare eller journal ogiltigförklarar granskningen. Efter att
+arbetet beräknats måste samma arbetsutmaning fortfarande vara giltig.
+
+Noden öppnar den lokala anslutningen och kontrollerar tidsfönstret igen innan
+den journalför det nya försöket. Journalföringen måste vara klar innan några
+betalningsdata skickas. Om tidsfönstret stängs under anslutningen behövs en ny
+granskning. Tidigare original, arbetsbevis och sändningsmarkeringar bevaras.
+Försök vars utfall är okänt ligger kvar för granskning. Senast försökt
+arbetsbevis måste ha blivit inaktuellt innan en ny uttrycklig granskning kan
+tillåtas. Kapacitetstaket för
+olösta återhämtningsposter frigörs först genom SDK-certifierat producenturval.
+Den lokala producentjournalen får då version 3, vilket äldre klientkod avvisar.
+
+Kärnans blockidentitet inkluderar inte arbetsbeviset. Producentsekvens,
+beständig blockhistorik och kontononce skyddar samma betalning mot upprepad
+bokföring. Ett nytt köbesked bevisar fortfarande inte genomförande: kontrollera
+det exakta SDK-kvittot. Detta flöde ändrar inga konsensusregler och innebär
+inget bevis för mainnetberedskap eller de separata kapacitetsmålen.

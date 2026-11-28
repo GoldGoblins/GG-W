@@ -342,9 +342,10 @@ def build_context(
     if system_one_block and not include_registry:
         chunks.append(system_one_block)
     apply_line = (
-        "Apply the selected profiles together in this turn. State facts, findings, "
-        "decisions, assumptions, and unresolved questions separately. Preserve the "
-        "user's original intent before proposing implementation."
+        "Apply the profiles together. Preserve original intent and separate facts, findings, "
+        "decisions, assumptions and open questions. Carry out requested local work directly. "
+        "Reuse the active approval for in-scope fixes and safe retries without asking again. "
+        "Verify uncertain outcomes before repeating an effect."
     )
     closer = "[/GG OMNIGPT PROFILE LAYER]"
     try:

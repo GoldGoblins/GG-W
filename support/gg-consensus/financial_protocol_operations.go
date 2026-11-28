@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strconv"
 )
@@ -25,14 +26,46 @@ type protocolCancelBody struct {
 // replaceable registration work or SDK envelope metadata. An absent receipt
 // does not prove that an alternative payment did not consume this nonce.
 type protocolOperationReceipt struct {
-	Authorization string `json:"authorization_id"`
-	Fee           string `json:"fee_atomic"`
-	Height        uint64 `json:"height,string"`
-	Kind          string `json:"kind"`
-	Nonce         uint64 `json:"nonce,string"`
-	Operation     string `json:"operation_root"`
-	Schema        string `json:"schema"`
-	Sender        string `json:"sender"`
+	Authorization string                       `json:"authorization_id"`
+	Credit        string                       `json:"credit_atomic,omitempty"`
+	Fee           string                       `json:"fee_atomic"`
+	Height        uint64                       `json:"height,string"`
+	Kind          string                       `json:"kind"`
+	Nonce         uint64                       `json:"nonce,string"`
+	Operation     string                       `json:"operation_root"`
+	RuleUpgrade   *protocolRuleUpgradeDecision `json:"rule_upgrade,omitempty"`
+	Schema        string                       `json:"schema"`
+	Sender        string                       `json:"sender"`
+}
+
+func (receipt *protocolOperationReceipt) UnmarshalJSON(raw []byte) error {
+	type plain protocolOperationReceipt
+	var value plain
+	if err := decodeStrict(raw, &value); err != nil {
+		return err
+	}
+	if value.Schema == "gg.financial.operation-receipt.v1" {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			return errFinancialProtocol
+		}
+		for _, field := range []string{"rule_upgrade", "credit_atomic"} {
+			if _, present := fields[field]; present {
+				return errFinancialProtocol
+			}
+		}
+	} else if value.Schema == "gg.financial.operation-receipt.v2" {
+		if _, err := ruleUpgradeJSONFields(raw, []string{"schema", "authorization_id", "fee_atomic", "height", "kind", "nonce", "operation_root", "sender", "rule_upgrade"}, nil); err != nil {
+			return err
+		}
+	}
+	if value.Schema == protocolHolderFeeReceiptSchema {
+		if _, err := ruleUpgradeJSONFields(raw, []string{"schema", "authorization_id", "fee_atomic", "height", "kind", "nonce", "operation_root", "sender", "credit_atomic"}, nil); err != nil {
+			return err
+		}
+	}
+	*receipt = protocolOperationReceipt(value)
+	return nil
 }
 
 func protocolOperationReceiptKey(sender string, nonce uint64) string {
@@ -43,12 +76,32 @@ func protocolFeeAuthorizationID(fee protocolFeeAuthorization) string {
 	return hashHex(append([]byte("GG-FINANCIAL-PROTOCOL-AUTHORIZATION-v1\x00"), canonical(fee)...))
 }
 
-func validProtocolOperationReceipt(receipt protocolOperationReceipt, state State, key string) bool {
+func validProtocolOperationReceipt(receipt protocolOperationReceipt, state State, key string, genesis Genesis) bool {
+	if receipt.Schema == protocolHolderFeeReceiptSchema {
+		return validHolderCreditReceipt(receipt, state, key)
+	}
+	if receipt.Credit != "" {
+		return false
+	}
 	_, feeOK := economicAmount(receipt.Fee)
+	if receipt.Schema == "gg.financial.operation-receipt.v2" {
+		return receipt.RuleUpgrade != nil && receipt.Kind == "PROTOCOL_RULE_UPGRADE_DECIDED" &&
+			financialAccountAddress(receipt.Sender) && pubPattern.MatchString(receipt.Authorization) && pubPattern.MatchString(receipt.Operation) && feeOK &&
+			state.Height >= 0 && receipt.Height > 0 && receipt.Height <= uint64(state.Height) && receipt.Nonce < economicMaxUint &&
+			protocolOperationReceiptKey(receipt.Sender, receipt.Nonce) == key &&
+			validProtocolRuleUpgradeDecision(*receipt.RuleUpgrade, genesis, state.GenesisHash, uint64(state.Height)) &&
+			receipt.Height == receipt.RuleUpgrade.DecidedHeight && receipt.Operation == receipt.RuleUpgrade.ProposalRoot
+	}
+	if receipt.RuleUpgrade != nil {
+		return false
+	}
 	return receipt.Schema == "gg.financial.operation-receipt.v1" && financialAccountAddress(receipt.Sender) &&
 		pubPattern.MatchString(receipt.Authorization) && pubPattern.MatchString(receipt.Operation) && feeOK &&
 		receipt.Height > 0 && receipt.Height <= uint64(state.Height) && receipt.Nonce < economicMaxUint &&
-		(receipt.Kind == "PRODUCER_REGISTERED" || receipt.Kind == "COMMITTEE_DECIDED" || receipt.Kind == "NONCE_CANCELLED") &&
+		(receipt.Kind == "PRODUCER_REGISTERED" || receipt.Kind == "COMMITTEE_DECIDED" || receipt.Kind == "NONCE_CANCELLED" ||
+			receipt.Kind == "PROTOCOL_UPGRADE_DECIDED" && state.Protocol != nil && state.Protocol.Upgrade != nil &&
+				receipt.Height == state.Protocol.Upgrade.DecidedHeight && receipt.Operation == state.Protocol.Upgrade.ProposalRoot ||
+			receipt.Kind == "WALLET_REGISTERED" && state.Protocol != nil && protocolWalletsActive(*state.Protocol, receipt.Height) && receipt.Fee == "0" && receipt.Nonce == 0) &&
 		protocolOperationReceiptKey(receipt.Sender, receipt.Nonce) == key
 }
 
@@ -58,6 +111,9 @@ func (execution *financialDagExecution) recordProtocolOperation(ctx context.Cont
 		return err
 	}
 	fee, err := economicMinimumFee(execution.genesis.Protocol.Economics, uint64(len(canonical(operation))))
+	if operation.Wallet != nil {
+		fee, err = 0, nil
+	}
 	if err != nil {
 		return err
 	}
@@ -69,8 +125,22 @@ func (execution *financialDagExecution) recordProtocolOperation(ctx context.Cont
 	if operation.Committee != nil {
 		kind = "COMMITTEE_DECIDED"
 	}
+	if operation.Upgrade != nil {
+		kind = "PROTOCOL_UPGRADE_DECIDED"
+	}
+	if operation.Wallet != nil {
+		kind = "WALLET_REGISTERED"
+	}
 	receipt := protocolOperationReceipt{Authorization: protocolFeeAuthorizationID(operation.Fee), Fee: strconv.FormatUint(fee, 10), Height: execution.money.Protocol.height,
 		Kind: kind, Nonce: body.Nonce, Operation: root, Schema: "gg.financial.operation-receipt.v1", Sender: body.Sender}
+	if operation.Upgrade != nil && operation.Upgrade.Body.Schema == protocolRuleUpgradeBodySchema {
+		receipt.Schema, receipt.Kind = "gg.financial.operation-receipt.v2", "PROTOCOL_RULE_UPGRADE_DECIDED"
+		receipt.RuleUpgrade = &protocolRuleUpgradeDecision{Body: copyProtocolUpgradeBody(operation.Upgrade.Body), DecidedHeight: receipt.Height,
+			ProposalRoot: root, Schema: protocolRuleUpgradeDecisionSchema}
+	}
+	if operation.HolderClaim != nil {
+		receipt.Schema, receipt.Kind, receipt.Credit = protocolHolderFeeReceiptSchema, protocolHolderFeeCredited, operation.HolderClaim.Amount
+	}
 	key := protocolOperationReceiptKey(body.Sender, body.Nonce)
 	tree := execution.money.Protocol.operations
 	if _, exists, err := tree.get(ctx, key); err != nil {
@@ -134,15 +204,21 @@ type protocolProducerOperation struct {
 }
 
 type protocolOperation struct {
-	Cancel    *protocolCancelBody         `json:"cancel,omitempty"`
-	Committee *protocolCommitteeOperation `json:"committee,omitempty"`
-	Fee       protocolFeeAuthorization    `json:"fee"`
-	Producer  *protocolProducerOperation  `json:"producer,omitempty"`
-	Schema    string                      `json:"schema"`
+	Cancel      *protocolCancelBody         `json:"cancel,omitempty"`
+	Committee   *protocolCommitteeOperation `json:"committee,omitempty"`
+	Fee         protocolFeeAuthorization    `json:"fee"`
+	HolderClaim *protocolHolderFeeClaim     `json:"holder_claim,omitempty"`
+	Producer    *protocolProducerOperation  `json:"producer,omitempty"`
+	Schema      string                      `json:"schema"`
+	Upgrade     *protocolUpgradeOperation   `json:"upgrade,omitempty"`
+	Wallet      *protocolWalletOperation    `json:"wallet,omitempty"`
 }
 
 func protocolOperationRoot(operation protocolOperation) (string, error) {
 	count := 0
+	if operation.HolderClaim != nil {
+		count++
+	}
 	if operation.Producer != nil {
 		count++
 	}
@@ -152,11 +228,26 @@ func protocolOperationRoot(operation protocolOperation) (string, error) {
 	if operation.Cancel != nil {
 		count++
 	}
+	if operation.Upgrade != nil {
+		count++
+	}
+	if operation.Wallet != nil {
+		count++
+	}
 	if operation.Schema != "gg.financial.protocol-operation.v1" || count != 1 {
 		return "", errFinancialProtocol
 	}
+	if operation.HolderClaim != nil {
+		return protocolHolderClaimRoot(*operation.HolderClaim), nil
+	}
 	if operation.Cancel != nil {
 		return hashHex(append([]byte("GG-FINANCIAL-NONCE-CANCEL-v1\x00"), canonical(operation.Cancel)...)), nil
+	}
+	if operation.Upgrade != nil {
+		return protocolUpgradeRoot(operation.Upgrade.Body), nil
+	}
+	if operation.Wallet != nil {
+		return protocolWalletRoot(operation.Wallet.Body), nil
 	}
 	if operation.Producer != nil {
 		return hashHex(append([]byte("GG-FINANCIAL-PRODUCER-ADMISSION-v1\x00"), canonical(operation.Producer.Invite)...)), nil
@@ -207,11 +298,20 @@ func protocolReserveFundedRole(ctx context.Context, money *financialMoneyState, 
 		return err
 	}
 	if !present {
+		if protocolWalletsActive(money.Protocol.state, money.Protocol.height) {
+			return errors.New("GG_WALLET_NOT_REGISTERED")
+		}
 		receiver = Account{Address: recoveryAccount, Balance: "0"}
 	}
 	before, ok := economicAmount(receiver.Balance)
-	if !ok || before > money.Tree.rules.MaxTotal-balance {
+	if !ok || before > money.Tree.rules.limit()-balance {
 		return errFinancialProtocol
+	}
+	if err = money.Protocol.accrueHolder(ctx, account.Address, balance); err != nil {
+		return err
+	}
+	if err = money.Protocol.accrueHolder(ctx, receiver.Address, before); err != nil {
+		return err
 	}
 	account.Balance = "0"
 	tree, err := money.Tree.set(ctx, account)
@@ -258,10 +358,14 @@ func chargeProtocolOperation(ctx context.Context, execution *financialDagExecuti
 	if err != nil {
 		return err
 	}
+	state, err := bookProtocolFees(execution.money.Protocol.state, fee, execution.money.Tree.root.link.Total)
+	if err != nil {
+		return err
+	}
 	execution.money.Tree = &tree
 	execution.money.AccountRoot = tree.root.link.Hash
-	execution.money.Protocol.state.FeePot = strconv.FormatUint(pot+fee, 10)
-	return nil
+	execution.money.Protocol.state = state
+	return execution.money.Protocol.accrueHolder(ctx, account.Address, balance)
 }
 
 func expectedProtocolAdmissionWork(execution *financialDagExecution, operation protocolOperation) (miningWorkJob, error) {
@@ -291,6 +395,13 @@ func applyProtocolProducer(ctx context.Context, execution *financialDagExecution
 		return errFinancialProtocol
 	}
 	protocol := execution.money.Protocol
+	if protocolWalletsActive(protocol.state, protocol.height) {
+		if _, exists, err := execution.money.Tree.get(ctx, body.RewardAccount); err != nil {
+			return err
+		} else if !exists {
+			return errors.New("GG_WALLET_NOT_REGISTERED")
+		}
+	}
 	if _, exists, err := protocol.producers.get(ctx, body.ProducerKey); err != nil {
 		return err
 	} else if exists {
@@ -325,7 +436,9 @@ func applyProtocolCommittee(ctx context.Context, execution *financialDagExecutio
 	change := operation.Committee
 	body := change.Body
 	root, err := publicCommitteeRoot(protocol.state.Committee, execution.anchor)
-	if err != nil || protocol.state.PendingCommittee != nil || body.Schema != "gg.financial.committee-proposal.v1" || body.UnusedKeyPolicy != protocolUnusedKeyPolicy || body.Genesis != execution.anchor || body.FromRoot != root ||
+	if err != nil || protocol.state.PendingCommittee != nil || protocol.state.Upgrade != nil && !protocolWalletsActive(protocol.state, protocol.height) ||
+		protocol.state.RuleUpgrades != nil && protocol.state.RuleUpgrades.Pending != nil ||
+		body.Schema != "gg.financial.committee-proposal.v1" || body.UnusedKeyPolicy != protocolUnusedKeyPolicy || body.Genesis != execution.anchor || body.FromRoot != root ||
 		body.ExpiresHeight < protocol.height || body.ExpiresHeight-protocol.height > 65536 || len(body.Next.Members) > 64 || len(change.Ballots) > 64 || len(change.Consents) > 64 ||
 		change.Ballots == nil || change.Consents == nil {
 		return errCommittee
@@ -398,6 +511,9 @@ func applyProtocolCommittee(ctx context.Context, execution *financialDagExecutio
 			return err
 		}
 		if !exists {
+			if protocolWalletsActive(protocol.state, protocol.height) {
+				return errors.New("GG_WALLET_NOT_REGISTERED")
+			}
 			account = Account{Address: member.AccountKey, Balance: "0"}
 			tree, err := execution.money.Tree.set(ctx, account)
 			if err != nil {
@@ -428,6 +544,12 @@ func (execution *financialDagExecution) applyProtocolOperation(ctx context.Conte
 		err = applyProtocolProducer(ctx, execution, operation)
 	} else if operation.Committee != nil {
 		err = applyProtocolCommittee(ctx, execution, operation)
+	} else if operation.Upgrade != nil {
+		err = applyProtocolUpgrade(ctx, execution, operation)
+	} else if operation.Wallet != nil {
+		err = applyProtocolWallet(ctx, execution, operation)
+	} else if operation.HolderClaim != nil {
+		err = applyProtocolHolderClaim(ctx, execution, operation)
 	} else {
 		body := operation.Cancel
 		if body == nil || body.Schema != "gg.financial.nonce-cancel.v1" || body.Genesis != execution.anchor || body.Sender != operation.Fee.Body.Sender || body.Nonce != operation.Fee.Body.Nonce || !pubPattern.MatchString(body.Replaces) {
@@ -449,6 +571,9 @@ func (execution *financialDagExecution) applyProtocolOperation(ctx context.Conte
 	execution.rawBytes += size
 	execution.money.AccountRoot = execution.money.Tree.root.link.Hash
 	if err = validateProtocolMoney(execution.money, execution.genesis, execution.anchor); err != nil {
+		return err
+	}
+	if err = validateProtocolRuleUpgradeRegistry(ctx, execution.money.Protocol, execution.genesis, execution.anchor); err != nil {
 		return err
 	}
 	return ctx.Err()

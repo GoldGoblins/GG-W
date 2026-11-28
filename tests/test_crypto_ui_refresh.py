@@ -122,6 +122,13 @@ start=host.calls
 QTest.qWait(2200)
 polled=host.calls-start
 assert 1 <= polled <= 3, ('Overlapping jobs duplicated status polls', polled)
+original_page=pane.property('page')
+pane.setProperty('page','OMNI')
+host.payload['backtest_job']={'state':'done'}
+QTest.qWait(1150)
+assert not pane.property('backtestRunning'), 'Backtest completion was never polled'
+assert pane.property('page') == 'OMNI', 'Background backtest changed the selected page'
+pane.setProperty('page',original_page)
 pane.setVisible(False)
 start=host.calls
 QTest.qWait(1150)

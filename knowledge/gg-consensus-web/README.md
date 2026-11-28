@@ -7,10 +7,12 @@ anchor; pasted packets cannot choose their own genesis or validators.
 
 `proof-policy.js` is shared with actual Node/WASM tests. It preserves original
 uint64 JSON bytes, rejects ambiguous/oversized/deep input, checks the session pin,
-and replaces only the two trust fields with the captured trusted context.
+and binds proofs to the captured trust context and the independently selected account.
 `verify-worker.js` runs the identical native SDK verification code in WASM.
 `viewer.js` terminates the worker after every result or at three seconds and
-shows a certified balance only when its account witness was verified.
+shows a certified balance for verified membership and an absence result for
+verified absence. Enter the wallet address independently of the JSON packet.
+An address already bound by the session is displayed as a fixed field.
 
 No private keys, signing, wallet connections, external URLs, telemetry, service
 workers or background verification are provided. Result labels specify the

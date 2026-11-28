@@ -183,26 +183,57 @@ func TestFinancialHistoryExactOriginalDerivedProofAndColdEquality(t *testing.T) 
 }
 
 func TestFinancialHistoryPublicationFaultsRecoverOnlyOldOrCompleteView(t *testing.T) {
-	for _, point := range []string{"INTENT_SYNC", "FILE_CREATED", "RECORD_WRITTEN", "TREE_WRITTEN", "FILE_WRITTEN", "FILE_SYNC", "FILE_CLOSED", "FILE_PUBLISHED", "READBACK_VERIFIED", "METADATA_BEFORE_SYNC", "METADATA_AFTER_SYNC"} {
+	for _, point := range []string{"INTENT_SYNC", "FILE_CREATED", "RECORD_WRITTEN", "TREE_WRITTEN", "FILE_WRITTEN", "FILE_SYNC", "FILE_CLOSED", "FILE_PUBLISHED", "READBACK_VERIFIED", "METADATA_BEFORE_SYNC", "METADATA_SYNC_RESULT", "METADATA_AFTER_SYNC"} {
 		t.Run(point, func(t *testing.T) {
 			app, backend, root, block := historyPublicFixture(t)
 			want := historyLogicalBytes(t, backend.store)
 			state := canonical(app.state)
 			injected := errors.New("owned publication fault")
+			history := backend.store.history
+			before, ok := history.liveDescriptorCommitment()
+			if !ok || before.Segments != 0 {
+				t.Fatal("initialized empty archive has no live commitment")
+			}
 			seen := false
-			backend.store.history.fault = func(step string) error {
+			history.fault = func(step string) error {
+				if point == "METADATA_SYNC_RESULT" && step == "METADATA_BEFORE_SYNC" {
+					seen = true
+					return nil
+				}
 				if step == point {
 					seen = true
 					return injected
 				}
 				return nil
 			}
+			if point == "METADATA_SYNC_RESULT" {
+				sync := history.syncWrite
+				history.syncWrite = func(batch *leveldb.Batch) error {
+					err := sync(batch)
+					if seen && err == nil {
+						return injected
+					}
+					return err
+				}
+			}
 			backend.store.mu.Lock()
 			err := backend.store.history.seal(context.Background(), backend.store.head)
 			backend.store.failed = true
 			backend.store.mu.Unlock()
-			if !seen || err != injected {
+			wantFault := injected
+			if point == "METADATA_SYNC_RESULT" {
+				wantFault = errFinancialHistory
+			}
+			if !seen || err != wantFault {
 				t.Fatal("real IO boundary not reached", err)
+			}
+			after, available := history.liveDescriptorCommitment()
+			if point == "METADATA_AFTER_SYNC" {
+				if !available || after.Segments != 1 || after.Digest == before.Digest || history.archivedCutHeight != app.state.Height {
+					t.Fatal("confirmed sync did not advance the exact descriptor commitment and cut")
+				}
+			} else if available || history.auditedDescriptors != before {
+				t.Fatal("unresolved append advanced or exposed descriptor authority")
 			}
 			if !bytes.Equal(state, canonical(app.state)) {
 				t.Fatal("archive fault changed selected money")
@@ -269,6 +300,11 @@ func TestFinancialHistoryPublicationFaultsRecoverOnlyOldOrCompleteView(t *testin
 			}
 			historySealAll(t, store)
 			historyAssertSame(t, store, want)
+			recovered, available := store.history.liveDescriptorCommitment()
+			if !available || recovered.Segments != store.history.head.Segments || recovered.Digest == before.Digest ||
+				point == "METADATA_AFTER_SYNC" && recovered != after {
+				t.Fatal("restart did not reestablish the physical archive commitment")
+			}
 		})
 	}
 }
@@ -380,6 +416,457 @@ func TestFinancialHistoryMissingCorruptForeignDuplicateAndUnknownFilesFailClosed
 				}
 			}
 		})
+	}
+}
+
+func TestFinancialHistoryProofViewVerifiesSelectedArchiveRecord(t *testing.T) {
+	ctx := context.Background()
+	app, backend, root, id := historyPublicFixture(t)
+	history := backend.store.history
+	historySealAll(t, backend.store)
+	key := "p/" + id
+	want, err := history.get(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := history.db.Get([]byte(key), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, _, err := historyDecodeReference(raw, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor, source := history.anchor, history.source
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := leveldb.OpenFile(filepath.Join(root, "gg-financial-dag.leveldb"), &opt.Options{ReadOnly: true, ErrorIfMissing: true, Strict: opt.StrictAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	view, err := openFinancialHistoryForProof(ctx, db, root, anchor, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := view.get(ctx, key); err != nil || !bytes.Equal(got, want) {
+		t.Fatal("retained record differed from the fully audited view", err)
+	}
+	file, err := os.OpenFile(filepath.Join(view.directory(), historySegmentName(reference.Segment)), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	offset := reference.Offset + 6 + int64(len(key))
+	if _, err := file.WriteAt([]byte{want[0] ^ 1}, offset); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	view, err = openFinancialHistoryForProof(ctx, db, root, anchor, source)
+	if err != nil {
+		t.Fatal("point proof did not defer payload validation to the selected read", err)
+	}
+	if _, err := view.get(ctx, key); !errors.Is(err, errFinancialHistory) {
+		t.Fatal("selected archived record did not reject altered bytes", err)
+	}
+	if _, err := openFinancialHistory(ctx, db, root, anchor, source, false); !errors.Is(err, errFinancialHistory) {
+		t.Fatal("full archive audit did not detect altered bytes", err)
+	}
+}
+
+func TestFinancialHistoryAccountAndProducerProofsVerifyOnlyTheirSelectedRecords(t *testing.T) {
+	ctx := context.Background()
+	app, backend, keys, producers, root := publicProtocolSDKFixture(t)
+	payer := keys[publicFixtureAddress(publicFixtureKey("payer"))]
+	receiver := publicFixtureAddress(publicFixtureKey("history-point-proof-recipient"))
+	worker := publicFixtureKey("history-point-proof-worker")
+	payment := publicFixturePayment(backend.current, payer, receiver, 0, "3")
+	block, wire, id := publicFixtureBlock(t, backend.current, producers[0], worker, []Envelope{payment})
+	commitFinancialSDK(t, app, publicFixtureBatch(t, backend.current, nil, wire))
+	newer := publicFixturePayment(backend.current, payer, receiver, 1, "4")
+	_, newerWire, newerID := publicFixtureBlock(t, backend.current, producers[1], worker, []Envelope{newer})
+	commitFinancialSDK(t, app, publicFixtureBatch(t, backend.current, nil, newerWire))
+	latest := publicFixturePayment(backend.current, payer, receiver, 2, "5")
+	_, latestWire, latestID := publicFixtureBlock(t, backend.current, producers[0], worker, []Envelope{latest})
+	commitFinancialSDK(t, app, publicFixtureBatch(t, backend.current, nil, latestWire))
+	commitFinancialSDK(t, app, nil)
+	packet := publicFixturePacket(t, app, keys)
+	certificate := dagArchiveCertificate{Schema: packet.Schema, Genesis: packet.Genesis,
+		GenesisHash: packet.GenesisHash, State: packet.State, SignedHeader: packet.SignedHeader}
+	producerRoot, err := protocolRegistryRootFor(packet.State, "producers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := backend.store.history
+	historySealAll(t, backend.store)
+	pageCtx, cancel := context.WithTimeout(ctx, time.Second)
+	found, _, next, err := backend.store.findFinancialHistoryBlock(pageCtx, packet.State, packet.Genesis, financialIntentID(canonical(payment)), 2)
+	cancel()
+	if err != nil || found != "" || next != 1 {
+		t.Fatalf("limited search did not return the next unvisited position: %q %d %v", found, next, err)
+	}
+	key := "p/" + id
+	original, err := history.get(ctx, key)
+	if err != nil || len(original) == 0 {
+		t.Fatal("fixture has no archived payment block", err)
+	}
+	raw, err := history.db.Get([]byte(key), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, _, err := historyDecodeReference(raw, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	segmentPath := filepath.Join(history.directory(), historySegmentName(reference.Segment))
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	requests := []financialHistoryQuery{
+		{Schema: financialHistoryQuerySchema, Root: root, Genesis: packet.Genesis, GenesisHash: packet.GenesisHash,
+			Action: "account", Selector: canonical(map[string]string{"address": receiver}), Certificate: &certificate},
+		{Schema: financialHistoryQuerySchema, Root: root, Genesis: packet.Genesis, GenesisHash: packet.GenesisHash,
+			Action: "registry", Selector: canonical(protocolRegistrySelector{Namespace: "producers", Key: block.Body.ProducerKey}), Certificate: &certificate},
+	}
+	before := make([][]byte, len(requests))
+	for index, request := range requests {
+		result, err := runFinancialHistoryQuery(canonical(request))
+		if err != nil {
+			t.Fatal(request.Action, err)
+		}
+		before[index] = canonical(result)
+	}
+	find := requests[0]
+	find.Action = "find"
+	newerTx := financialIntentID(canonical(newer))
+	find.Selector = canonical(map[string]string{"start": "2", "transaction_id": newerTx})
+	located, err := runFinancialHistoryQuery(canonical(find))
+	result, _ := located["result"].(map[string]any)
+	match, _ := result["match"].(map[string]any)
+	if err != nil || match["block"] != newerID {
+		t.Fatal("fixture hash lookup did not return the newer block", err)
+	}
+	volume := requests[0]
+	volume.Action = "volume"
+	volume.Selector = canonical(financialVolumeSelector{Start: 3, Limit: 1, Previous: newerID})
+	volumeBefore, err := runFinancialHistoryQuery(canonical(volume))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, ok := volumeBefore["result"].(financialVolumePage)
+	if !ok || page.Start != 3 || page.End != 3 || page.Atomic != "5" || page.Applied != 1 || page.LastBlock != latestID {
+		t.Fatal("fixture did not return the exact later payment volume", page)
+	}
+	file, err := os.OpenFile(segmentPath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := file.WriteAt([]byte{original[0] ^ 1}, reference.Offset+6+int64(len(key)))
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for index, request := range requests {
+		result, err := runFinancialHistoryQuery(canonical(request))
+		if err != nil || !bytes.Equal(canonical(result), before[index]) {
+			t.Fatal("unrelated payment bytes changed verified state proof", request.Action, err)
+		}
+	}
+	if result, err := runFinancialHistoryQuery(canonical(find)); err != nil || !bytes.Equal(canonical(result), canonical(located)) {
+		t.Fatal("an older unread archive payload changed the newer hash lookup", err)
+	}
+	find.Selector = canonical(map[string]string{"start": "1", "transaction_id": newerTx})
+	if _, err := runFinancialHistoryQuery(canonical(find)); err == nil {
+		t.Fatal("search returned absence without verifying a visited archive")
+	}
+	if result, err := runFinancialHistoryQuery(canonical(volume)); err != nil || !bytes.Equal(canonical(result), canonical(volumeBefore)) {
+		t.Fatal("an unrelated earlier payload changed the verified volume page", err)
+	}
+	volume.Selector = canonical(financialVolumeSelector{Start: 2, Limit: 1, Previous: id})
+	if _, err := runFinancialHistoryQuery(canonical(volume)); err == nil {
+		t.Fatal("volume continued without authenticating its predecessor")
+	}
+	volume.Selector = canonical(financialVolumeSelector{Start: 1, Limit: 1})
+	if _, err := runFinancialHistoryQuery(canonical(volume)); err == nil {
+		t.Fatal("volume accepted a damaged selected archive")
+	}
+
+	db, err := leveldb.OpenFile(filepath.Join(root, "gg-financial-dag.leveldb"), &opt.Options{ErrorIfMissing: true, Strict: opt.StrictAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var corrupt leveldb.Batch
+	corrupt.Put([]byte(financialAccountPrefix+packet.State.AccountTree.Hash), []byte(`{}`))
+	corrupt.Put([]byte(protocolRegistryPrefix+producerRoot.Hash), []byte(`{}`))
+	if err := errors.Join(db.Write(&corrupt, nil), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range requests {
+		if _, err := runFinancialHistoryQuery(canonical(request)); err == nil {
+			t.Fatal("invalid selected state record returned a proof", request.Action)
+		}
+	}
+}
+
+func TestFinancialHistoryDescriptorSampleAuthenticatesPrefixAndSelectedFiles(t *testing.T) {
+	ctx := context.Background()
+	app, backend, _, _ := historyPublicFixture(t)
+	history := backend.store.history
+	historySealAll(t, backend.store)
+	for i := 0; i < 8 && history.head.Segments < 8; i++ {
+		commitFinancialSDK(t, app, nil)
+		historySealAll(t, backend.store)
+	}
+	if history.head.Segments < 8 {
+		t.Fatal("fixture did not create unsampled interior segments")
+	}
+	validate := func() error {
+		backend.store.mu.Lock()
+		defer backend.store.mu.Unlock()
+		return history.validate(ctx)
+	}
+	if err := validate(); err != nil {
+		t.Fatal(err)
+	}
+	commitment := history.auditedDescriptors
+	if commitment.Segments != history.head.Segments || !canonicalFinancialHex(commitment.Digest) {
+		t.Fatal("full archive validation did not produce an exact descriptor commitment")
+	}
+	check := func(expected financialHistoryDescriptorCommitment) error {
+		backend.store.mu.Lock()
+		defer backend.store.mu.Unlock()
+		return history.validateWithDescriptorAudit(ctx, &expected, bytes.NewReader(make([]byte, 16)))
+	}
+	if err := check(commitment); err != nil || !history.usingDescriptorAudit {
+		t.Fatal("valid archived prefix did not enable the sampled path", err)
+	}
+
+	// With these fixed draws, segments 3 and 4 are inspected along with both
+	// ends. Changing an unsampled descriptor's claimed Merkle root is still
+	// detected, even if its claimed file digest and links are left untouched.
+	get := func(key string) ([]byte, error) { return history.db.Get([]byte(key), nil) }
+	descriptor, err := history.segment(get, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := canonical(descriptor)
+	descriptor.Header.Root = DagZero
+	if bytes.Equal(original, canonical(descriptor)) {
+		t.Fatal("descriptor mutation did not change bytes")
+	}
+	key := []byte(historySegmentKey(5))
+	if err := history.db.Put(key, canonical(descriptor), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(commitment); !errors.Is(err, errFinancialHistory) || history.usingDescriptorAudit || history.auditedDescriptors.Digest != "" {
+		t.Fatalf("changed unsampled descriptor got %v", err)
+	}
+	if err := history.db.Put(key, original, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := validate(); err != nil || history.auditedDescriptors != commitment {
+		t.Fatalf("restored descriptors changed the commitment: %v", err)
+	}
+
+	commitFinancialSDK(t, app, nil)
+	historySealAll(t, backend.store)
+	advanced, available := history.liveDescriptorCommitment()
+	if !available || advanced.Segments <= commitment.Segments || advanced.Segments != history.head.Segments ||
+		advanced.Digest == commitment.Digest || history.archivedCutHeight != app.state.Height {
+		t.Fatal("confirmed segment append did not advance the archived descriptor commitment")
+	}
+	if err := check(commitment); err != nil {
+		t.Fatal("same certified prefix rejected after append", err)
+	}
+	if history.auditedDescriptors != advanced {
+		t.Fatal("warm validation disagreed with the incrementally checked descriptor commitment")
+	}
+	if err := validate(); err != nil || history.auditedDescriptors != advanced || history.usingDescriptorAudit {
+		t.Fatalf("full validation disagreed with the warm catalog or kept using the audit: %v", err)
+	}
+
+	open := func(expected *financialHistoryDescriptorCommitment) (*financialHistory, error) {
+		backend.store.mu.Lock()
+		defer backend.store.mu.Unlock()
+		return openFinancialHistoryWithAudit(ctx, history.db, history.root, history.anchor, history.source, true, expected)
+	}
+	warm, err := open(&commitment)
+	if err != nil || !warm.usingDescriptorAudit || warm.auditedDescriptors != advanced ||
+		warm.archivedBytes != history.archivedBytes || warm.archivedOriginals != history.archivedOriginals || warm.activeBytes != history.activeBytes {
+		t.Fatal("real archive open did not preserve cold audit counts and cut", err)
+	}
+	invalid := commitment
+	invalid.Digest = DagZero
+	if opened, err := open(&invalid); !errors.Is(err, errFinancialHistory) || opened != nil {
+		t.Fatal("bad commitment returned a usable archive", err)
+	}
+	pending := descriptor
+	pending.Header.Segment = history.head.Segments + 1
+	pending.Header.Previous = history.head.Digest
+	intentKey := []byte("zs/intent")
+	if err := history.db.Put(intentKey, canonical(pending), nil); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := open(&commitment); !errors.Is(err, errFinancialHistory) || opened != nil {
+		t.Fatal("active archive intent unexpectedly used warm validation", err)
+	}
+	if opened, err := open(nil); err != nil || opened.usingDescriptorAudit || opened.pending == nil {
+		t.Fatal("pending archive intent lost the existing cold recovery path", err)
+	}
+	if err := history.db.Delete(intentKey, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, sequence := range []uint64{1, 4, commitment.Segments, commitment.Segments + 1, 5} {
+		segment, err := history.segment(get, sequence)
+		if err != nil {
+			t.Fatal(err)
+		}
+		records, err := history.inspectFile(ctx, segment, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(history.directory(), historySegmentName(sequence))
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := bytes.Clone(raw)
+		record := records[0]
+		changed[record.offset+6+int64(len(record.key))] ^= 1
+		if err := os.WriteFile(path, changed, 0600); err != nil {
+			t.Fatal(err)
+		}
+		err = check(commitment)
+		if sequence == 5 {
+			if err != nil || !history.usingDescriptorAudit {
+				t.Fatal("warm validation read historical payload outside its sample", err)
+			}
+			if _, err := warm.get(ctx, record.key); !errors.Is(err, errFinancialHistory) || !warm.failed.Load() {
+				t.Fatal("corrupt unsampled body passed later read verification", err)
+			}
+		} else if !errors.Is(err, errFinancialHistory) || history.usingDescriptorAudit {
+			t.Fatalf("corrupt sampled or suffix segment %d passed warm validation: %v", sequence, err)
+		}
+		if err := validate(); !errors.Is(err, errFinancialHistory) || history.auditedDescriptors.Digest != "" {
+			t.Fatalf("cold validation accepted corrupt segment %d or kept its commitment: %v", sequence, err)
+		}
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Namespace checks still require every expected archive file to exist.
+	path := filepath.Join(history.directory(), historySegmentName(5))
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(commitment); !errors.Is(err, errFinancialHistory) || history.usingDescriptorAudit {
+		t.Fatal("missing unsampled archive file passed warm validation", err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := validate(); err != nil {
+		t.Fatal("restored archive rejected", err)
+	}
+}
+
+func TestFinancialHistoryAuditedOpenChecksActiveQueueAndRejectsUnindexedOriginalOnRead(t *testing.T) {
+	ctx := context.Background()
+	app, backend, _, _ := historyPublicFixture(t)
+	store := backend.store
+	historySealAll(t, store)
+	checkpoint, ok := store.history.liveDescriptorCommitment()
+	if !ok || checkpoint.Segments == 0 {
+		t.Fatal("missing archived prefix")
+	}
+	archivedKey := financialHeightKey(app.state.Height)
+	archivedOriginal, err := store.history.get(ctx, archivedKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitFinancialSDK(t, app, nil)
+	activeKey := financialHeightKey(app.state.Height)
+	activeOriginal, err := store.history.get(ctx, activeKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(expected *financialHistoryDescriptorCommitment) (*financialHistory, error) {
+		return openFinancialHistoryWithAudit(ctx, store.db, store.history.root, store.history.anchor, store.history.source, true, expected)
+	}
+	// A raw record outside the active index must still be detected by a cold
+	// inventory. It must never be returned as an original in an audited view.
+	unindexed := financialHeightKey(app.state.Height + 1)
+	if err := store.db.Put([]byte(unindexed), activeOriginal, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(nil); !errors.Is(err, errFinancialHistory) {
+		t.Fatal("cold inventory missed a physical record without an active index entry", err)
+	}
+	warm, err := open(&checkpoint)
+	if err != nil || !warm.usingDescriptorAudit || warm.activeBytes != store.history.activeBytes {
+		t.Fatal("audited open did not use the active index", err)
+	}
+	for key, want := range map[string][]byte{archivedKey: archivedOriginal, activeKey: activeOriginal} {
+		if got, err := warm.get(ctx, key); err != nil || !bytes.Equal(got, want) {
+			t.Fatal("audited lookup changed an existing original", err)
+		}
+	}
+	if _, err := warm.get(ctx, unindexed); !errors.Is(err, errFinancialHistory) || !warm.failed.Load() {
+		t.Fatal("audited lookup exposed an unindexed raw original or failed to latch corruption", err)
+	}
+	if err := store.db.Delete([]byte(unindexed), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.Put([]byte(financialHistoryActive+activeKey), make([]byte, 8), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(&checkpoint); !errors.Is(err, errFinancialHistory) {
+		t.Fatal("audited open accepted an invalid active index entry", err)
+	}
+}
+
+func TestFinancialHistorySampleSequencesKeepEndsAndDrawDistinctInterior(t *testing.T) {
+	for segments := uint64(0); segments <= 6; segments++ {
+		selected, err := financialHistorySampleSequences(segments, bytes.NewReader(nil))
+		if err != nil || uint64(len(selected)) != segments {
+			t.Fatalf("small archive %d: %v, %v", segments, selected, err)
+		}
+		for index, sequence := range selected {
+			if sequence != uint64(index)+1 {
+				t.Fatalf("small archive %d: %v", segments, selected)
+			}
+		}
+	}
+	// Every one of the three unordered pairs among three interior positions
+	// must occur twice across the six equally probable ordered draws.
+	seen := make(map[[2]uint64]int)
+	for first := byte(0); first < 3; first++ {
+		for second := byte(0); second < 2; second++ {
+			selected, err := financialHistorySampleSequences(7, bytes.NewReader([]byte{first, second}))
+			if err != nil || len(selected) != 6 || selected[0] != 1 || selected[1] != 2 || selected[2] < 3 || selected[2] >= selected[3] || selected[3] > 5 || selected[4] != 6 || selected[5] != 7 {
+				t.Fatalf("invalid sample for draws %d and %d: %v, %v", first, second, selected, err)
+			}
+			seen[[2]uint64{selected[2], selected[3]}]++
+		}
+	}
+	if len(seen) != 3 {
+		t.Fatalf("some middle pairs are never selected: %v", seen)
+	}
+	for pair, count := range seen {
+		if count != 2 {
+			t.Fatalf("biased pair %v selected %d times", pair, count)
+		}
+	}
+	if _, err := financialHistorySampleSequences(7, bytes.NewReader(nil)); !errors.Is(err, io.EOF) {
+		t.Fatalf("unavailable randomness got %v", err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"math/rand"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -217,13 +218,13 @@ func TestAccountWorkspaceCancellationBudgetFallbackAndCorruptionNeverMutateBase(
 			continue
 		}
 		balance, _ := financialAccountAmount(account.Balance, tree.rules.MaxTotal)
-		batch.rows[address] = &protocolAccountDelta{address: address, balance: balance, originalBalance: balance, nonce: account.Nonce + 1, exists: true, wasPresent: true, dirty: true}
+		batch.rows[address] = &protocolAccountDelta{balance: balance, originalBalance: balance, nonce: account.Nonce + 1, exists: true, wasPresent: true, dirty: true}
 	}
 	// Ensure the cancellation path has real writes even if fixture key ranges
 	// evolve: the currently authenticated root account is always present.
 	root := tree.root.node.Account
 	balance, _ := financialAccountAmount(root.Balance, tree.rules.MaxTotal)
-	batch.rows[root.Address] = &protocolAccountDelta{address: root.Address, balance: balance, originalBalance: balance, nonce: root.Nonce + 1, exists: true, wasPresent: true, dirty: true}
+	batch.rows[root.Address] = &protocolAccountDelta{balance: balance, originalBalance: balance, nonce: root.Nonce + 1, exists: true, wasPresent: true, dirty: true}
 	addresses := workspaceAddresses(batch)
 	for _, cut := range []int{1, 3, 9, 21, 60} {
 		controlled := &workspaceCancelContext{Context: ctx, remaining: cut}
@@ -313,6 +314,13 @@ func TestAccountWorkspaceFreezeCancellationRulesAndPublicAliasesStayStrict(t *te
 			t.Fatal("old immutable value mutated")
 		}
 	}
+	// Another valid public key cannot inherit the original account's check.
+	work.root.owned.account.Address = financialAccountTestAddress(900000)
+	result, err = work.freeze(ctx)
+	if !errors.Is(err, errFinancialAccount) || result.root.link != tree.root.link {
+		t.Fatal("substituted account address reused a workspace check", err)
+	}
+	work.root.owned.account.Address = account.Address
 	work.base.rules.MaxTotal++
 	if _, err = work.freeze(ctx); err == nil {
 		t.Fatal("changed workspace base rules accepted")
@@ -509,7 +517,7 @@ func TestAccountWorkspacePreflightBoundsKeep5000SmallBaseCasesEligible(t *testin
 			t.Fatal(index, err)
 		}
 		balance, _ := financialAccountAmount(account.Balance, tree.rules.MaxTotal)
-		batch.rows[address] = &protocolAccountDelta{address: address, balance: balance, originalBalance: balance,
+		batch.rows[address] = &protocolAccountDelta{balance: balance, originalBalance: balance,
 			nonce: account.Nonce + 1, exists: true, wasPresent: true, dirty: true}
 	}
 	eligible, bound, err := batch.workspaceEligibility(ctx, workspaceAddresses(batch), financialAccountWorkspaceBytes)
@@ -579,5 +587,49 @@ func TestAccountWorkspacePreflightLargeSparseNewUsesOldPathWithoutCOWTraversal(t
 		if !bytes.Equal(raw, disk[hash]) {
 			t.Fatal("original backing bytes mutated", hash)
 		}
+	}
+}
+
+func TestAccountWorkspaceFreezesBoundedSlicesInOriginalOrder(t *testing.T) {
+	ctx := context.Background()
+	tree := financialAccountTestTree(t, 480)
+	cold, _ := financialAccountTestDisk(t, tree)
+	batch := newProtocolMoneyBatch(cold)
+	sender, fee := financialAccountTestAddress(0), "0"
+	for i := 0; i < 420; i++ {
+		recipient := financialAccountTestAddress(951000 + i)
+		envelope := Envelope{Body: Body{Sender: sender, Recipient: recipient, Amount: "1",
+			MaxFee: &fee, Nonce: uint64(i), Version: 2}}
+		if outcome, err := batch.apply(ctx, envelope, 0); err != nil || outcome != "APPLIED" {
+			t.Fatal(i, outcome, err)
+		}
+	}
+	addresses := workspaceAddresses(batch)
+	limit := financialAccountWorkspaceReserve + 256*financialAccountWorkspaceNodeCharge()
+	if eligible, bound, err := batch.workspaceEligibility(ctx, addresses, limit); err != nil || eligible || bound <= 256 {
+		t.Fatal("fixture must exhaust one workspace", eligible, bound, err)
+	}
+	// The 420 new leaves alone exceed the 256-node limit. Success therefore
+	// requires intermediate freezes with the unchanged update order.
+	actual, used, err := batch.finishWorkspace(ctx, addresses, limit)
+	if err != nil || !used {
+		t.Fatal("large batch did not complete within the workspace limit", used, err)
+	}
+	expected, err := workspaceReferenceFinish(ctx, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compareWorkspaceTrees(t, actual, expected)
+	if cold.root.link != tree.root.link {
+		t.Fatal("update mutated the original root")
+	}
+
+	// A malformed final delta after the intermediate freezes cannot publish
+	// the prefix or turn the failure into a private budget miss.
+	bad := strings.Repeat("f", 64)
+	batch.rows[bad] = &protocolAccountDelta{checkedAddress: financialAccountTestAddress(0), balance: 1, exists: true, dirty: true}
+	failed, used, err := batch.finishWorkspace(ctx, workspaceAddresses(batch), limit)
+	if !errors.Is(err, errFinancialAccount) || used || failed.root.link != cold.root.link {
+		t.Fatal("malformed delta exposed a partial workspace result", used, err)
 	}
 }

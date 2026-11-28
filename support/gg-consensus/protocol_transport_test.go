@@ -48,6 +48,66 @@ type protocolZeroWriter struct{}
 
 func (protocolZeroWriter) Write([]byte) (int, error) { return 0, nil }
 
+type protocolTransportDeadlineFixture struct {
+	net.Conn
+	t                           *testing.T
+	frames                      *bytes.Reader
+	firstRead, lastRead         time.Time
+	readDeadline, writeDeadline time.Time
+}
+
+func (socket *protocolTransportDeadlineFixture) SetReadDeadline(deadline time.Time) error {
+	socket.readDeadline = deadline
+	return nil
+}
+
+func (socket *protocolTransportDeadlineFixture) SetWriteDeadline(deadline time.Time) error {
+	socket.writeDeadline = deadline
+	return nil
+}
+
+func (socket *protocolTransportDeadlineFixture) Read(data []byte) (int, error) {
+	socket.t.Helper()
+	if socket.readDeadline.IsZero() || !socket.writeDeadline.IsZero() {
+		socket.t.Fatal("idle read and active response deadlines overlap")
+	}
+	if socket.firstRead.IsZero() {
+		socket.firstRead = time.Now()
+	}
+	count, err := socket.frames.Read(data)
+	socket.lastRead = time.Now()
+	return count, err
+}
+
+func TestProtocolTransportStartsActiveDeadlineAfterValidRequest(t *testing.T) {
+	genesis := strings.Repeat("a", 64)
+	for _, valid := range []bool{true, false} {
+		frame := protocolTransportFrame{Schema: "gg.protocol.transport-frame.v1", Event: "REQUEST", Genesis: genesis, ID: 2, Payload: json.RawMessage(`{"method":"state"}`)}
+		if !valid {
+			frame.ID++
+		}
+		socket := &protocolTransportDeadlineFixture{t: t, frames: bytes.NewReader(transportWire(canonical(frame)))}
+		started := time.Now()
+		received, err := readProtocolTransportRequest(socket, genesis, 1)
+		finished := time.Now()
+		if socket.readDeadline.Before(started.Add(30*time.Second)) || socket.readDeadline.After(socket.firstRead.Add(30*time.Second)) {
+			t.Fatal("idle deadline was not set before reading for 30 seconds")
+		}
+		if !valid {
+			if !errors.Is(err, errProtocolTransport) || !socket.writeDeadline.IsZero() {
+				t.Fatal("an invalid request opened an active response window", err)
+			}
+			continue
+		}
+		if err != nil || received.ID != frame.ID || !bytes.Equal(received.Payload, frame.Payload) {
+			t.Fatal("valid request did not retain its data", err)
+		}
+		if socket.writeDeadline.Before(socket.lastRead.Add(30*time.Second)) || socket.writeDeadline.After(finished.Add(30*time.Second)) {
+			t.Fatal("active response did not get its own finite deadline after the read")
+		}
+	}
+}
+
 func TestProtocolTransportFramingBoundsTruncationAndShortWrites(t *testing.T) {
 	for name, raw := range map[string][]byte{
 		"empty-prefix": {}, "partial-prefix": {0, 0, 0}, "zero": {0, 0, 0, 0},
@@ -158,8 +218,8 @@ func TestProtocolTransportRealEncryptedPeerAndChainBinding(t *testing.T) {
 				request := protocolTransportFrame{Schema: "gg.protocol.transport-frame.v1", Event: "REQUEST", Genesis: anchor, ID: uint64(index + 1), Payload: payload}
 				written := make(chan error, 1)
 				go func() { written <- writeProtocolTransportFrame(client.connection, request) }()
-				raw, err := readProtocolTransportFrame(server.connection)
-				if err != nil || !bytes.Equal(raw, canonical(request)) {
+				received, err := readProtocolTransportRequest(server.connection, anchor, uint64(index))
+				if err != nil || !bytes.Equal(canonical(received), canonical(request)) {
 					t.Fatal("encrypted channel changed framed payload", err)
 				}
 				if err := <-written; err != nil {

@@ -57,9 +57,12 @@ class TerminalService:
         self._dag_engine=None
         self._lan_runtime=None
         self._protocol_runtime=None
+        self._terminal_session_deadline_ns=None
         self._publish_observation=bool(publish_observation)
         self._observation_publisher=None
+        self._observation_lock=threading.RLock()
         self._closed=False
+        self._closing=False
         self._portable=os.name!='nt'
         assets.bootstrap()
 
@@ -81,29 +84,48 @@ class TerminalService:
         return self._lan_runtime
 
     def _protocol(self):
-        if self._protocol_runtime is None:self._protocol_runtime=gg_protocol_runtime.ProtocolRuntime()
+        if self._protocol_runtime is None:
+            sink=self._publish_lan if self._publish_observation else None
+            self._protocol_runtime=gg_protocol_runtime.ProtocolRuntime(observation_sink=sink)
+            self._protocol_runtime.terminal_session_deadline_ns=self._terminal_session_deadline_ns
         return self._protocol_runtime
+
+    def set_terminal_session_deadline(self, deadline_ns):
+        """Share the running terminal's finite lifetime with its owned node."""
+        with self._lock:
+            self._terminal_session_deadline_ns=deadline_ns
+            if self._protocol_runtime is not None:
+                self._protocol_runtime.terminal_session_deadline_ns=deadline_ns
 
     def _publish_lan(self,body):
         if not self._publish_observation:return body
-        try:
-            if body.get('lan_setup',{}).get('active'):
-                if self._observation_publisher is None:
-                    from backend.local_node_observation import Publisher
-                    self._observation_publisher=Publisher()
-                self._observation_publisher.publish(body)
-                body['desktop_observation']={'state':'PUBLISHED','source':'OWNED_LOCAL_CLI','read_only':True}
-            elif self._observation_publisher is not None:self._observation_publisher.close()
-        except (OSError,ValueError) as error:
-            code=str(error)
-            body['desktop_observation']={'state':'UNAVAILABLE','error':code if re.fullmatch(r'GG_[A-Z0-9_]{1,80}',code) else type(error).__name__}
+        with self._observation_lock:
+            if self._closed or self._closing:return body
+            try:
+                if body.get('lan_setup',{}).get('active'):
+                    protocol = self._protocol_runtime
+                    if protocol is not None and getattr(protocol, '_local_validator_index', None) is not None:
+                        from backend.gg_testnet_plan_approval import publish_live_five_wallet_head
+                        publish_live_five_wallet_head(protocol, body)
+                    if self._observation_publisher is None:
+                        from backend.local_node_observation import Publisher
+                        self._observation_publisher=Publisher()
+                    self._observation_publisher.publish(body)
+                    body['desktop_observation']={'state':'PUBLISHED','source':'OWNED_LOCAL_CLI','read_only':True}
+                elif self._observation_publisher is not None:self._observation_publisher.close()
+            except (OSError,ValueError) as error:
+                code=str(error)
+                body['desktop_observation']={'state':'UNAVAILABLE','error':code if re.fullmatch(r'GG_[A-Z0-9_]{1,80}',code) else type(error).__name__}
         return body
 
-    def _wallet(self):
+    def _wallet(self,*,local_node=None):
         # The optional single-process desktop lab must not import a Rust SDK in
         # the minimal terminal edition. Native GG accounts are added below.
+        protocol=self._protocol_runtime
+        if local_node is None and protocol is not None and (protocol.active or protocol.owner is not None):
+            local_node=protocol.snapshot()
         state=assets.snapshot()
-        result=omni_wallet.snapshot(state,{'state':'NOT_CREATED'})
+        result=omni_wallet.snapshot(state,{'state':'NOT_CREATED'},local_node=local_node)
         result['positions']=result['rows']
         network=self._network().snapshot()
         for account in network.get('accounts',[]):
@@ -127,16 +149,19 @@ class TerminalService:
 
     def snapshot(self):
         with self._lock:
-            if self._closed:raise ValueError('TERMINAL_CLOSED')
+            if self._closed or self._closing:raise ValueError('TERMINAL_CLOSED')
             from backend import marketplace_contract,marketplace_discovery
             market=marketplace_contract.status_payload()
             market['public_catalog']=marketplace_discovery.snapshot()
             from backend import network_profiles
+            from backend.gg_native_resources import device_work_budget
             protocol_active=self._protocol_runtime is not None and self._protocol_runtime.active
-            lan=self._publish_lan(self._protocol_runtime.snapshot() if protocol_active else self._lan().snapshot())
-            return {'schema':'gg.terminal.status.v1','wallet':self._wallet(),'marketplace':market,
-                    'consensus':self._network().snapshot(),'parallel_dag':lan if protocol_active or self._lan().active else self._dag().snapshot(),'activity':assets.events(),
+            protocol_selected=self._protocol_runtime is not None and (protocol_active or self._protocol_runtime.owner is not None)
+            lan=self._publish_lan(self._protocol_runtime.snapshot() if protocol_selected else self._lan().snapshot())
+            return {'schema':'gg.terminal.status.v1','wallet':self._wallet(local_node=lan if protocol_selected else None),'marketplace':market,
+                    'consensus':self._network().snapshot(),'parallel_dag':lan if protocol_selected or self._lan().active else self._dag().snapshot(),'activity':assets.events(),
                     'network_readiness':network_profiles.snapshot(),'lan_dag':lan,
+                    'device_work_budget':None if protocol_active else device_work_budget(),
                     'commands':list(COMMANDS),'platform':os.name}
 
     def _password(self,prompt,*,repeat=False,domain='WALLET'):
@@ -306,7 +331,7 @@ class TerminalService:
 
     def dispatch(self,command,args=None):
         with self._lock:
-            if self._closed:raise ValueError('TERMINAL_CLOSED')
+            if self._closed or self._closing:raise ValueError('TERMINAL_CLOSED')
             if args is None:args={}
             if (command not in COMMANDS or not isinstance(args,dict)
                 or set(args)-set(COMMANDS[command])):raise ValueError('TERMINAL_COMMAND_ARGUMENTS')
@@ -316,7 +341,7 @@ class TerminalService:
             if command=='status':return self.snapshot()
             if command=='activity':return {'activity':assets.events()}
             if command.startswith('protocol.'):
-                if command in {'protocol.node_start','protocol.light_start','protocol.run','protocol.replica_restore_start'} and (self._lan().active or self._dag_engine is not None and self._dag_engine.snapshot().get('state')!='STOPPED'):
+                if command in {'protocol.node_start','protocol.light_start','protocol.run','protocol.connect','protocol.replica_restore_start','protocol.local_validator_start'} and (self._lan().active or self._dag_engine is not None and self._dag_engine.snapshot().get('state')!='STOPPED'):
                     raise ValueError('GG_PROTOCOL_STOP_OTHER_OWNED_NETWORK_FIRST')
                 runtime=self._protocol();protected=self._portable and not runtime.unlocked(command,args)
                 if protected:
@@ -371,6 +396,11 @@ class TerminalService:
                     account=next((a for a in self._network().snapshot()['accounts'] if 'gg-test-'+str(a['index'])==args['account_id']),None)
                     if not account:raise ValueError('OMNI_ACCOUNT_NOT_FOUND')
                     return {'chain_id':self._network().snapshot()['chain_id'],'address':account['address'],'scope':'LOCAL_TEST'}
+                if str(args['account_id']).startswith('dagoblin-testnet:'):
+                    account=next((row for row in self._wallet()['accounts']
+                        if row['id']==args['account_id'] and row.get('scope')=='DAGOBLIN_TESTNET'),None)
+                    if not account:raise ValueError('OMNI_ACCOUNT_NOT_FOUND')
+                    return {name:account[name] for name in ('chain_id','address','label','scope')}
                 account=next((a for a in assets.snapshot()['accounts'] if a['id']==args['account_id']),None)
                 if not account:raise ValueError('OMNI_ACCOUNT_NOT_FOUND')
                 return {'chain_id':account['chain_id'],'address':account['address'],'label':account['label']}
@@ -458,17 +488,22 @@ class TerminalService:
                     rows=market.load_catalog();return market.listing_proof(rows,args['id'])
             raise ValueError('TERMINAL_COMMAND_UNKNOWN')
 
+    def request_stop(self):
+        """Cancel owned work without waiting behind its command lane."""
+        if self._lan_runtime is not None:self._lan_runtime.request_stop()
+        if self._protocol_runtime is not None:self._protocol_runtime.request_stop()
+
     def close(self):
         # Signal the owned sockets/workers before waiting for an ordinary
         # command holding the service lane. Cleanup then joins in this lane.
-        if self._lan_runtime is not None:self._lan_runtime.request_stop()
-        if self._protocol_runtime is not None:self._protocol_runtime.request_stop()
+        self.request_stop()
         with self._lock:
             if self._closed:return
-            self._closed=True
-            if self._observation_publisher is not None:
-                try:self._observation_publisher.close()
-                except OSError:pass
+            self._closing=True
+            with self._observation_lock:
+                if self._observation_publisher is not None:
+                    try:self._observation_publisher.close()
+                    except OSError:pass
             if self._lan_runtime is not None:self._lan_runtime.stop()
             if self._protocol_runtime is not None:self._protocol_runtime.close()
             if self._owns_dag:
@@ -476,3 +511,5 @@ class TerminalService:
             if self._owns_network:
                 self._network().stop()
                 self._owns_network=False
+            self._closed=True
+            self._closing=False

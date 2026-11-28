@@ -37,6 +37,8 @@ MAX_PAGES = 512
 MAX_NODES = 320
 MAX_EDGES = 1024
 MAX_TERMS = 48
+MAX_RELATIONS = 512
+RELATION_TYPES = {"SUPPORTS", "CONTRADICTS", "INTERPRETATION"}
 TEXT_TYPES = {".md", ".txt", ".rst", ".json"}
 IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".webp"}
 SUPPORTED_TYPES = TEXT_TYPES | IMAGE_TYPES | {".pdf"}
@@ -44,6 +46,10 @@ SKIP_DIRS = {".git", ".ssh", ".aws", ".azure", ".codex", ".grok", ".env",
              ".venv", ".venv-windows", "node_modules", "__pycache__", ".runtime"}
 _WORDS = re.compile(r"[^\W\d_][\w-]{2,}", re.UNICODE)
 _SEARCH_WORDS = re.compile(r"\w+(?:-\w+)*", re.UNICODE)
+_QUESTION_WORDS = {"vad", "hur", "var", "när", "vilken", "vilka", "what", "how", "where", "when", "which"}
+_QUERY_FILLERS = {"is", "are", "does", "do", "could", "would", "the", "a", "an", "of", "for",
+                  "to", "in", "on", "can", "please", "är", "en", "ett", "det", "den", "de",
+                  "jag", "du", "man", "finns", "kan", "om", "för", "på", "med"}
 _STOP = set((
     "the and for with that this from have has was were will can not but are you your "
     "into its their they them all any our out there when what which where who how "
@@ -110,6 +116,10 @@ def _db(root: Path | str | None):
             PRIMARY KEY(concept_id,source_id,page)
         );
         CREATE INDEX IF NOT EXISTS mention_source ON mentions(source_id,page);
+        CREATE TABLE IF NOT EXISTS relations(
+            id TEXT PRIMARY KEY, claim TEXT NOT NULL, relation_type TEXT NOT NULL,
+            citations TEXT NOT NULL, created REAL NOT NULL
+        );
     """)
     try:
         yield db
@@ -125,7 +135,7 @@ def _source(row: sqlite3.Row) -> dict[str, Any]:
     ocr = json.loads(row["ocr_pages"])
     return {"id": row["id"], "title": row["title"], "kind": row["kind"],
             "format": row["suffix"].lstrip(".").upper(), "pages": row["pages"],
-            "origin": row["origin"], "needs_ocr": ocr,
+            "origin": row["origin"], "revision": row["revision"], "needs_ocr": ocr,
             "status": "NEEDS_OCR" if ocr else "READY"}
 
 
@@ -134,7 +144,7 @@ def _source_node(source: dict[str, Any]) -> dict[str, Any]:
             "source_count": 1, "summary": ("Importerad bild, utan automatisk tolkning."
                 if source["kind"] == "OBJECT" else "Importerad källa med sidreferenser."),
             "source_id": source["id"], "pages": source["pages"],
-            "format": source["format"], "needs_ocr": source["needs_ocr"]}
+            "format": source["format"], "revision": source["revision"], "needs_ocr": source["needs_ocr"]}
 
 
 def _valid_input(raw: str | Path) -> Path:
@@ -364,7 +374,125 @@ def _excerpt(text: str, query: str = "", limit: int = 900) -> str:
     return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
-def snapshot(query="", kind="ALL", *, root=None) -> dict[str, Any]:
+def _relation_text(value, limit: int, reason: str) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit or "\0" in value:
+        raise ValueError(reason)
+    return value.strip()
+
+
+def _relation_record(row, db, current: dict) -> dict:
+    try:
+        citations = json.loads(row["citations"])
+        if not isinstance(citations, list) or not citations:
+            raise ValueError("RELATION_CITATIONS_INVALID")
+    except (ValueError, TypeError):
+        citations = []
+    checked = []
+    for citation in citations:
+        if not isinstance(citation, dict):
+            continue
+        item = dict(citation)
+        key = (item.get("source_id"), item.get("page"))
+        if key not in current:
+            current[key] = db.execute("""SELECT s.revision,s.title FROM sources s
+                JOIN pages p ON p.source_id=s.id WHERE s.id=? AND p.page=?""", key).fetchone()
+        source = current[key]
+        item["current_revision"] = source["revision"] if source else ""
+        item["stale"] = not source or item.get("revision") != source["revision"]
+        item["status"] = "UNAVAILABLE" if not source else "STALE" if item["stale"] else "CURRENT"
+        checked.append(item)
+    unavailable = not checked or any(c["status"] == "UNAVAILABLE" for c in checked)
+    stale = any(c["stale"] for c in checked)
+    status = ("UNAVAILABLE" if unavailable else "STALE" if stale else
+              "PROPOSED" if row["relation_type"] == "INTERPRETATION" else "SOURCE_BOUND")
+    return {"id": row["id"], "claim": row["claim"], "relation_type": row["relation_type"],
+            "status": status, "quote_validation": "QUOTE_IDENTITY_ONLY", "citations": checked,
+            "created": row["created"]}
+
+
+def _relations(db, source_id: str = "", query: str = "", limit: int = 32) -> dict:
+    current = {}
+    values = [_relation_record(row, db, current) for row in db.execute(
+        "SELECT * FROM relations ORDER BY created DESC,id LIMIT ?", (MAX_RELATIONS,))]
+    if source_id:
+        values = [r for r in values if any(c["source_id"] == source_id for c in r["citations"])]
+    if query:
+        folded = query.casefold()
+        values = [r for r in values if folded in (r["claim"] + " " + " ".join(
+            c.get("source_title", "") + " " + c.get("quote", "") for c in r["citations"])).casefold()]
+    counts = {"total": len(values), "stale": sum(r["status"] == "STALE" for r in values),
+              "unavailable": sum(r["status"] == "UNAVAILABLE" for r in values),
+              "proposed": sum(r["status"] == "PROPOSED" for r in values)}
+    return {"relations": values[:limit], "relation_counts": counts,
+            "relations_limited": len(values) > limit}
+
+
+def relations(source_id="", query="", *, root=None, limit=32) -> dict[str, Any]:
+    """Read declared relationships; citation identity is not a truth judgment."""
+    if (not isinstance(source_id, str) or len(source_id) > 160 or
+            not isinstance(query, str) or len(query) > 300 or "\0" in source_id + query or
+            type(limit) is not int or not 1 <= limit <= 64):
+        return _result("ERROR", reason="INVALID_RELATION_FILTER")
+    with _LOCK, _db(root) as db:
+        return _result("RELATIONS", **_relations(db, source_id, query, limit))
+
+
+def add_relation(payload, *, root=None) -> dict[str, Any]:
+    """Save an explicit claim and typed evidence, without promoting it to fact.
+
+    Relationships survive a source replacement so their original citations and
+    stale revisions remain inspectable. They are separate from literal mentions.
+    """
+    try:
+        if not isinstance(payload, dict):
+            raise ValueError("RELATION_PAYLOAD_INVALID")
+        claim = _relation_text(payload.get("claim"), 2000, "RELATION_CLAIM_INVALID")
+        relation_type = payload.get("relation_type")
+        if relation_type not in RELATION_TYPES:
+            raise ValueError("RELATION_TYPE_INVALID")
+        citations = payload.get("citations")
+        if not isinstance(citations, list) or not 1 <= len(citations) <= 4:
+            raise ValueError("RELATION_CITATIONS_REQUIRED")
+        with _LOCK, _db(root) as db:
+            db.execute("BEGIN IMMEDIATE")
+            checked = []
+            for raw in citations:
+                if not isinstance(raw, dict):
+                    raise ValueError("CITATION_INVALID")
+                source_id = _relation_text(raw.get("source_id"), 160, "CITATION_SOURCE_INVALID")
+                page = raw.get("page")
+                if type(page) is not int or not 1 <= page <= MAX_PAGES:
+                    raise ValueError("CITATION_PAGE_INVALID")
+                quote = _relation_text(raw.get("quote"), 2000, "CITATION_QUOTE_INVALID")
+                source = db.execute("""SELECT s.title,s.revision,p.text FROM sources s
+                    JOIN pages p ON p.source_id=s.id WHERE s.id=? AND p.page=?""",
+                                    (source_id, page)).fetchone()
+                if source is None:
+                    raise ValueError("CITATION_SOURCE_NOT_FOUND")
+                if raw.get("revision") and raw["revision"] != source["revision"]:
+                    raise ValueError("CITATION_SOURCE_CHANGED")
+                normalize = lambda text: " ".join(text.split())
+                if normalize(quote) not in normalize(source["text"]):
+                    raise ValueError("CITATION_QUOTE_NOT_ON_PAGE")
+                checked.append({"source_id": source_id, "source_title": source["title"],
+                                "page": page, "quote": quote, "revision": source["revision"],
+                                "quote_match": "WHITESPACE_NORMALIZED_CASE_SENSITIVE"})
+            content = json.dumps([claim, relation_type, checked], ensure_ascii=False, sort_keys=True)
+            relation_id = "relation-" + hashlib.sha256(content.encode("utf-8")).hexdigest()[:24]
+            previous = db.execute("SELECT * FROM relations WHERE id=?", (relation_id,)).fetchone()
+            if previous is None:
+                if db.execute("SELECT count(*) FROM relations").fetchone()[0] >= MAX_RELATIONS:
+                    raise ValueError("RELATION_COUNT_LIMIT")
+                db.execute("INSERT INTO relations VALUES(?,?,?,?,?)", (
+                    relation_id, claim, relation_type, json.dumps(checked, ensure_ascii=False), time.time()))
+            row = db.execute("SELECT * FROM relations WHERE id=?", (relation_id,)).fetchone()
+            return _result("RELATION_ADDED", cached=previous is not None,
+                           relation=_relation_record(row, db, {}))
+    except (ValueError, TypeError, sqlite3.Error, OSError) as exc:
+        return _result("ERROR", reason=str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
+
+
+def snapshot(query="", kind="ALL", *, root=None, question_terms=True) -> dict[str, Any]:
     """Return a bounded material map and full-text hits with exact page origins."""
     query = str(query or "").strip()
     kind = str(kind or "ALL").upper()
@@ -374,16 +502,32 @@ def snapshot(query="", kind="ALL", *, root=None) -> dict[str, Any]:
         all_sources = [_source(row) for row in db.execute("SELECT * FROM sources ORDER BY updated DESC")]
         hits = []
         words = _SEARCH_WORDS.findall(query)
+        matching_words = words[:12]
+        query_mode = "ALL_TERMS"
         if words:
-            expression = " AND ".join('"' + word.replace('"', '""') + '"' for word in words[:12])
             source_kind = kind if kind in {"SOURCE", "OBJECT"} else ""
-            for row in db.execute("""SELECT p.source_id,p.page,p.text,s.title FROM page_fts f
+
+            def search_rows(terms):
+                expression = " AND ".join('"' + word.replace('"', '""') + '"' for word in terms)
+                return list(db.execute("""SELECT p.source_id,p.page,p.text,s.title FROM page_fts f
                     JOIN pages p ON p.id=f.rowid JOIN sources s ON s.id=p.source_id
                     WHERE page_fts MATCH ? AND (?='' OR s.kind=?)
-                    ORDER BY bm25(page_fts) LIMIT 32""", (expression, source_kind, source_kind)):
+                    ORDER BY bm25(page_fts),s.id,p.page LIMIT 32""", (expression, source_kind, source_kind)))
+
+            found = search_rows(matching_words)
+            if not found and question_terms and words[0].casefold() in _QUESTION_WORDS:
+                # Concept-map stop words include meaningful domain terms and
+                # negations. Only explicit question grammar is omitted here.
+                content_words = [w for w in words if w.casefold() not in _QUERY_FILLERS | _QUESTION_WORDS][:12]
+                if content_words and content_words != matching_words:
+                    matching_words = content_words
+                    found = search_rows(matching_words)
+                    query_mode = "QUESTION_TERMS"
+            for row in found:
                 hits.append({"node_id": row["source_id"], "source_id": row["source_id"],
                              "source_title": row["title"], "page": row["page"],
-                             "text": _excerpt(row["text"], query)})
+                             "text": _excerpt(row["text"], " ".join(matching_words)),
+                             "query_mode": query_mode})
         source_ids = {h["source_id"] for h in hits}
         sources = [s for s in all_sources
                    if (kind not in {"SOURCE", "OBJECT"} or s["kind"] == kind)
@@ -418,14 +562,22 @@ def snapshot(query="", kind="ALL", *, root=None) -> dict[str, Any]:
         totals = {"sources": len(all_sources), "pages": sum(s["pages"] for s in all_sources),
                   "nodes": len(all_sources) + db.execute("SELECT count(*) FROM concepts").fetchone()[0],
                   "objects": sum(s["kind"] == "OBJECT" for s in all_sources)}
+        related = _relations(db, query=query)
     notices = []
+    if query_mode == "QUESTION_TERMS":
+        notices.append("Inga träffar på hela frågan. Sökningen utelämnar frågeord; alla återstående termer krävs.")
+    if len(words) > 12:
+        notices.append("Sökningen är begränsad till tolv söktermer.")
     ocr_count = sum(len(s["needs_ocr"]) for s in all_sources)
     if ocr_count:
         notices.append(f"{ocr_count} sidor saknar extraherbar text. Sidbilder finns; OCR har inte körts.")
     if totals["nodes"] > len(nodes) and not query and kind == "ALL":
         notices.append("Kartan visar ett urval. Sök för att hitta fler delar av materialet.")
     return _result("READY", nodes=nodes, edges=edges, sources=sources,
+                   **related,
                    counts=totals, hits=hits, notices=notices,
+                   query_mode=query_mode, matching_terms=matching_words,
+                   query_terms_limited=len(words) > 12,
                    limits={"files_per_import": MAX_FILES, "file_bytes": MAX_FILE_BYTES,
                            "pages_per_source": MAX_PAGES, "characters_per_source": MAX_TEXT_CHARS})
 
@@ -445,6 +597,7 @@ def detail(node_id, *, root=None) -> dict[str, Any]:
                       "provenance": "EXTRACTED", "concept_label": r["label"]} for r in db.execute(
                         "SELECT DISTINCT m.concept_id,c.label FROM mentions m JOIN concepts c ON c.id=m.concept_id WHERE m.source_id=? ORDER BY c.label LIMIT 48", (node_id,))]
             return _result("DETAIL", node=_source_node(source), source_id=node_id,
+                           **_relations(db, source_id=node_id),
                            pages=source["pages"], passages=passages, edges=edges,
                            total_passages=source["pages"], passages_limited=source["pages"] > 32,
                            needs_ocr=source["needs_ocr"])
@@ -459,6 +612,7 @@ def detail(node_id, *, root=None) -> dict[str, Any]:
         sources = list(dict.fromkeys(r["source_id"] for r in records))
         return _result("DETAIL", node={"id": node_id, "label": concept["label"], "kind": "CONCEPT",
             "source_count": len(sources), "summary": "Ordet nämns i dessa källor."}, passages=passages,
+            **_relations(db, query=concept["label"]),
             edges=[{"source": node_id, "target": sid, "label": "nämns i", "provenance": "EXTRACTED"} for sid in sources],
             total_passages=len(records), passages_limited=len(records) > 32)
 
@@ -481,10 +635,10 @@ def page_image(source_id, page=1, *, root=None) -> dict[str, Any]:
         if source["kind"] == "OBJECT":
             return _result("PAGE_READY", image_url=blob.as_uri(), source_id=source_id,
                            page=1, pages=1, width=item["width"], height=item["height"],
-                           source_title=source["title"], cached=True)
+                           source_title=source["title"], revision=revision, cached=True)
         if row["suffix"] != ".pdf":
             return _result("TEXT_READY", source_id=source_id, page=page, pages=row["pages"],
-                           source_title=source["title"], text=item["text"])
+                           source_title=source["title"], text=item["text"], revision=revision)
         rasters = target / "rasters"
         rasters.mkdir(exist_ok=True, mode=0o700)
         if is_link(rasters) or is_link(blob):
@@ -500,7 +654,7 @@ def page_image(source_id, page=1, *, root=None) -> dict[str, Any]:
                 temporary.unlink(missing_ok=True)
         return _result("PAGE_READY", image_url=output.as_uri(), source_id=source_id,
                        source_title=source["title"], page=page, pages=row["pages"],
-                       needs_ocr=page in source["needs_ocr"], cached=cached)
+                       needs_ocr=page in source["needs_ocr"], revision=revision, cached=cached)
     except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
         return _result("ERROR", reason=str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
 
@@ -519,4 +673,56 @@ def source_page(source_id, page=1, *, root=None) -> dict[str, Any]:
                 page=row["page"], pages=row["pages"], text=row["text"], revision=row["revision"],
                 needs_ocr=page in json.loads(row["ocr_pages"]))
     except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
+        return _result("ERROR", reason=str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
+
+
+def search_benchmark(payload, *, root=None) -> dict[str, Any]:
+    """Compare literal and question-word search on explicit frozen page labels.
+
+    References are validated before measurement. This is a lexical retrieval
+    evaluation, not a model benchmark or an assertion of semantic relevance.
+    """
+    try:
+        cases = payload.get("cases") if isinstance(payload, dict) else None
+        if not isinstance(cases, list) or not 1 <= len(cases) <= 32:
+            raise ValueError("BENCHMARK_CASES_REQUIRED")
+        validated = []
+        for case in cases:
+            if not isinstance(case, dict):
+                raise ValueError("BENCHMARK_CASE_INVALID")
+            query = _relation_text(case.get("query"), 300, "BENCHMARK_QUERY_INVALID")
+            expected = case.get("expected", [])
+            negative = case.get("expect_no_hits") is True
+            if not isinstance(expected, list) or len(expected) > 4 or bool(expected) == negative:
+                raise ValueError("BENCHMARK_EXPECTATION_REQUIRED")
+            references = []
+            for citation in expected:
+                if not isinstance(citation, dict) or type(citation.get("page")) is not int:
+                    raise ValueError("BENCHMARK_CITATION_INVALID")
+                source = source_page(citation.get("source_id"), citation["page"], root=root)
+                if source.get("status") != "PAGE_TEXT":
+                    raise ValueError("BENCHMARK_REFERENCE_UNAVAILABLE")
+                if not citation.get("revision") or citation["revision"] != source["revision"]:
+                    raise ValueError("BENCHMARK_REFERENCE_STALE")
+                quote = _relation_text(citation.get("quote"), 2000, "BENCHMARK_QUOTE_REQUIRED")
+                if quote not in source["text"]:
+                    raise ValueError("BENCHMARK_QUOTE_NOT_ON_PAGE")
+                references.append((citation["source_id"], citation["page"]))
+            validated.append((query, references, negative))
+        results = []
+        for query, expected, negative in validated:
+            row = {"query": query, "expect_no_hits": negative}
+            for name, mode in (("literal", False), ("question_terms", True)):
+                started = time.perf_counter()
+                result = snapshot(query, root=root, question_terms=mode)
+                found = {(h["source_id"], h["page"]) for h in result["hits"]}
+                row[name] = {"accepted": not found if negative else all(p in found for p in expected),
+                             "hits": len(found), "seconds": time.perf_counter() - started,
+                             "query_mode": result["query_mode"]}
+            results.append(row)
+        return _result("BENCHMARK_READY", cases=results, counts={"cases": len(results),
+                       "literal_accepted": sum(r["literal"]["accepted"] for r in results),
+                       "question_terms_accepted": sum(r["question_terms"]["accepted"] for r in results)},
+                       scope="Frozen source/page labels; local lexical search only. Latencies are this run, not a performance guarantee.")
+    except (ValueError, TypeError, sqlite3.Error, OSError) as exc:
         return _result("ERROR", reason=str(exc) if isinstance(exc, ValueError) else type(exc).__name__)

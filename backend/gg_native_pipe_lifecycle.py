@@ -228,18 +228,19 @@ class _ConstructionSlot:
         self.owner=owner
 
 
-# Fixed maximum membership. Five finite operations and four pre-publication
+# Fixed maximum membership. Six finite operations and four pre-publication
 # constructor owners; there is no dynamically growing global collection.
 LEGACY_VERIFY=_FiniteSlot(6)
 GENESIS_VALIDATE=_FiniteSlot(6)
 DAG_VERIFY=_FiniteSlot(5)
 FINANCIAL_HISTORY=_FiniteSlot(3)
 INDEX_TRANSITION=_FiniteSlot(5)
+WAL_REVIEW=_FiniteSlot(5)
 COMMITTEE_STREAM_INIT=_ConstructionSlot()
 COMMITTEE_CONTEXT_INIT=_ConstructionSlot()
 TRANSPORT_PIPE_INIT=_ConstructionSlot()
 TRANSPORT_SERVER_INIT=_ConstructionSlot()
-_FINITE_SLOTS=(LEGACY_VERIFY,GENESIS_VALIDATE,DAG_VERIFY,FINANCIAL_HISTORY,INDEX_TRANSITION)
+_FINITE_SLOTS=(LEGACY_VERIFY,GENESIS_VALIDATE,DAG_VERIFY,FINANCIAL_HISTORY,INDEX_TRANSITION,WAL_REVIEW)
 _CONSTRUCTION_SLOTS=(COMMITTEE_STREAM_INIT,COMMITTEE_CONTEXT_INIT,TRANSPORT_PIPE_INIT,TRANSPORT_SERVER_INIT)
 
 

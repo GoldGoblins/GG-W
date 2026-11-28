@@ -229,6 +229,36 @@ func TestOwnedAccountNodeHandlesRejectAliasParentRulesAndBoundsChanges(t *testin
 	}
 }
 
+func TestOwnedAccountAddressChecksRejectEd25519Identity(t *testing.T) {
+	ctx := context.Background()
+	tree := financialAccountTestTree(t, 7)
+	_, original := financialAccountTestDisk(t, tree)
+	bad := Account{Address: "01" + strings.Repeat("00", 31), Balance: "1"}
+
+	result, err := tree.set(ctx, bad)
+	if !errors.Is(err, errFinancialAccount) || result.root.link != tree.root.link {
+		t.Fatal("unchecked address entered the immutable update", err)
+	}
+	empty := financialAccountRef{link: financialAccountEmpty(tree.rulesHash)}
+	if _, err := tree.make(bad, empty, empty); !errors.Is(err, errFinancialAccount) {
+		t.Fatal("unchecked address entered the node builder", err)
+	}
+	forged := *tree.root.node
+	forged.Account.Address = bad.Address
+	if _, err := decodeFinancialAccountNode(canonical(forged), financialAccountNodeLink(forged), tree.rules); !errors.Is(err, errFinancialAccount) {
+		t.Fatal("unchecked address entered the raw node decoder", err)
+	}
+	_, staged := financialAccountTestDisk(t, result)
+	if len(staged) != len(original) {
+		t.Fatal("failed update changed the staged record count")
+	}
+	for hash, raw := range original {
+		if !bytes.Equal(staged[hash], raw) {
+			t.Fatal("failed update changed an existing staged node")
+		}
+	}
+}
+
 func TestOwnedAccountNodeRawDecodeCacheAndUncertifiedReaderStayStrict(t *testing.T) {
 	ctx := context.Background()
 	tree := financialAccountTestTree(t, 7)

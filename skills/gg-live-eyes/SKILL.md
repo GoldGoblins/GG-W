@@ -20,7 +20,7 @@ MCP image delivery also starts the existing Codex bitmap-history guard for its
 own home. That removes selected image payloads from durable rollouts after
 delivery; do not describe this as a guarantee that Codex never writes them.
 
-## Screen observation
+## Window and screen observation
 
 Use the `gg-eyes` MCP tools when connected. The same tools are callable here:
 
@@ -35,8 +35,12 @@ python3 -B gg-eyes stop
 ### Windows
 
 Run `gg-eyes.cmd` from the workspace (the `python3` Windows Store alias may
-not be a Python installation). `frame` and `clip --seconds 2 --fps 25` use a
-hidden, short-lived Win32/Pillow capture worker. It has a 256 MiB process memory
+not be a Python installation). `frame` and `clip --seconds 2 --fps 25` default
+to GG's own window, including when other apps cover it. This uses the installed
+Qt Windows.Graphics.Capture backend in a hidden, short-lived worker, without
+asking the app's UI thread to render. `--target screen` explicitly selects the
+primary screen through Win32/Pillow instead. There is no silent screen fallback.
+The worker has a 256 MiB process memory
 limit and an eight-second request deadline; a timeout stops only that helper
 and its descendants. The app's Qt UI is never asked to render a screenshot.
 The preview is at most 960×540, the JPEG ring at most 32 MiB / six seconds,
@@ -68,7 +72,14 @@ no frames survive the request. Inspect chronological clip sheets, or request a
 fresh detail frame instead.
 
 Both `frame` and `clip` accept `--region X Y WIDTH HEIGHT` on Windows. These
-are primary-screen physical pixels, selected from an inspected full frame.
+are physical pixels of the selected target, selected from an inspected full frame.
+GG-window images return `image_to_window` mapping directly to GG's logical
+client coordinates for its existing yellow pointer and virtual keyboard.
+Capture does not activate GG or move the physical mouse. Keep `gg-desk` input
+inside GG; use `gg-web` for its embedded page content. A minimized, replaced
+or ambiguous GG window fails clearly. Native embedded-child coverage must be
+verified visually for the surface being used. Static windows may produce fewer
+new frames than requested; inspect actual coverage rather than assuming 25 fps.
 Use a region to make moving details readable in the clip sheets. `frame --crop`
 still crops the returned image. The optional region is Windows-specific; omit
 it for Linux captures. Stop/end the observation workflow when the task ends.
@@ -100,7 +111,8 @@ The default latest frame uses native resolution, capped at 4096×2160. Motion
 frames, including `frame --age SECONDS`, are smaller previews. Crop coordinates
 refer to the requested frame's pixels, not to the preview's pixels by default.
 For pixel details crop the latest native frame rather than enlarging a preview.
-Use the returned `image_to_monitor` mapping when available; convert source size
+On Windows GG-window images use `image_to_window` directly. On screen images,
+use the returned `image_to_monitor` mapping when available; convert source size
 and monitor position and subtract the app window origin before driving the
 approved visible `gg-desk` mouse/keyboard. An image does not prove
 mesh integrity, correct weights, UVs, or animation data; inspect those directly

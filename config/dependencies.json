@@ -324,6 +324,17 @@
     "delivery": "user-installed weights outside source",
     "configuration": "model paths and container checks remain local; the desktop can start with a cloud TUI without weights"
   },
+  "knowledge_living_view": {
+    "provider": "Three.js",
+    "version": "0.187.0",
+    "package": "https://registry.npmjs.org/three/-/three-0.187.0.tgz",
+    "source": "https://github.com/mrdoob/three.js/tree/r187",
+    "license": "MIT",
+    "license_file": "qml/knowledge-cell/vendor/LICENSE-three.txt",
+    "modified": false,
+    "bundled": true,
+    "required_for": "the offline living cell illustration in KNOWLEDGE"
+  },
   "provider_authentication": "Each user signs in through the provider client; authentication files and tokens are never distributed.",
   "windows": {
     "python_environment": ".venv-windows",
@@ -367,7 +378,17 @@
       }
     },
     "native_libraries": "backend/native/windows-x86_64 or windows-arm64",
-    "linux_workers": "Configured Podman Linux VM; no host fallback without isolation"
+    "linux_workers": "Configured Podman Linux VM; no host fallback without isolation",
+    "terminal_dependency": {
+      "package": "pywinpty",
+      "version": "3.1.2",
+      "distribution": "https://pypi.org/project/pywinpty/3.1.2/",
+      "source": "https://github.com/andfoy/pywinpty",
+      "release_notes": "https://github.com/andfoy/pywinpty/releases/tag/v3.1.2",
+      "license": "MIT",
+      "bundled": false,
+      "reason": "ConPTY EOF detection after child exit is fixed in this version."
+    }
   },
   "crypto_runtime": {
     "openssl": {
@@ -452,7 +473,7 @@
     "go_language_version": "1.26.0",
     "windows_go": "go1.27.3 pinned archive with SHA256",
     "installation": "support/gg-consensus/install_toolchain.py",
-    "local_source_patch": "support/gg-consensus/sdk_patches.json; two mempool log arguments use TX hashes, and completed receive buffers above256KiB return to configured initial capacity; exact message bytes/limits and consensus rules unchanged; pinned upstream and whole derived SDK module hashes verified through a temporary modfile; deriving these patches does not rewrite the upstream module cache or application lockfiles",
+    "local_source_patch": "support/gg-consensus/sdk_patches.json; exact pinned hunks bound mempool log arguments and completed receive buffers, cancel disconnected peer waits, and bound reconnect registration/backoff. Demand-driven proof scheduling retains genesis and transaction proofs plus finite validator activation/proof blocks, then waits for new transactions or the bounded one-second proof-clock heartbeat instead of recursively creating idle clock-only proofs. Signature, quorum, proposal/block validation, application execution, state hashes and historical replay rules are preserved; message bytes/limits are preserved. Pinned upstream and whole derived SDK module hashes are verified through a temporary modfile; derivation does not rewrite the upstream module cache or application lockfiles",
     "security_dependency_review": {
       "report": "knowledge/research/dagoblin/dependency-security-review-2026-11-01.md",
       "database_snapshot": "2026-10-27T21:16:18Z",

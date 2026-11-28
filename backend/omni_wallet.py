@@ -4,6 +4,8 @@ No symbol-based price matching, no implied custody, no missing-balance zeroes.
 """
 from decimal import Decimal,InvalidOperation,localcontext
 import json
+import math
+import re
 import time
 from backend import omni_assets as store,crypto_explorer as markets
 MAX_POSITIONS=2048
@@ -36,7 +38,80 @@ def _valuation(atomic,decimals,market):
     except (InvalidOperation,ValueError,OverflowError):return None
 
 
-def snapshot(state=None,lab=None):
+def _testnet_wallet(dag,*,local=False):
+    """Project certified public data from the selected same-user node."""
+    from backend.gg_financial_wire import counter
+
+    dag=dag or {}
+    observation=dag.get('observation') or {}
+    node=dag.get('protocol_network') or {}
+    genesis=dag.get('genesis_hash','')
+    trusted_observation=(observation.get('source')=='LOCAL_CLI' and observation.get('read_only') is True
+        and observation.get('basis') in ('PUBLIC_STATUS_FROM_SAME_USER_OWNED_PROCESS',
+            'RETAINED_TESTNET_PRESENTATION_NOT_CURRENT_NETWORK_PROOF'))
+    if (dag.get('mode')!='FINANCIAL_SDK_CERTIFIED_VIEW' or dag.get('environment')!='TESTNET'
+            or not (local or trusted_observation)
+            or node.get('wallet_asset',{'symbol':'GG-TEST','decimals':6})!={'symbol':'GG-TEST','decimals':6}
+            or not isinstance(genesis,str) or not re.fullmatch(r'[a-f0-9]{64}',genesis)):
+        return [],[],[],[]
+
+    chain='dagoblin-testnet:'+genesis
+    scope='DAGOBLIN_TESTNET'
+    network={'id':chain,'name':'DAGoblin Testnet','family':'dagoblin_testnet'}
+    current=((local or observation.get('stale') is False and observation.get('historical') is False)
+        and node.get('active') is True and dag.get('connection_state')=='CONNECTED')
+    owned={(item.get('profile'),item.get('address')) for item in node.get('account_sources',[]) if isinstance(item,dict)}
+    balances={}
+    for account in dag.get('own_financial_accounts',[]):
+        address=account.get('address','')
+        height=account.get('certificate_height')
+        if ((account.get('profile'),address) not in owned or account.get('local') is not True
+                or account.get('verification_scope')!='SDK_CERTIFIED_ACCOUNT_MEMBERSHIP_OR_ABSENCE_NOT_FULL_HISTORY_REPLAY'
+                or not isinstance(address,str) or not re.fullmatch(r'[a-f0-9]{64}',address)
+                or account.get('exists') is not True or type(height) is not int or height<=0):
+            continue
+        try:atomic=counter(account.get('balance_atomic'))
+        except ValueError:continue
+        previous=balances.get(address)
+        if previous is None or height>previous[0]:
+            balances[address]=(height,atomic,account.get('label') or account['profile'],dag.get('certificate_received_at'),account['profile'])
+
+    events={}
+    for credit in dag.get('own_holder_credits',[]):
+        address=credit.get('address')
+        receipt=credit.get('receipt_key','')
+        height=credit.get('certificate_height')
+        observed=credit.get('observed_at')
+        if (credit.get('genesis_hash')!=genesis or address not in balances or type(height) is not int or height<=0
+                or not isinstance(receipt,str) or not re.fullmatch(r'[a-f0-9]{64}',receipt)
+                or type(observed) not in (float,int) or not math.isfinite(observed) or observed<=0):
+            continue
+        try:
+            gross=counter(credit.get('credited_atomic'),positive=True)
+            fee=counter(credit.get('fee_atomic'))
+            balance=counter(credit.get('balance_atomic'))
+        except ValueError:continue
+        old_height,_,label,_,profile=balances[address]
+        if height>old_height:balances[address]=(height,balance,label,observed,profile)
+        events[receipt]={'ts':observed,'kind':'UTDELNING','account_id':chain+'@'+address,'chain_id':chain,
+            'message':f"+{Decimal(gross).scaleb(-6):f} GG-TEST · Avgift {Decimal(fee).scaleb(-6):f} GG-TEST"}
+
+    positions=[];accounts=[]
+    for address,(height,atomic,label,observed,profile) in balances.items():
+        account_id=chain+'@'+address
+        asset_id=chain+'/native:GG-TEST'
+        account={'id':account_id,'chain_id':chain,'label':label,'address':'0x'+address,'scope':scope}
+        accounts.append(account)
+        positions.append({'id':asset_id+'@'+account_id,'asset_id':asset_id,'account_id':account_id,'chain_id':chain,
+            'network':network['name'],'symbol':'GG-TEST','name':'DAGoblin Testnet','address':account['address'],'label':label,
+            'atomic':str(atomic),'quantity':format(Decimal(atomic).scaleb(-6),'f'),'decimals':6,'value_usd':None,
+            'scope':scope,'signer_state':'LOCAL_NODE_PROOF','balance_state':'VERIFIED_READ','balance_current':current,
+            'certificate_height':height,'observed_at':observed,'genesis_hash':genesis,'profile':profile,
+            'holder_actions':local and current and dag.get('node_ready') is True})
+    return positions,accounts,[network] if accounts else [],list(events.values())
+
+
+def snapshot(state=None,lab=None,*,local_node=None):
     from backend import token_market_prices as prices
     from backend import wallet_mnemonic
     state=store.snapshot() if state is None else state
@@ -105,13 +180,17 @@ def snapshot(state=None,lab=None):
                 'lab_index':i,
                 'chain_id':lab['chain_id'],'symbol':'GG-LAB','network':'GG lokalt nätverkslabb','quantity':participant['balance'],'address':participant['address'],
                 'label':'GG labbkonto '+str(i+1),'balance_state':'LOCAL_LEDGER_VERIFIED','scope':'LOCAL_LAB','value_usd':None})
+    test_rows,test_accounts,test_networks,test_events=_testnet_wallet(
+        local_node if local_node is not None else state.get('parallel_dag'),local=local_node is not None)
+    rows.extend(test_rows)
+    position_count+=len(test_rows)
     with localcontext() as context:
         context.prec=420;total=sum((Decimal(r['value_usd']) for r in rows if r['value_usd'] is not None),Decimal(0))
     priced=sum(r['value_usd'] is not None for r in rows)
     for item in rows:
         if item.get('account_id') in setup: item.update(setup[item['account_id']])
-    account_rows=[dict(item,**setup.get(item['id'],{})) for item in accounts.values()]
-    return {'rows':rows,'lab_rows':lab_rows,'accounts':account_rows,'account_setup':setup,'networks':state['networks'],
+    account_rows=[dict(item,**setup.get(item['id'],{})) for item in accounts.values()]+test_accounts
+    return {'rows':rows,'lab_rows':lab_rows,'accounts':account_rows,'account_setup':setup,'networks':state['networks']+test_networks,
             'discovery_adapters':{n['id']:('SPL_AND_TOKEN_2022' if n['family']=='solana' else 'INDEXER_REQUIRED' if n['family']=='evm' else 'REGISTERED_ASSETS_ONLY') for n in state['networks']},
             'local_wallets':local_wallets,'discovery':discovery,'wallet_creation':'WINDOWS_ENCRYPTED_SOLANA' if __import__('os').name=='nt' else 'SECURE_STORAGE_ADAPTER_REQUIRED',
             'summary':_summary(rows,account_rows),
@@ -119,7 +198,8 @@ def snapshot(state=None,lab=None):
             'network_summaries':{chain:_summary([r for r in rows if r['chain_id']==chain],[a for a in account_rows if a['chain_id']==chain]) for chain in {a['chain_id'] for a in account_rows}},
             'known_value_usd':format(total,'f') if priced else None,'priced_count':priced,'unpriced_count':position_count-priced,
             'incomplete':priced<position_count,'truncated':count>MAX_POSITIONS or position_count>len(rows),
-            'position_count':position_count,'displayed_positions':len(rows),'observation_count':count,'events':state['events'],
+            'position_count':position_count,'displayed_positions':len(rows),'observation_count':count,
+            'events':sorted(state['events']+test_events,key=lambda row:row.get('ts') or 0),
             'price_policy':{'mode':'MANUAL_ONLY','minimum_refresh_seconds':60,'max_age_seconds':300,
                             'max_tokens_per_job':64,'scope':'ACTUAL_POSITIONS_FAVOURITES_OR_EXPLICIT_SELECTION'},
             'custody':'PUBLIC_WATCH_AND_SESSION_LAB','signing':'EXTERNAL_ADAPTER_REQUIRED','bridge':'NO_VERIFIED_ROUTE'}

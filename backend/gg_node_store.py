@@ -72,23 +72,29 @@ PROTOCOL_ACTIVE_INDEX="CREATE INDEX protocol_active ON protocol_cores(producer,s
 META_LIMITS={'descriptor':48*1024,'protected_keys':16384,'session':256*1024,'cursors':1024,'fault':128,'controls':600*1024,'head':4096}
 OPTIONAL_META_LIMITS={'consensus':544*1024,'peer_scans':8*1024,'order_index':272*1024,'segmented_producer':2*1024*1024,
     'financial_producer':2*1024*1024,
-    'protocol_producer':2*1024*1024,
-    'network_transition_pending':384*1024,'network_transition':384*1024}
+    'protocol_producer':2*1024*1024,'protocol_host':2*1024*1024,
+    'network_transition_pending':384*1024,'network_transition':384*1024,
+    'protocol_operation_ingress':2*1024*1024,'protocol_wallet_ingress':2*1024*1024}
 
 
 def pack(value):
     return json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode('ascii')
 
 
-def unpack(raw):
+def _decode_unique_json(raw):
+    """Parse strict key uniqueness before the caller checks canonical bytes."""
     def unique(pairs):
         result={}
         for key,value in pairs:
             if key in result:raise ValueError('GG_NODE_STORE_ENCODING')
             result[key]=value
         return result
+    return json.loads(raw,object_pairs_hook=unique)
+
+
+def unpack(raw):
     try:
-        value=json.loads(raw,object_pairs_hook=unique)
+        value=_decode_unique_json(raw)
         if pack(value)!=raw:raise ValueError('GG_NODE_STORE_ENCODING')
         return value
     except (ValueError,TypeError,UnicodeError,RecursionError):raise ValueError('GG_NODE_STORE_ENCODING') from None
@@ -112,17 +118,18 @@ def _private_path(path,mode):
         raise ValueError('GG_NODE_PROFILE_PATH')
 
 
-def profile_path(name):
+def profile_path(name, *, directory=None):
     if not isinstance(name,str) or NAME.fullmatch(name) is None:raise ValueError('GG_NODE_PROFILE_NAME')
-    base=Path(ROOT).absolute()
-    if str(base).startswith(('\\\\','//')) or any(is_link(p) for p in (base,*base.parents)):
+    if directory is not None and not Path(directory).is_absolute():raise ValueError('GG_NODE_PROFILE_PATH')
+    base=Path(ROOT if directory is None else directory).absolute()
+    if '..' in base.parts or str(base).startswith(('\\\\','//')) or any(is_link(p) for p in (base,*base.parents)):
         raise ValueError('GG_NODE_PROFILE_PATH')
     return base/name
 
 
 class NodeProfile:
-    def __init__(self,name):
-        self.name=name;self.root=profile_path(name);self._lock=threading.RLock()
+    def __init__(self,name,*,directory=None):
+        self.name=name;self.root=profile_path(name,directory=directory);self._lock=threading.RLock()
         self._lease=None;self._db=None;self._keys=[];self._meta={};self._head=None
         self._failed=False;self._closed=False;self._restored=False
         self._schema_version=3;self._scan_states={};self._dag_bodies=set();self._dag_index={};self._durable_order=None
@@ -157,6 +164,8 @@ class NodeProfile:
                 cipher=vault.crypt(bytes(key),public,role,profile.root,storage=descriptor['key_storage'])
                 protected.append({'public':public,'ciphertext':base64.b64encode(cipher).decode('ascii')})
             profile._meta={'descriptor':descriptor,'protected_keys':protected,'session':None,'cursors':{},'fault':'','controls':{'dag':[],'circle':[]}}
+            from backend import gg_protocol_operation_submission as operation_submission
+            profile._meta[operation_submission.META]=operation_submission.initial(descriptor['public_keys'][0])
             profile._connect(create=True)
             profile._db.execute('BEGIN IMMEDIATE')
             for sql in SCHEMA.values():profile._db.execute(sql)
@@ -169,13 +178,17 @@ class NodeProfile:
             profile.close();raise
 
     @classmethod
-    def open(cls,name,*,check=None,migrate=True):
-        profile=cls(name)
+    def open(cls,name,*,check=None,migrate=True,directory=None,repair_renewal_checkpoint=False):
+        profile=cls(name,directory=directory)
         try:
             if check is not None and not callable(check):raise ValueError('GG_NODE_RECOVERY_CHECK')
+            if type(repair_renewal_checkpoint) is not bool:raise ValueError('GG_NODE_RECOVERY_CHECK')
             permitted=check if check is not None else lambda:None
             permitted()
             profile._acquire(create=False);profile._connect(create=False)
+            recovery=None
+            if repair_renewal_checkpoint and profile._schema_version!=7:
+                raise ValueError('GG_PROTOCOL_WORK_RENEWAL_REPAIR_UNSUPPORTED')
             if type(migrate) is not bool or not migrate and profile._schema_version<3:
                 raise ValueError('GG_NODE_STORE_EXPLICIT_SCHEMA_UPGRADE_REQUIRED')
             expected={1:LEGACY_SCHEMA,2:SCHEMA_V2,3:SCHEMA,4:SCHEMA_V4,5:SCHEMA_V5,6:SCHEMA_V6,7:SCHEMA_V7}[profile._schema_version]
@@ -225,6 +238,10 @@ class NodeProfile:
             if (not isinstance(controls,dict) or set(controls)!={'dag','circle'} or any(
                     not isinstance(ids,list) or len(ids)>4096 or any(not isinstance(v,str) or not HEX.fullmatch(v) for v in ids)
                     or len(ids)!=len(set(ids)) for ids in controls.values())):raise ValueError('GG_NODE_STORE_METADATA')
+            from backend import gg_protocol_operation_submission as operation_submission
+            operation_submission.validate(profile)
+            from backend import gg_protocol_wallet_ingress as wallet_ingress
+            wallet_ingress.validate(profile,verify_proof=True,check=permitted)
             profile._head={key:head[key] for key in ('entries','digest','bytes','counts')}
             actual={'entries':0,'digest':EMPTY,'bytes':0,'counts':{'dag':0,'token':0}}
             for position,(kind,wire) in enumerate(profile.records(),1):
@@ -264,8 +281,26 @@ class NodeProfile:
                 if 'segmented_producer' in profile._meta or 'financial_producer' in profile._meta:raise ValueError('GG_PRODUCER_JOURNAL_VERSION')
                 if list(profile._db.execute("SELECT name,sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"))!=[('protocol_active',PROTOCOL_ACTIVE_INDEX)]:raise ValueError('GG_PROTOCOL_ACTIVE_INDEX')
                 from backend.gg_protocol_producer import validate_stored_profile
-                validate_stored_profile(profile,check=permitted)
+                try:
+                    validate_stored_profile(profile,check=permitted)
+                except ValueError as error:
+                    if not repair_renewal_checkpoint or str(error)!='GG_PROTOCOL_SELECTED_CORE_DUPLICATE':raise
+                    from backend.gg_protocol_work_renewal import _repair_selected_checkpoints
+                    original=profile._meta['protocol_producer']
+                    recovery=_repair_selected_checkpoints(profile,permitted)
+                    profile._meta['protocol_producer']=recovery
+                    validate_stored_profile(profile,check=permitted)
             elif 'segmented_producer' in profile._meta or 'financial_producer' in profile._meta or 'protocol_producer' in profile._meta:raise ValueError('GG_PRODUCER_JOURNAL_VERSION')
+            if 'protocol_host' in profile._meta:
+                from backend.gg_protocol_host import validate_stored_profile
+                validate_stored_profile(profile,check=permitted)
+            if recovery is not None:
+                profile._meta['protocol_producer']=original
+                permitted()
+                def restore_checkpoint():
+                    profile._meta['protocol_producer']=recovery
+                    profile._put('protocol_producer',recovery)
+                profile._write(restore_checkpoint)
             profile._restored=True
             return profile
         except sqlite3.Error as error:

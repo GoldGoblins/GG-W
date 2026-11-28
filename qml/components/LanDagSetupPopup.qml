@@ -434,7 +434,22 @@ Item {
                 Accessible.name:root.resourceName(resource)+" resurstak i procent"
                 onMoved:root.changeBudget(resource,value)
             }
-            Label {objectName:"lanResourceValue_"+resource;width:50;height:26;verticalAlignment:Text.AlignVCenter;text:Math.round(budgetSlider.value)+" %";horizontalAlignment:Text.AlignRight}
+            CryptoField {
+                id:budgetField
+                objectName:"lanResourceValue_"+resource
+                width:43;height:26;leftPadding:4;rightPadding:4
+                horizontalAlignment:Text.AlignRight
+                inputMethodHints:Qt.ImhDigitsOnly
+                maximumLength:3
+                validator:IntValidator {bottom:0;top:100}
+                enabled:budgetSlider.enabled
+                Accessible.name:root.resourceName(resource)+" resurstak i procent"
+                Binding {target:budgetField;property:"text";value:String(Math.round(budgetSlider.value));when:!budgetField.activeFocus;restoreMode:Binding.RestoreNone}
+                onEditingFinished:{
+                    if(enabled&&acceptableInput&&Number(text)!==Math.round(budgetSlider.value))root.changeBudget(resource,Number(text))
+                }
+            }
+            Label {text:"%";height:26;verticalAlignment:Text.AlignVCenter}
         }
         Label {objectName:"lanResourceRelative_"+resource;width:parent.width;text:root.relativeResourceText(resource);font.pixelSize:9;color:RuntimeTheme.GGTheme.dim}
     }

@@ -235,9 +235,8 @@ def main() -> int:
     snap = src[src.index('if action == "SNAPSHOT"') : src.index('if action == "KEY"')]
     if "names = self._desk_list_names" not in snap:
         raise AssertionError("desk snapshot still has no visible label map")
-    grab = src[src.index("def _desk_grab") : src.index("def _desk_send_move")]
-    if "grabWindow" not in grab:
-        raise AssertionError("desk snapshot still skips QQuickWindow.grabWindow")
+    if "self._desk_grab_qml(path)" not in snap or "self._desk_grab_screen(path)" not in snap:
+        raise AssertionError("desk snapshot skips asynchronous scene capture or the screen fallback")
     if "def _apply_tui_winsize" not in src:
         raise AssertionError("TUI resize still SIGWINCH on every layout twitch")
     if "session.get(\"cols\") is None" not in src:
@@ -308,8 +307,8 @@ def main() -> int:
             "def _qml_reload_safety_barrier"
         )
     ]
-    if "self._qml_reload_safety_barrier()" not in reload_fn:
-        raise AssertionError("QML reload safety barrier missing")
+    if "self._qml_reload_safety_barrier()" in reload_fn:
+        raise AssertionError("QML reload must leave the Main.qml chat terminals running")
     if "qmlLiveReload.emit()" not in reload_fn:
         raise AssertionError("QML live reload signal missing")
     if "restartDesktop" not in src:

@@ -208,13 +208,44 @@ Item {
         width: 112; height: 76
         visible: root.imageReady && root.zoom > 1.05
         radius: 4; color: "#d9171717"; border.color: RuntimeTheme.GGTheme.edge
-        Image { anchors.fill: parent; anchors.margins: 3; source: root.imageSource; fillMode: Image.PreserveAspectFit; smooth: true }
-        Rectangle {
-            x: 3 + (viewport.contentX / Math.max(1, viewport.contentWidth)) * (parent.width - 6)
-            y: 3 + (viewport.contentY / Math.max(1, viewport.contentHeight)) * (parent.height - 6)
-            width: Math.max(6, (parent.width - 6) * viewport.width / Math.max(1, viewport.contentWidth))
-            height: Math.max(6, (parent.height - 6) * viewport.height / Math.max(1, viewport.contentHeight))
-            color: "#20c8a97e"; border.color: RuntimeTheme.GGTheme.accent; border.width: 1
+        Image {
+            id: overviewImage
+            anchors.fill: parent
+            anchors.margins: 3
+            source: parent.visible ? root.imageSource : ""
+            sourceSize: Qt.size(224, 152)
+            asynchronous: true
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+        }
+        Item {
+            id: overviewRegion
+            objectName: "knowledgeRasterOverview"
+            anchors.centerIn: overviewImage
+            width: overviewImage.paintedWidth
+            height: overviewImage.paintedHeight
+            visible: overviewImage.status === Image.Ready
+            clip: true
+
+            Rectangle {
+                objectName: "knowledgeRasterVisibleRegion"
+                readonly property real visibleLeft: Math.max(0, viewport.contentX - raster.x)
+                readonly property real visibleTop: Math.max(0, viewport.contentY - raster.y)
+                readonly property real visibleRight: Math.min(raster.width, viewport.contentX + viewport.width - raster.x)
+                readonly property real visibleBottom: Math.min(raster.height, viewport.contentY + viewport.height - raster.y)
+                x: visibleLeft / Math.max(1, raster.width) * overviewRegion.width
+                y: visibleTop / Math.max(1, raster.height) * overviewRegion.height
+                width: Math.max(0, visibleRight - visibleLeft) / Math.max(1, raster.width) * overviewRegion.width
+                height: Math.max(0, visibleBottom - visibleTop) / Math.max(1, raster.height) * overviewRegion.height
+                color: "#20c8a97e"; border.color: RuntimeTheme.GGTheme.accent; border.width: 1
+            }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: function(mouse) {
+                    root.focusPoint(mouse.x / overviewRegion.width, mouse.y / overviewRegion.height, root.zoom)
+                }
+            }
         }
     }
 

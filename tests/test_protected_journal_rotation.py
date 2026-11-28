@@ -237,11 +237,22 @@ class ProtectedJournalRotationTests(unittest.TestCase):
         self.assertEqual(profile.snapshot()['next_signing_nonce'],'2')
         self.assertEqual(profile.pending_authorization(packet),cancelled)
         consumed=self.packet(profile,nonce=1,height=3,balance=10**12)
-        remaining=profile.pending(consumed)
+        with patch.object(profile,'_replay_batches',side_effect=AssertionError('pending payment replayed old history')):
+            remaining=profile.pending(consumed)
         self.assertEqual(unpack(remaining)['payments'],unpack(raw)['payments'][1:])
-        state=self.signer_state(profile);profile.close();profile=self.open('Protocol')
+        state=self.signer_state(profile);profile.close()
+        with patch.object(accounts.vault,'crypt',side_effect=AssertionError('journal reader requested a key')):
+            with closing(accounts.AccountProfile.open('Protocol',read_only=True)) as reader:
+                self.assertIsNone(reader._key)
+                self.assertEqual(reader.original('1'),raw)
+                self.assertEqual(reader.original('2'),cancelled)
+                with self.assertRaisesRegex(ValueError,'GG_ACCOUNT_PROFILE_READ_ONLY'):
+                    reader._write({})
+        profile=self.open('Protocol')
         self.assertEqual(self.signer_state(profile),state)
         self.assertEqual(profile.original('1'),raw);self.assertEqual(profile.original('2'),cancelled)
+        with patch.object(profile,'_replay_batches',side_effect=AssertionError('pending payment replayed old history')):
+            self.assertEqual(profile.pending(consumed),remaining)
         self.assertFalse(profile.snapshot()['payments_executed_asserted'])
 
     def test_publication_faults_preserve_exact_old_or_new_durable_state(self):
@@ -635,4 +646,3 @@ class ProtectedPoolJournalTests(unittest.TestCase):
         with self.assertRaises(ValueError):book.liabilities('1')
         self.assertEqual(wallet.batch_count(),before);self.assertEqual(book.snapshot()['state'],'FAULT')
         self.assertEqual(book._active_read_depth,0)
-

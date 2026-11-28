@@ -797,9 +797,26 @@ class TerminalGrid(QQuickPaintedItem):
             return False
         if not marker:
             return True  # A genuinely new chat has no history to replay.
+        return self.startup_transcript_visible(marker)
+
+    def startup_transcript_visible(self, marker: str) -> bool:
+        if not marker or self._snap is None:
+            return False
+        snap = self._snap
+        rows = snap.get("buf") or []
         tail = list((snap.get("history") or [])[-128:]) + rows
         text = "\n".join("".join(cell[0] for cell in row) for row in tail)
         return marker in normalized_display_text(text)
+
+    def startup_screen(self) -> tuple[bool, bool]:
+        """Detect the native resume notice and launch banner."""
+        rows = (self._snap or {}).get("buf") or []
+        lines = [line for row in rows if (line := "".join(cell[0] for cell in row).strip())]
+        launch_banner = any("OpenAI Codex" in line for line in lines[:6])
+        resuming = launch_banner and any(
+            line in {"Resuming session…", "Resuming session..."} for line in lines[:8]
+        )
+        return resuming, launch_banner
 
     @Slot(object)
     def _apply_snapshot(self, snap: object) -> None:

@@ -110,7 +110,7 @@ func protocolRulesIndex(genesis Genesis, anchor string) (map[string]protocolRegi
 	if !publicFinancialProtocol(genesis) {
 		return index, nil
 	}
-	for _, namespace := range []string{"producers", "roles", "epoch_work", "rewards", "operations"} {
+	for _, namespace := range []string{"producers", "roles", "epoch_work", "rewards", "operations", holderFeeNamespace} {
 		rules, err := protocolRegistryRulesFor(genesis, anchor, namespace)
 		if err != nil {
 			return nil, err
@@ -140,13 +140,13 @@ func decodeStoredProtocolRegistry(hash string, raw []byte, index map[string]prot
 	return checked.public(), nil
 }
 
-func validProtocolRewardReceipt(receipt protocolRewardReceipt, genesis Genesis, anchor string) bool {
+func validProtocolRewardReceiptAtCap(receipt protocolRewardReceipt, genesis Genesis, anchor string, maximum uint64) bool {
 	before, bok := economicAmount(receipt.BeforeIssued)
 	next, nok := economicAmount(receipt.NextIssued)
 	minted, mok := economicAmount(receipt.Minted)
 	fees, fok := economicAmount(receipt.Fees)
 	if !publicFinancialProtocol(genesis) || receipt.Schema != "gg.financial.reward-receipt.v1" || receipt.Genesis != anchor || !bok || !nok || !mok || !fok ||
-		before > financialMaximumSupply(genesis) || minted > financialMaximumSupply(genesis)-before || next != before+minted || fees > before ||
+		before > maximum || minted > maximum-before || next != before+minted || fees > before || fees > economicMaxUint-minted ||
 		receipt.Epoch > receipt.ClosedThrough || receipt.Index == 0 || receipt.Index > 1<<32 || receipt.CreditsCount != len(receipt.Credits) ||
 		len(receipt.Credits) > economicMaxRecipients || receipt.CreditsRoot != protocolCreditRoot(receipt.Credits) {
 		return false
@@ -173,17 +173,22 @@ func stageFinancialProtocol(ctx context.Context, execution *financialDagExecutio
 	if protocol == nil {
 		return errFinancialProtocol
 	}
-	for _, tree := range []protocolRegistryTree{protocol.producers, protocol.roles, protocol.work, protocol.rewards, protocol.operations} {
+	trees := []protocolRegistryTree{protocol.producers, protocol.roles, protocol.work, protocol.rewards, protocol.operations}
+	if protocol.state.HolderFees != nil {
+		trees = append(trees, protocol.holderWallets)
+	}
+	for _, tree := range trees {
 		if err := tree.stage(ctx, func(hash string, raw []byte) error { return save(protocolRegistryPrefix+hash, raw) }); err != nil {
 			return err
 		}
 	}
+	maximum := protocolMaximumSupply(execution.genesis, protocol.state.RuleUpgrades)
 	for identifier, receipt := range protocol.pendingRewards {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		raw := canonical(receipt)
-		if len(raw) > protocolRewardMaxWire || identifier != protocolRewardReceiptID(receipt) || !validProtocolRewardReceipt(receipt, execution.genesis, execution.anchor) {
+		if len(raw) > protocolRewardMaxWire || identifier != protocolRewardReceiptID(receipt) || !validProtocolRewardReceiptAtCap(receipt, execution.genesis, execution.anchor, maximum) {
 			return errFinancialProtocol
 		}
 		if err := save(protocolRewardPrefix+identifier, raw); err != nil {
@@ -201,7 +206,11 @@ func freezeFinancialProtocol(execution *financialDagExecution, read func(string)
 	if p == nil {
 		return errFinancialProtocol
 	}
-	for _, tree := range []*protocolRegistryTree{&p.producers, &p.roles, &p.work, &p.rewards, &p.operations} {
+	trees := []*protocolRegistryTree{&p.producers, &p.roles, &p.work, &p.rewards, &p.operations}
+	if p.state.HolderFees != nil {
+		trees = append(trees, &p.holderWallets)
+	}
+	for _, tree := range trees {
 		frozen, err := tree.freeze(read)
 		if err != nil {
 			return err
@@ -265,7 +274,7 @@ type financialProtocolScratch struct {
 }
 
 func newFinancialProtocolScratch(genesis Genesis, anchor string) (*financialProtocolScratch, error) {
-	rules, err := financialAccountRulesFor(genesis, anchor)
+	rules, err := financialAccountStorageRulesFor(genesis, anchor)
 	if err != nil {
 		return nil, err
 	}

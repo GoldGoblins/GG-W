@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
@@ -89,7 +90,12 @@ class WindowsPlatformTests(unittest.TestCase):
 
     def test_metrics_use_real_windows_memory_and_processes(self):
         from backend.windows_telemetry import snapshot
-        result = snapshot("PROCESSES")
+        # This integration test exercises real memory/process APIs; GPU-driver
+        # availability is independently covered by the bounded sampler tests.
+        with patch("backend.windows_gpu_telemetry.snapshot", return_value={
+                "gpu_busy": None, "gpus": [], "gpu_processes": [],
+                "gpu_sample": {"sampled_at": None, "status": "UNAVAILABLE", "error": None}}):
+            result = snapshot("PROCESSES")
         self.assertGreater(result["mem_total_kb"], 0)
         self.assertGreater(result["process_count"], 0)
         self.assertTrue(result["processes"])

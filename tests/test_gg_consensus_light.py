@@ -13,18 +13,23 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 from urllib.parse import urlsplit
 
 from backend import gg_consensus_web as web
+from backend.gg_financial_wire import MAX_PAYMENTS
+from backend.test_artifact_budget import ArtifactBudget
 
 ROOT=Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'support/gg-consensus'
 FLAGS=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0
 _FIXTURE=None
 _FOREIGN_FIXTURE=None
+_WALLET_V8_FIXTURE=None
 
 
 def pack(value):
@@ -33,7 +38,7 @@ def pack(value):
 
 def fixture():
     """Generate only public data in a scratch module, using the native Go tests."""
-    global _FIXTURE,_FOREIGN_FIXTURE
+    global _FIXTURE,_FOREIGN_FIXTURE,_WALLET_V8_FIXTURE
     if _FIXTURE is not None:return copy.deepcopy(_FIXTURE[0]),_FIXTURE[1]
     spec=importlib.util.spec_from_file_location('gg_light_installer',SOURCE/'install_toolchain.py')
     installer=importlib.util.module_from_spec(spec);spec.loader.exec_module(installer)
@@ -41,29 +46,40 @@ def fixture():
     if os.name!='nt':executable=Path(shutil.which('go') or '/missing-go')
     if not executable.is_file() or not (installer.TARGET/'verifier.wasm').is_file():
         raise unittest.SkipTest('Explicitly install the pinned GG consensus tools and light verifier first')
-    with tempfile.TemporaryDirectory(prefix='gg-public-wasm-fixture-') as directory:
-        scratch=Path(directory)
+    with tempfile.TemporaryDirectory(prefix='gg-public-wasm-fixture-') as directory,ArtifactBudget(Path(directory)) as budget:
+        scratch=budget.path
+        temporary=scratch/'test-tmp'
+        temporary.mkdir()
+        environment={**installer.build_environment(),**{name:str(temporary) for name in ('TEMP','TMP','TMPDIR','GOTMPDIR')},
+                     'GOPROXY':'off','GOSUMDB':'off'}
         for path in [SOURCE/'go.mod',SOURCE/'go.sum',*SOURCE.glob('*.go'),SOURCE/'light/fixture_export_test.go']:
             shutil.copyfile(path,scratch/path.name)
-        result=subprocess.run([str(executable),'test','-p','2','-mod=readonly','-tags=gg_public_fixture','-run','^TestExportWasmFixture$','-v','.'],
-            cwd=scratch,env=installer.build_environment(),capture_output=True,timeout=90,creationflags=FLAGS)
+        modfile=Path(installer.sdk_overlay_flags(installer.TARGET,environment,executable)[1])
+        for suffix in ('.mod','.sum'):shutil.copyfile(modfile.with_suffix(suffix),scratch/('build'+suffix))
+        result=subprocess.run([str(executable),'test','-modfile',str(scratch/'build.mod'),'-p','2','-mod=readonly','-tags=gg_public_fixture','-run','^TestExportWasmFixture$','-v','.'],
+            cwd=scratch,env=environment,capture_output=True,timeout=90,creationflags=FLAGS)
+        budget.check_budget()
     if result.returncode:raise AssertionError('GG_PUBLIC_FIXTURE_BUILD_FAILED')
     rows=[line.split(b' ',1)[1] for line in result.stdout.splitlines() if line.startswith(b'GG_PUBLIC_FIXTURE ')]
     if len(rows)!=1:raise AssertionError('GG_PUBLIC_FIXTURE_OUTPUT_FAILED')
-    _FIXTURE=(json.loads(base64.b64decode(rows[0],validate=True)),installer)
+    public_packet=json.loads(base64.b64decode(rows[0],validate=True))
     foreign=[line.split(b' ',1)[1] for line in result.stdout.splitlines() if line.startswith(b'GG_FOREIGN_FIXTURE ')]
     if len(foreign)!=1:raise AssertionError('GG_FOREIGN_FIXTURE_OUTPUT_FAILED')
     _FOREIGN_FIXTURE=json.loads(base64.b64decode(foreign[0],validate=True))
+    wallet=[line.split(b' ',1)[1] for line in result.stdout.splitlines() if line.startswith(b'GG_WALLET_V8_FIXTURE ')]
+    if len(wallet)!=1:raise AssertionError('GG_WALLET_V8_FIXTURE_OUTPUT_FAILED')
+    _WALLET_V8_FIXTURE=json.loads(base64.b64decode(wallet[0],validate=True))
+    _FIXTURE=(public_packet,installer)
     return copy.deepcopy(_FIXTURE[0]),installer
 
 
 class GeneralAccountPolicyTests(unittest.TestCase):
     """Request pin/projection policy only; cryptographic tests run real WASM."""
-    def policy(self,packet,trust,result=None):
+    def policy(self,packet,trust,result=None,address=''):
         node=shutil.which('node')
         if not node:self.skipTest('Node is required for public proof policy tests')
-        script="const fs=require('node:fs'),p=require(process.argv[1]),v=JSON.parse(fs.readFileSync(0,'utf8'));try{const raw=p.pinPacket(v.packet,v.trust);process.stdout.write(JSON.stringify({ok:true,pinned:JSON.parse(raw),account:v.result?p.verifiedAccount(raw,v.result):null}));}catch(e){process.stdout.write(JSON.stringify({ok:false,error:p.publicError(e)}));}"
-        run=subprocess.run([node,'-e',script,str(web.ASSETS/'proof-policy.js')],input=pack({'packet':pack(packet).decode(),'trust':trust,'result':result}),capture_output=True,timeout=5,creationflags=FLAGS)
+        script="const fs=require('node:fs'),p=require(process.argv[1]),v=JSON.parse(fs.readFileSync(0,'utf8'));try{const raw=p.pinPacket(v.packet,p.pinWallet(v.trust,v.address));process.stdout.write(JSON.stringify({ok:true,pinned:JSON.parse(raw),account:v.result?p.verifiedAccount(raw,v.result):null}));}catch(e){process.stdout.write(JSON.stringify({ok:false,error:p.publicError(e)}));}"
+        run=subprocess.run([node,'-e',script,str(web.ASSETS/'proof-policy.js')],input=pack({'packet':pack(packet).decode(),'trust':trust,'result':result,'address':address}),capture_output=True,timeout=5,creationflags=FLAGS)
         self.assertEqual(run.returncode,0)
         return json.loads(run.stdout)
 
@@ -95,11 +111,19 @@ class GeneralAccountPolicyTests(unittest.TestCase):
         result['financial_account_address']='d'*64
         self.assertFalse(self.policy(packet,trust,result)['ok'])
 
+    def test_typed_wallet_pins_the_request_without_replacing_the_session_selector(self):
+        packet,trust=self.sample();address=trust['expected_financial_account']
+        base={name:value for name,value in trust.items() if name!='expected_financial_account'}
+        self.assertTrue(self.policy(packet,base,address='0x'+address)['ok'])
+        self.assertEqual(self.policy(packet,trust,address='0x'+'d'*64),{'ok':False,'error':'GG_PROOF_PIN_MISMATCH'})
+        self.assertEqual(self.policy(packet,base,address=address),{'ok':False,'error':'GG_PROOF_WALLET_ADDRESS'})
+
     def test_verified_absence_is_explicit_and_cannot_carry_a_fabricated_account(self):
         packet,trust=self.sample();address=trust['expected_financial_account']
         result={'verified':True,'financial_account_verified':True,'financial_account_address':address,'financial_account_exists':False,'financial_account':None}
         outcome=self.policy(packet,trust,result)
-        self.assertTrue(outcome['ok']);self.assertFalse(outcome['account']['exists']);self.assertEqual(outcome['account']['balance_atomic'],'0')
+        self.assertTrue(outcome['ok']);self.assertFalse(outcome['account']['exists'])
+        self.assertNotIn('balance_atomic',outcome['account']);self.assertNotIn('nonce',outcome['account'])
         result['financial_account']={'address':address,'balance_atomic':'999','nonce':'0'}
         self.assertFalse(self.policy(packet,trust,result)['ok'])
 
@@ -154,11 +178,34 @@ class SelectedPublicProofPolicyTests(unittest.TestCase):
         trust['expected_financial_receipt']['index']=0
         self.assertEqual(pinned['expected_financial_receipt']['index'],4999)
 
+    def test_holder_accrual_requires_the_same_independent_wallet_and_registry_pin(self):
+        trust=self.trust()
+        address=trust['expected_financial_account']
+        trust['expected_financial_registry']={'namespace':'holder_fees','key':address}
+        self.assertEqual(web._pin(trust)['expected_financial_registry']['key'],address)
+        packet={'genesis':trust['genesis'],'genesis_hash':trust['genesis_hash'],
+                'expected_financial_account':address,'financial_account':{'proof':{'address':address}},
+                'expected_financial_registry':trust['expected_financial_registry'],'financial_registry':{}}
+        pin={k:packet[k] for k in ('genesis','genesis_hash','expected_financial_account','expected_financial_registry')}
+        self.assertTrue(self.policy(packet,pin)['ok'])
+        pin.pop('expected_financial_account')
+        with self.assertRaisesRegex(ValueError,'PROOF_PIN_MISMATCH'):web._pin(pin)
+        packet.pop('expected_financial_account');packet.pop('financial_account')
+        self.assertFalse(self.policy(packet,pin)['ok'])
+
+    def test_loopback_pins_receipts_beyond_the_old_batch_size(self):
+        for index in (5000, MAX_PAYMENTS-1):
+            with self.subTest(index=index):
+                trust=self.trust()
+                trust['expected_financial_receipt']['index']=index
+                self.assertEqual(web._pin(trust)['expected_financial_receipt'],
+                                 trust['expected_financial_receipt'])
+
     def test_loopback_pin_rejects_ambiguous_or_out_of_bound_selectors(self):
         for name,value in (
             ('expected_financial_account','0'*64),('expected_financial_block','G'*64),
             ('expected_financial_receipt',{'block':'c'*64,'index':True,'transaction_id':'d'*64}),
-            ('expected_financial_receipt',{'block':'c'*64,'index':5000,'transaction_id':'d'*64}),
+            ('expected_financial_receipt',{'block':'c'*64,'index':MAX_PAYMENTS,'transaction_id':'d'*64}),
             ('expected_financial_receipt',{'block':'c'*64,'index':0,'transaction_id':'d'*64,'trusted':True}),
             ('expected_financial_registry',{'namespace':'unknown','key':'e'*64}),
             ('expected_financial_reward',{'index':'0','address':'f'*64}),
@@ -203,6 +250,49 @@ class WasmVerificationTests(PublicFixture):
         self.assertEqual((output['state_height'],output['certificate_height']),(1,2))
         self.assertGreater(output['wasm_linear_memory_bytes'],0)
         self.assertEqual(output['verified_account']['balance_atomic'],self.packet['account_proof']['leaf']['balance_atomic'])
+
+    def test_v8_wallet_registration_and_absence_survive_native_export_and_wasm(self):
+        from backend import gg_consensus as native, gg_financial_dag as financial, gg_protocol_recipients as recipients
+        from backend.gg_protocol_node import OwnedProtocolNode
+        bundle=_WALLET_V8_FIXTURE
+        anchor=bundle['trust']
+        binary=native._installed_binary(self.installer.TARGET)
+        stamp=native._validate_binary_at(self.installer.TARGET,binary)
+        with tempfile.TemporaryDirectory(prefix='gg-wallet-v8-proof-') as directory,ArtifactBudget(Path(directory)) as budget:
+            for label,exists in (('registered',True),('absent',False)):
+                with self.subTest(label=label):
+                    address=bundle['addresses'][label]
+                    packet=bundle['packets'][label]
+                    core={key:value for key,value in packet.items() if key not in ('financial_account','expected_financial_account')}
+                    node=SimpleNamespace(anchor=anchor,node_key='fixture',binary=binary,_stamp=stamp,
+                        _node=object(),_lock=threading.RLock(),process_ready=lambda:True,
+                        certified_state=lambda:core,_account_witness=mock.Mock(return_value=packet))
+                    node.selected_verification=lambda kind,address:OwnedProtocolNode.selected_verification(node,kind,address)
+                    controller=SimpleNamespace(node=node,_node=lambda:node,_cancel=threading.Event(),
+                        snapshot=lambda:{'node_ready':True,'connection_state':'CONNECTED'})
+                    output=budget.path/(label+'.json')
+                    with mock.patch.object(recipients.time,'time_ns',return_value=recipients.certificate_time_ns(core)), \
+                            mock.patch.object(financial,'verify_account',wraps=financial.verify_account) as verifier:
+                        result=recipients.check(controller,'0x'+address,proof_path=str(output))
+                    self.assertEqual(result['exists'],exists)
+                    self.assertTrue(result['registration_protocol_active'])
+                    self.assertFalse(result['payment_authorized'])
+                    node._account_witness.assert_called_once_with(core,address)
+                    verifier.assert_called_once_with(packet,anchor,address,binary=binary,stamp=stamp)
+                    exported=output.read_text(encoding='utf-8')
+                    trust={**anchor,'expected_financial_account':address}
+                    wasm=self.verify(raw=exported,trust=trust)
+                    self.assertTrue(wasm['verified'])
+                    account=wasm['verified_account']
+                    self.assertEqual((account['address'],account['exists']),(address,exists))
+                    if exists:
+                        self.assertEqual((account['balance_atomic'],account['nonce']),('0','1'))
+                    else:
+                        self.assertNotIn('balance_atomic',account)
+                        self.assertNotIn('nonce',account)
+                    wrong={**anchor,'expected_financial_account':bundle['addresses']['absent' if exists else 'registered']}
+                    self.assertEqual(self.verify(raw=exported,trust=wrong)['error'],'GG_PROOF_PIN_MISMATCH')
+            budget.check_budget()
 
     def test_rejects_changed_balance_header_and_merkle_path(self):
         for change in ('balance','header','path'):
@@ -284,6 +374,18 @@ class LoopbackViewerTests(PublicFixture):
         self.assertEqual(self.request(opened['url'],'/trust.json',headers={'Host':'evil.invalid'})[0],403)
         self.assertEqual(self.request(opened['url'],'/trust.json',headers={'Origin':'https://evil.invalid'})[0],403)
         self.assertEqual(self.request(opened['url'],'/verifier.wasm','HEAD')[0],200)
+
+    def test_prefilled_packet_is_bound_to_one_listener_and_the_exact_session_pin(self):
+        self.assertEqual(self.request(web.start(self.trust)['url'],'/proof.json')[0],404)
+        with self.assertRaisesRegex(ValueError,'PROOF_PIN_MISMATCH'):
+            web.start(self.trust,packet={**self.packet,'genesis_hash':'d'*64})
+        opened=web.start(self.trust,packet=self.packet)
+        pin=json.loads(self.request(opened['url'],'/trust.json')[2])
+        self.assertIs(pin['proof_available'],True)
+        status,headers,body=self.request(opened['url'],'/proof.json')
+        self.assertEqual(status,200)
+        self.assertEqual(headers['Cache-Control'],'no-store')
+        self.assertEqual(json.loads(body),self.packet)
 
     def test_new_open_uses_new_listener_and_old_trust_copy_stays_unchanged(self):
         first=web.start(self.trust);old=json.loads(self.request(first['url'],'/trust.json')[2])

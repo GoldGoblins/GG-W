@@ -24,6 +24,13 @@ Item {
     property string methodName: ""
     property string methodTrigger: ""
     property string methodSteps: ""
+    property bool lessonMode: false
+    property string lessonBefore: ""
+    property string lessonAfter: ""
+    property string lessonLimitations: ""
+    property string lessonRegression: ""
+    property string lessonSourceId: ""
+    property var openedLesson: ({})
     property string skillName: ""
     property string skillTemplate: ""
     property string skillScript: ""
@@ -36,7 +43,7 @@ Item {
     property string evalScore: ""
     property string notice: "LOCAL · READY"
     property var sqlPreview: ({})
-    readonly property var tabs: ["BACKLOG", "EVIDENCE", "MEMORY", "WEB SKILLS", "SQL", "EVALS", "WASM LAB", "REVERSE", "GAMES", "WORKBENCH"]
+    readonly property var tabs: ["BACKLOG", "EVIDENCE", "MEMORY", "WEB SKILLS", "SQL", "EVALS", "WASM LAB", "REVERSE", "GAMES", "WORKBENCH", "JÄMFÖR"]
 
     readonly property var status: {
         try { return JSON.parse(root.statusJson || "{}") } catch (err) { return {} }
@@ -154,6 +161,7 @@ Item {
     }
 
     function addMethod() {
+        if (root.lessonMode) return root.proposeLesson()
         var steps = root.methodSteps.split("\n").filter(function(item) { return String(item).trim().length > 0 })
         if (!root.methodName.trim() || !steps.length) { root.notice = "Enter a method name and at least one step."; return false }
         var result = root.command("add_method", {"name": root.methodName, "trigger": root.methodTrigger,
@@ -162,6 +170,18 @@ Item {
         root.methodName = ""
         root.methodTrigger = ""
         root.methodSteps = ""
+        return true
+    }
+
+    function proposeLesson() {
+        var steps = root.methodSteps.split("\n").filter(function(item) { return String(item).trim().length > 0 })
+        var result = root.command("propose_lesson", {name: root.methodName, trigger: root.methodTrigger, steps: steps,
+            before: root.lessonBefore, after: root.lessonAfter, limitations: root.lessonLimitations,
+            regression_case: root.lessonRegression, source_id: root.lessonSourceId})
+        if (result.status !== "LESSON_PROPOSED") return false
+        root.methodName = ""; root.methodSteps = ""; root.methodTrigger = ""
+        root.lessonBefore = ""; root.lessonAfter = ""; root.lessonLimitations = ""; root.lessonRegression = ""
+        root.notice = "Lärdom sparad som förslag. Ett separat överföringsprov krävs innan den kan betraktas som verifierad."
         return true
     }
 
@@ -420,12 +440,18 @@ Item {
                     }
                     ResearchFrame { property string uiColorScope: "ui.widget.ResearchSurface.ResearchFrame.22"; width: parent.width * 0.53 - 10; height: parent.height; leftLegend: "PROCEDURAL METHODS"
                         Column { anchors.fill: parent; anchors.margins: 8; spacing: 6
+                            ResearchAction { objectName: "researchLessonMode"; text: root.lessonMode ? "Lärdom med före/efter" : "Registrera lärdom"; checked: root.lessonMode; onClicked: root.lessonMode = !root.lessonMode }
                             GgField { property string uiColorScope: "ui.widget.ResearchSurface.GgField.23"; width: parent.width; placeholderText: "Method name"; text: root.methodName; onTextChanged: root.methodName = text }
                             GgField { property string uiColorScope: "ui.widget.ResearchSurface.GgField.24"; width: parent.width; placeholderText: "Trigger / when useful"; text: root.methodTrigger; onTextChanged: root.methodTrigger = text }
                             TextArea { width: parent.width; height: 100; placeholderText: "One bounded step per line"; text: root.methodSteps; onTextChanged: root.methodSteps = text; color: RuntimeTheme.GGTheme.bright; placeholderTextColor: RuntimeTheme.GGTheme.dim; font.family: "monospace"; font.pixelSize: 11; wrapMode: TextArea.Wrap; background: Rectangle { color: RuntimeTheme.GGTheme.canvas; border.color: RuntimeTheme.GGTheme.edge; border.width: 1 } }
-                            GgButton { property string uiColorScope: "ui.control.ResearchSurface.9"; objectName: "researchAddMethod"; text: "SAVE METHOD"; onClicked: root.addMethod() }
+                            GgField { objectName: "lessonBefore"; visible: root.lessonMode; width: parent.width; placeholderText: "Före: situation eller misslyckande"; text: root.lessonBefore; onTextChanged: root.lessonBefore = text }
+                            GgField { objectName: "lessonAfter"; visible: root.lessonMode; width: parent.width; placeholderText: "Efter: observerad korrigering"; text: root.lessonAfter; onTextChanged: root.lessonAfter = text }
+                            GgField { objectName: "lessonLimitations"; visible: root.lessonMode; width: parent.width; placeholderText: "Begränsning: när lärdomen inte gäller"; text: root.lessonLimitations; onTextChanged: root.lessonLimitations = text }
+                            GgField { objectName: "lessonRegression"; visible: root.lessonMode; width: parent.width; placeholderText: "Regressionsfall att pröva separat"; text: root.lessonRegression; onTextChanged: root.lessonRegression = text }
+                            ComboBox { visible: root.lessonMode; width: parent.width; textRole: "title"; model: [{id: "", title: "Källa inte vald"}].concat(root.sources); onActivated: root.lessonSourceId = String(model[currentIndex].id || "") }
+                            GgButton { property string uiColorScope: "ui.control.ResearchSurface.9"; objectName: "researchAddMethod"; text: root.lessonMode ? "SPARA LÄRDOMSFÖRSLAG" : "SAVE METHOD"; onClicked: root.addMethod() }
                             ListView {
-                                width: parent.width; height: Math.max(40, parent.height - 240)
+                                width: parent.width; height: Math.max(40, parent.height - (root.lessonMode ? 480 : 265))
                                 clip: true; model: root.methods; spacing: 6
                                 ScrollBar.vertical: GgScrollBar { property string uiColorScope: "ui.widget.ResearchSurface.GgScrollBar.26";}
                                 delegate: Rectangle {
@@ -444,7 +470,9 @@ Item {
                                         Row {
                                             width: parent.width; spacing: 6
                                             GgButton { property string uiColorScope: "ui.control.ResearchSurface.10"; text: "TEST STATUS"; onClicked: root.command("lab_verify", {"method_id": String(modelData.id || "")}) }
-                                            GGText { colorKey: "ui.ResearchSurface.15"; textFormat: Text.PlainText; width: parent.width - 115; anchors.verticalCenter: parent.verticalCenter
+                                            ResearchAction { text: "Lärdom"; visible: !!modelData.lesson; onClicked: { root.openedLesson = modelData.lesson; lessonPopup.open() } }
+                                            ResearchAction { text: "Återkalla"; enabled: modelData.status !== "RETIRED"; onClicked: root.command("retire_method", {method_id: modelData.id, reason: "Återkallad av användaren i RESEARCH"}) }
+                                            GGText { colorKey: "ui.ResearchSurface.15"; textFormat: Text.PlainText; width: Math.max(20, parent.width - 300); anchors.verticalCenter: parent.verticalCenter
                                                 text: String(modelData.proof || "Independent test pending")
                                                 color: RuntimeTheme.GGTheme.dim; font.family: "monospace"; font.pixelSize: 10; elide: Text.ElideRight }
                                         }
@@ -543,7 +571,22 @@ Item {
                 }
             }
             ResearchWorkbenchSurface { property string uiColorScope: "ui.widget.ResearchSurface.ResearchWorkbenchSurface.53"; surfaceHost: root.surfaceHost }
+            ResearchComparisonSurface { property string uiColorScope: "ui.widget.ResearchSurface.ResearchComparisonSurface"; surfaceHost: root.surfaceHost }
         }
     }
+    }
+    Popup {
+        id: lessonPopup; anchors.centerIn: parent; width: Math.min(560, root.width-20); height: Math.min(440, root.height-20)
+        modal: true; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle { color: RuntimeTheme.GGTheme.panel; border.color: RuntimeTheme.GGTheme.edge; radius: 4 }
+        contentItem: ColumnLayout {
+            RowLayout { Layout.fillWidth: true; GGText { colorKey: "ui.ResearchSurface.lessonTitle"; Layout.fillWidth: true; text: "Prövbart lärdomsförslag"; color: RuntimeTheme.GGTheme.bright; font.pixelSize: 15 } ResearchAction { text: "Stäng"; onClicked: lessonPopup.close() } }
+            ScrollView { Layout.fillWidth: true; Layout.fillHeight: true
+                TextArea { objectName: "researchLessonContext"; readOnly: true; selectByMouse: true; textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap; color: RuntimeTheme.GGTheme.text
+                    text: "Före\n" + String(root.openedLesson.before || "") + "\n\nEfter\n" + String(root.openedLesson.after || "") + "\n\nBegränsning\n" + String(root.openedLesson.limitations || "") + "\n\nRegressionsfall\n" + String(root.openedLesson.regression_case || "") + "\n\nKälla: " + String(root.openedLesson.source_freshness || "UNREVIEWED") + "\n" + String(root.openedLesson.retirement_reason || "Förslaget är inte ett verifierat överföringsprov.")
+                    background: Rectangle { color: RuntimeTheme.GGTheme.canvas }
+                }
+            }
+        }
     }
 }

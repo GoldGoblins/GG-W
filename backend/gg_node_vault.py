@@ -20,7 +20,8 @@ def provider():
 
 def crypt(data,public,role,root,*,decrypt=False,storage=None):
     if not isinstance(data,bytes) or not 1<=len(data)<=4096 or role not in ('transport','producer0','producer1',
-            'consensus_validator','consensus_node','consensus_account','consensus_observer_node','financial_account'):
+            'consensus_validator','consensus_node','consensus_account','consensus_observer_node','financial_account',
+            'payment_volume'):
         raise ValueError('GG_NODE_VAULT_INPUT')
     context='GG-DAG-NODE-KEY-v1\0'+role+'\0'+public
     selected=storage or provider()

@@ -16,21 +16,21 @@ ScrollView {
     property string requestError: ""
     property string submittedQuoteKey: ""
     property string lastSelectedMint: ""
-    readonly property var data: root.snapshot || ({})
-    readonly property var token: root.data.token || ({})
-    readonly property var market: root.data.market || ({})
-    readonly property var quote: root.data.quote || ({})
-    readonly property var stress: root.data.stress || ({})
-    readonly property var simulation: root.data.simulation || ({})
-    readonly property var paper: root.data.paper || ({})
+    readonly property var pumpData: root.snapshot || ({})
+    readonly property var token: root.pumpData.token || ({})
+    readonly property var market: root.pumpData.market || ({})
+    readonly property var quote: root.pumpData.quote || ({})
+    readonly property var stress: root.pumpData.stress || ({})
+    readonly property var simulation: root.pumpData.simulation || ({})
+    readonly property var paper: root.pumpData.paper || ({})
     readonly property bool busy: String((root.operation || {}).state || "") === "running"
-        || root.data.loading === true
-        || ["running", "loading"].indexOf(String(root.data.state || "")) >= 0
+        || root.pumpData.loading === true
+        || ["running", "loading"].indexOf(String(root.pumpData.state || "")) >= 0
         || ["running", "loading"].indexOf(String(root.simulation.state || "")) >= 0
-    readonly property bool inspected: String(root.data.state || "") === "ready"
-        && String(root.data.mint || root.token.mint || "") === mintInput.text.trim()
-        && (poolInput.text.trim().length === 0 || poolInput.text.trim() === String(root.data.pool || root.market.address || ""))
-    readonly property bool fresh: root.inspected && root.data.stale !== true
+    readonly property bool inspected: String(root.pumpData.state || "") === "ready"
+        && String(root.pumpData.mint || root.token.mint || "") === mintInput.text.trim()
+        && (poolInput.text.trim().length === 0 || poolInput.text.trim() === String(root.pumpData.pool || root.market.address || ""))
+    readonly property bool fresh: root.inspected && root.pumpData.stale !== true
     readonly property bool currentQuote: root.fresh && root.submittedQuoteKey === root.inputKey()
         && root.submittedQuoteKey.length > 0 && root.quote.supported !== false
         && root.quote.stale !== true && root.quote.valid !== false
@@ -96,8 +96,8 @@ ScrollView {
         }
     }
 
-    onDataChanged: {
-        var selected = String(root.data.mint || (root.data.token || {}).mint || "")
+    onPumpDataChanged: {
+        var selected = String(root.pumpData.mint || (root.pumpData.token || {}).mint || "")
         if (selected.length && selected !== root.lastSelectedMint) {
             if (!mintInput.activeFocus && mintInput.text !== selected) {
                 mintInput.text = selected
@@ -189,11 +189,11 @@ ScrollView {
         }
         Note { colorKey: "ui.CryptoPumpPanel.4";
             objectName: "cryptoPumpProvenance"
-            text: root.value(root.data, "network", "Solana mainnet").toUpperCase()
+            text: root.value(root.pumpData, "network", "Solana mainnet").toUpperCase()
                 + " · WATCH ONLY · PAPER TRADING"
-                + "\nSlot " + root.value(root.data, "slot") + " · Fetched " + root.value(root.data, "fetched_at_text", root.value(root.data, "fetched_at"))
-                + (root.data.stale === true ? " · STALE" : "")
-            color: root.data.stale === true ? root.gold : root.muted
+                + "\nSlot " + root.value(root.pumpData, "slot") + " · Fetched " + root.value(root.pumpData, "fetched_at_text", root.value(root.pumpData, "fetched_at"))
+                + (root.pumpData.stale === true ? " · STALE" : "")
+            color: root.pumpData.stale === true ? root.gold : root.muted
         }
 
         Card { property string uiColorScope: "ui.widget.CryptoPumpPanel.Card.2";
@@ -241,17 +241,17 @@ ScrollView {
                 Note { colorKey: "ui.CryptoPumpPanel.8";
                     width: Math.min(220, parent.width)
                     topPadding: 8
-                    text: root.busy ? "Working…" : root.value(root.data, "state", "Ready for a mint").toUpperCase()
-                    color: root.data.stale === true ? root.gold : root.inspected ? RuntimeTheme.GGTheme.positive : root.muted
+                    text: root.busy ? "Working…" : root.value(root.pumpData, "state", "Ready for a mint").toUpperCase()
+                    color: root.pumpData.stale === true ? root.gold : root.inspected ? RuntimeTheme.GGTheme.positive : root.muted
                 }
             }
             Note { colorKey: "ui.CryptoPumpPanel.9";
                 objectName: "cryptoPumpError"
                 visible: text.length > 0
                 color: root.red
-                text: root.requestError || String(root.data.error || "") || String((root.operation || {}).error || "")
+                text: root.requestError || String(root.pumpData.error || "") || String((root.operation || {}).error || "")
             }
-            Note { colorKey: "ui.CryptoPumpPanel.10"; visible: (root.data.warnings || []).length > 0; color: root.gold; text: (root.data.warnings || []).slice(0, 12).join("\n") }
+            Note { colorKey: "ui.CryptoPumpPanel.10"; visible: (root.pumpData.warnings || []).length > 0; color: root.gold; text: (root.pumpData.warnings || []).slice(0, 12).join("\n") }
         }
 
         Card { property string uiColorScope: "ui.widget.CryptoPumpPanel.Card.6";
@@ -279,7 +279,7 @@ ScrollView {
                 }
             }
             Repeater {
-                model: (root.data.risks || []).slice(0, 24)
+                model: (root.pumpData.risks || []).slice(0, 24)
                 delegate: Rectangle {
                     id: riskRow
                     required property var modelData
@@ -298,20 +298,20 @@ ScrollView {
                     }
                 }
             }
-            Note { colorKey: "ui.CryptoPumpPanel.18"; visible: (root.data.risks || []).length === 0; text: "No risk flags supplied. Coverage may be incomplete." }
+            Note { colorKey: "ui.CryptoPumpPanel.18"; visible: (root.pumpData.risks || []).length === 0; text: "No risk flags supplied. Coverage may be incomplete." }
             Action { property string uiColorScope: "ui.control.CryptoPumpPanel.2"; text: (root.technicalDetailsOpen ? "▾ " : "▸ ") + "Addresses & authorities"; onClicked: root.technicalDetailsOpen = !root.technicalDetailsOpen }
             CopyValue { property string uiColorScope: "ui.widget.CryptoPumpPanel.CopyValue.8";
                 objectName: "cryptoPumpTokenState"
                 visible: root.technicalDetailsOpen
                 Accessible.name: "Token and market details"
-                text: "Mint: " + root.value(root.token, "mint", root.data.mint || "—")
+                text: "Mint: " + root.value(root.token, "mint", root.pumpData.mint || "—")
                     + "\nToken program: " + root.value(root.token, "token_program")
                     + "\nDecimals: " + root.value(root.token, "decimals")
                     + " · Supply: " + root.quantity(root.token, "supply", "TOKEN")
                     + "\nMint authority: " + root.authority("mint_authority")
                     + "\nFreeze authority: " + root.authority("freeze_authority")
                     + "\nMarket: " + root.value(root.market, "kind") + " · " + root.value(root.market, "lifecycle")
-                    + "\nPool: " + root.value(root.market, "address", root.data.pool || "—")
+                    + "\nPool: " + root.value(root.market, "address", root.pumpData.pool || "—")
                     + "\nQuote mint: " + root.value(root.market, "quote_mint")
                     + "\nBase reserves: " + root.quantity(root.market, "base_reserves", "TOKEN")
                     + "\nQuote reserves: " + root.quantity(root.market, "quote_reserves", root.quoteSymbol)
@@ -407,8 +407,8 @@ ScrollView {
             }
             Note { colorKey: "ui.CryptoPumpPanel.25"; text: "100 bps = 1%. A fresh estimate is required after editing any input."; font.pixelSize: 11 }
             Note { colorKey: "ui.CryptoPumpPanel.26";
-                visible: root.data.stale === true || (root.inspected && !root.currentQuote)
-                text: root.data.stale === true ? "Snapshot is stale. Inspect again before quoting." : "Request a quote to unlock simulation and a paper fill."
+                visible: root.pumpData.stale === true || (root.inspected && !root.currentQuote)
+                text: root.pumpData.stale === true ? "Snapshot is stale. Inspect again before quoting." : "Request a quote to unlock simulation and a paper fill."
                 color: root.gold
             }
             Flow {

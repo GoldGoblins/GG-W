@@ -123,18 +123,42 @@ func validateFinancialAccountGenesis(genesis Genesis) error {
 	}
 	return nil
 }
-func financialAccountRulesFor(genesis Genesis, anchor string) (financialAccountRules, error) {
-	if validateFinancialAccountGenesis(genesis) != nil || !pubPattern.MatchString(anchor) {
+func financialAccountRulesFor(genesis Genesis, anchor string, active ...*protocolRuleUpgrades) (financialAccountRules, error) {
+	if validateFinancialAccountGenesis(genesis) != nil || !pubPattern.MatchString(anchor) || len(active) > 1 {
 		return financialAccountRules{}, errFinancialAccount
 	}
 	rules := financialAccountRules{Genesis: anchor, MaxAccounts: genesis.FinancialAccounts.MaxAccounts, MaxTotal: financialMaximumSupply(genesis), Schema: "gg.financial.account-rules.v1"}
+	if len(active) == 1 {
+		if limit := protocolMaximumSupply(genesis, active[0]); limit > rules.MaxTotal {
+			rules.certifiedMaxTotal = limit
+		}
+	}
 	if !rules.valid() {
 		return rules, errFinancialAccount
 	}
 	return rules, nil
 }
-func validateFinancialAccountRoot(root *financialAccountLink, genesis Genesis, anchor string, applied uint64) error {
+
+// Storage contains immutable nodes from multiple heights. The selected state
+// still checks the authenticated link and its own supply limit when loading a
+// tree, verifying a proof, or replaying an original.
+func financialAccountStorageRulesFor(genesis Genesis, anchor string) (financialAccountRules, error) {
 	rules, err := financialAccountRulesFor(genesis, anchor)
+	if err == nil && publicFinancialProtocol(genesis) && genesis.Protocol.Environment == "TESTNET" {
+		rules.certifiedMaxTotal = economicMaxUint
+	}
+	return rules, err
+}
+
+func stateSupplyRules(state *financialProtocolCommitment) *protocolRuleUpgrades {
+	if state == nil {
+		return nil
+	}
+	return state.RuleUpgrades
+}
+
+func validateFinancialAccountRoot(root *financialAccountLink, genesis Genesis, anchor string, applied uint64, active ...*protocolRuleUpgrades) error {
+	rules, err := financialAccountRulesFor(genesis, anchor, active...)
 	if publicFinancialProtocol(genesis) {
 		if err != nil || root == nil || !validFinancialAccountLink(*root, rules, rules.hash()) {
 			return errFinancialAccount
@@ -189,7 +213,11 @@ func validateFinancialMoney(money financialMoneyState, genesis Genesis, anchor s
 		}
 		return validateNativeAccountState(money.Accounts, genesis, money.AccountRoot)
 	}
-	rules, err := financialAccountRulesFor(genesis, anchor)
+	var active *protocolRuleUpgrades
+	if money.Protocol != nil {
+		active = money.Protocol.state.RuleUpgrades
+	}
+	rules, err := financialAccountRulesFor(genesis, anchor, active)
 	if err != nil || money.Accounts != nil || money.Tree == nil || money.Tree.rules != rules || money.Tree.rulesHash != rules.hash() ||
 		money.AccountRoot != money.Tree.root.link.Hash || !validFinancialAccountLink(money.Tree.root.link, rules, rules.hash()) {
 		return errFinancialAccount

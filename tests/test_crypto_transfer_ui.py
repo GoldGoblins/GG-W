@@ -367,7 +367,8 @@ class TransferUi(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='gg-transfer-ui-') as temporary:
             directory=Path(temporary);env=os.environ.copy()
             env.update(QT_QPA_PLATFORM='offscreen',QT_QUICK_BACKEND='software',QT_QUICK_CONTROLS_STYLE='Basic',
-                       GG_DESKTOP_STATE_ROOT=str(directory/'state'),GG_DESKTOP_DATA_ROOT=str(directory/'data'))
+                       GG_DESKTOP_STATE_ROOT=str(directory/'state'),GG_DESKTOP_DATA_ROOT=str(directory/'data'),
+                       XDG_DATA_HOME=str(directory/'share'))
             result=subprocess.run([sys.executable,'-B',str(Path(__file__).resolve()),'--fixture',temporary],
                                   cwd=PROJECT,env=env,capture_output=True,text=True,timeout=45)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr);print(result.stdout.strip())

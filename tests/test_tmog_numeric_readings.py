@@ -56,10 +56,11 @@ class TmogNumericReadingsTests(unittest.TestCase):
     def test_probe_keys(self):
         groups = {
             "cpu": ("cpu_busy", "cores"),
+            "gpu": ("gpu_busy",),
             "memory": ("mem_used_kb", "mem_total_kb", "mem_pct"),
             "frequency": ("mhz", "mhz_max"),
             "io": ("disk_read_bps", "disk_write_bps", "net_rx_bps", "net_tx_bps"),
-            "": ("temp_c", "gpu_busy", "energy_w"),
+            "": ("temp_c", "energy_w"),
         }
         for probe, keys in groups.items():
             for key in keys:
@@ -94,6 +95,18 @@ class TmogNumericReadingsTests(unittest.TestCase):
                 self.assertEqual(self.evaluate(f'Readings.text({payload}, {json.dumps(key)}, 1, "%")'), "--")
         self.assertTrue(self.evaluate('Readings.available({cpu_busy:0,cpu_sample_age_ms:1000}, "cpu_busy")'))
         self.assertTrue(self.evaluate('Readings.available({cpu_busy:25,sample_errors:{io:"OSError"}}, "cpu_busy")'))
+
+    def test_gpu_counter_metadata_hides_pending_stale_and_refresh_errors(self):
+        ready = {"gpu_busy": 0, "gpu_sample": {"status": "READY", "sampled_at": 1,
+            "age_ms": 500, "stale_after_ms": 15000, "error": None}}
+        self.assertEqual(self.evaluate('Readings.value(' + json.dumps(ready) + ',"gpu_busy")'), 0)
+        for key, value in [("status", "STALE"), ("status", "PENDING"), ("status", "UNAVAILABLE"),
+                           ("status", "CLOSED"), ("age_ms", 15001), ("age_ms", -1),
+                           ("age_ms", None), ("sampled_at", None), ("sampled_at", True), ("error", "TIMEOUT")]:
+            sample = {**ready, "gpu_sample": {**ready["gpu_sample"], key: value}}
+            self.assertIsNone(self.evaluate('Readings.value(' + json.dumps(sample) + ',"gpu_busy")'))
+        ready["gpu_sample"]["status"] = "PARTIAL"
+        self.assertEqual(self.evaluate('Readings.value(' + json.dumps(ready) + ',"gpu_busy")'), 0)
 
     def test_invalid_physical_ranges_are_unavailable(self):
         for key, raw in (("cpu_busy", -1), ("cpu_busy", 100.1), ("gpu_busy", 101),

@@ -45,9 +45,9 @@ class NativeProcessPolicyTests(unittest.TestCase):
     def test_persistent_policy_has_no_lifetime_cpu_expiration_and_reports_actual_platform(self):
         owner=self.owner();child=self.child();lease=self.lease(child,owner);facts=lease.facts
         self.assertEqual(facts['mode'],'OWNED_PERSISTENT_NATIVE');self.assertIsNone(facts['cpu_seconds'])
-        self.assertIsNone(facts['group']['lifetime_cpu_seconds'])
         if os.name=='nt':
             self.assertTrue(facts['verified']);self.assertTrue(facts['group']['verified'])
+            self.assertGreaterEqual(facts['group']['lifetime_cpu_seconds'],0)
             self.assertEqual(facts['memory_bytes'],512*1024**2);self.assertEqual(facts['active_process_limit'],1)
             self.assertEqual(facts['group']['cpu_rate_percent'],100);self.assertEqual(facts['group']['maximum_native_children'],6)
             actual=finite._ExtendedLimits();group=lease._group
@@ -61,6 +61,7 @@ class NativeProcessPolicyTests(unittest.TestCase):
             self.assertEqual(facts['provider'],'LINUX_RLIMIT')
             self.assertEqual(facts['data_bytes'],512*1024**2)
             self.assertEqual(facts['group']['child_count_enforcement'],'APPLICATION_REGISTRY')
+            self.assertIsNone(facts['group']['lifetime_cpu_seconds'])
             self.assertIsNone(facts['memory_bytes']);self.assertIsNone(facts['group']['cpu_rate_percent'])
         self.assertIsNone(child.poll())
 
@@ -123,13 +124,34 @@ class NativeProcessPolicyTests(unittest.TestCase):
     def test_cpu_rate_update_is_one_shared_queried_group_budget(self):
         owner=self.owner();a=self.child();b=self.child();one=self.lease(a,owner);two=self.lease(b,owner)
         result=policy.set_owner_cpu_percent(owner,37.5)
-        self.assertEqual(result['cpu_rate_percent'],37.5);self.assertEqual(one.facts['group'],two.facts['group'])
+        self.assertEqual(result['cpu_rate_percent'],37.5);self.assertIs(one._group,two._group)
         actual=policy._CpuRate();group=one._group
         self.assertTrue(group._kernel.QueryInformationJobObject(group._job,15,ctypes.byref(actual),ctypes.sizeof(actual),None))
         self.assertEqual(actual.flags,5);self.assertEqual(actual.rate,3750)
         for value in (0,-1,True,101,float('inf')):
             with self.subTest(value=value),self.assertRaises(ValueError):policy.set_owner_cpu_percent(owner,value)
         self.assertEqual(two.facts['group']['cpu_rate_percent'],37.5)
+
+    @unittest.skipUnless(os.name=='nt','Actual Windows job accounting')
+    def test_cpu_accounting_retains_completed_child_usage(self):
+        owner=self.owner()
+        code=('import sys,time\n'
+              'sys.stdin.buffer.read(1)\n'
+              'end=time.process_time()+.15\n'
+              'while time.process_time()<end: pass\n')
+        with subprocess.Popen([getattr(sys,'_base_executable',sys.executable),'-I','-c',code],
+                stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW) as child:
+            try:
+                lease=self.lease(child,owner)
+                before=lease._group.facts()['lifetime_cpu_seconds']
+                child.communicate(input=b'x',timeout=8)
+                self.assertEqual(child.returncode,0)
+                self.assertFalse(lease._group.has_live_children())
+                after=lease._group.facts()['lifetime_cpu_seconds']
+                self.assertGreaterEqual(after-before,.10)
+            finally:
+                finite._stop_owned(child)
 
     @unittest.skipUnless(os.name=='nt','Native Windows child memory/process bounds')
     def test_memory_and_descendant_limits_remain_on_each_persistent_child(self):

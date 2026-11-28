@@ -119,40 +119,79 @@ func TestNativeResourcesTransportAuthenticatedLimitsAndLegacyLowHello(t *testing
 	}
 }
 
-func TestNativeResourcesTransportServerPeerQuotaSharedAcrossSocketsAndReconnects(t *testing.T) {
-	key := hex.EncodeToString(publicTransportKey("shared-resource-peer").PubKey().Bytes())
-	other := hex.EncodeToString(publicTransportKey("isolated-resource-peer").PubKey().Bytes())
-	allowed := map[string]bool{key: true, other: true}
-	budget := nativeTransportResources(serverResourceFixture())
-	if protocolTransportPeerRates(nil, budget, allowed) != nil {
-		t.Fatal("LOW gained a shared-key restriction")
-	}
-	peers := protocolTransportPeerRates(serverResourceFixture(), budget, allowed)
-	if len(peers) != 2 || peers[key] == peers[other] {
-		t.Fatal("unbounded or aliased peer states")
-	}
-	shared := peers[key]
-	// Freeze replenishment only in this test to count a deterministic burst
-	// while64 concurrent socket goroutines debit the actual shared mutex.
-	shared.rate, shared.burst = 0, 2
-	peers[other].rate, peers[other].burst = 0, 2
-	var accepted atomic.Int64
-	var group sync.WaitGroup
-	for i := 0; i < 64; i++ {
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			if peers[key].take() {
-				accepted.Add(1)
+func TestNativeResourcesTransportPeerQuotaSharedAcrossSocketsAndReconnects(t *testing.T) {
+	for _, profile := range []*nativeResources{nil, serverResourceFixture()} {
+		name := "LOW"
+		if profile != nil {
+			name = profile.Mode
+		}
+		t.Run(name, func(t *testing.T) {
+			key := hex.EncodeToString(publicTransportKey("shared-resource-peer").PubKey().Bytes())
+			other := hex.EncodeToString(publicTransportKey("isolated-resource-peer").PubKey().Bytes())
+			allowed := map[string]bool{key: true, other: true}
+			budget := nativeTransportResources(profile)
+			peers := protocolTransportPeerRates(profile, budget, allowed)
+			if len(peers) != 2 || peers[key] == peers[other] {
+				t.Fatal("unbounded or aliased peer states")
 			}
-		}()
+			shared := peers[key]
+			// Freeze replenishment only in this test to count a deterministic burst
+			// while64 concurrent socket goroutines debit the actual shared mutex.
+			shared.rate, shared.burst = 0, 2
+			peers[other].rate, peers[other].burst = 0, 2
+			global := &protocolTransportRate{burst: 128}
+			var accepted atomic.Int64
+			var group sync.WaitGroup
+			for i := 0; i < 64; i++ {
+				group.Add(1)
+				go func() {
+					defer group.Done()
+					local := &protocolTransportRate{burst: 1}
+					if protocolTransportAdmit(local, peers[key], global) {
+						accepted.Add(1)
+					}
+				}()
+			}
+			group.Wait()
+			if accepted.Load() != 2 || peers[key] != shared || peers[key].take() {
+				t.Fatal("concurrent sockets/reconnect lookup refilled or multiplied one peer's quota")
+			}
+			if !peers[other].take() || !peers[other].take() || peers[other].take() {
+				t.Fatal("one authenticated peer consumed another peer's credit")
+			}
+			if global.tokens != 126 {
+				t.Fatal("denied sockets consumed global credit")
+			}
+		})
 	}
-	group.Wait()
-	if accepted.Load() != 2 || peers[key] != shared || peers[key].take() {
-		t.Fatal("concurrent sockets/reconnect lookup refilled or multiplied one peer's quota")
-	}
-	if !peers[other].take() || !peers[other].take() || peers[other].take() {
-		t.Fatal("one authenticated peer consumed another peer's credit")
+}
+
+func TestNativeResourcesTransportDeniedRequestsPreserveOtherPeerGlobalCredit(t *testing.T) {
+	for _, exhausted := range []string{"socket", "peer", "missing-peer"} {
+		t.Run(exhausted, func(t *testing.T) {
+			global := &protocolTransportRate{burst: 1}
+			peer := &protocolTransportRate{burst: 128}
+			if exhausted == "peer" {
+				peer.burst = 0
+			} else if exhausted == "missing-peer" {
+				peer = nil
+			}
+			for i := 0; i < 64; i++ {
+				local := &protocolTransportRate{burst: 1}
+				if exhausted == "socket" {
+					local.burst = 0
+				}
+				if protocolTransportAdmit(local, peer, global) {
+					t.Fatal("exhausted identity was admitted")
+				}
+			}
+			if exhausted == "socket" && !peer.at.IsZero() {
+				t.Fatal("denied socket consumed shared identity credit")
+			}
+			if !protocolTransportAdmit(&protocolTransportRate{burst: 1}, &protocolTransportRate{burst: 1}, global) || global.take() {
+				t.Fatal("denied peer drained another peer's last global credit")
+			}
+		})
 	}
 }
 

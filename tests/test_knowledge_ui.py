@@ -5,12 +5,13 @@ import json
 import os
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
 
-from PySide6.QtCore import QObject, QPoint, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QPoint, QPointF, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtQuick import QQuickItem, QQuickView
 from PySide6.QtTest import QTest
@@ -39,31 +40,42 @@ class AtlasHost(QObject):
     knowledgeImportFinished = Signal(str)
     knowledgePageReady = Signal(str)
 
-    def __init__(self):
+    def __init__(self, knowledge_root):
         super().__init__()
+        self.knowledge_root = knowledge_root
         self.pages = []
         self.imports = []
         self.scene = None
+        self.revisions = {"A": "a" * 64, "B": "b" * 64}
 
     @Slot(str, result=str)
     def knowledgeScene(self, scene_id):
         return json.dumps({"status": "SCENE_READY", "scene": self.scene})
 
+    @Slot(str, result=str)
+    def knowledgeObject(self, key):
+        from backend.knowledge_objects import detail
+
+        return json.dumps(detail(key, root=self.knowledge_root))
+
     @Slot(str, str, result=str)
     def knowledgeSnapshot(self, query, kind):
         return json.dumps({
             "status": "READY", "nodes": [
-                {"id": "A", "label": "First manual", "kind": "SOURCE"},
-                {"id": "B", "label": "Second manual", "kind": "SOURCE"},
+                {"id": "A", "label": "First manual", "kind": "SOURCE", "revision": self.revisions["A"]},
+                {"id": "B", "label": "Second manual", "kind": "SOURCE", "revision": self.revisions["B"]},
             ],
-            "sources": [], "scenes": [], "hits": [], "edges": [],
+            "sources": [{"id": key, "title": key, "kind": "SOURCE", "revision": revision}
+                        for key, revision in self.revisions.items()],
+            "scenes": [], "hits": [], "edges": [],
             "counts": {"sources": 2, "pages": 6},
         })
 
     @Slot(str, result=str)
     def knowledgeDetail(self, node_id):
         return json.dumps({"status": "DETAIL", "source_id": node_id,
-                           "node": {"id": node_id, "label": node_id, "kind": "SOURCE"},
+                           "node": {"id": node_id, "label": node_id, "kind": "SOURCE",
+                                    "revision": self.revisions.get(node_id, "")},
                            "passages": []})
 
     @Slot(str, int, result=bool)
@@ -89,7 +101,9 @@ class KnowledgeUiTests(unittest.TestCase):
             cls.app.setFont(QFont("Consolas"))
 
     def setUp(self):
-        self.host = AtlasHost()
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.host = AtlasHost(Path(scratch.name))
         self.warnings = []
         self.view = QQuickView()
         self.view.engine().warnings.connect(
@@ -143,6 +157,7 @@ class KnowledgeUiTests(unittest.TestCase):
         self.assertEqual(self.host.pages, [("A", 1)])
         self.host.knowledgePageReady.emit(json.dumps({
             "status": "TEXT_READY", "source_id": "A", "page": 1,
+            "revision": self.host.revisions["A"],
             "pages": 3, "text": "Older response must not replace the current selection.",
         }))
         self.app.processEvents()
@@ -151,6 +166,7 @@ class KnowledgeUiTests(unittest.TestCase):
         full_text = "<Untrusted markup is plain source text>\n" + "A complete source page. " * 150
         self.host.knowledgePageReady.emit(json.dumps({
             "status": "TEXT_READY", "source_id": "B", "page": 2,
+            "revision": self.host.revisions["B"],
             "pages": 3, "text": full_text,
         }))
         self.app.processEvents()
@@ -158,6 +174,79 @@ class KnowledgeUiTests(unittest.TestCase):
         self.assertEqual(variant(self.root.property("pageView"))["source_id"], "B")
         text = visual_item(self.root, "knowledgeSourceText")
         self.assertEqual(text.property("text"), full_text)
+
+    def test_portrait_overview_matches_visible_raster_and_pans(self):
+        image = PROJECT / "knowledge/design/wallet-popup-v1/concept.png"
+        self.root.loadScene({"id": "portrait", "title": "Portrait", "image_url": image.as_uri(),
+                             "hotspots": [], "illustrative": True})
+        raster = visual_item(self.root, "knowledgeRasterView")
+        for _ in range(100):
+            if raster.property("imageReady"):
+                break
+            QTest.qWait(20)
+        self.assertTrue(raster.property("imageReady"))
+        raster.focusPoint(0.5, 0.5, 2.5)
+        overview = visual_item(self.root, "knowledgeRasterOverview")
+        for _ in range(100):
+            if overview.isVisible():
+                break
+            QTest.qWait(20)
+        self.assertTrue(overview.isVisible())
+        viewport = visual_item(self.root, "knowledgeRasterViewport")
+        image = visual_item(self.root, "knowledgeRasterImage")
+        region = visual_item(self.root, "knowledgeRasterVisibleRegion")
+        self.assertAlmostEqual(region.width() / overview.width(),
+                               min(1, viewport.width() / image.width()), places=3)
+        before = viewport.property("contentY")
+        target = overview.mapToScene(QPointF(overview.width() * 0.5, overview.height() * 0.9))
+        QTest.mouseClick(self.view, Qt.LeftButton, Qt.NoModifier,
+                         QPoint(round(target.x()), round(target.y())))
+        QTest.qWait(20)
+        self.assertGreater(viewport.property("contentY"), before)
+        self.assertEqual(raster.property("zoom"), 2.5)
+
+    def test_zoom_to_detail_uses_hotspot_position_after_seek(self):
+        image = PROJECT / "qml/assets/knowledge-cell.png"
+        timeline = {
+            "duration_seconds": 2, "interpolation": "linear",
+            "keyframes": [{"time": 0, "state": {"x": 0.2}}, {"time": 2, "state": {"x": 0.8}}],
+            "hotspots": [{"id": "moving", "x": "x"}],
+        }
+        self.host.scene = {"id": "moving", "title": "Moving", "image_url": image.as_uri(),
+                           "illustrative": True, "timeline": timeline,
+                           "hotspots": [{"id": "moving", "x": 0.2, "y": 0.5, "label": "Part"}]}
+        self.root.openScene("moving")
+        raster = visual_item(self.root, "knowledgeRasterView")
+        for _ in range(100):
+            if raster.property("imageReady"):
+                break
+            QTest.qWait(20)
+        self.assertTrue(raster.property("imageReady"))
+        self.click("knowledgeHotspot0")
+        self.root.setProperty("sceneTime", 2)
+        self.assertAlmostEqual(variant(self.root.property("displayedHotspots"))[0]["x"], 0.8)
+        self.click("knowledgeFocusDetail")
+        QTest.qWait(20)
+        viewport = visual_item(self.root, "knowledgeRasterViewport")
+        self.assertGreater(viewport.property("contentX"), viewport.width() * 0.7)
+
+    def test_unknown_or_changed_source_revision_is_not_displayed(self):
+        expected = "Källan har ändrats eller kunde inte kontrolleras. Öppna källsidan igen för att läsa aktuell version."
+        known = self.host.revisions["A"]
+        for current, returned in ((known, None), (known, "c" * 64), ("", known)):
+            with self.subTest(current_known=bool(current), returned_known=returned is not None):
+                self.host.revisions["A"] = current
+                self.root.openPage("A", 1)
+                reply = {"status": "TEXT_READY", "source_id": "A", "page": 1,
+                         "pages": 3, "text": "Unverified response must stay hidden."}
+                if returned is not None:
+                    reply["revision"] = returned
+                self.host.knowledgePageReady.emit(json.dumps(reply))
+                self.app.processEvents()
+                self.assertIsNone(variant(self.root.property("pageView")))
+                self.assertFalse(self.root.property("pageBusy"))
+                self.assertEqual(self.root.property("notice"), expected)
+                self.assertEqual(visual_item(self.root, "knowledgeSourceText").property("text"), "")
 
     def test_partial_import_and_stale_scene_are_visible(self):
         paths = ["file:///selected/manual.pdf", "file:///selected/broken.pdf"]

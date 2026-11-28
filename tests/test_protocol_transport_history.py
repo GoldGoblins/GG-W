@@ -156,8 +156,11 @@ class FakeNativeStream:
     def __init__(self,pin,binary,stamp):
         self.epoch=0;self.closed=False;self.calls=[];self.process=SimpleNamespace(poll=lambda:-9 if self.closed else None)
         self.instances.append(self)
-    def call(self,action,**values):
+    def _check_live(self):
         if self.closed:raise ValueError('GG_TEST_STREAM_CLOSED')
+
+    def call(self,action,**values):
+        self._check_live()
         self.calls.append((action,deepcopy(values)))
         if action=='transition':
             value=values['transition'];epoch=int(value['state']['protocol']['pending_committee']['next']['epoch'])
@@ -251,6 +254,94 @@ class CommitteeHistoryStorageTests(unittest.TestCase):
         self.assertEqual(current.verify(self.proof(3)),{'test_stream_epoch':3})
         self.assertIs(current._stream,live);self.assertEqual(live.epoch,3)
         self.assertEqual(current.epoch,3)
+
+    def test_exact_verification_releases_the_journal_and_rechecks_an_append(self):
+        verifier=self.open();writer=self.open()
+        previous=verifier._stream.call
+        def verify_and_append(action,**values):
+            result=previous(action,**values)
+            if action=='verify':writer.append(storage_record(1))
+            return result
+        with patch.object(verifier._stream,'call',side_effect=verify_and_append):
+            self.assertEqual(verifier.verify(self.proof(0)),{'test_stream_epoch':0})
+        self.assertEqual(verifier.epoch,1)
+        self.assertEqual(verifier._stream.epoch,1)
+        self.assertEqual(verifier._historical.calls[-1][0],'verify')
+
+    def test_unchanged_journal_needs_one_lock_and_rejects_invalid_successor(self):
+        verifier=self.open();packet=self.proof(0)
+        with patch.object(verifier,'_disk_lock',wraps=verifier._disk_lock) as lock:
+            self.assertEqual(verifier.verify(packet),{'test_stream_epoch':0})
+            lock.assert_called_once()
+
+        previous=verifier._stream.call
+        def verify_and_publish_directory(action,**values):
+            result=previous(action,**values)
+            if action=='verify':verifier._path(1).mkdir()
+            return result
+        different={**packet,'selector':'a different proof'}
+        with patch.object(verifier._stream,'call',side_effect=verify_and_publish_directory), \
+                self.assertRaisesRegex(ValueError,'GG_COMMITTEE_HISTORY_RECORD'):
+            verifier.verify(different)
+
+    def test_live_read_picks_its_proof_after_loading_the_protected_journal(self):
+        verifier=self.open();writer=self.open()
+        writer.append(storage_record(1))
+        order=[]
+        original=verifier._stream.call
+        def sdk(action,**arguments):
+            order.append(action);return original(action,**arguments)
+        def acquire(epoch):
+            order.append('live_proof')
+            self.assertEqual(epoch,1)
+            return self.proof(epoch)
+        with patch.object(verifier._stream,'call',side_effect=sdk), \
+                patch.object(verifier,'_disk_lock',wraps=verifier._disk_lock) as lock:
+            self.assertEqual(verifier.verify_after_journal_read(acquire),{'test_stream_epoch':1})
+            lock.assert_called_once()
+        self.assertEqual(order,['transition','live_proof','verify'])
+
+    def test_predecessor_and_live_selection_share_the_committed_journal(self):
+        verifier=self.open();old=self.proof(0);new={**old,'selector':'live producer'}
+        order=[]
+        original=verifier._stream.call
+        def sdk(action,**arguments):
+            order.append(arguments['proof'])
+            return original(action,**arguments)
+        def remember(result):
+            self.assertEqual(result,{'test_stream_epoch':0})
+            order.append('predecessor checked')
+        def acquire(epoch):
+            self.assertEqual(epoch,0)
+            order.append('sample')
+            return new
+        with patch.object(verifier._stream,'call',side_effect=sdk), \
+                patch.object(verifier,'_disk_lock',wraps=verifier._disk_lock) as lock:
+            self.assertEqual(verifier.verify_after_journal_read(acquire,predecessor=(old,remember)),
+                {'test_stream_epoch':0})
+            lock.assert_called_once()
+        self.assertEqual(order,[old,'predecessor checked','sample',new])
+        order.clear()
+        with patch.object(verifier._stream,'_check_live',side_effect=ValueError('GG_TEST_STREAM_CLOSED')):
+            with self.assertRaisesRegex(ValueError,'GG_TEST_STREAM_CLOSED'):
+                verifier.verify_after_journal_read(acquire,predecessor=(old,remember))
+        self.assertEqual(order,[])
+
+    def test_exact_verified_proof_is_reused_within_its_committee_context(self):
+        verifier=self.open();writer=self.open();packet=self.proof(0)
+        result=verifier.verify(packet)
+        result['test_stream_epoch']=99
+        self.assertEqual(verifier.verify(deepcopy(packet)),{'test_stream_epoch':0})
+        self.assertEqual(len(verifier._stream.calls),1)
+
+        different={**packet,'selector':'another proof'}
+        verifier.verify(different)
+        self.assertEqual(len(verifier._stream.calls),2)
+
+        writer.append(storage_record(1))
+        self.assertEqual(verifier.verify(packet),{'test_stream_epoch':0})
+        self.assertEqual(verifier.epoch,1)
+        self.assertEqual(verifier._historical.calls[-1],('verify',{'proof':packet}))
 
 
 if __name__=='__main__':unittest.main()

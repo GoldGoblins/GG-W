@@ -148,13 +148,15 @@ class Segments:
         self.initial_head=initial_head
         self.root=owner.root/'journal-segments';self._inventory=None;self._readers=0;self._pending_readers=[];self._publication=None
 
-    def _guard(self):
-        if self.owner._lease is None or self.owner._db is None or self.owner._key is None or self.owner._failed:
+    def _guard(self,*,write=False):
+        read_only=getattr(self.owner,'_read_only',False)
+        if (self.owner._lease is None or self.owner._db is None or self.owner._failed
+                or self.owner._key is None and not read_only or write and read_only):
             raise ValueError('GG_OWN_JOURNAL_OWNER_REQUIRED')
         if self._pending_readers:raise ValueError('GG_OWN_JOURNAL_READERS_PENDING')
 
     def directory(self,*,create=False):
-        self._guard()
+        self._guard(write=create)
         if create and not self.root.exists():
             self.root.mkdir(mode=0o700);set_private_mode(self.root,0o700);sync_directory(self.owner.root)
         if is_link(self.root) or not self.root.is_dir():raise ValueError('GG_OWN_JOURNAL_DIRECTORY')
@@ -263,6 +265,7 @@ class Segments:
         return (info.st_dev,info.st_ino,count,aggregate)
 
     def _discard_pending(self,pending,check):
+        self._guard(write=True)
         # Only these exact temporary names were reserved by the sealed intent.
         # Original rows are still active; published immutable segments remain.
         root=self.directory();path=root/('pending-'+pending['token']+'.ggjournal')
@@ -440,6 +443,7 @@ class Segments:
                     self._pending_readers.append(db);self._readers+=1;raise
 
     def committed(self,journal,*,check=lambda:None):
+        self._guard(write=True)
         publication=self._publication;self._publication=None
         if type(publication) is not _PublishedSegment or publication.owner is not self or publication.base is None:
             raise ValueError('GG_OWN_JOURNAL_READBACK_REQUIRED')

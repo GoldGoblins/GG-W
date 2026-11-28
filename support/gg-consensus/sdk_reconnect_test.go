@@ -3,13 +3,16 @@
 package p2p
 
 import (
+	"net"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/cometbft/cometbft/libs/log"
 	"github.com/cometbft/cometbft/libs/service"
+	"github.com/stretchr/testify/require"
 )
 
 type ggReconnectNoopService struct{ service.BaseService }
@@ -92,4 +95,41 @@ func TestGGConcurrentReconnectRegistrationReleasesAllWaitersOnStop(t *testing.T)
 	if sw.reconnecting.Has(string(addr.ID)) {
 		t.Fatal("registration survived stop")
 	}
+}
+
+func TestGGConfiguredPeerConnectsAfterStartupAndReturnsAfterDisconnect(t *testing.T) {
+	settings := config.DefaultP2PConfig()
+	settings.PersistentPeersMaxDialPeriod = 20 * time.Millisecond
+	sw := MakeSwitch(settings, 1, initSwitchFunc)
+	t.Cleanup(func() { _ = sw.Stop() })
+
+	reservation, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	endpoint := reservation.Addr()
+	require.NoError(t, reservation.Close())
+	key := ed25519.GenPrivKey()
+	address := NewNetAddress(PubKeyToID(key.PubKey()), endpoint)
+	require.NoError(t, sw.AddPersistentPeers([]string{address.String()}))
+	require.NoError(t, sw.Start())
+	require.NoError(t, sw.DialPeersAsync([]string{address.String()}))
+	require.Eventually(t, func() bool {
+		return sw.reconnecting.Has(string(address.ID))
+	}, 4*time.Second, 10*time.Millisecond)
+	require.False(t, sw.Peers().Has(address.ID))
+
+	remote := &remotePeer{PrivKey: key, Config: settings, listenAddr: endpoint.String()}
+	remote.Start()
+	t.Cleanup(remote.Stop)
+	require.Eventually(t, func() bool { return sw.Peers().Has(address.ID) }, 2*time.Second, 10*time.Millisecond)
+	remote.Stop()
+	require.Eventually(t, func() bool { return !sw.Peers().Has(address.ID) }, 2*time.Second, 10*time.Millisecond)
+
+	returning := &remotePeer{PrivKey: key, Config: settings, listenAddr: endpoint.String()}
+	returning.Start()
+	t.Cleanup(returning.Stop)
+	require.Eventually(t, func() bool { return sw.Peers().Has(address.ID) }, 2*time.Second, 10*time.Millisecond)
+	require.NoError(t, sw.Stop())
+	require.Eventually(t, func() bool {
+		return !sw.reconnecting.Has(string(address.ID))
+	}, time.Second, 10*time.Millisecond)
 }

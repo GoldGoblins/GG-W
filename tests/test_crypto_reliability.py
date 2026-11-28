@@ -35,6 +35,22 @@ class Response:
 
 
 class Reliability(unittest.TestCase):
+    def test_paper_job_state_matches_report_when_feed_fails_or_recovers(self):
+        for start, job_name, payload_key in (
+            (host.start_strategy_factory, "_strategy_factory_job", "strategy_factory_job"),
+            (host.start_desk, "_desk_job", "desk_job"),
+        ):
+            with (self.subTest(job=job_name),
+                  patch.dict(getattr(host, job_name), {"state": "idle"}),
+                  patch.object(host, "_factory_frames", side_effect=[{}, {"1h": frame()}]),
+                  patch.object(host, "status_payload", return_value={}),
+                  patch.object(host, "_launch_job_thread", side_effect=lambda target, *_: target())):
+                failed = start()[payload_key]
+                self.assertEqual((failed["state"], failed["result"]["state"]), ("error", "ERROR"))
+                self.assertEqual(failed["note"], failed["result"]["note"])
+                recovered = start()[payload_key]
+                self.assertEqual((recovered["state"], recovered["result"]["state"]), ("done", "DONE"))
+
     def test_finite_signal_and_mainnet_boundary(self):
         for value in (True, float("nan"), float("inf"), -.1, 0, 1001):
             with self.assertRaises(ValueError):
@@ -48,7 +64,11 @@ class Reliability(unittest.TestCase):
             with patch.object(host, "status_payload", return_value={}):
                 host.tick_trader()
             network.assert_not_called()
-        with patch.object(crypto_bots, "selected", return_value="optimal"), patch.object(host, "load_network", return_value="testnet"), patch.object(host, "status_payload", return_value={}), patch.object(host.crypto_paper, "set_enabled") as enable:
+        with (patch.object(crypto_bots, "selected", return_value="optimal"),
+              patch.object(host, "load_network", return_value="testnet"),
+              patch.object(host, "paper_pair", return_value="SOLUSDT"),
+              patch.object(host, "status_payload", return_value={}),
+              patch.object(host.crypto_paper, "set_enabled") as enable):
             host.set_trader_armed(True)
             enable.assert_called_once_with("SOLUSDT", "optimal", True)
 
@@ -144,6 +164,8 @@ class Reliability(unittest.TestCase):
             self.assertEqual(result["fetched_at"], fetched)
 
     def test_closed_bars_and_cache_tail_repair(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(contract, "STATE_DIR", Path(directory)))
         now = int(time.time()) // 3600 * 3600
         rows = [[(now-(80-i)*3600)*1000, "100", "102", "98", "100", "12"] for i in range(81)]
         with patch.object(host.urllib.request, "urlopen", return_value=Response(rows)):

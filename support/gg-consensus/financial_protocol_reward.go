@@ -19,13 +19,13 @@ type financialCertifiedReward struct {
 	Schema      string                     `json:"schema"`
 }
 
-func checkProtocolRewardHeader(receipt protocolRewardReceipt, genesis Genesis, anchor string) error {
+func checkProtocolRewardHeader(receipt protocolRewardReceipt, genesis Genesis, anchor string, maximum uint64) error {
 	before, bok := economicAmount(receipt.BeforeIssued)
 	next, nok := economicAmount(receipt.NextIssued)
 	minted, mok := economicAmount(receipt.Minted)
 	fees, fok := economicAmount(receipt.Fees)
 	if !publicFinancialProtocol(genesis) || receipt.Credits != nil || receipt.Schema != "gg.financial.reward-receipt.v1" || receipt.Genesis != anchor ||
-		!bok || !nok || !mok || !fok || before > financialMaximumSupply(genesis) || minted > financialMaximumSupply(genesis)-before || next != before+minted ||
+		!bok || !nok || !mok || !fok || before > maximum || minted > maximum-before || next != before+minted ||
 		fees > before || fees > economicMaxUint-minted || receipt.Epoch > receipt.ClosedThrough || receipt.Index == 0 || receipt.Index > 1<<32 ||
 		receipt.CreditsCount < 0 || receipt.CreditsCount > economicMaxRecipients || !pubPattern.MatchString(receipt.CreditsRoot) {
 		return errFinancialProtocol
@@ -40,7 +40,8 @@ func checkProtocolRewardHeader(receipt protocolRewardReceipt, genesis Genesis, a
 func checkFinancialCertifiedReward(ctx context.Context, proof financialCertifiedReward, state State, genesis Genesis, expected protocolRewardSelector) error {
 	if state.Protocol == nil || proof.Schema != "gg.financial.reward-proof.v1" || !financialAccountAddress(expected.Address) ||
 		expected.Index != proof.Receipt.Index || expected.Index > state.Protocol.Settlements || proof.Credit.Address != expected.Address ||
-		checkProtocolRewardHeader(proof.Receipt, genesis, state.GenesisHash) != nil || proof.CreditIndex < 0 || proof.CreditIndex >= proof.Receipt.CreditsCount {
+		checkProtocolRewardHeader(proof.Receipt, genesis, state.GenesisHash, protocolMaximumSupply(genesis, state.Protocol.RuleUpgrades)) != nil ||
+		proof.CreditIndex < 0 || proof.CreditIndex >= proof.Receipt.CreditsCount {
 		return errFinancialProtocol
 	}
 	amount, valid := economicAmount(proof.Credit.Amount)

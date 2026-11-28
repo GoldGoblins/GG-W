@@ -78,6 +78,11 @@ Item {
         input.forceActiveFocus()
     }
 
+    function addDraftReference(path) {
+        input.insert(input.cursorPosition, " Arbetsfil i Datavalv " + JSON.stringify(path) + " ")
+        input.forceActiveFocus()
+    }
+
     readonly property bool canSend: input.text.trim().length > 0
     readonly property string engineLabel: root.engineTarget === "FLOW_TUI" ? "FLOW TUI" :
         root.engineTarget === "GPT_TUI" ? "GPTUI" :

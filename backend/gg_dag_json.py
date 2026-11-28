@@ -18,7 +18,9 @@ from backend.gg_dag_execution_policy import MAX_BLOCK_TRANSACTIONS
 _TOKENS = re.compile(rb'"[^"]*"|[\[\]{}:,]')
 
 
-def preflight_lan_block(raw: bytes, transactions: int = MAX_BLOCK_TRANSACTIONS) -> None:
+def preflight_lan_block(
+    raw: bytes, transactions: int = MAX_BLOCK_TRANSACTIONS, *, payment_fee_field: bool = False,
+) -> None:
     """Reject impossible collection amplification before json.loads allocates it.
 
     The caller enforces the raw-byte limit. Stack and match state are bounded;
@@ -27,11 +29,14 @@ def preflight_lan_block(raw: bytes, transactions: int = MAX_BLOCK_TRANSACTIONS) 
     """
     if b'\\' in raw or not raw.isascii():
         raise ValueError('GG_DAG_WIRE_JSON_SHAPE')
+    # A v7 payment has one extra quoted key/value pair for max_fee_atomic.
+    fields_per_transaction = 10 if payment_fee_field else 9
+    tokens_per_transaction = 44 if payment_fee_field else 40
     stack = []
     arrays = objects = fields = tokens = 0
     for match in _TOKENS.finditer(raw):
         tokens += 1
-        if tokens > 40 * transactions + 128:
+        if tokens > tokens_per_transaction * transactions + 128:
             raise ValueError('GG_DAG_WIRE_JSON_SHAPE')
         token = raw[match.start()]
         if token == 34:  # quoted string; punctuation inside it is not structure
@@ -59,7 +64,7 @@ def preflight_lan_block(raw: bytes, transactions: int = MAX_BLOCK_TRANSACTIONS) 
         elif stack and token == 58 and stack[-1][0] == 123:
             stack[-1][1] += 1
             fields += 1
-            if stack[-1][1] > 64 or fields > 9 * transactions + 64:
+            if stack[-1][1] > 64 or fields > fields_per_transaction * transactions + 64:
                 raise ValueError('GG_DAG_WIRE_JSON_SHAPE')
     if stack:
         raise ValueError('GG_DAG_WIRE_JSON_SHAPE')

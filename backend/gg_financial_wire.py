@@ -6,15 +6,16 @@ The owned producer journal must retain the exact original before transmission.
 """
 import base64
 from copy import deepcopy
+from dataclasses import dataclass
 import hashlib
 import re
 import struct
 import time
 
-from backend.gg_ed25519 import Keypair,verify_signature
+from backend.gg_ed25519 import GROUP_ORDER,Keypair,require_public_key,verify_signature
 from backend.gg_dag_json import preflight_lan_block
-from backend.gg_node_store import unpack
-from backend.gg_parallel_dag import pack,_tree
+from backend.gg_node_store import _decode_unique_json,unpack
+from backend.gg_parallel_dag import pack
 from backend import gg_financial_dag as financial
 
 MAX_PAYMENTS=50000
@@ -24,10 +25,47 @@ HASH=re.compile(r'[0-9a-f]{64}')
 SIGNATURE=re.compile(r'[0-9a-f]{128}')
 DOMAIN=financial.DOMAIN
 PAYMENT_DOCUMENT='gg.financial.signed-payments.v1'
+_PAYMENT_DOCUMENT_SUFFIX=b'],"schema":'+pack(PAYMENT_DOCUMENT)+b'}'
 OWN_PREFIX='gg.financial.own-prefix.v1'
 MAX_OWN_PIPELINE=8
 MAX_PIPELINE_RAW=(MAX_RAW-4096)*3//4
 _INPUT_TOKEN=object()
+_PAYMENT_OFFSET=struct.Struct('<I')
+_PAYMENT_FIELDS=frozenset(('amount_atomic','chain_id','genesis_hash','nonce','recipient','sender','version'))
+_PUBLIC_PAYMENT_FIELDS=_PAYMENT_FIELDS|{'max_fee_atomic'}
+
+
+def _payment_document_prefix(anchor):
+    return b'{"genesis_hash":'+pack(anchor)+b',"payments":['
+
+
+def work_submission_staging_bytes(work_bytes):
+    """Base64 representation plus the existing envelope reservation."""
+    return 1024+4*((work_bytes+2)//3)
+
+
+@dataclass(frozen=True,slots=True,repr=False)
+class _IndexedPaymentRows:
+    document: bytes
+    offsets: bytes
+    start: int
+    end: int
+
+    def __len__(self):
+        return self.end-self.start
+
+    def __getitem__(self,key):
+        start,end,step=key.indices(len(self))
+        if step!=1:raise ValueError('GG_FINANCIAL_INPUT_RANGE')
+        return _IndexedPaymentRows(self.document,self.offsets,self.start+start,self.start+max(start,end))
+
+    def __iter__(self):
+        width=_PAYMENT_OFFSET.size
+        start=_PAYMENT_OFFSET.unpack_from(self.offsets,self.start*width)[0]
+        for index in range(self.start+1,self.end+1):
+            end=_PAYMENT_OFFSET.unpack_from(self.offsets,index*width)[0]
+            yield self.document[start:end-1]  # Exclude the comma or closing bracket.
+            start=end
 
 
 class _AuthenticatedPayments:
@@ -40,11 +78,15 @@ class _AuthenticatedPayments:
     __slots__=('_anchor','_genesis','_raws')
     def __init__(self,anchor,genesis,raws,*,token=None):
         if token is not _INPUT_TOKEN:raise ValueError('GG_FINANCIAL_LOCAL_AUTHENTICATION_REQUIRED')
-        object.__setattr__(self,'_anchor',anchor);object.__setattr__(self,'_genesis',genesis);object.__setattr__(self,'_raws',tuple(raws))
+        object.__setattr__(self,'_anchor',anchor);object.__setattr__(self,'_genesis',genesis)
+        object.__setattr__(self,'_raws',raws if type(raws) is _IndexedPaymentRows else tuple(raws))
     def __setattr__(self,name,value):raise AttributeError('immutable account-signed inputs')
     def __len__(self):return len(self._raws)
     def __deepcopy__(self,memo):return self
     def __repr__(self):return '<AuthenticatedPayments count='+str(len(self))+'>'
+    def encoded_lengths(self):
+        """Lengths of the exact authenticated envelopes, in signed order."""
+        return map(len,self._raws)
     def rows(self,start=0,end=None):
         end=len(self) if end is None else end
         if type(start) is not int or type(end) is not int or not 0<=start<=end<=len(self):raise ValueError('GG_FINANCIAL_INPUT_RANGE')
@@ -58,6 +100,52 @@ class _AuthenticatedPayments:
         return _AuthenticatedPayments(self._anchor,self._genesis,self._raws[start:end],token=_INPUT_TOKEN)
 
 
+class _VerifiedPaymentDocument:
+    """In-memory signature verification bound to one exact document and genesis."""
+    __slots__=('_binding','_offsets')
+
+    def __init__(self,raw,values,*,token):
+        if token is not _INPUT_TOKEN:raise ValueError('GG_FINANCIAL_LOCAL_AUTHENTICATION_REQUIRED')
+        prefix=_payment_document_prefix(values._anchor)
+        if not raw.startswith(prefix):raise ValueError('GG_FINANCIAL_PAYMENT_DOCUMENT_CHANGED')
+        offsets=[len(prefix)]
+        for encoded in values._raws:
+            start=offsets[-1]
+            if not raw.startswith(encoded,start):raise ValueError('GG_FINANCIAL_PAYMENT_DOCUMENT_CHANGED')
+            offsets.append(start+len(encoded)+1)
+        if raw[offsets[-1]-1:]!=_PAYMENT_DOCUMENT_SUFFIX:
+            raise ValueError('GG_FINANCIAL_PAYMENT_DOCUMENT_CHANGED')
+        # Keep offsets only. A restore must supply and hash the whole original.
+        object.__setattr__(self,'_offsets',struct.pack(f'<{len(offsets)}I',*offsets))
+        object.__setattr__(self,'_binding',(values._anchor,values._genesis,hashlib.sha256(raw).digest()))
+
+    def __setattr__(self,name,value):raise AttributeError('immutable payment document verification')
+
+    def _indexed_start(self, anchor, digest, offset, total):
+        count = len(self._offsets) // _PAYMENT_OFFSET.size - 1
+        if (anchor != self._binding[0] or digest != self._binding[2]
+                or total != count or not 0 <= offset < count):
+            return None
+        return _PAYMENT_OFFSET.unpack_from(self._offsets, offset * _PAYMENT_OFFSET.size)[0]
+
+    def restore(self,raw,trust):
+        if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_RAW:raise ValueError('GG_FINANCIAL_PAYMENT_DOCUMENT_SIZE')
+        anchor=trust['genesis_hash'];genesis=hashlib.sha256(pack(trust['genesis'])).digest()
+        if (anchor,genesis,hashlib.sha256(raw).digest())!=self._binding:
+            raise ValueError('GG_FINANCIAL_PAYMENT_DOCUMENT_CHANGED')
+        count=len(self._offsets)//_PAYMENT_OFFSET.size-1
+        rows=_IndexedPaymentRows(raw,self._offsets,0,count)
+        return _AuthenticatedPayments(anchor,genesis,rows,token=_INPUT_TOKEN)
+
+    def signed_suffix(self,raw,trust,start):
+        values=self.restore(raw,trust)
+        if not 0<=start<len(values):raise ValueError('GG_ACCOUNT_ORIGINALS_CORRUPT')
+        if start==0:return raw
+        first=_PAYMENT_OFFSET.unpack_from(self._offsets)[0]
+        offset=_PAYMENT_OFFSET.unpack_from(self._offsets,start*_PAYMENT_OFFSET.size)[0]
+        return raw[:first]+raw[offset:]
+
+
 def counter(value,*,positive=False,maximum=financial.MAX_COUNTER):
     if (type(value) is not str or not re.fullmatch(r'0|[1-9][0-9]{0,19}',value)
             or not int(positive)<=int(value)<=maximum):raise ValueError('GG_FINANCIAL_COUNTER')
@@ -68,28 +156,55 @@ def intent_id(raw):
     return hashlib.sha256(DOMAIN+b'INTENT\0'+raw).hexdigest()
 
 
+def _payment_rules(genesis):
+    schema=genesis['schema']
+    public=schema=='gg.native.genesis.v7'
+    reserved=financial.reserved_account_keys(genesis) if schema in ('gg.native.genesis.v6','gg.native.genesis.v7') else None
+    accounts=genesis['accounts'] if reserved is None else None
+    maximum=int(genesis['protocol']['economics']['max_supply_atomic']) if public else 10**12
+    return genesis['chain_id'],public,accounts,reserved,maximum
+
+
+def _payment_body_wire(body,anchor,rules,*,decoded=False):
+    chain_id,public,accounts,reserved,maximum=rules
+    fields=_PUBLIC_PAYMENT_FIELDS if public else _PAYMENT_FIELDS
+    if (not isinstance(body,dict) or (body.keys() if decoded else set(body))!=fields
+            or type(body['version']) is not int or body['version']!=(2 if public else 1) or body['chain_id']!=chain_id or body['genesis_hash']!=anchor
+            or not public and (type(body['nonce']) is not int or not 0<=body['nonce']<=2**64-1) or body['sender']==body['recipient']):raise ValueError()
+    if public:
+        counter(body['nonce'],maximum=2**64-1);counter(body['max_fee_atomic'],maximum=2**64-1)
+    if reserved is not None:
+        for name in ('sender','recipient'):
+            if financial.account_address(body[name]) in reserved:raise ValueError()
+    elif body['sender'] not in accounts or body['recipient'] not in accounts:raise ValueError()
+    counter(body['amount_atomic'],positive=True,maximum=maximum)
+    return pack(body)
+
+
+def _encoded_payment(body_wire, signature):
+    return b'{"body":'+body_wire+b',"signature":"'+signature.encode('ascii')+b'"}'
+
+
+def _verify_payment(payment,anchor,rules,*,decoded=False,document=None,offset=0):
+    if not isinstance(payment,dict) or set(payment)!={'body','signature'}:raise ValueError()
+    body=payment['body'];signature=payment['signature']
+    if type(signature) is not str or not SIGNATURE.fullmatch(signature):raise ValueError()
+    body_wire=_payment_body_wire(body,anchor,rules,decoded=decoded)
+    if decoded:
+        # The strict decoder provided plain objects with exactly these two
+        # fields. Lowercase hex needs no escaping in the canonical envelope.
+        raw=_encoded_payment(body_wire,signature)
+    else:
+        raw=pack(payment)
+    if len(raw)>2048 or (document is not None and not document.startswith(raw,offset)):raise ValueError()
+    verify_signature(bytes.fromhex(body['sender']),body_wire,bytes.fromhex(signature))
+    return raw
+
+
 def check_payment(payment,genesis,anchor):
     """Account authentication only; current nonce/funds are SDK-order outcomes."""
     try:
-        if not isinstance(payment,dict) or set(payment)!={'body','signature'}:raise ValueError()
-        body=payment['body'];signature=payment['signature']
-        public=genesis['schema']=='gg.native.genesis.v7'
-        fields={'amount_atomic','chain_id','genesis_hash','nonce','recipient','sender','version'}|({'max_fee_atomic'} if public else set())
-        if (not isinstance(body,dict) or set(body)!=fields
-                or type(body['version']) is not int or body['version']!=(2 if public else 1) or body['chain_id']!=genesis['chain_id'] or body['genesis_hash']!=anchor
-                or not public and (type(body['nonce']) is not int or not 0<=body['nonce']<=2**64-1) or body['sender']==body['recipient']
-                or type(signature) is not str or not SIGNATURE.fullmatch(signature)):raise ValueError()
-        if public:
-            counter(body['nonce'],maximum=2**64-1);counter(body['max_fee_atomic'],maximum=2**64-1)
-        if genesis['schema'] in ('gg.native.genesis.v6','gg.native.genesis.v7'):
-            reserved=financial.reserved_account_keys(genesis)
-            for name in ('sender','recipient'):
-                if financial.account_address(body[name]) in reserved:raise ValueError()
-        elif body['sender'] not in genesis['accounts'] or body['recipient'] not in genesis['accounts']:raise ValueError()
-        counter(body['amount_atomic'],positive=True,maximum=int(genesis['protocol']['economics']['max_supply_atomic']) if public else 10**12)
-        raw=pack(payment)
-        if len(raw)>2048:raise ValueError()
-        verify_signature(bytes.fromhex(body['sender']),pack(body),bytes.fromhex(signature))
+        _verify_payment(payment,anchor,_payment_rules(genesis))
         return deepcopy(payment)
     except (ValueError,TypeError,KeyError,OverflowError,RecursionError):raise ValueError('GG_FINANCIAL_PAYMENT_INVALID') from None
 
@@ -100,34 +215,171 @@ def authenticate_payments(payments,trust,*,check=lambda:None):
         if payments._anchor!=trust['genesis_hash'] or payments._genesis!=hashlib.sha256(pack(trust['genesis'])).digest():raise ValueError('GG_FINANCIAL_INPUT_ANCHOR')
         check();return payments
     if not isinstance(payments,(list,tuple)) or not 1<=len(payments)<=MAX_PAYMENTS:raise ValueError('GG_FINANCIAL_PAYMENT_COUNT')
+    genesis=trust['genesis']
+    anchor=trust['genesis_hash']
+    try:
+        genesis=deepcopy(genesis)
+        rules=_payment_rules(genesis)
+    except (ValueError,TypeError,KeyError,OverflowError,RecursionError):
+        raise ValueError('GG_FINANCIAL_PAYMENT_INVALID') from None
     raws=[];size=0
     for payment in payments:
-        check();row=check_payment(payment,trust['genesis'],trust['genesis_hash']);raw=pack(row);size+=len(raw)
+        check()
+        try:
+            # The verifier already returns canonical, immutable envelope bytes.
+            plain=type(payment) is dict and type(payment.get('body')) is dict
+            raw=_verify_payment(payment,anchor,rules,decoded=plain)
+        except (ValueError,TypeError,KeyError,OverflowError,RecursionError):
+            raise ValueError('GG_FINANCIAL_PAYMENT_INVALID') from None
+        size+=len(raw)
         if size>MAX_RAW:raise ValueError('GG_FINANCIAL_BLOCK_LIMIT')
         raws.append(raw)
-    return _AuthenticatedPayments(trust['genesis_hash'],hashlib.sha256(pack(trust['genesis'])).digest(),raws,token=_INPUT_TOKEN)
+    return _AuthenticatedPayments(anchor,hashlib.sha256(pack(genesis)).digest(),raws,token=_INPUT_TOKEN)
 
 
-def decode_payment_document(raw,trust,*,authenticated=False):
+def decode_payment_document(raw,trust,*,authenticated=False,check=lambda:None,progress=None):
     """Bounded canonical public input; this reads no private account key.
 
     Every original account signature is checked before an owned producer can
     retain or transmit it. Nonce/funds outcomes still belong to SDK execution.
     """
+    payments,checked=_decode_payment_document(raw,trust,authenticated=authenticated,check=check,progress=progress)
+    return checked if authenticated else payments
+
+
+def _decode_payment_document(raw,trust,*,authenticated,check,progress):
     if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_RAW:raise ValueError('GG_FINANCIAL_PAYMENT_DOCUMENT_SIZE')
     try:
-        preflight_lan_block(raw,MAX_PAYMENTS);value=unpack(raw)
+        # Use one policy for the entire document, including when the caller
+        # runs a cancellation check between rows.
+        genesis=deepcopy(trust['genesis'])
+        anchor=trust['genesis_hash']
+        public=genesis['schema']=='gg.native.genesis.v7'
+        preflight_lan_block(raw,MAX_PAYMENTS,payment_fee_field=public)
+        prefix=_payment_document_prefix(anchor)
+        if not raw.startswith(prefix) or not raw.endswith(_PAYMENT_DOCUMENT_SUFFIX):raise ValueError()
+        value=_decode_unique_json(raw)
         if (not isinstance(value,dict) or set(value)!={'schema','genesis_hash','payments'} or value['schema']!=PAYMENT_DOCUMENT
-                or value['genesis_hash']!=trust['genesis_hash'] or not isinstance(value['payments'],list)
+                or value['genesis_hash']!=anchor or not isinstance(value['payments'],list)
                 or not 1<=len(value['payments'])<=MAX_PAYMENTS):raise ValueError()
-        values=authenticate_payments(value['payments'],trust)
-        return values if authenticated else values.rows()
+        rules=_payment_rules(genesis)
+        digest=hashlib.sha256(pack(genesis)).digest() if authenticated else None
+        payments=value['payments']
+        originals=[]
+        total=len(payments)
+        offset=len(prefix)
+        end=len(raw)-len(_PAYMENT_DOCUMENT_SUFFIX)
+        if progress is not None:progress(0,total)
+        for index,payment in enumerate(payments,1):
+            check()
+            # Compare the bytes used to verify each signature in place. The
+            # exact document framing and separators complete the wire check.
+            original=_verify_payment(payment,anchor,rules,decoded=True,document=raw,offset=offset)
+            offset+=len(original)
+            if index<total:
+                if not raw.startswith(b',',offset):raise ValueError()
+                offset+=1
+            elif offset!=end:raise ValueError()
+            if authenticated:originals.append(original)
+            if progress is not None and (index%64==0 or index==total):progress(index,total)
+        if authenticated:
+            return payments,_AuthenticatedPayments(anchor,digest,originals,token=_INPUT_TOKEN)
+        return payments,None
     except (ValueError,TypeError,KeyError,OverflowError,RecursionError):raise ValueError('GG_FINANCIAL_PAYMENT_DOCUMENT_INVALID') from None
 
 
-def payment_root(payments):
-    root=bytes.fromhex(_tree(payments,DOMAIN+b'DAG-PAYMENT-TREE\0')[-1][0])
+def _verify_payment_document_for_reuse(raw,trust,*,check=lambda:None,progress=None,check_rows=None):
+    """Allow local journal checks on authenticated rows before retaining offsets."""
+    rows,values=_decode_payment_document(raw,trust,authenticated=True,check=check,progress=progress)
+    if check_rows is not None:check_rows(rows)
+    del rows
+    return values,_VerifiedPaymentDocument(raw,values,token=_INPUT_TOKEN)
+
+
+def _sign_payment_document(key, bodies, trust):
+    """Build a canonical document and local provenance from the same signing call."""
+    if type(key) is not Keypair:
+        raise ValueError('GG_FINANCIAL_PAYMENT_INVALID')
+    public = key.pubkey()
+    require_public_key(public)
+    sender = public.hex()
+    genesis, anchor = trust['genesis'], trust['genesis_hash']
+    rules = _payment_rules(genesis)
+    prefix = _payment_document_prefix(anchor)
+    suffix = _PAYMENT_DOCUMENT_SUFFIX
+    identity = b'\x01' + bytes(31)
+    size = len(prefix) + len(suffix)
+    rows = []
+    for body in bodies:
+        if body.get('sender') != sender:
+            raise ValueError('GG_FINANCIAL_PAYMENT_INVALID')
+        body_wire = _payment_body_wire(body, anchor, rules)
+        # The owned signer computes R from the Ed25519 base point. Enforce
+        # the admission profile's additional nonidentity and scalar rules.
+        signature = key.sign_message(body_wire)
+        if (type(signature) is not bytes or len(signature) != 64
+                or signature[:32] == identity or int.from_bytes(signature[32:], 'little') >= GROUP_ORDER):
+            raise ValueError('GG_FINANCIAL_PAYMENT_INVALID')
+        encoded = _encoded_payment(body_wire, signature.hex())
+        size += len(encoded) + bool(rows)
+        if len(encoded) > 2048 or size > MAX_RAW or len(rows) >= MAX_PAYMENTS:
+            raise ValueError('GG_ACCOUNT_DOCUMENT_LIMIT')
+        rows.append(encoded)
+    if not rows:
+        raise ValueError('GG_ACCOUNT_PAYMENT_COUNT')
+    raw = prefix + b','.join(rows) + suffix
+    values = _AuthenticatedPayments(anchor, hashlib.sha256(pack(genesis)).digest(), rows, token=_INPUT_TOKEN)
+    return raw, _VerifiedPaymentDocument(raw, values, token=_INPUT_TOKEN)
+
+
+def _matches_verified_payment_slice(raw,anchor,offset,total,payments,*,index=None,digest=None):
+    """Compare a slice of an already authenticated canonical payment document."""
+    prefix=b'{"genesis_hash":'+pack(anchor)+b',"payments":['
+    if not raw.startswith(prefix):return False
+    # An index is usable only for the digest of the exact stored bytes that
+    # the account just hashed and matched to its signed submission row.
+    position = index._indexed_start(anchor, digest, offset, total) if index is not None else None
+    if position is None:
+        position = len(prefix)
+        # Checked envelopes contain this boundary only between payments.
+        for _ in range(offset):
+            boundary=raw.find(b'},{"body":{',position)
+            if boundary<0:return False
+            position=boundary+2
+    if type(payments) is _AuthenticatedPayments:
+        supplied=payments._raws
+    else:
+        supplied=(pack(payment) if type(payment) is dict else b'' for payment in payments)
+    for index,encoded in enumerate(supplied,offset+1):
+        if not encoded or not raw.startswith(encoded,position):return False
+        position+=len(encoded)
+        if not raw.startswith(b']' if index==total else b',',position):return False
+        position+=1
+    return True
+
+
+def payment_root(payments,*,encode=pack):
+    domain=DOMAIN+b'DAG-PAYMENT-TREE\0'
+    leaf_domain=domain+b'L\0'
+    parent_domain=domain+b'N\0'
+    level=[hashlib.sha256(leaf_domain+encode(payment)).digest() for payment in payments]
+    if not level:
+        level=[hashlib.sha256(domain+b'EMPTY\0').digest()]
+    while len(level)>1:
+        if len(level)%2:
+            level.append(level[-1])
+        level=[hashlib.sha256(parent_domain+left+right).digest()
+               for left,right in zip(level[::2],level[1::2])]
+    root=level[0]
     return hashlib.sha256(DOMAIN+b'DAG-PAYMENT-ROOT\0'+struct.pack('>Q',len(payments))+root).hexdigest()
+
+
+def _authenticated_payment_payload(payments):
+    """Use the same authenticated originals for the commitment and core body."""
+    if payments is not None and type(payments) is not _AuthenticatedPayments:
+        raise ValueError('GG_FINANCIAL_LOCAL_AUTHENTICATION_REQUIRED')
+    originals=tuple(payments._raws) if payments is not None else ()
+    return payment_root(originals,encode=lambda raw:raw),b'['+b','.join(originals)+b']'
 
 
 def decode_block(raw,source,anchor,epoch,*,allow_previous_epoch=False):

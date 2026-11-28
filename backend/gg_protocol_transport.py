@@ -6,6 +6,7 @@ or voting authority. Application clients still verify every selected proof.
 """
 from copy import deepcopy
 import ipaddress
+import math
 import os
 from pathlib import Path
 import queue
@@ -25,6 +26,26 @@ from backend.gg_node_store import pack,unpack
 
 MAX_FRAME=256*1024+4096
 SCHEMA='gg.protocol.transport-frame.v1'
+TRAFFIC_SCHEMA='gg.protocol.transport-traffic.v1'
+
+
+def _traffic_payload(value):
+    if (type(value) is not dict or set(value)!={'schema','scope','sent_bytes','received_bytes','requests'}
+            or value.get('schema')!=TRAFFIC_SCHEMA or value.get('scope')!='ENCRYPTED_TCP_STREAM'):
+        raise ValueError('GG_PROTOCOL_RELAY_RESPONSE')
+    for name in ('sent_bytes','received_bytes','requests'):
+        counter=value[name]
+        if (type(counter) is not str or re.fullmatch(r'0|[1-9][0-9]{0,19}',counter) is None
+                or int(counter)>2**64-1):raise ValueError('GG_PROTOCOL_RELAY_RESPONSE')
+    return deepcopy(value)
+
+
+def _traffic_response(value,genesis_hash):
+    if (type(value) is not dict or set(value)!={'schema','event','genesis_hash','id','payload'}
+            or value.get('schema')!=SCHEMA or value.get('event')!='TRAFFIC'
+            or value.get('genesis_hash')!=genesis_hash or type(value.get('id')) is not int or value['id']!=0):
+        raise ValueError('GG_PROTOCOL_RELAY_RESPONSE')
+    return _traffic_payload(value['payload'])
 
 
 
@@ -85,13 +106,13 @@ def _protected_context(key,pin,owner,profile):
 
 
 class _Pipe:
-    def __init__(self,key,pin,config,*,binary=None,stamp=None,owner=None,profile=None,resources=None):
+    def __init__(self,key,pin,config,*,binary=None,stamp=None,owner=None,profile=None,resources=None,initial_cpu_percent=None):
         if type(key) is not Keypair:raise ValueError('GG_PROTOCOL_RELAY_OWNED_KEY_REQUIRED')
         pin=protocol.validate_pin(pin)
         if pin['genesis']['protocol']['environment']!='TESTNET':raise ValueError('GG_PROTOCOL_LOCAL_TESTNET_REQUIRED')
         self.anchor=pin;self.binary=native._installed_binary(native.TOOLS) if binary is None else Path(binary)
         self.stamp=native._validate_binary_at(native.TOOLS,self.binary) if binary is None else stamp
-        self._write_lock=threading.RLock();self._closed=False
+        self._write_lock=threading.RLock();self._closed=False;self._traffic_schema=None
         self._protected_owners=_protected_context(key,pin,owner,profile)
         self._resources=resource_profiles.resolve(resources)
         if self._resources.mode=='SERVER' and not self._protected_owners:raise ValueError('GG_PROTOCOL_RELAY_OWNED_PROFILE_REQUIRED')
@@ -109,13 +130,18 @@ class _Pipe:
             self.process=self._spawn_pipe(profile)
             if self._protected_owners:
                 from backend.gg_native_process_policy import contain_owned_native
-                self._lease=contain_owned_native(self.process,owner,resources=self._resources)
+                self._lease=contain_owned_native(self.process,owner,resources=self._resources,
+                    initial_cpu_percent=initial_cpu_percent)
             bootstrap={'schema':'gg.protocol.transport-bootstrap.v1','genesis_hash':pin['genesis_hash'],'private_key':bytes(key).hex(),**config}
             if self._protected_owners:bootstrap['resources']=self._resources.wire()
             self._send_raw(pack(bootstrap),timeout=remaining());del bootstrap
             self.ready=self._read(timeout=remaining())
             expected=config['expected_key'] if config['mode']=='CLIENT' else key.pubkey().hex()
             expected_ready={'event':'READY','genesis_hash':pin['genesis_hash'],'peer_key':expected,'schema':SCHEMA}
+            if config['mode']=='CLIENT' and 'traffic_schema' in self.ready:
+                capability=self.ready['traffic_schema']
+                if type(capability) is not str or len(capability)>128:raise ValueError('GG_PROTOCOL_RELAY_IDENTITY')
+                expected_ready['traffic_schema']=capability;self._traffic_schema=capability
             if self._protected_owners:
                 limits=_transport_budget(self.ready.get('limits'))
                 if not resource_profiles.valid_readiness(self.ready.get('resources')):raise ValueError('GG_PROTOCOL_RELAY_RESOURCE_PROFILE')
@@ -143,11 +169,22 @@ class _Pipe:
             if (info.st_size,info.st_mtime_ns)!=self.stamp:raise ValueError('GG_CONSENSUS_BINARY_CHANGED')
 
     def _timer(self,seconds):
-        process=self.process
+        process=self.process;fence=threading.Lock();active=True
         def expired():
-            try:process.kill()
-            except OSError:pass
-        timer=threading.Timer(seconds,expired);timer.daemon=True;timer.start();return timer
+            with fence:
+                if not active or self.process is not process:return
+                self._closed=True
+                try:process.kill()
+                except OSError:pass
+        timer=threading.Timer(seconds,expired);timer.daemon=True
+        original_cancel=timer.cancel
+        def cancel():
+            nonlocal active
+            original_cancel()
+            # Cancellation completes before the caller releases its pipe lock.
+            # An OS kill already in flight cannot outlive this request.
+            with fence:active=False
+        timer.cancel=cancel;timer.start();return timer
 
     def _send_raw(self,raw,*,timeout=25):
         if type(raw) is not bytes or not 0<len(raw)<=MAX_FRAME:raise ValueError('GG_PROTOCOL_RELAY_FRAME_LIMIT')
@@ -159,10 +196,10 @@ class _Pipe:
 
     def send(self,value):self._send_raw(pack(value))
 
-    def _read_exact(self,length):
+    def _read_exact(self,length,*,process=None):
         result=[]
         while length:
-            raw=self.process.stdout.read(length)
+            raw=(self.process if process is None else process).stdout.read(length)
             if not raw:raise ValueError('GG_PROTOCOL_RELAY_DISCONNECTED')
             result.append(raw);length-=len(raw)
         return b''.join(result)
@@ -213,7 +250,165 @@ class ProofTransportClient(_Pipe):
         self.settings=endpoint(settings);self._control=threading.RLock();self._counter=0;self.last_contact=None;self._last_request=0;self._backoff=0
         super().__init__(key,pin,{'mode':'CLIENT','host':settings['host'],'port':settings['port'],'expected_key':settings['server_key'],'allowed_keys':[]},**kwargs)
 
-    def call(self,request):
+    def _require_traffic(self):
+        if getattr(self,'_traffic_schema',None)!=TRAFFIC_SCHEMA:raise ValueError('GG_PROTOCOL_TRAFFIC_UNAVAILABLE')
+
+    def traffic_observation(self):
+        """Read cumulative encrypted TCP stream counters from this native child.
+
+        This is private control IPC, never a remote RPC or a network probe.
+        An uncertain local frame retires this exact pipe before control moves.
+        """
+        with self._control,self._write_lock:
+            self._require_traffic();self._unchanged();process=self.process
+            handed_off=False;deadline=None;timer_state=threading.Lock();timer_active=False
+            def expired():
+                with timer_state:
+                    if not timer_active:return
+                    if self.process is process:self._closed=True
+                    # Retain control until even a delayed OS kill returns.
+                    # A changed self.process never redirects this callback.
+                    try:process.kill()
+                    except OSError:pass
+            try:
+                raw=pack({'schema':SCHEMA,'event':'LOCAL_TRAFFIC','genesis_hash':self.anchor['genesis_hash'],'id':0})
+                encoded=struct.pack('>I',len(raw))+raw
+                deadline=threading.Timer(35,expired);deadline.daemon=True
+                with timer_state:timer_active=True;deadline.start()
+                self._unchanged()
+                if self.process is not process:raise ValueError('GG_PROTOCOL_RELAY_STOPPED')
+                handed_off=True
+                if process.stdin.write(encoded)!=len(encoded):raise ValueError('GG_PROTOCOL_RELAY_DISCONNECTED')
+                process.stdin.flush()
+                length=struct.unpack('>I',self._read_exact(4,process=process))[0]
+                if not 0<length<=MAX_FRAME:raise ValueError('GG_PROTOCOL_RELAY_FRAME_LIMIT')
+                result=unpack(self._read_exact(length,process=process));self._unchanged()
+                if self.process is not process:raise ValueError('GG_PROTOCOL_RELAY_STOPPED')
+                return _traffic_response(result,self.anchor['genesis_hash'])
+            except BaseException as error:
+                if handed_off and self.process is process:self._closed=True
+                if isinstance(error,OSError):raise ValueError('GG_PROTOCOL_RELAY_DISCONNECTED') from None
+                raise
+            finally:
+                if deadline is not None:
+                    deadline.cancel()
+                    with timer_state:timer_active=False
+
+    def _validate_response(self,result,counter,anchor):
+        if (type(result) is not dict or set(result)-{'schema','event','genesis_hash','id','payload','error'}
+                or result.get('schema')!=SCHEMA or result.get('event')!='RESPONSE'
+                or result.get('genesis_hash')!=anchor or type(result.get('id')) is not int or result.get('id')!=counter
+                or 'payload' not in result and not result.get('error')):
+            raise ValueError('GG_PROTOCOL_RELAY_RESPONSE')
+
+    def _response_payload(self,result):
+        self.last_contact=time.time()
+        if result.get('error'):
+            if result['error'] in ('GG_PROTOCOL_RELAY_LIMIT','GG_PROTOCOL_RELAY_QUEUE_FULL','GG_PROTOCOL_RELAY_TIMEOUT'):
+                self._backoff=min(2,max(.135,getattr(self,'_backoff',0)*2))
+            raise ValueError(_code(ValueError(result['error'])))
+        self._backoff=0
+        return result['payload']
+
+    def _bounded_call(self,request,*,deadline,cancel,check,before_write=None):
+        if getattr(self,'_bounded_request_thread',None)==threading.get_ident():raise ValueError('GG_PROTOCOL_RELAY_REENTRANT')
+        if (type(deadline) not in (int,float) or not math.isfinite(deadline)
+                or deadline-time.monotonic()>300 or cancel is not None and not isinstance(cancel,threading.Event)
+                or check is not None and not callable(check)):
+            raise ValueError('GG_PROTOCOL_RELAY_DEADLINE_BOUND')
+        raw=pack(request)
+        if type(request) is not dict or len(raw)>65536:raise ValueError('GG_PROTOCOL_RELAY_REQUEST_LIMIT')
+        cancel=threading.Event() if cancel is None else cancel
+        process=self.process;anchor=self.anchor['genesis_hash'];locks=[]
+        wake=threading.Event();fence=threading.Lock();watcher=None
+        active=False;retired=False;handed_off=False;accepted_response=False;phase_deadline=deadline
+        claiming=False
+        def leaf_check():
+            # No user callback, filesystem operation or process wait under the
+            # expiry fence. The watcher must be able to interrupt blocked I/O.
+            if cancel.is_set() or time.monotonic()>=deadline:raise ValueError('GG_PROTOCOL_RELAY_DEADLINE')
+            if self._closed or self.process is not process or self.anchor['genesis_hash']!=anchor:
+                raise ValueError('GG_PROTOCOL_RELAY_STOPPED')
+        def guard():
+            leaf_check()
+            self._unchanged()
+            if check is not None:check()
+            leaf_check()
+        def retire():
+            nonlocal retired
+            # Called only under fence, while shared IPC control is retained.
+            if retired:return
+            retired=True
+            if self.process is process:self._closed=True
+            try:process.kill()
+            except OSError:pass
+        def watch():
+            while not wake.wait(.025):
+                with fence:
+                    if active and (cancel.is_set() or time.monotonic()>=phase_deadline):
+                        retire();return
+        try:
+            for lock in (self._control,self._write_lock):
+                while not lock.acquire(blocking=False):
+                    guard();cancel.wait(min(.025,max(0,deadline-time.monotonic())))
+                locks.append(lock)
+                if lock is self._control:self._bounded_request_thread=threading.get_ident()
+                guard()
+            own=getattr(self,'_transport_budget',resource_profiles.LOW.transport())
+            peer=getattr(self,'_peer_budget',resource_profiles.LOW.transport())
+            interval=max(own['client_interval_micros'],peer['client_interval_micros'])/1000000
+            until=time.monotonic()+max(0,max(interval,getattr(self,'_backoff',0))-(time.monotonic()-self._last_request))
+            while time.monotonic()<until:
+                guard();cancel.wait(min(.025,until-time.monotonic(),max(0,deadline-time.monotonic())))
+            guard();counter=self._counter+1
+            encoded=pack({'schema':SCHEMA,'event':'REQUEST','genesis_hash':anchor,'id':counter,'payload':unpack(raw)})
+            encoded=struct.pack('>I',len(encoded))+encoded
+            watcher=threading.Thread(target=watch,name='GG-relay-request-deadline',daemon=True)
+            watcher.start()
+            guard()
+            if before_write is not None:
+                # Packing, pacing and lock acquisition are complete. Keep
+                # the journal write off the fence and off the watcher thread.
+                claiming=True
+                before_write()
+                claiming=False
+                guard()
+            with fence:
+                leaf_check();phase_deadline=min(deadline,time.monotonic()+25)
+                self._counter=counter;self._last_request=time.monotonic();handed_off=True;active=True
+            if process.stdin.write(encoded)!=len(encoded):raise ValueError('GG_PROTOCOL_RELAY_DISCONNECTED')
+            process.stdin.flush();guard()
+            with fence:
+                if retired or time.monotonic()>=phase_deadline:raise ValueError('GG_PROTOCOL_RELAY_DEADLINE')
+                phase_deadline=min(deadline,time.monotonic()+35)
+            length=struct.unpack('>I',self._read_exact(4,process=process))[0]
+            if not 0<length<=MAX_FRAME:raise ValueError('GG_PROTOCOL_RELAY_FRAME_LIMIT')
+            result=unpack(self._read_exact(length,process=process));guard()
+            self._validate_response(result,counter,anchor)
+            with fence:
+                leaf_check()
+                if retired or time.monotonic()>=phase_deadline:raise ValueError('GG_PROTOCOL_RELAY_DEADLINE')
+                accepted_response=True;active=False
+            return self._response_payload(result)
+        except BaseException as error:
+            if handed_off and not accepted_response:
+                with fence:retire()
+            if isinstance(error,OSError) and not claiming:raise ValueError('GG_PROTOCOL_RELAY_DISCONNECTED') from None
+            raise
+        finally:
+            wake.set()
+            # A delayed kill must return before control can pass to a new
+            # request; cancellation cannot leave a stale expiry behind it.
+            with fence:active=False
+            if locks:self._bounded_request_thread=None
+            for lock in reversed(locks):lock.release()
+
+    def call(self,request,*,deadline=None,cancel=None,check=None):
+        if getattr(self,'_bounded_request_thread',None)==threading.get_ident():raise ValueError('GG_PROTOCOL_RELAY_REENTRANT')
+        if isinstance(request,dict) and request.get('method')=='operation':
+            raise ValueError('GG_PROTOCOL_LIGHT_OPERATION_GUARD_REQUIRED')
+        if deadline is not None:return self._bounded_call(request,deadline=deadline,cancel=cancel,check=check)
+        if cancel is not None or check is not None:raise ValueError('GG_PROTOCOL_RELAY_DEADLINE_BOUND')
         with self._control:
             if not isinstance(request,dict) or len(pack(request))>65536:raise ValueError('GG_PROTOCOL_RELAY_REQUEST_LIMIT')
             own=getattr(self,'_transport_budget',resource_profiles.LOW.transport())
@@ -226,16 +421,14 @@ class ProofTransportClient(_Pipe):
             self._counter+=1
             self.send({'schema':SCHEMA,'event':'REQUEST','genesis_hash':self.anchor['genesis_hash'],'id':self._counter,'payload':deepcopy(request)})
             result=self._read(timeout=35)
-            if (set(result)-{'schema','event','genesis_hash','id','payload','error'} or result.get('event')!='RESPONSE'
-                    or result.get('genesis_hash')!=self.anchor['genesis_hash'] or result.get('id')!=self._counter):raise ValueError('GG_PROTOCOL_RELAY_RESPONSE')
-            self.last_contact=time.time()
-            if result.get('error'):
-                if result['error'] in ('GG_PROTOCOL_RELAY_LIMIT','GG_PROTOCOL_RELAY_QUEUE_FULL','GG_PROTOCOL_RELAY_TIMEOUT'):
-                    self._backoff=min(2,max(.135,getattr(self,'_backoff',0)*2))
-                raise ValueError(_code(ValueError(result['error'])))
-            self._backoff=0
-            if 'payload' not in result:raise ValueError('GG_PROTOCOL_RELAY_RESPONSE')
-            return result['payload']
+            self._validate_response(result,self._counter,self.anchor['genesis_hash'])
+            return self._response_payload(result)
+
+    def _call_operation(self,request,*,deadline,cancel,check,before_write):
+        if (type(request) is not dict or set(request)!={'method','batch'}
+                or request['method']!='operation' or not callable(before_write)):
+            raise ValueError('GG_PROTOCOL_LIGHT_OPERATION_GUARD_REQUIRED')
+        return self._bounded_call(request,deadline=deadline,cancel=cancel,check=check,before_write=before_write)
 
 
 class ProofTransportServer(_Pipe):

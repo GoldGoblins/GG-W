@@ -132,6 +132,33 @@ func nativeResourceCommitWait(value *nativeResources) time.Duration {
 	return 100 * time.Millisecond
 }
 
+func configureNativeConsensus(consensus *cfg.ConsensusConfig, dag bool, resources *nativeResources) {
+	// Mempool work wakes consensus immediately. The heartbeat refreshes
+	// certified time, and the pinned SDK stops proof-only chains at idle.
+	consensus.CreateEmptyBlocks = false
+	consensus.CreateEmptyBlocksInterval = time.Second
+	consensus.TimeoutCommit = nativeResourceCommitWait(resources)
+	consensus.SkipTimeoutCommit = false
+	if dag {
+		// The first proposer must prepare and propagate the complete proposal
+		// before validators prevote. A 52-part proposal under the local CPU
+		// budget crossed the old five-second timeout and split the first vote.
+		consensus.TimeoutPropose = 8 * time.Second
+		consensus.TimeoutProposeDelta = 10 * time.Second
+		consensus.TimeoutPrevote = 15 * time.Second
+		consensus.TimeoutPrevoteDelta = 2 * time.Second
+		consensus.TimeoutPrecommit = 2 * time.Second
+		consensus.TimeoutPrecommitDelta = 4 * time.Second
+		return
+	}
+	consensus.TimeoutPropose = 400 * time.Millisecond
+	consensus.TimeoutProposeDelta = 100 * time.Millisecond
+	consensus.TimeoutPrevote = 200 * time.Millisecond
+	consensus.TimeoutPrevoteDelta = 100 * time.Millisecond
+	consensus.TimeoutPrecommit = 200 * time.Millisecond
+	consensus.TimeoutPrecommitDelta = 100 * time.Millisecond
+}
+
 func nativeResourceReady(value *nativeResources, commitWait time.Duration) (map[string]any, error) {
 	if commitWait != nativeResourceCommitWait(value) {
 		return nil, errNativeResources

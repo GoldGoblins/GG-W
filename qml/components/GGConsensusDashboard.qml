@@ -6,6 +6,7 @@ import QtQuick.Controls
 // certificates and samples; it never presents the local setup as a public L1.
 Item {
     id: root
+    property bool compactNavigation: false
     objectName: "consensusDashboard"
     property var state: ({})
     property var surfaceHost: null
@@ -143,8 +144,8 @@ Item {
     Item {
         id: toolbar; objectName: "consensusToolbar"; width: (parent ? parent.width : 0); height: root.width < 600 ? 62 : 32
         Row { x: 8; y: root.width < 600 ? 33 : 3; spacing: 6
-            Action { property string uiColorScope: "ui.control.GGConsensusDashboard.1"; objectName: "consensusTestnetMode"; text: root.width<600?"EVM":"GG TESTNÄT"; flat: true; enabled: true; onClicked: root.pageRequested("TESTNET") }
-            Action { property string uiColorScope: "ui.control.GGConsensusDashboard.2"; objectName: "consensusLabMode"; text: root.width<600?"LABB":"SIGNERAT LABB"; flat: true; enabled: true; onClicked: root.pageRequested("LAB") }
+            Action { property string uiColorScope: "ui.control.GGConsensusDashboard.1"; objectName: "consensusTestnetMode"; visible:!root.compactNavigation; text: root.width<600?"EVM":"GG TESTNÄT"; flat: true; enabled: true; onClicked: root.pageRequested("TESTNET") }
+            Action { property string uiColorScope: "ui.control.GGConsensusDashboard.2"; objectName: "consensusLabMode"; visible:!root.compactNavigation; text: root.width<600?"LABB":"SIGNERAT LABB"; flat: true; enabled: true; onClicked: root.pageRequested("LAB") }
             Action { property string uiColorScope: "ui.control.GGConsensusDashboard.3"; objectName: "consensusValidatorMode"; text: root.width<600?"BFT":"VALIDATORER"; flat: true; checked: true; enabled: true; onClicked: root.pageRequested("CONSENSUS") }
             Action { property string uiColorScope: "ui.control.GGConsensusDashboard.4";objectName:"consensusDagMode";text:root.width<600?"DAG":"DAGoblin";flat:true;enabled:true;tip:"Parallella signerade förslag · separat experimentlabb";onClicked:root.pageRequested("DAG")}
         }

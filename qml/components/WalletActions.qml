@@ -9,6 +9,8 @@ import "MarketFormat.js" as Format
 Item {
     id:root;objectName:"walletActions"
     property var surfaceHost:null
+    property Component receiveHistory
+    readonly property alias scrollArea: actionScroll
     property string creationPublicAddress:""
     property var state:({})
     property string page:""
@@ -31,7 +33,7 @@ Item {
     property real watchDeadline:0
     property real now:Date.now()/1000
     readonly property var wallet:state.wallet_overview || ({})
-    readonly property var accounts:wallet.accounts || []
+    readonly property var accounts:(wallet.accounts || []).filter(function(a){return a.scope!=="DAGOBLIN_TESTNET"})
     readonly property var account:accounts.filter(function(a){return a.id===root.accountId})[0] || ({})
     readonly property var localKey:(wallet.local_wallets || []).filter(function(k){return k.account_id===root.accountId})[0] || ({})
     readonly property var assets:(state.assets || []).filter(function(a){return a.chain_id===root.account.chain_id})
@@ -314,6 +316,12 @@ Item {
                 }
             }
             Label { colorKey: "ui.WalletActions.49";width:parent.width;visible:root.page==="receive";text:root.localKey.pubkey ? "Saldoändring är inget kvitto. Bevakning avslutas efter 10 minuter." : "Bevakningskonto · signering sker i din externa wallet. Saldoändring är inget kvitto.";color:RuntimeTheme.GGTheme.dim;font.pixelSize:9}
+            Loader {
+                width: parent.width
+                active: root.activeView && root.page === "receive" && !!root.balance.asset_id && !!root.receiveHistory
+                visible: active && !!item && item.supported
+                sourceComponent: root.receiveHistory
+            }
             Label { colorKey: "ui.WalletActions.50";width:parent.width;visible:root.busy;text:"Arbete pågår…";color:RuntimeTheme.GGTheme.muted}
         }
     }

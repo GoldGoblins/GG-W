@@ -62,6 +62,11 @@ Item {
     readonly property real overviewHeaderBottom:compactPopup ? (popupHeader.visible ? popupHeader.y+popupHeader.height : 0) : (header.visible ? header.y+header.height : 0)
     readonly property var transfers:state.wallet_transfers || []
     readonly property var publicNetworks:(wallet.networks || []).filter(function(n){return n.family!=="gglab"})
+    readonly property var connectNetworks:publicNetworks.filter(function(n){return n.family!=="dagoblin_testnet"})
+    readonly property var activityEvents:(wallet.events || []).filter(function(event){
+        return (!event.account_id || !root.accountFilter || event.account_id===root.accountFilter)
+            && (!event.chain_id || !root.chain || event.chain_id===root.chain)
+    })
     readonly property var rows:(showLab ? wallet.lab_rows || [] : wallet.rows || []).filter(function(r){return root.positionInScope(r) && (root.showLab || root.showZero || r.atomic===null || r.atomic===undefined || !/^0+$/.test(String(r.atomic))) && (!root.query || (r.symbol+" "+r.name+" "+r.network).toLowerCase().indexOf(root.query.toLowerCase())>=0)}).sort(function(a,b){if(a.value_usd!==null && a.value_usd!==undefined && b.value_usd!==null && b.value_usd!==undefined)return Format.compareExact(b.value_usd,a.value_usd);if(a.value_usd!==null && a.value_usd!==undefined)return -1;if(b.value_usd!==null && b.value_usd!==undefined)return 1;return String(a.symbol).localeCompare(String(b.symbol))})
     readonly property bool noAccounts:!showLab && (wallet.accounts || []).length===0
     readonly property var scopedAccounts:(wallet.accounts || []).filter(function(a){return (!root.accountFilter || a.id===root.accountFilter) && (!root.chain || a.chain_id===root.chain) && (!root.accountRoleFilter || root.accountRoles[a.id]===root.accountRoleFilter)})
@@ -221,19 +226,49 @@ Item {
             return
         }
         var position=(wallet.rows || []).filter(function(r){return r.account_id===row.account_id && r.asset_id===row.asset_id && (!row.id || r.id===row.id)})[0]
+        if(position && position.scope==="DAGOBLIN_TESTNET"){
+            selected=position;detailOpen=true;actionOpen=false;connectOpen=false;showActivity=false
+            return
+        }
         var account=(wallet.accounts || []).filter(function(a){return position && a.id===position.account_id})[0]
         var asset=(state.assets || []).filter(function(a){return position && a.id===position.asset_id})[0]
         if(!position || !account || !asset || account.chain_id!==asset.chain_id || position.chain_id!==asset.chain_id)return
         selected=position;openActions("receive",position);run("select_asset",{id:position.asset_id})
     }
-    function openActions(mode,row){if(approvalPending){actionOpen=true;return}if(busy)return;row=row || ({});actionOpen=true;detailOpen=false;connectOpen=false;showActivity=false;walletActions.open(mode,row.account_id || accountFilter || "",row.asset_id || "")}
+    function openActions(mode,row){
+        if(approvalPending){actionOpen=true;return}
+        if(busy)return
+        row=row || ({})
+        if(mode==="send" || mode==="receive"){
+            var id=row.account_id || accountFilter || (scopedAccounts.length===1 ? scopedAccounts[0].id : "")
+            var nodePosition=(wallet.rows || []).find(function(r){return r.scope==="DAGOBLIN_TESTNET" && r.account_id===id})
+            if(nodePosition){
+                choose(nodePosition)
+                if(mode==="send")sendTestnet(nodePosition)
+                return
+            }
+        }
+        actionOpen=true;detailOpen=false;connectOpen=false;showActivity=false
+        walletActions.open(mode,row.account_id || accountFilter || "",row.asset_id || "")
+    }
+    function sendTestnet(row){
+        if(row.balance_current && surfaceHost && surfaceHost.networkPaymentStatus)
+            dagoblinPayment.openAccount(row.chain_id.slice("dagoblin-testnet:".length),row.address)
+    }
     function assetInfo(row){return (state.assets || []).filter(function(a){return a.id===row.asset_id})[0] || ({})}
     function copyAddress(){if(selected.address && surfaceHost && surfaceHost.tmogCopy)surfaceHost.tmogCopy(selected.address)}
     function toggleDetails(){if(dockAvailable && !showLab && !showActivity){walletFactsDrawer.close();sidePanelOpen=!sidePanelOpen}else if(walletFactsDrawer.visible)walletFactsDrawer.close();else walletFactsDrawer.open()}
     function openActivity(){walletFactsDrawer.close();showActivity=true}
-    function refreshOverview(){if(scopedAccounts.length)run("refresh_wallet",{account_ids:scopedAccounts.map(function(a){return a.id})})}
+    function refreshOverview(){
+        var ids=scopedAccounts.filter(function(a){return a.scope!=="DAGOBLIN_TESTNET"}).map(function(a){return a.id})
+        if(ids.length)run("refresh_wallet",{account_ids:ids})
+        else pull()
+    }
     function operationError(){return ({OMNI_WALLET_REFRESH_LIMIT:"Välj ett konto eller en tillgång för en mindre saldouppdatering.",OMNI_WALLET_REFRESH_PARTIAL:"Vissa saldon eller priser kunde inte uppdateras. Kontrollera aktivitetsloggen.",WALLET_APPROVAL_REQUIRED:"Åtgärden behöver godkännas med ja i chatten innan den kan utföras.",WALLET_BACKUP_REQUIRED:"Säkerhetskopiera den krypterade walleten först.",WALLET_INSUFFICIENT_SOL_FOR_FEE:"GG-kontot behöver mer SOL till nätverksavgift och eventuell kontohyra.",WALLET_INSUFFICIENT_TOKEN_BALANCE:"Otillräckligt tillgängligt tokensaldo på GG-kontot.",WALLET_DRAFT_EXPIRED:"Offerten har löpt ut. Förbered överföringen på nytt.",WALLET_TOKEN_TRANSFER_ADAPTER_REQUIRED:"Tokenets överföringsregler saknar ännu en verifierad sändningsadapter.",WALLET_BROADCAST_NOT_CONFIRMED:"Utfallet är okänt. Kontrollera signaturen; skapa ingen ny överföring ännu.",WALLET_BACKUP_INVALID_OR_WRONG_PASSWORD:"Backupen kunde inte verifieras med detta lösenord."})[operation.error] || String(operation.error || "")}
-    function balanceLabel(row){return ({NOT_FETCHED:"Saldo ej hämtat",READ_FAILED:"Läsning misslyckades",LOCAL_LEDGER_VERIFIED:"Lokalt labb",VERIFIED_READ:row.balance_current ? "Läst från källa" : "Äldre saldo"})[row.balance_state] || row.balance_state || ""}
+    function balanceLabel(row){
+        if(row.scope==="DAGOBLIN_TESTNET")return row.balance_current ? "Certifierat saldo" : "Senast verifierat saldo"
+        return ({NOT_FETCHED:"Saldo ej hämtat",READ_FAILED:"Läsning misslyckades",LOCAL_LEDGER_VERIFIED:"Lokalt labb",VERIFIED_READ:row.balance_current ? "Läst från källa" : "Äldre saldo"})[row.balance_state] || row.balance_state || ""
+    }
     Component.onCompleted:{pull();loadTokenColors();loadAccountRoles()}
     onSurfaceHostChanged:{loadTokenColors();loadAccountRoles()}
     onAccountRoleFilterChanged:selected=({})
@@ -334,7 +369,7 @@ Item {
             Column {id:connectBody;width:parent.width;spacing:12
                 Label { colorKey: "ui.OmniWalletPanel.26";width:parent.width;text:"Läs ett offentligt konto";color:RuntimeTheme.GGTheme.bright;font.pixelSize:16}
                 Label { colorKey: "ui.OmniWalletPanel.27";width:parent.width;text:"Välj nätverk och ange den publika adressen. Inga privata nycklar eller seedfraser behövs för bevakning.";wrapMode:Text.WordWrap;elide:Text.ElideNone;color:RuntimeTheme.GGTheme.muted;font.pixelSize:10}
-                CryptoPick { property string uiColorScope: "ui.control.OmniWalletPanel.15";id:connectNetwork;objectName:"walletConnectNetwork";width:parent.width;model:root.publicNetworks;textRole:"name";Accessible.name:"Kontots nätverk";currentIndex:{var desired=root.connectChainId;if(!desired){var assets=root.state.assets || [];for(var a=0;a<assets.length;a++)if(assets[a].id===root.state.selected_asset){desired=assets[a].chain_id;break}}for(var i=0;i<model.length;i++)if(model[i].id===desired)return i;return model.length ? 0 : -1} onActivated:root.connectChainId=model[currentIndex].id}
+                CryptoPick { property string uiColorScope: "ui.control.OmniWalletPanel.15";id:connectNetwork;objectName:"walletConnectNetwork";width:parent.width;model:root.connectNetworks;textRole:"name";Accessible.name:"Kontots nätverk";currentIndex:{var desired=root.connectChainId;if(!desired){var assets=root.state.assets || [];for(var a=0;a<assets.length;a++)if(assets[a].id===root.state.selected_asset){desired=assets[a].chain_id;break}}for(var i=0;i<model.length;i++)if(model[i].id===desired)return i;return model.length ? 0 : -1} onActivated:root.connectChainId=model[currentIndex].id}
                 CryptoField { property string uiColorScope: "ui.widget.OmniWalletPanel.CryptoField.22";id:connectAddress;objectName:"walletConnectAddress";width:parent.width;placeholderText:"Offentlig adress";Accessible.name:placeholderText;maximumLength:180}
                 CryptoField { property string uiColorScope: "ui.widget.OmniWalletPanel.CryptoField.23";id:connectLabel;width:parent.width;placeholderText:"Kontonamn (valfritt)";maximumLength:64}
                 Flow {width:parent.width;spacing:6
@@ -344,9 +379,16 @@ Item {
                 Label { colorKey: "ui.OmniWalletPanel.28";width:parent.width;text:"Publika konton är bevakning. Importera en token under Konton / token om den saknas i registret.";color:RuntimeTheme.GGTheme.dim;font.pixelSize:10;wrapMode:Text.WordWrap;elide:Text.ElideNone}
             }
         }
-        SpaceActivityFeed { property string uiColorScope: "ui.widget.OmniWalletPanel.SpaceActivityFeed.26";objectName:"walletActivityFeed";anchors.fill:parent;visible:root.showActivity;events:root.wallet.events || [];onCloseRequested:root.showActivity=false}
-        WalletActions { property string uiColorScope: "ui.widget.OmniWalletPanel.WalletActions.27";id:walletActions;anchors.fill:parent;visible:root.actionOpen && !root.showActivity;surfaceHost:root.surfaceHost;state:root.state;accountRoles:root.accountRoles;onCloseRequested:{walletActions.pendingAction="";root.actionOpen=false} onToolsRequested:root.toolsRequested();onFactsRequested:walletFactsDrawer.open();onAssetRequested:function(id){root.assetRequested(id)} onActionRequested:function(name,args){root.run(name,args)} onExternalWalletRequested:function(method,purpose){root.pendingExternalPurpose=purpose;root.actionOpen=false;root.detailOpen=false;root.connectOpen=true;connectLabel.text=method+" · "+root.roleName(purpose)}}
-        Flickable {anchors.fill:parent;clip:true;contentWidth:width;contentHeight:detailBody.height;visible:root.detailOpen && !root.showActivity && !root.actionOpen;ScrollBar.vertical:ScrollBar {}
+        SpaceActivityFeed { property string uiColorScope: "ui.widget.OmniWalletPanel.SpaceActivityFeed.26";objectName:"walletActivityFeed";anchors.fill:parent;visible:root.showActivity;events:root.activityEvents;onCloseRequested:root.showActivity=false}
+        WalletActions { property string uiColorScope: "ui.widget.OmniWalletPanel.WalletActions.27";id:walletActions;anchors.fill:parent;visible:root.actionOpen && !root.showActivity;surfaceHost:root.surfaceHost;state:root.state;accountRoles:root.accountRoles;onCloseRequested:{walletActions.pendingAction="";root.actionOpen=false} onToolsRequested:root.toolsRequested();onFactsRequested:walletFactsDrawer.open();onAssetRequested:function(id){root.assetRequested(id)} onActionRequested:function(name,args){root.run(name,args)} onExternalWalletRequested:function(method,purpose){root.pendingExternalPurpose=purpose;root.actionOpen=false;root.detailOpen=false;root.connectOpen=true;connectLabel.text=method+" · "+root.roleName(purpose)}
+            receiveHistory: WalletAssetHistory {
+                surfaceHost: root.surfaceHost
+                walletPosition: walletActions.balance
+                scrollArea: walletActions.scrollArea
+                suspended: root.busy || root.approvalPending
+            }
+        }
+        Flickable {id:detailScroll;anchors.fill:parent;clip:true;contentWidth:width;contentHeight:detailBody.height;visible:root.detailOpen && !root.showActivity && !root.actionOpen;ScrollBar.vertical:ScrollBar {}
             Column {id:detailBody;width:parent.width;spacing:13
                 Action { property string uiColorScope: "ui.control.OmniWalletPanel.18";text:"← Tillgångar";enabled:true;onClicked:root.detailOpen=false}
                 Label { colorKey: "ui.OmniWalletPanel.29";width:parent.width;text:root.selected.symbol || "Tillgång";font.pixelSize:22;font.bold:true;color:RuntimeTheme.GGTheme.bright}
@@ -358,11 +400,24 @@ Item {
                 Label { colorKey: "ui.OmniWalletPanel.34";text:"ADRESS / TA EMOT";font.pixelSize:9;color:RuntimeTheme.GGTheme.dim;font.letterSpacing:1}
                 Label { colorKey: "ui.OmniWalletPanel.35";width:parent.width;text:root.selected.address || "";wrapMode:Text.WrapAnywhere;elide:Text.ElideNone;color:RuntimeTheme.GGTheme.muted}
                 Flow {width:parent.width;spacing:6
-                    Action { property string uiColorScope: "ui.control.OmniWalletPanel.19";text:"Ta emot";visible:root.selected.scope!=="LOCAL_LAB";onClicked:root.openActions("receive",root.selected)}
+                    Action { property string uiColorScope: "ui.control.OmniWalletPanel.19";text:"Ta emot";visible:root.selected.scope!=="LOCAL_LAB" && root.selected.scope!=="DAGOBLIN_TESTNET";onClicked:root.openActions("receive",root.selected)}
                     Action { property string uiColorScope: "ui.control.OmniWalletPanel.20";objectName:"walletOpenSend";text:"Skicka";visible:root.selected.signer_state==="LOCAL_ENCRYPTED";onClicked:root.openActions("send",root.selected)}
                     Action { property string uiColorScope: "ui.control.OmniWalletPanel.21";text:"Kopiera adress";enabled:!!root.selected.address;onClicked:root.copyAddress()}
-                    Action { property string uiColorScope: "ui.control.OmniWalletPanel.22";text:"Uppdatera saldo";enabled:!root.busy && !!root.selected.account_id;onClicked:root.run("refresh_balance",{asset_id:root.selected.asset_id,account_id:root.selected.account_id})}
-                    Action { property string uiColorScope: "ui.control.OmniWalletPanel.23";objectName:"walletShowAssetMarket";text:"Visa marknad";visible:root.selected.scope!=="LOCAL_LAB";onClicked:root.assetRequested(root.selected.asset_id)}
+                    Action {text:root.selected.balance_current===true?"Skicka GG-TEST":"Betalningar / kvitton"
+                        visible:root.selected.scope==="DAGOBLIN_TESTNET"
+                        enabled:!root.busy&&!root.approvalPending&&(root.selected.balance_current===true||!!root.selected.profile)
+                        onClicked:{
+                            if(root.selected.balance_current===true)root.sendTestnet(root.selected)
+                            else dagoblinPayment.openAccount(root.selected.genesis_hash,root.selected.address,root.selected.profile,true)
+                        }}
+                    Action { property string uiColorScope: "ui.control.OmniWalletPanel.22";text:"Uppdatera saldo";enabled:!root.busy && !!root.selected.account_id;onClicked:{if(root.selected.scope==="DAGOBLIN_TESTNET")root.pull();else root.run("refresh_balance",{asset_id:root.selected.asset_id,account_id:root.selected.account_id})}}
+                    Action { property string uiColorScope: "ui.control.OmniWalletPanel.23";objectName:"walletShowAssetMarket";text:"Visa marknad";visible:root.selected.scope!=="LOCAL_LAB" && root.selected.scope!=="DAGOBLIN_TESTNET";onClicked:root.assetRequested(root.selected.asset_id)}
+                }
+                HolderFeePanel {
+                    width: parent.width
+                    surfaceHost: root.surfaceHost
+                    walletPosition: root.selected
+                    suspended: root.busy || root.approvalPending
                 }
                 Column {width:parent.width;spacing:8;visible:root.selected.scope==="LOCAL_LAB"
                     Label { colorKey: "ui.OmniWalletPanel.36";text:"ÖVERFÖR I GG-LABBET";color:RuntimeTheme.GGTheme.accent;font.pixelSize:10}
@@ -373,10 +428,18 @@ Item {
                         Action { property string uiColorScope: "ui.control.OmniWalletPanel.26";text:"Finalisera · "+Number((root.state.lab || {}).pending || 0)+" i kö";enabled:!root.busy && Number((root.state.lab || {}).pending || 0)>0;onClicked:root.run("lab_commit")}
                     }
                 }
-                Label { colorKey: "ui.OmniWalletPanel.37";width:parent.width;text:root.selected.scope==="LOCAL_LAB" ? "Lokala sessionstillgångar, separat från publika innehav." : root.selected.signer_state==="LOCAL_ENCRYPTED" ? "GG-wallet · nyckel i krypterat Windows-valv. Varje sändning kräver granskning och godkännande." : "Publikt bevakningskonto. Signera överföringar i din externa wallet.";color:RuntimeTheme.GGTheme.dim;font.pixelSize:10;wrapMode:Text.WordWrap;elide:Text.ElideNone}
+                Label { colorKey: "ui.OmniWalletPanel.37";width:parent.width;text:root.selected.scope==="LOCAL_LAB" ? "Lokala sessionstillgångar, separat från publika innehav." : root.selected.scope==="DAGOBLIN_TESTNET" ? "Verifierat konto på DAGoblin Testnet." : root.selected.signer_state==="LOCAL_ENCRYPTED" ? "GG-wallet · nyckel i krypterat Windows-valv. Varje sändning kräver granskning och godkännande." : "Publikt bevakningskonto. Signera överföringar i din externa wallet.";color:RuntimeTheme.GGTheme.dim;font.pixelSize:10;wrapMode:Text.WordWrap;elide:Text.ElideNone}
+                WalletAssetHistory {
+                    width: parent.width
+                    surfaceHost: root.surfaceHost
+                    walletPosition: root.selected
+                    scrollArea: detailScroll
+                    suspended: root.busy || root.approvalPending
+                }
             }
         }
     }
+    ProtocolPaymentPopup {id:dagoblinPayment;parent:root.Window.window ? root.Window.window.contentItem : root;surfaceHost:root.surfaceHost}
     Item {id:compactFooter;objectName:"walletCompactFooter";x:root.edgeInset;y:root.height-height;width:root.mainWidth;height:30;visible:root.compactPopup && !root.actionOpen && !root.detailOpen && !root.connectOpen
         Rectangle {width:parent.width;height:1;color:RuntimeTheme.GGTheme.line}
         component Tab:CryptoButton {id:tab;height:28;width:compactFooter.width/3;implicitWidth:0;font.pixelSize:10;leftPadding:3;rightPadding:3;topPadding:2;bottomPadding:2;color:checked ? RuntimeTheme.GGTheme.accent : RuntimeTheme.GGTheme.muted;background:Rectangle {color:tab.hovered || tab.visualFocus ? RuntimeTheme.GGTheme.raised : "transparent";Rectangle { GGColorTarget { colorKey: "ui.fill.OmniWalletPanel.1"; }anchors.bottom:parent.bottom;width:parent.width;height:1;visible:tab.checked;color:RuntimeTheme.GGTheme.accent}}}

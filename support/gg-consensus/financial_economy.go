@@ -197,9 +197,13 @@ func economicAddCredit(credits []economicCredit, address string, amount uint64) 
 // weights/fee pot from the native committed work/fee ledger. Peer JSON cannot
 // choose either. Closing the same epoch twice fails the NextEpoch boundary.
 func settleEconomicEpoch(policy economicPolicy, genesis string, before economicState, epoch, certifiedEpoch, fees uint64, weights []economicWeight) (economicSettlement, error) {
+	maximum, _ := economicAmount(policy.MaxSupply)
+	return settleEconomicEpochAtCap(policy, genesis, before, epoch, certifiedEpoch, fees, weights, maximum)
+}
+
+func settleEconomicEpochAtCap(policy economicPolicy, genesis string, before economicState, epoch, certifiedEpoch, fees uint64, weights []economicWeight, maximum uint64) (economicSettlement, error) {
 	rules, err := economicRulesHash(policy, genesis)
 	issued, ok := economicAmount(before.Issued)
-	maximum, _ := economicAmount(policy.MaxSupply)
 	initial, _ := economicAmount(policy.InitialSupply)
 	if err != nil || !ok || before.Schema != "gg.financial.economic-state.v1" || before.RulesHash != rules || issued < initial || issued > maximum ||
 		epoch != before.NextEpoch || epoch >= certifiedEpoch || epoch == economicMaxUint || fees > issued {

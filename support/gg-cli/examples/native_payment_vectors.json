@@ -1,0 +1,77 @@
+{
+  "schema": "gg.example.native-payment-vectors.v1",
+  "test_only": true,
+  "valid_protocol_genesis": false,
+  "certified_execution": false,
+  "signature_profile": "GG-Ed25519-PrimeOrder-v1",
+  "codec_genesis": {
+    "schema": "gg.native.genesis.v7",
+    "chain_id": "ggnet:000000000000000000000017",
+    "validators": [],
+    "financial_dag": {
+      "producers": []
+    },
+    "protocol": {
+      "committee": {
+        "members": []
+      },
+      "initial_producers": [],
+      "economics": {
+        "max_supply_atomic": "18446744073709551615"
+      }
+    }
+  },
+  "genesis_hash": "a9cc2feb969b44665b2ba90a0a059bb6d12933cf0439816d3dd0393f22cc7ac5",
+  "vectors": [
+    {
+      "name": "zero-fee",
+      "policy_fee_inputs": {
+        "min_fee_atomic": "0",
+        "fee_per_byte_atomic": "0"
+      },
+      "payment": {
+        "body": {
+          "amount_atomic": "1",
+          "chain_id": "ggnet:000000000000000000000017",
+          "genesis_hash": "a9cc2feb969b44665b2ba90a0a059bb6d12933cf0439816d3dd0393f22cc7ac5",
+          "max_fee_atomic": "0",
+          "nonce": "0",
+          "recipient": "b649a9a7586193bff31d3116d9d9057906fbcc96ab4210d606e19115a45e009d",
+          "sender": "a7f465bbe053d361a02fa2d2b4ed7119029b6e19a4495f2c97f780c5d35faad7",
+          "version": 2
+        },
+        "signature": "134b08349d913a9d6df86360567890b8da402b7c0adedfecf254735d82d90c7959ea1727e56fc3ca5f9d06ababb002707dab49703251358ffa66e924cf5f600d"
+      },
+      "signing_ascii": "{\"amount_atomic\":\"1\",\"chain_id\":\"ggnet:000000000000000000000017\",\"genesis_hash\":\"a9cc2feb969b44665b2ba90a0a059bb6d12933cf0439816d3dd0393f22cc7ac5\",\"max_fee_atomic\":\"0\",\"nonce\":\"0\",\"recipient\":\"b649a9a7586193bff31d3116d9d9057906fbcc96ab4210d606e19115a45e009d\",\"sender\":\"a7f465bbe053d361a02fa2d2b4ed7119029b6e19a4495f2c97f780c5d35faad7\",\"version\":2}",
+      "envelope_ascii": "{\"body\":{\"amount_atomic\":\"1\",\"chain_id\":\"ggnet:000000000000000000000017\",\"genesis_hash\":\"a9cc2feb969b44665b2ba90a0a059bb6d12933cf0439816d3dd0393f22cc7ac5\",\"max_fee_atomic\":\"0\",\"nonce\":\"0\",\"recipient\":\"b649a9a7586193bff31d3116d9d9057906fbcc96ab4210d606e19115a45e009d\",\"sender\":\"a7f465bbe053d361a02fa2d2b4ed7119029b6e19a4495f2c97f780c5d35faad7\",\"version\":2},\"signature\":\"134b08349d913a9d6df86360567890b8da402b7c0adedfecf254735d82d90c7959ea1727e56fc3ca5f9d06ababb002707dab49703251358ffa66e924cf5f600d\"}",
+      "document_ascii": "{\"genesis_hash\":\"a9cc2feb969b44665b2ba90a0a059bb6d12933cf0439816d3dd0393f22cc7ac5\",\"payments\":[{\"body\":{\"amount_atomic\":\"1\",\"chain_id\":\"ggnet:000000000000000000000017\",\"genesis_hash\":\"a9cc2feb969b44665b2ba90a0a059bb6d12933cf0439816d3dd0393f22cc7ac5\",\"max_fee_atomic\":\"0\",\"nonce\":\"0\",\"recipient\":\"b649a9a7586193bff31d3116d9d9057906fbcc96ab4210d606e19115a45e009d\",\"sender\":\"a7f465bbe053d361a02fa2d2b4ed7119029b6e19a4495f2c97f780c5d35faad7\",\"version\":2},\"signature\":\"134b08349d913a9d6df86360567890b8da402b7c0adedfecf254735d82d90c7959ea1727e56fc3ca5f9d06ababb002707dab49703251358ffa66e924cf5f600d\"}],\"schema\":\"gg.financial.signed-payments.v1\"}",
+      "envelope_bytes": 499,
+      "transaction_id": "13ad2ba459ab23dd96385a827e6f9d1be04220e963796a0841072388a6b529f0"
+    },
+    {
+      "name": "byte-priced",
+      "policy_fee_inputs": {
+        "min_fee_atomic": "3",
+        "fee_per_byte_atomic": "2"
+      },
+      "payment": {
+        "body": {
+          "amount_atomic": "1000000",
+          "chain_id": "ggnet:000000000000000000000017",
+          "genesis_hash": "a9cc2feb969b44665b2ba90a0a059bb6d12933cf0439816d3dd0393f22cc7ac5",
+          "max_fee_atomic": "1021",
+          "nonce": "73",
+          "recipient": "b649a9a7586193bff31d3116d9d9057906fbcc96ab4210d606e19115a45e009d",
+          "sender": "a7f465bbe053d361a02fa2d2b4ed7119029b6e19a4495f2c97f780c5d35faad7",
+          "version": 2
+        },
+        "signature": "3aac29dd2099a78f575eb87097d0ddc2870067f32637e1e026d2d538605b57dc4abd656c8799855e17adedd2dbf25fad5610dfa73cd633da336a290699d2e100"
+      },
+      "signing_ascii": "{\"amount_atomic\":\"1000000\",\"chain_id\":\"ggnet:000000000000000000000017\",\"genesis_hash\":\"a9cc2feb969b44665b2ba90a0a059bb6d12933cf0439816d3dd0393f22cc7ac5\",\"max_fee_atomic\":\"1021\",\"nonce\":\"73\",\"recipient\":\"b649a9a7586193bff31d3116d9d9057906fbcc96ab4210d606e19115a45e009d\",\"sender\":\"a7f465bbe053d361a02fa2d2b4ed7119029b6e19a4495f2c97f780c5d35faad7\",\"version\":2}",
+      "envelope_ascii": "{\"body\":{\"amount_atomic\":\"1000000\",\"chain_id\":\"ggnet:000000000000000000000017\",\"genesis_hash\":\"a9cc2feb969b44665b2ba90a0a059bb6d12933cf0439816d3dd0393f22cc7ac5\",\"max_fee_atomic\":\"1021\",\"nonce\":\"73\",\"recipient\":\"b649a9a7586193bff31d3116d9d9057906fbcc96ab4210d606e19115a45e009d\",\"sender\":\"a7f465bbe053d361a02fa2d2b4ed7119029b6e19a4495f2c97f780c5d35faad7\",\"version\":2},\"signature\":\"3aac29dd2099a78f575eb87097d0ddc2870067f32637e1e026d2d538605b57dc4abd656c8799855e17adedd2dbf25fad5610dfa73cd633da336a290699d2e100\"}",
+      "document_ascii": "{\"genesis_hash\":\"a9cc2feb969b44665b2ba90a0a059bb6d12933cf0439816d3dd0393f22cc7ac5\",\"payments\":[{\"body\":{\"amount_atomic\":\"1000000\",\"chain_id\":\"ggnet:000000000000000000000017\",\"genesis_hash\":\"a9cc2feb969b44665b2ba90a0a059bb6d12933cf0439816d3dd0393f22cc7ac5\",\"max_fee_atomic\":\"1021\",\"nonce\":\"73\",\"recipient\":\"b649a9a7586193bff31d3116d9d9057906fbcc96ab4210d606e19115a45e009d\",\"sender\":\"a7f465bbe053d361a02fa2d2b4ed7119029b6e19a4495f2c97f780c5d35faad7\",\"version\":2},\"signature\":\"3aac29dd2099a78f575eb87097d0ddc2870067f32637e1e026d2d538605b57dc4abd656c8799855e17adedd2dbf25fad5610dfa73cd633da336a290699d2e100\"}],\"schema\":\"gg.financial.signed-payments.v1\"}",
+      "envelope_bytes": 509,
+      "transaction_id": "61e78bf68effc872e6db9f3543e13255506bbf2c82a35f4e02a39b68e5585d96"
+    }
+  ]
+}

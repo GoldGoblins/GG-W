@@ -6,7 +6,10 @@ native SDK verifier authenticates certificates and every requested record.
 """
 import base64
 from copy import deepcopy
+from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
+import json
 import re
 
 from backend.gg_parallel_dag import pack
@@ -22,6 +25,7 @@ PROTOCOL_FIELDS={'committee','economics','environment','expected_blocks_per_epoc
 UNUSED_KEY_POLICY='SWEEP_NEVER_SPENT_BALANCE_TO_DECLARED_ACCOUNT'
 INVITE_FIELDS={'chain_id','label_utf8','network_id','node_key','nonce','owner_peer_key','platform','producer_key','reward_account','schema','unused_key_policy'}
 BASE={'schema','genesis','genesis_hash','state','signed_header'}
+RECENT_PARENT_WINDOW=7
 _JOB_TOKEN=object()
 
 
@@ -36,15 +40,36 @@ class CertifiedMiningJob:
         return unpack(self._job)
 
 
+class VerifiedProtocolPin:
+    """An immutable copy of a fully validated, public network pin."""
+    __slots__=('_document',)
+
+    def __init__(self,trust):
+        object.__setattr__(self,'_document',pack(validate_pin(trust)))
+
+    def __setattr__(self,name,value):
+        raise AttributeError('immutable verified protocol pin')
+
+    def document(self):
+        return json.loads(self._document)
+
+
 def _hash(value):
     if type(value) is not str or not economy.HASH.fullmatch(value):raise ValueError('GG_FINANCIAL_PROTOCOL_HASH')
     return value
 
 
-def _signature(key,signature,message):
+@lru_cache(maxsize=384)
+def _verify_producer_invite_signature(public,message,signature):
+    """Reuse successful checks of identical public invite signatures."""
+    verify_signature(public,message,signature)
+
+
+def _signature(key,signature,message,*,producer_invite=False):
     financial.account_address(key)
     if type(signature) is not str or not re.fullmatch(r'[0-9a-f]{128}',signature):raise ValueError('GG_FINANCIAL_PROTOCOL_SIGNATURE')
-    verify_signature(bytes.fromhex(key),message,bytes.fromhex(signature))
+    verify=_verify_producer_invite_signature if producer_invite else verify_signature
+    verify(bytes.fromhex(key),message,bytes.fromhex(signature))
 
 
 def validate_invite(value,genesis):
@@ -62,7 +87,9 @@ def validate_invite(value,genesis):
     keys=[financial.account_address(body[name]) for name in ('node_key','owner_peer_key','producer_key','reward_account')]
     if len(set(keys))!=4:raise ValueError('GG_FINANCIAL_PRODUCER_KEYS')
     message=b'GG-FINANCIAL-PRODUCER-REGISTRATION-v1\0'+pack(body)
-    for role in ('node','owner','producer'):_signature(body['owner_peer_key' if role=='owner' else role+'_key'],value[role+'_signature'],message)
+    for role in ('node','owner','producer'):
+        key=body['owner_peer_key' if role=='owner' else role+'_key']
+        _signature(key,value[role+'_signature'],message,producer_invite=True)
     return deepcopy(value)
 
 
@@ -159,7 +186,7 @@ def quote_payment(genesis,anchor,sender,recipient,amount,nonce):
 
 def verify_selected(packet,trust,*,registry=None,block=None,reward=None,binary=None,stamp=None):
     from backend import gg_consensus as native
-    anchor=validate_pin(trust)
+    anchor=trust.document() if type(trust) is VerifiedProtocolPin else validate_pin(trust)
     if (not isinstance(packet,dict) or packet.get('genesis')!=anchor['genesis'] or packet.get('genesis_hash')!=anchor['genesis_hash']
             or 'committee_trust_path' in packet or len(pack(packet))>256*1024):raise ValueError('GG_FINANCIAL_PROTOCOL_PROOF')
     request=deepcopy(packet)
@@ -169,10 +196,43 @@ def verify_selected(packet,trust,*,registry=None,block=None,reward=None,binary=N
     selected=native._installed_binary(native.TOOLS) if binary is None else binary
     selected_stamp=native._validate_binary_at(native.TOOLS,selected) if binary is None else stamp
     result=native._verify_public(request,selected,selected_stamp)
-    if registry is not None and (result.get('financial_registry_verified') is not True or result.get('financial_registry_namespace')!=registry['namespace'] or result.get('financial_registry_key')!=registry['key']):raise ValueError('GG_FINANCIAL_REGISTRY_PROOF')
+    if registry is not None:_check_registry_result(result,registry)
     if block is not None and (result.get('financial_block_verified') is not True or result.get('financial_block',{}).get('context',{}).get('block_hash')!=block):raise ValueError('GG_FINANCIAL_BLOCK_PROOF')
     if reward is not None and (result.get('financial_reward_verified') is not True or result.get('financial_reward_credit',{}).get('address')!=reward['address'] or result.get('financial_reward_index')!=reward['index']):raise ValueError('GG_FINANCIAL_REWARD_PROOF')
     return result
+
+
+def _check_registry_result(result,selector):
+    if (result.get('financial_registry_verified') is not True
+            or result.get('financial_registry_namespace')!=selector['namespace']
+            or result.get('financial_registry_key')!=selector['key']):
+        raise ValueError('GG_FINANCIAL_REGISTRY_PROOF')
+
+
+def valid_block_parents(parents):
+    return (isinstance(parents,list) and 1<=len(parents)<=7
+            and all(type(parent) is str and economy.HASH.fullmatch(parent) for parent in parents)
+            and parents==sorted(set(parents)))
+
+
+def extends_creator(parents,rank,parent,previous_rank):
+    # Additional parents may raise the rank. Native admission verifies their
+    # exact ranks and membership. The own creator predecessor is mandatory.
+    return parent in parents and (rank==previous_rank+1 if len(parents)==1 else rank>previous_rank)
+
+
+def recent_foreign_parent(proof,packet,producer,own_parent):
+    """Read a candidate already authenticated by the SDK against its packet."""
+    summary=proof['financial_block'];context=summary['context'];creator=summary['creator']
+    identifier=context['block_hash'];order=int(context['order_index'])
+    observed=proof['state'];current=packet['state']
+    if (creator['key']==producer or identifier==own_parent or proof['genesis_hash']!=packet['genesis_hash']
+            or observed['height']>current['height']
+            or observed['height']==current['height'] and observed['state_root']!=current['state_root']
+            or not 0<=int(current['financial_dag']['blocks'])-order<RECENT_PARENT_WINDOW
+            or not 0<int(creator['rank'])<financial.MAX_COUNTER):
+        return None
+    return identifier,int(creator['rank'])
 
 
 def derive_block_job(core,packet,trust,producer_key,worker_key,share_target,*,prefix=(),binary=None,stamp=None):
@@ -182,15 +242,69 @@ def derive_block_job(core,packet,trust,producer_key,worker_key,share_target,*,pr
     function checks authorization/context; it grants no signing permission and
     does not assert that the block or any payment has been selected.
     """
+    return _derive_block_job(core,packet,trust,producer_key,worker_key,share_target,
+        prefix=prefix,binary=binary,stamp=stamp)
+
+
+@dataclass(frozen=True,slots=True)
+class _MiningPrefixPosition:
+    identifier: str
+    producer: str
+    genesis: str
+    source: str
+    parents: tuple
+    rank: int
+    sequence: int
+
+
+@dataclass(frozen=True,slots=True)
+class _MiningPosition(_MiningPrefixPosition):
+    epoch: int
+    created_at_ns: int
+
+
+def _mining_creator(packet,trust,producer_key,*,binary=None,stamp=None):
+    result=verify_selected(packet,trust,registry={'namespace':'producers','key':producer_key},binary=binary,stamp=stamp)
+    if result['financial_registry_exists'] is not True:raise ValueError('GG_MINING_UNREGISTERED_PRODUCER')
+    from backend.gg_node_store import unpack
+    return unpack(base64.b64decode(result['financial_registry_value'],validate=True))
+
+
+def _derive_protected_block_job(position,packet,trust,worker_key,share_target,*,prefix=(),
+                                binary=None,stamp=None,verified_creator=None):
+    """Use positions from originals authenticated under the producer store lock."""
+    if type(position) is not _MiningPosition or not isinstance(prefix,(list,tuple)) or len(prefix)>7:
+        raise ValueError('GG_MINING_BLOCK_CORE')
+    producer_key=financial.account_address(position.producer)
+    worker_key=financial.account_address(worker_key);_hash(share_target)
+    record=verified_creator if verified_creator is not None else _mining_creator(packet,trust,producer_key,binary=binary,stamp=stamp)
+    state=packet['state'];source=trust['genesis']['financial_dag'];source_hash=financial.source_hash(source)
+    parent=record['head'];rank=int(record['rank']);sequence=int(record['sequence'])
+    for previous in prefix:
+        if (type(previous) not in (_MiningPosition,_MiningPrefixPosition) or previous.producer!=producer_key
+                or previous.genesis!=trust['genesis_hash'] or previous.source!=source_hash
+                or previous.sequence!=sequence+1
+                or not extends_creator(previous.parents,previous.rank,parent,rank)):
+            raise ValueError('GG_MINING_OWN_PREFIX')
+        parent,rank,sequence=previous.identifier,previous.rank,previous.sequence
+    if (position.genesis!=trust['genesis_hash'] or position.source!=source_hash
+            or not 1<=position.epoch<=int(state['financial_dag']['epoch'])
+            or position.sequence<=int(record['sequence']) or position.rank<1
+            or prefix and (position.sequence!=sequence+1 or not extends_creator(position.parents,position.rank,parent,rank))
+            or not int(source['started_at_ns'])<=position.created_at_ns<=int(state['protocol']['time_ns'])+5_000_000_000):
+        raise ValueError('GG_MINING_BLOCK_CORE')
+    return _certified_job(position.identifier,packet,trust,record,worker_key,share_target)
+
+
+def _derive_block_job(core,packet,trust,producer_key,worker_key,share_target,*,prefix=(),
+                      binary=None,stamp=None,verified_creator=None):
+    """Derive from the creator record authenticated for this exact packet."""
     from backend import gg_financial_wire as wire
     producer_key=financial.account_address(producer_key);worker_key=financial.account_address(worker_key);_hash(share_target)
     if not isinstance(core,dict) or set(core)!={'body','signature'}:raise ValueError('GG_MINING_BLOCK_CORE')
     body=core['body'];fields={'created_at_ns','epoch','genesis_hash','parents','payment_root','payments','producer_key','rank','schema','sequence','source_hash'}
     if not isinstance(body,dict) or set(body)!=fields or body['schema']!='gg.financial-dag.block.v2' or body['producer_key']!=producer_key:raise ValueError('GG_MINING_BLOCK_CORE')
-    result=verify_selected(packet,trust,registry={'namespace':'producers','key':producer_key},binary=binary,stamp=stamp)
-    if result['financial_registry_exists'] is not True:raise ValueError('GG_MINING_UNREGISTERED_PRODUCER')
-    from backend.gg_node_store import unpack
-    record=unpack(base64.b64decode(result['financial_registry_value'],validate=True))
+    record=verified_creator if verified_creator is not None else _mining_creator(packet,trust,producer_key,binary=binary,stamp=stamp)
     state=packet['state'];source=trust['genesis']['financial_dag'];protocol=state['protocol']
     parent=record['head'];rank=int(record['rank']);sequence=int(record['sequence'])
     if not isinstance(prefix,(list,tuple)) or len(prefix)>7:raise ValueError('GG_MINING_OWN_PREFIX_LIMIT')
@@ -199,21 +313,28 @@ def derive_block_job(core,packet,trust,producer_key,worker_key,share_target,*,pr
         earlier=previous['body']
         if (not isinstance(earlier,dict) or set(earlier)!=fields or earlier['producer_key']!=producer_key or earlier['genesis_hash']!=trust['genesis_hash']
                 or earlier['source_hash']!=financial.source_hash(source) or earlier['schema']!='gg.financial-dag.block.v2'
-                or earlier['parents']!=[parent] or wire.counter(earlier['rank'])!=rank+1 or wire.counter(earlier['sequence'])!=sequence+1
+                or not valid_block_parents(earlier['parents'])
+                or not extends_creator(earlier['parents'],wire.counter(earlier['rank']),parent,rank)
+                or wire.counter(earlier['sequence'])!=sequence+1
                 or not isinstance(earlier['payments'],list) or len(earlier['payments'])>wire.MAX_PAYMENTS or earlier['payment_root']!=wire.payment_root(earlier['payments'])):
             raise ValueError('GG_MINING_OWN_PREFIX')
         _signature(producer_key,previous['signature'],financial.DOMAIN+b'DAG-BLOCK-SIGN-v2\0'+pack(earlier))
-        parent=hashlib.sha256(financial.DOMAIN+b'DAG-BLOCK-CORE-v2\0'+pack(previous)).hexdigest();rank+=1;sequence+=1
+        parent=hashlib.sha256(financial.DOMAIN+b'DAG-BLOCK-CORE-v2\0'+pack(previous)).hexdigest();rank=int(earlier['rank']);sequence+=1
     if (body['genesis_hash']!=trust['genesis_hash'] or body['source_hash']!=financial.source_hash(source)
             or not 1<=wire.counter(body['epoch'],positive=True)<=int(state['financial_dag']['epoch'])
-            or not isinstance(body['parents'],list) or len(body['parents'])!=1 or not economy.HASH.fullmatch(body['parents'][0])
+            or not valid_block_parents(body['parents'])
             or wire.counter(body['rank'],positive=True)<1 or wire.counter(body['sequence'],positive=True)<=int(record['sequence'])
-            or prefix and (body['parents']!=[parent] or int(body['rank'])!=rank+1 or int(body['sequence'])!=sequence+1)
+            or prefix and (int(body['sequence'])!=sequence+1 or not extends_creator(body['parents'],int(body['rank']),parent,rank))
             or not int(source['started_at_ns'])<=wire.counter(body['created_at_ns'])<=int(protocol['time_ns'])+5_000_000_000
             or not isinstance(body['payments'],list) or len(body['payments'])>wire.MAX_PAYMENTS
             or body['payment_root']!=wire.payment_root(body['payments'])):raise ValueError('GG_MINING_BLOCK_CORE')
     _signature(producer_key,core['signature'],financial.DOMAIN+b'DAG-BLOCK-SIGN-v2\0'+pack(body))
     identifier=hashlib.sha256(financial.DOMAIN+b'DAG-BLOCK-CORE-v2\0'+pack(core)).hexdigest()
+    return _certified_job(identifier,packet,trust,record,worker_key,share_target)
+
+
+def _certified_job(identifier,packet,trust,record,worker_key,share_target):
+    protocol=packet['state']['protocol']
     invite=record['invite']['body'];height=int(protocol['work_anchor_height'])
     job={'epoch':protocol['economics']['next_epoch'],'expires_height':str(height+int(trust['genesis']['protocol']['max_work_heights'])),
          'genesis_hash':trust['genesis_hash'],'job_nonce':hashlib.sha256(b'GG-FINANCIAL-WORK-NONCE-v1\0'+(identifier+invite['nonce']).encode('ascii')).hexdigest(),

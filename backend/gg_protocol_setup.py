@@ -15,10 +15,13 @@ import time
 from backend.gg_node_store import pack, unpack
 from backend.gg_observer_profile import ObserverProfile
 from backend import gg_financial_protocol as protocol
+from backend import gg_financial_wire as wire
 from backend import gg_consensus_membership as membership
 from backend.platform_files import is_link, secure_open, set_private_mode, sync_directory
 
 COMMANDS = {
+    'protocol.device_plan': {'role', 'limits'},
+    'protocol.device_measure': set(),
     'protocol.context_create': {'path', 'spec_path'},
     'protocol.validator_invite_export': {'profile', 'path'},
     'protocol.account_export': {'profile', 'path'},
@@ -28,13 +31,73 @@ COMMANDS = {
     'protocol.genesis_endorse': {'owner_profile', 'profile', 'pin_path', 'path'},
     'protocol.bootstrap_assemble': {'spec_path', 'path'},
     'protocol.bootstrap_review': {'path'},
+    'protocol.recovery_review': {'pin_path', 'reference_path', 'recovered_path'},
+    'protocol.receipt_verify': {'pin_path', 'proof_path', 'transaction_id'},
     'protocol.client_create': {'owner_profile', 'profile', 'bootstrap_path', 'label', 'role', 'path'},
     'protocol.client_export': {'owner_profile', 'profile', 'role', 'path'},
     'protocol.relay_endpoint_export': {'owner_profile', 'profile', 'bootstrap_path', 'host', 'port', 'path'},
-    'protocol.start_plan': {'owner_profile', 'profile', 'bootstrap_path', 'role', 'output_dir', 'options_path', 'endpoint_path'},
+    'protocol.start_plan': {'owner_profile', 'profile', 'bootstrap_path', 'role', 'output_dir', 'options_path', 'endpoint_path', 'remember'},
 }
-PUBLIC_COMMANDS = frozenset({'protocol.context_create', 'protocol.genesis_assemble', 'protocol.genesis_review',
-                             'protocol.bootstrap_assemble', 'protocol.bootstrap_review'})
+
+_MINING_START_FIELDS = {'producer_slot', 'duration_seconds'}
+_PAID_MINING_FIELDS = {'start_at_unix_ms', 'compute', 'produce_empty', 'account_profile',
+                       'account_nonce_limit', 'minimum_account_payments', 'include_relay', 'relay_document_hash'}
+
+
+def _validate_mining_controls(mining):
+    if (not isinstance(mining, dict) or not _MINING_START_FIELDS <= set(mining)
+            or type(mining['producer_slot']) is not int or mining['producer_slot'] not in (0, 1)
+            or type(mining['duration_seconds']) is not int or not 1 <= mining['duration_seconds'] <= 3600
+            or mining.get('compute', 'CPU') not in ('CPU', 'GPU', 'CPU_GPU')):
+        raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+    if 'start_at_unix_ms' in mining:
+        start=mining['start_at_unix_ms']
+        if type(start) is not int or not 1 <= start < 2**53:
+            raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+    if 'minimum_account_payments' in mining:
+        count=mining['minimum_account_payments']
+        if type(count) is not int or not 1 <= count <= protocol.financial.MAX_COUNTER:
+            raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+
+
+def _valid_mining_nonce(nonce):
+    return type(nonce) is str and re.fullmatch(r'[1-9][0-9]{0,18}', nonce) and int(nonce) <= protocol.financial.MAX_COUNTER
+
+
+def validate_linked_wallet_mining(mining, account):
+    _validate_mining_controls(mining)
+    fields=_MINING_START_FIELDS | {'start_at_unix_ms', 'produce_empty'}
+    if (not fields <= set(mining) or set(mining) - fields - {'compute', 'account_nonce_limit', 'minimum_account_payments'}
+            or mining['produce_empty'] is not False
+            or 'account_nonce_limit' in mining and not _valid_mining_nonce(mining['account_nonce_limit'])):
+        raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+    return {**mining, 'account_profile':account}
+
+
+def _validate_start_mining(mining, config):
+    _validate_mining_controls(mining)
+    if set(mining) - _MINING_START_FIELDS - _PAID_MINING_FIELDS or not config['producer']:
+        raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+    if set(mining) == _MINING_START_FIELDS:
+        return
+    account = mining.get('account_profile')
+    nonce = mining.get('account_nonce_limit')
+    relay_only = 'relay_document_hash' in mining
+    include_relay = mining.get('include_relay', False)
+    if (mining.get('produce_empty') is not False or type(include_relay) is not bool or config['account_submissions']
+            or relay_only and ({'account_profile', 'account_nonce_limit', 'minimum_account_payments', 'include_relay'} & mining.keys())
+            or not relay_only and (account not in config['account_profiles'] or not _valid_mining_nonce(nonce))):
+        raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+    if relay_only:
+        protocol._hash(mining['relay_document_hash'])
+    if relay_only or include_relay:
+        relay = config['relay']
+        if (not isinstance(relay, dict) or relay.get('accept_accounts') is not True
+                or relay.get('auto_forward') is not False or relay.get('pool') is not None
+                or relay_only and relay.get('producer_slot', 0) != mining['producer_slot']):
+            raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+PUBLIC_COMMANDS = frozenset({'protocol.device_plan', 'protocol.device_measure', 'protocol.context_create', 'protocol.genesis_assemble', 'protocol.genesis_review',
+                             'protocol.bootstrap_assemble', 'protocol.bootstrap_review', 'protocol.recovery_review', 'protocol.receipt_verify'})
 ACCOUNT_DOMAIN = b'GG-PROTOCOL-ACCOUNT-CARD-v1\0'
 CLIENT_DOMAIN = b'GG-PROTOCOL-CLIENT-CARD-v1\0'
 ENDPOINT_DOMAIN = b'GG-PROTOCOL-RELAY-ENDPOINT-v1\0'
@@ -103,7 +166,8 @@ def unlocked(controller, command, args):
         return False
     if command == 'protocol.client_create':
         return False
-    if command == 'protocol.client_export' or command == 'protocol.start_plan' and args.get('role') != 'VALIDATOR':
+    if (command == 'protocol.client_export' or command == 'protocol.start_plan' and args.get('role') != 'VALIDATOR'
+            or command == 'protocol.relay_endpoint_export' and controller.node is not None and controller.node.role=='REPLICA'):
         return name in controller.replicas
     profile = controller.validators.get(name)
     if profile is None:
@@ -199,7 +263,96 @@ def _assemble_file(path):
     return _module().assemble(spec,invites,producers)
 
 
+def _recovery_review(args):
+    from backend import gg_consensus as native
+    from backend.gg_dag_checkpoint import certificate_tip
+
+    if type(args) is not dict or set(args) != COMMANDS['protocol.recovery_review']:
+        raise ValueError('GG_PROTOCOL_RECOVERY_REVIEW_ARGUMENTS')
+    pin_path = _path(args['pin_path'])
+    reference_path = _path(args['reference_path'])
+    recovered_path = _path(args['recovered_path'])
+    if len({path.resolve(strict=True) for path in (pin_path, reference_path, recovered_path)}) != 3:
+        raise ValueError('GG_PROTOCOL_RECOVERY_DISTINCT_FILES')
+    pin = protocol.validate_pin(read_public(str(pin_path)))
+    binary = native._installed_binary(native.TOOLS)
+    stamp = native._validate_binary_at(native.TOOLS, binary)
+    checkpoints = []
+    for path in (reference_path, recovered_path):
+        proof = read_public(str(path), 256 * 1024)
+        height, block = certificate_tip(proof, pin)
+        verified = native._verify_public(proof, binary, stamp, detached=True)
+        checkpoints.append((height, block, verified['state_root']))
+
+    reference, recovered = checkpoints
+    if recovered[0] < reference[0]:
+        result = 'BEHIND_REFERENCE'
+    elif recovered[0] > reference[0]:
+        result = 'NEWER_ANCESTRY_UNVERIFIED'
+    elif recovered == reference:
+        result = 'MATCHING_CHECKPOINT'
+    else:
+        result = 'CONFLICTING_CHECKPOINTS'
+    return {
+        'schema': 'gg.protocol.recovery-review.v1',
+        'state': 'READ_ONLY',
+        'comparison': result,
+        'reference_height': str(reference[0]),
+        'recovered_height': str(recovered[0]),
+        'certificates_verified': True,
+        'reference_provenance_verified': False,
+        'latest_signer_state_verified': False,
+        'network_liveness_asserted': False,
+        'signing_permitted': False,
+    }
+
+
+def verify_detached_receipt(packet, pin, identifier):
+    from backend import gg_consensus as native
+    from backend.gg_financial_dag import verify_receipt
+
+    binary = native._installed_binary(native.TOOLS)
+    stamp = native._validate_binary_at(native.TOOLS, binary)
+    return verify_receipt(packet, pin, expected_transaction_id=identifier, binary=binary, stamp=stamp, detached=True)
+
+
+def _receipt_verify(args):
+    from backend.gg_protocol_upgrade import certified_rule_version
+
+    if type(args) is not dict or set(args) != COMMANDS['protocol.receipt_verify']:
+        raise ValueError('GG_PROTOCOL_RECEIPT_VERIFY_ARGUMENTS')
+    identifier = args['transaction_id']
+    if type(identifier) is not str or wire.HASH.fullmatch(identifier) is None:
+        raise ValueError('GG_PAYMENT_TRANSACTION_ID')
+    pin = protocol.validate_pin(read_public(args['pin_path'], 256 * 1024))
+    packet = read_public(args['proof_path'], 256 * 1024)
+    proof = verify_detached_receipt(packet, pin, identifier)
+    return {
+        'schema': 'gg.protocol.receipt-verification.v1',
+        'state': 'READ_ONLY',
+        'transaction_id': identifier,
+        'receipt_outcome': proof['financial_receipt']['outcome'],
+        'certificate_height': proof['certificate_height'],
+        'rule_version': certified_rule_version(packet),
+        'receipt_verified': True,
+        'network_liveness_asserted': False,
+    }
+
+
 def dispatch(controller, command, args):
+    if command=='protocol.device_measure':
+        if type(args) is not dict or args:raise ValueError('GG_PROTOCOL_COMMAND')
+        from backend.gg_node_device_plan import measure
+        return measure()
+    if command == 'protocol.device_plan':
+        if type(args) is not dict or set(args)-COMMANDS[command] or 'role' not in args:
+            raise ValueError('GG_PROTOCOL_COMMAND')
+        from backend.gg_node_device_plan import plan
+        return plan(args['role'], args.get('limits'))
+    if command == 'protocol.recovery_review':
+        return _recovery_review(args)
+    if command == 'protocol.receipt_verify':
+        return _receipt_verify(args)
     provisioning = _module()
     name = args.get('profile')
     if 'path' in args and command not in ('protocol.genesis_review','protocol.bootstrap_review'):
@@ -277,6 +430,16 @@ def _deployment_command(controller, command, args):
         return {**write_public(args['path'],card),'node_started':False,'voting_authority':False}
     if command=='protocol.relay_endpoint_export':
         bundle=provisioning.validate_bootstrap(read_public(args['bootstrap_path']))
+        node=controller.node
+        if (node is not None and node.role=='REPLICA' and node.profile.name==name
+                and node.owner is controller.owner and controller.owner.name==args['owner_profile']):
+            from backend import gg_protocol_endpoint as registered_endpoint
+            if node.anchor!=bundle['pin']:raise ValueError('GG_PROTOCOL_BOOTSTRAP_PROFILE_MISMATCH')
+            node.check_broadcast_ready()
+            settings={'host':args['host'],'port':args['port'],'server_key':node.node_key}
+            if args['port']==node.settings['p2p_port']:raise ValueError('GG_PROTOCOL_RELAY_PORT_CONFLICT')
+            card=registered_endpoint.issue(node,controller.owner,settings)
+            return {**write_public(args['path'],card),'listener_started':False,'voting_authority':False}
         owner,profile,account=_validator(controller,name,args['owner_profile'])
         if profile.anchor()!=bundle['pin']:raise ValueError('GG_PROTOCOL_BOOTSTRAP_PROFILE_MISMATCH')
         from backend.gg_protocol_transport import endpoint
@@ -290,6 +453,8 @@ def _deployment_command(controller, command, args):
     if command!='protocol.start_plan':raise ValueError('GG_PROTOCOL_COMMAND')
     if role not in ('VALIDATOR','REPLICA','LIGHT'):raise ValueError('GG_PROTOCOL_NODE_ROLE')
     bundle=provisioning.validate_bootstrap(read_public(args['bootstrap_path']));pin=bundle['pin']
+    if type(args.get('remember', True)) is not bool:
+        raise ValueError('GG_PROTOCOL_CONNECTION_REMEMBER')
     root=_path(args['output_dir'])
     if root.exists() or not root.parent.is_dir():raise ValueError('GG_PROTOCOL_START_PLAN_NEW_DIRECTORY_REQUIRED')
     if role=='VALIDATOR':
@@ -301,7 +466,7 @@ def _deployment_command(controller, command, args):
         if profile._body['owner_key']!=owner.descriptor()['public_keys'][0]:raise ValueError('GG_PROTOCOL_OWNER_MISMATCH')
     if profile.anchor()!=pin:raise ValueError('GG_PROTOCOL_BOOTSTRAP_PROFILE_MISMATCH')
     options=read_public(args['options_path'],32768) if args.get('options_path') else {}
-    option_fields={'account_profiles','producer','mining','pools','relay','account_submissions','pool_work'}
+    option_fields={'account_profiles','producer','mining','pools','relay','account_submissions','pool_work','device_limits'}
     if not isinstance(options,dict) or set(options)-option_fields:raise ValueError('GG_PROTOCOL_START_PLAN_OPTIONS')
     accounts=options.get('account_profiles',[])
     if (not isinstance(accounts,list) or len(accounts)>16
@@ -313,10 +478,12 @@ def _deployment_command(controller, command, args):
         accounts.append(account.name)
         if len(accounts)>16:raise ValueError('GG_PROTOCOL_ACCOUNT_PROFILE_LIMIT')
     if type(options.get('producer',False)) is not bool:raise ValueError('GG_PROTOCOL_START_PLAN_OPTIONS')
+    endpoint_card = None
     if role=='LIGHT':
         if options.get('producer') or options.get('mining') is not None or options.get('relay') is not None:
             raise ValueError('GG_PROTOCOL_LIGHT_WORKER_START_SEPARATELY')
-        settings=_endpoint_document(read_public(args['endpoint_path'],4096),bundle)
+        endpoint_card = read_public(args['endpoint_path'])
+        settings=_endpoint_document(endpoint_card,bundle)
     else:
         key=profile.native_signers()[1].pubkey().hex() if role=='VALIDATOR' else profile.native_node_signer().pubkey().hex()
         invites=[membership.validate_invite(value) for value in bundle['validator_invites']]
@@ -331,6 +498,11 @@ def _deployment_command(controller, command, args):
         settings={'listen_host':host,'p2p_port':port,'max_inbound':64,'max_outbound':16,'peers':peers}
         from backend.gg_protocol_runtime import local_acceptance
         local_acceptance(pin,settings)
+    if 'device_limits' in options:
+        # Both frontends request sizing through this common command. The
+        # generated settings are consumed by the existing attested SDK policy.
+        settings['resources'] = dispatch(controller, 'protocol.device_plan',
+            {'role':role, 'limits':options['device_limits']})['resources']
     producer=options.get('producer',False)
     if producer:
         keys=set(owner.descriptor()['public_keys'][1:])
@@ -339,17 +511,18 @@ def _deployment_command(controller, command, args):
             raise ValueError('GG_PROTOCOL_INITIAL_PRODUCER_REQUIRED')
     relay=options.get('relay')
     if relay is not None:
-        if role!='VALIDATOR' or not isinstance(relay,dict) or set(relay)!={'endpoint_path','client_card_paths','policy'}:
+        if role not in ('VALIDATOR','REPLICA') or not isinstance(relay,dict) or set(relay)!={'endpoint_path','client_card_paths','policy'}:
             raise ValueError('GG_PROTOCOL_START_PLAN_RELAY')
         base=args['options_path']
-        endpoint_doc=_endpoint_document(read_public(_relative(base,relay['endpoint_path']),4096),bundle)
-        if endpoint_doc['server_key']!=profile.native_signers()[1].pubkey().hex():raise ValueError('GG_PROTOCOL_RELAY_OWNER_MISMATCH')
+        endpoint_doc=_endpoint_document(read_public(_relative(base,relay['endpoint_path'])),bundle)
+        relay_signer=profile.native_signers()[1] if role=='VALIDATOR' else profile.native_node_signer()
+        if endpoint_doc['server_key']!=relay_signer.pubkey().hex():raise ValueError('GG_PROTOCOL_RELAY_OWNER_MISMATCH')
         paths=relay['client_card_paths']
         if not isinstance(paths,list) or not 1<=len(paths)<=64:raise ValueError('GG_PROTOCOL_RELAY_ALLOWLIST')
         allowed=[_client_document(read_public(_relative(base,path),4096),pin)['node_key'] for path in paths]
         if len(set(allowed))!=len(allowed):raise ValueError('GG_PROTOCOL_RELAY_ALLOWLIST')
         policy=relay['policy']
-        if not isinstance(policy,dict) or set(policy)-{'accept_operations','accept_accounts','pool','producer_slot','share_target'}:
+        if not isinstance(policy,dict) or set(policy)-{'accept_operations','accept_accounts','auto_forward','pool','producer_slot','share_target'}:
             raise ValueError('GG_PROTOCOL_RELAY_POLICY')
         relay={**policy,'host':endpoint_doc['host'],'port':endpoint_doc['port'],'allowed_peer_keys':allowed}
     pools=deepcopy(options.get('pools',[]))
@@ -367,6 +540,9 @@ def _deployment_command(controller, command, args):
     root.mkdir(mode=0o700);set_private_mode(root,0o700)
     for filename,document in (('bootstrap.json',bundle),('settings.json',settings),('run.json',config)):
         write_public(str(root/filename),document)
+    if args.get('remember', True):
+        from backend.gg_protocol_connections import remember
+        remember(config, bundle, endpoint_card, initial_limits=options.get('device_limits'))
     return {'state':'PREPARED','path':str(root/'run.json'),'public_only':True,'private_keys_exported':False,
             'all_initial_operators_endorsed':True,'node_started':False,'role':role}
 
@@ -386,6 +562,9 @@ def _client_document(value,pin):
 
 
 def _endpoint_document(value,bundle):
+    if type(value) is dict and type(value.get('body')) is dict and value['body'].get('schema')=='gg.protocol.registered-relay-endpoint.v1':
+        from backend import gg_protocol_endpoint as registered_endpoint
+        return registered_endpoint.validate(value,bundle['pin'])
     if not isinstance(value,dict) or set(value)!={'body','signature'}:raise ValueError('GG_PROTOCOL_RELAY_ENDPOINT_CARD')
     body=value['body']
     if (not isinstance(body,dict) or set(body)!={'schema','genesis_hash','endpoint'}
@@ -426,27 +605,32 @@ def validate_operator_start(config):
     names={row['pool'] for row in pools}
     if len(names)!=len(pools):raise ValueError('GG_PROTOCOL_START_DOCUMENT')
     for row in submissions:
-        if (not isinstance(row,dict) or set(row)-{'profile','producer_slot','transactions_per_block'}
+        if (not isinstance(row,dict) or set(row)-{'profile','producer_slot','transactions_per_block','batch_number'}
                 or row.get('profile') not in accounts or type(row.get('producer_slot',0)) is not int
                 or row.get('producer_slot',0) not in (0,1) or type(row.get('transactions_per_block',5000)) is not int
-                or not 1<=row.get('transactions_per_block',5000)<=5000):raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+                or not 1<=row.get('transactions_per_block',5000)<=wire.MAX_PAYMENTS):raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+        if 'batch_number' in row:
+            batch=row['batch_number']
+            if type(batch) not in (str,int) or type(batch) is bool:raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+            wire_value=str(batch)
+            if not re.fullmatch(r'[1-9][0-9]{0,18}',wire_value) or int(wire_value)>2**63-1:
+                raise ValueError('GG_PROTOCOL_START_DOCUMENT')
     if mining is not None:
-        if (not isinstance(mining,dict) or set(mining)!={'producer_slot','duration_seconds'} or not config['producer']
-                or type(mining['producer_slot']) is not int or mining['producer_slot'] not in (0,1)
-                or type(mining['duration_seconds']) is not int or not 1<=mining['duration_seconds']<=3600):
-            raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+        _validate_start_mining(mining, config)
     if work is not None:
-        if (not isinstance(work,dict) or set(work)-{'account_profile','duration_seconds','attempts'}
+        if (not isinstance(work,dict) or set(work)-{'account_profile','duration_seconds','attempts','expected_pool'}
                 or work.get('account_profile') not in accounts or config['role']!='LIGHT' or mining is not None
                 or type(work.get('duration_seconds',60)) is not int or not 1<=work.get('duration_seconds',60)<=3600
                 or type(work.get('attempts',65536)) is not int or not 1<=work.get('attempts',65536)<=2**20):
             raise ValueError('GG_PROTOCOL_START_DOCUMENT')
+        if 'expected_pool' in work:protocol._hash(work['expected_pool'])
     if config['role']=='LIGHT' and (pools or relay is not None or config['producer'] or mining is not None):
         raise ValueError('GG_PROTOCOL_LIGHT_CANNOT_HOST_NATIVE_RELAY_OR_POOL')
     if relay is not None:
-        allowed={'host','port','allowed_peer_keys','accept_operations','accept_accounts','pool','producer_slot','share_target'}
+        allowed={'host','port','allowed_peer_keys','accept_operations','accept_accounts','auto_forward','pool','producer_slot','share_target'}
         if (not isinstance(relay,dict) or set(relay)-allowed or not {'host','port','allowed_peer_keys'}<=set(relay)
                 or type(relay.get('accept_operations',False)) is not bool or type(relay.get('accept_accounts',False)) is not bool
+                or 'auto_forward' in relay and (type(relay['auto_forward']) is not bool or not relay.get('accept_accounts',False))
                 or type(relay.get('producer_slot',0)) is not int or relay.get('producer_slot',0) not in (0,1)
                 or relay.get('accept_accounts',False) and not config['producer']
                 or relay.get('pool') is not None and (relay['pool'] not in names or not config['producer'])):

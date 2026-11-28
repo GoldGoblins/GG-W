@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 
 import "." as RuntimeTheme
+import "GGPalette.js" as BasePalette
 import QtQuick
 
 FocusScope {
@@ -233,7 +234,7 @@ FocusScope {
         anchors.fill: parent
         z: 1300
         visible: root.restoringChat
-        color: RuntimeTheme.GGTheme.panel
+        color: "#161616"
 
         MouseArea {
             anchors.fill: parent
@@ -246,33 +247,32 @@ FocusScope {
             width: Math.max(180, parent.width - 40)
             spacing: 12
 
-            BufferMark { property string uiColorScope: "ui.widget.GrokTuiHole.BufferMark.1";
+            BufferMark {
                 anchors.horizontalCenter: parent.horizontalCenter
                 active: root.restoringChat
                 cell: 5
             }
-            GGText { colorKey: "ui.GrokTuiHole.3";
+            Text {
                 width: parent.width
                 text: "Restoring your latest chat"
-                color: RuntimeTheme.GGTheme.accent
+                color: BasePalette.color(26)
                 font.family: "monospace"
                 font.pixelSize: 13
                 horizontalAlignment: Text.AlignHCenter
             }
-            GGText { colorKey: "ui.GrokTuiHole.4";
+            Text {
                 width: parent.width
                 text: "Opening at the newest messages"
-                color: RuntimeTheme.GGTheme.dim
+                color: "#8a8a8a"
                 font.family: "monospace"
                 font.pixelSize: 11
                 horizontalAlignment: Text.AlignHCenter
             }
-            GgButton { property string uiColorScope: "ui.control.GrokTuiHole.1";
+            GgButton {
                 objectName: "showStartupChatButton"
                 anchors.horizontalCenter: parent.horizontalCenter
-                visible: root.surfaceHost && !root.surfaceHost.startupChatBlocking
                 text: "SHOW CHAT"
-                onClicked: root.surfaceHost.showStartupChat()
+                onClicked: root.surfaceHost.requestStartupChatReveal()
             }
         }
     }

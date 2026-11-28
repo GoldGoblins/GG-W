@@ -2,7 +2,7 @@
 from copy import deepcopy
 import hashlib
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from backend import gg_financial_wire as wire,gg_financial_session as session,gg_financial_dag as financial
 from backend.gg_ed25519 import Keypair
@@ -30,6 +30,98 @@ def public_financial_wire():
 
 
 class FinancialWireTests(unittest.TestCase):
+    def test_fee_bearing_payments_can_fill_a_document_to_its_count_limit(self):
+        from backend.gg_financial_protocol import quote_payment
+        from tests.test_financial_general_clients import public_key
+        from tests.test_protocol_integrated_profiles import public_protocol_pin
+
+        anchor=public_protocol_pin()
+        payer=public_key(900)
+        recipient=public_key(901).pubkey().hex()
+        payments=[]
+        for nonce in range(101):
+            body=quote_payment(anchor['genesis'],anchor['genesis_hash'],payer.pubkey().hex(),recipient,'1',nonce)
+            payments.append({'body':body,'signature':payer.sign_message(pack(body)).hex()})
+        document={'schema':wire.PAYMENT_DOCUMENT,'genesis_hash':anchor['genesis_hash'],'payments':payments[:100]}
+        with patch.object(wire,'MAX_PAYMENTS',100):
+            self.assertEqual(wire.decode_payment_document(pack(document),anchor),payments[:100])
+            with self.assertRaisesRegex(ValueError,'GG_FINANCIAL_PAYMENT_DOCUMENT_INVALID'):
+                wire.decode_payment_document(pack({**document,'payments':payments}),anchor)
+        with patch.object(financial,'reserved_account_keys',wraps=financial.reserved_account_keys) as reserved, \
+                patch.object(wire,'verify_signature',wraps=wire.verify_signature) as verify:
+            checked=wire.decode_payment_document(pack(document),anchor,authenticated=True)
+            reserved.assert_called_once_with(anchor['genesis'])
+            self.assertEqual(verify.call_count,100)
+        self.assertEqual(checked._raws,tuple(map(pack,payments[:100])))
+
+        changed=deepcopy(document)
+        changed['payments'][-1]['body']['amount_atomic']='2'
+        with self.assertRaisesRegex(ValueError,'GG_FINANCIAL_PAYMENT_DOCUMENT_INVALID'):
+            wire.decode_payment_document(pack(changed),anchor,authenticated=True)
+
+        large_anchor=deepcopy(anchor)
+        large_anchor['genesis']['chain_id']='x'*2048
+        body={**payments[0]['body'],'chain_id':large_anchor['genesis']['chain_id']}
+        large_payment={'body':body,'signature':payer.sign_message(pack(body)).hex()}
+        with self.assertRaisesRegex(ValueError,'GG_FINANCIAL_PAYMENT_DOCUMENT_INVALID'):
+            wire.decode_payment_document(pack({**document,'payments':[large_payment]}),large_anchor)
+
+    def test_payment_document_checks_exact_framing_and_rows_for_both_wire_versions(self):
+        from backend.gg_financial_protocol import quote_payment
+        from tests.test_financial_general_clients import public_key
+        from tests.test_protocol_integrated_profiles import public_protocol_pin
+
+        legacy,_,legacy_payment,_,_=public_financial_wire()
+        public=public_protocol_pin()
+        payer=public_key(900)
+        public_body=quote_payment(public['genesis'],public['genesis_hash'],payer.pubkey().hex(),
+            public_key(901).pubkey().hex(),'1',0)
+        public_payment={'body':public_body,'signature':payer.sign_message(pack(public_body)).hex()}
+        for anchor,payment in ((legacy,legacy_payment),(public,public_payment)):
+            original=pack(payment)
+            raw=pack({'genesis_hash':anchor['genesis_hash'],'payments':[payment,payment],
+                'schema':wire.PAYMENT_DOCUMENT})
+            reversed_row=b'{"signature":'+pack(payment['signature'])+b',"body":'+pack(payment['body'])+b'}'
+            signature=payment['signature'].encode('ascii')
+            changed_signature=(b'0' if signature[:1]!=b'0' else b'1')+signature[1:]
+            noncanonical_counter=(raw.replace(b'"nonce":0',b'"nonce":-0',1) if anchor is legacy
+                else raw.replace(b'"version":2',b'"version":2.0',1))
+            schema=b',"schema":'+pack(wire.PAYMENT_DOCUMENT)
+            errors={
+                'document order':b'{'+schema[1:]+b','+raw[1:-len(schema)-1]+b'}',
+                'duplicate document key':raw.replace(schema,schema+schema),
+                'leading space':b' '+raw,
+                'trailing space':raw+b' ',
+                'space between rows':raw.replace(original+b',',original+b', ',1),
+                'space before suffix':raw.replace(original+b']',original+b' ]',1),
+                'row order':raw.replace(original,reversed_row,1),
+                'body space':raw.replace(b'"body":{',b'"body": {',1),
+                'duplicate body key':raw.replace(b'"amount_atomic":',
+                    b'"amount_atomic":'+pack(payment['body']['amount_atomic'])+b',"amount_atomic":',1),
+                'integer spelling':noncanonical_counter,
+                'wrong signature':raw.replace(signature,changed_signature,1),
+            }
+            with self.subTest(version=payment['body']['version']):
+                self.assertEqual(wire.decode_payment_document(raw,anchor),[payment,payment])
+                checked=wire.decode_payment_document(raw,anchor,authenticated=True)
+                self.assertEqual(checked._raws,(original,original))
+                for kind,malformed in errors.items():
+                    with self.subTest(kind=kind),self.assertRaisesRegex(ValueError,'GG_FINANCIAL_PAYMENT_DOCUMENT_INVALID'):
+                        self.assertNotEqual(raw,malformed)
+                        wire.decode_payment_document(malformed,anchor,authenticated=True)
+
+    def test_payment_document_cancellation_stops_before_next_signature(self):
+        anchor,_,payment,_,_=public_financial_wire()
+        raw=pack({'genesis_hash':anchor['genesis_hash'],'payments':[payment]*65,'schema':wire.PAYMENT_DOCUMENT})
+        progress=[]
+        check=Mock(side_effect=[None]*64+[ValueError('cancelled')])
+        with patch.object(wire,'verify_signature',wraps=wire.verify_signature) as verify:
+            with self.assertRaisesRegex(ValueError,'GG_FINANCIAL_PAYMENT_DOCUMENT_INVALID'):
+                wire.decode_payment_document(raw,anchor,check=check,progress=lambda done,total:progress.append((done,total)))
+        self.assertEqual(check.call_count,65)
+        self.assertEqual(verify.call_count,64)
+        self.assertEqual(progress,[(0,65),(64,65)])
+
     def test_actual_account_and_producer_signatures_bind_exact_canonical_input(self):
         anchor,source,payment,raw,_=public_financial_wire()
         self.assertEqual(wire.check_payment(payment,anchor['genesis'],anchor['genesis_hash']),payment)
@@ -88,6 +180,29 @@ class FinancialWireTests(unittest.TestCase):
         with self.assertRaises(ValueError):wire.authenticate_payments({'verified':True,'payments':[original]},anchor)
         with patch.object(wire,'check_payment',side_effect=AssertionError('local immutable inputs were reauthenticated')):
             self.assertIs(wire.authenticate_payments(values,anchor),values)
+
+    def test_batch_authentication_reuses_the_exact_genesis_snapshot_and_keeps_cancellation(self):
+        anchor,_,payment,_,_=public_financial_wire()
+        expected=deepcopy(anchor)
+        seen=[]
+
+        def check():
+            seen.append(True)
+            if len(seen)==2:anchor['genesis']['chain_id']='changed-after-first-payment'
+
+        with patch.object(wire,'_payment_rules',wraps=wire._payment_rules) as rules, \
+                patch.object(wire,'verify_signature',wraps=wire.verify_signature) as verify:
+            values=wire.authenticate_payments([payment,payment],anchor,check=check)
+        rules.assert_called_once_with(expected['genesis'])
+        self.assertEqual(verify.call_count,2)
+        self.assertEqual(values._raws,(pack(payment),pack(payment)))
+        self.assertIs(wire.authenticate_payments(values,expected),values)
+        with self.assertRaisesRegex(ValueError,'INPUT_ANCHOR'):wire.authenticate_payments(values,anchor)
+        with patch.object(wire,'verify_signature',wraps=wire.verify_signature) as verify:
+            stop=Mock(side_effect=[None,ValueError('GG_TEST_CANCELLED')])
+            with self.assertRaisesRegex(ValueError,'^GG_TEST_CANCELLED$'):
+                wire.authenticate_payments([payment,payment],expected,check=stop)
+            verify.assert_called_once()
 
     def test_bounded_chain_signs_actual_parent_and_sequence_without_faking_an_SDK_proof(self):
         anchor,source,payment,raw,signer=public_financial_wire();old=wire.unpack(raw)['body']

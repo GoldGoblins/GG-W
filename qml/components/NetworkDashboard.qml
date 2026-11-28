@@ -6,6 +6,7 @@ import QtQuick.Controls
 // local lab snapshot; measurements are observations, never decorative traffic.
 Item {
     id: root
+    property bool compactNavigation: false
     objectName: "networkDashboard"
     property var state: ({})
     property var surfaceHost: null
@@ -114,9 +115,9 @@ Item {
         id: toolbar; objectName: "networkToolbar"
         width: (parent ? parent.width : 0); height: root.width < 600 ? 62 : 34
         Row { x: 8; y: root.width < 600 ? 33 : 3; height: 28; spacing: 6
-            NetworkAction { property string uiColorScope: "ui.control.NetworkDashboard.1"; objectName: "networkTestnetMode"; text: root.width<600?"EVM":"GG TESTNÄT"; flat: true; enabled: true; onClicked: root.pageRequested("TESTNET") }
+            NetworkAction { property string uiColorScope: "ui.control.NetworkDashboard.1"; objectName: "networkTestnetMode"; visible:!root.compactNavigation; text: root.width<600?"EVM":"GG TESTNÄT"; flat: true; enabled: true; onClicked: root.pageRequested("TESTNET") }
             NetworkAction { property string uiColorScope: "ui.control.NetworkDashboard.2"; objectName: "networkLabMode"; text: root.width<600?"LABB":"SIGNERAT LABB"; flat: true; checked: true; enabled: true; onClicked: root.pageRequested("LAB") }
-            NetworkAction { property string uiColorScope: "ui.control.NetworkDashboard.3"; objectName: "networkValidatorMode"; text: root.width<600?"BFT":"VALIDATORER"; flat: true; enabled: true; onClicked: root.pageRequested("CONSENSUS") }
+            NetworkAction { property string uiColorScope: "ui.control.NetworkDashboard.3"; objectName: "networkValidatorMode"; visible:!root.compactNavigation; text: root.width<600?"BFT":"VALIDATORER"; flat: true; enabled: true; onClicked: root.pageRequested("CONSENSUS") }
             NetworkAction { property string uiColorScope: "ui.control.NetworkDashboard.4";objectName:"networkDagMode";text:root.width<600?"DAG":"DAGoblin";flat:true;enabled:true;tip:"Parallella signerade förslag · separat experimentlabb";onClicked:root.pageRequested("DAG")}
         }
         Row { id: toolbarActions; anchors.right: parent.right; anchors.rightMargin: 8; y: 3; height: 28; spacing: 6

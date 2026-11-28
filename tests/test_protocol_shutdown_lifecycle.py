@@ -179,6 +179,7 @@ class ClosedCommitteeHistoryTests(FakeProcessKernelAdapter,unittest.TestCase):
         def context(process):
             value=histories.CommitteeHistory.__new__(histories.CommitteeHistory)
             value._lock=threading.RLock();value.closed=False
+            value._verified=OrderedDict()
             value._stream=bare_stream(process);value._historical=None
             return value
         # These are explicitly fake OS outcomes. Use the real history/stream
@@ -325,6 +326,8 @@ class ObservedCommandLock:
     def __init__(self):self.lock=threading.RLock();self.attempted=threading.Event()
     def acquire(self,*args,**kwargs):self.attempted.set();return self.lock.acquire(*args,**kwargs)
     def release(self):self.lock.release()
+    def __enter__(self):self.acquire();return self
+    def __exit__(self,*exc):self.release()
 
 
 def relay_controller():
@@ -550,8 +553,9 @@ class RuntimeSnapshotServiceReferenceTests(unittest.TestCase):
                 controller=ClearOnFirstRead();node,owner=public_snapshot_source('a')
                 controller.node=node;controller.owner=owner
                 peers=[{'peer_key':'PUBLIC-unit-peer','last_request_at':0}]
+                owner.descriptor=lambda:{'label':'PUBLIC-owner-label','public_keys':['a'*64,'b'*64,'c'*64]}
                 controller._relay=SimpleNamespace(alive=lambda:True,peers=lambda:deepcopy(peers))
-                controller._relay_policy={'accept_accounts':True}
+                controller._relay_policy={'accept_accounts':True,'producer_slot':1}
                 controller._inbox=SimpleNamespace(snapshot=lambda:{'state':'PUBLIC-unit-inbox','documents':0})
                 controller._mine_thread=SimpleNamespace(is_alive=lambda:True)
                 controller._cleared_reads=[];controller._clear_on_first_read=field
@@ -561,7 +565,8 @@ class RuntimeSnapshotServiceReferenceTests(unittest.TestCase):
                 self.assertIsNone(getattr(controller,field))
                 self.assertTrue(network['worker_active'])
                 self.assertEqual(network['receiver_inbox'],{'state':'PUBLIC-unit-inbox','documents':0})
-                self.assertEqual(network['proof_relay'],{'active':True,'accounts_enabled':True,'peers':peers,'resources':None})
+                self.assertEqual(network['proof_relay'],{'active':True,'accounts_enabled':True,'producer_slot':1,
+                    'producer_key':'c'*64,'auto_forward':True,'peers':peers,'resources':None})
                 self.assertEqual(view['state'],'WAITING_FOR_CERTIFICATE')
                 self.assertFalse(view['dag_proofs']['canonical_finality'])
                 self.assertIsNone(view.get('state_root'));self.assertEqual(view['own_financial_accounts'],[])
@@ -570,7 +575,8 @@ class RuntimeSnapshotServiceReferenceTests(unittest.TestCase):
                 # are local to one read, never a service lifetime extension.
                 next_network=controller.snapshot()['protocol_network']
                 if field=='_relay':
-                    self.assertEqual(next_network['proof_relay'],{'active':False,'accounts_enabled':False,'peers':[],'resources':None})
+                    self.assertEqual(next_network['proof_relay'],{'active':False,'accounts_enabled':False,'producer_slot':1,
+                        'producer_key':'c'*64,'auto_forward':False,'peers':[],'resources':None})
                 elif field=='_relay_policy':self.assertFalse(next_network['proof_relay']['accounts_enabled'])
                 elif field=='_inbox':self.assertIsNone(next_network['receiver_inbox'])
                 else:self.assertFalse(next_network['worker_active'])

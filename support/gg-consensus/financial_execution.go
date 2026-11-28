@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"math/bits"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -81,6 +82,17 @@ type financialMoneyResult struct {
 	Money    financialMoneyState
 	Receipts []financialReceipt
 	Summary  financialSummary
+	volume   financialAtomicVolume
+}
+
+// A volume can exceed the currency supply because the same coins can move
+// repeatedly. The product of the payment count and a uint64 amount fits here.
+type financialAtomicVolume struct{ low, high uint64 }
+
+func (sum financialAtomicVolume) add(amount financialAtomicVolume) financialAtomicVolume {
+	low, carry := bits.Add64(sum.low, amount.low, 0)
+	high, _ := bits.Add64(sum.high, amount.high, carry)
+	return financialAtomicVolume{low: low, high: high}
 }
 
 type financialReceiptProof struct {
@@ -119,6 +131,22 @@ func financialEnvelopesWithDecoded(ctx context.Context, inputs [][]byte, genesis
 	if decoded != nil && len(decoded.values) != len(inputs) {
 		return nil, errors.New("GG_FINANCIAL_BATCH_INVALID_TRANSACTION")
 	}
+	var authentication *financialProposalAuthentication
+	var identity [32]byte
+	reuse := false
+	if decoded != nil && decoded.proposal != nil {
+		authentication = decoded.proposal
+		identity = decoded.orderedWireDigest()
+		if hashHex(canonical(genesis)) != anchor {
+			return nil, errors.New("GG_FINANCIAL_BATCH_INVALID_TRANSACTION")
+		}
+		if authentication.anchor != "" {
+			if authentication.anchor != anchor || authentication.inputs != identity {
+				return nil, errors.New("GG_FINANCIAL_BATCH_INVALID_TRANSACTION")
+			}
+			reuse = true
+		}
+	}
 	envelopes := make([]Envelope, len(inputs))
 	var next atomic.Int64
 	var failed atomic.Bool
@@ -134,7 +162,7 @@ func financialEnvelopesWithDecoded(ctx context.Context, inputs [][]byte, genesis
 				value, err = parseEnvelope(inputs[index], genesis, anchor)
 			} else {
 				value, err = decoded.envelope(index, inputs[index])
-				if err == nil {
+				if err == nil && !reuse {
 					value, err = validateEnvelopeValue(value, genesis, anchor)
 				}
 			}
@@ -161,6 +189,9 @@ func financialEnvelopesWithDecoded(ctx context.Context, inputs [][]byte, genesis
 	}
 	if failed.Load() {
 		return nil, errors.New("GG_FINANCIAL_BATCH_INVALID_TRANSACTION")
+	}
+	if authentication != nil && !reuse {
+		authentication.anchor, authentication.inputs = anchor, identity
 	}
 	return envelopes, nil
 }
@@ -399,7 +430,7 @@ func checkFinancialReceiptInclusionVersion(binding financialExecutionContext, su
 		if !general || leaf.AccountRootBefore != leaf.AccountRootAfter || summary.Rejected == 0 {
 			return false
 		}
-	case "REJECTED_FEE_LIMIT", "REJECTED_OPERATIONAL_KEY":
+	case "REJECTED_FEE_LIMIT", "REJECTED_OPERATIONAL_KEY", "REJECTED_UNREGISTERED_RECIPIENT":
 		if !public || leaf.AccountRootBefore != leaf.AccountRootAfter || summary.Rejected == 0 {
 			return false
 		}

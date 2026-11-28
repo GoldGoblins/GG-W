@@ -21,6 +21,7 @@ from backend import gg_node_vault as vault
 from backend.gg_ed25519 import Keypair,verify_signature
 from backend.gg_node_store import pack,unpack,_private_path
 from backend.gg_consensus_membership import anchor_from_bundle,SIG
+from backend.gg_consensus_profile import _OwnedStartupAudit
 from backend.gg_native_observer import make_grant,validate_grant
 from backend.gg_dag_checkpoint import certificate_tip,validate_conflict_evidence,CONFLICT
 from backend.platform_files import is_link,secure_open,set_private_mode,sync_directory
@@ -49,7 +50,10 @@ def profile_path(name):
     return root/name
 
 
-class ObserverProfile:
+class ObserverProfile(_OwnedStartupAudit):
+    _startup_audit_domain=b'GG-REPLICA-STARTUP-AUDIT-v1\0'
+    _startup_audit_key_field='node_key'
+
     def __init__(self,name):
         self.name=name;self.root=profile_path(name);self._lock=threading.RLock()
         self._db=None;self._lease=None;self._key=None;self._body=None;self._failed=False;self._closed=False
@@ -343,6 +347,23 @@ class ObserverProfile:
         with self._lock:
             if self._closed or self._failed or getattr(self,'_native_pipe_closing',False) or self._key is None or self._body['fault']:raise ValueError('GG_OBSERVER_KEY_UNAVAILABLE')
             return self._key
+
+    def supports_startup_audit(self):
+        # Archive-restored stores have their own immutable recovery origin.
+        return bool(self._body and self._body['schema']==PUBLIC_SCHEMA
+            and self._body['pin']['genesis'].get('schema')=='gg.native.genesis.v7')
+
+    def _startup_audit_context(self):
+        if not self.supports_startup_audit() or self._body['certificate'] is None:
+            raise ValueError('GG_REPLICA_STARTUP_AUDIT_CONTEXT')
+        binding=self._startup_audit_native_binding()
+        pin=self._body['pin']
+        certificate=self._body['certificate']
+        binding.update(role='REPLICA',node_key=self._body['protected_key']['public'],owner_key=self._body['owner_key'])
+        return pin,certificate_tip(certificate,pin),certificate['state']['state_root'],binding
+
+    def _startup_audit_signer(self):
+        return self.native_node_signer()
 
     def anchor(self):
         if self._body['schema'] in PUBLIC_SCHEMAS:

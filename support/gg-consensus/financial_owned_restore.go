@@ -300,11 +300,17 @@ func runFinancialOwnedRestoreStart(input *os.File, output io.Writer, parentPID i
 
 // Non-wire observers are only for deterministic tests of actual retained
 // ledger identity. Production supplies nil; they grant no recovery authority.
-func runFinancialOwnedRestoreStartUsing(input *os.File, output io.Writer, parentPID int, retained, ready func(*Ledger)) error {
+func runFinancialOwnedRestoreStartUsing(input *os.File, output io.Writer, parentPID int, retained, ready func(*Ledger)) (failure error) {
 	// Cancellation and a short read lease begin before any private frame.
-	ctx, cancel, done := ownedRecoveryLifetime(input, parentPID)
-	defer cancel()
-	defer close(done)
+	ctx, cancel, done, finish, err := ownedRecoveryLifetime(input, parentPID)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := finish(); closeErr != nil && failure == nil {
+			failure = closeErr
+		}
+	}()
 	timer := time.AfterFunc(ownedRecoveryBootstrap, cancel)
 	defer timer.Stop()
 	var recovery *ownedRecovery

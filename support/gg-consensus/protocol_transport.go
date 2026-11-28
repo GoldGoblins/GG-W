@@ -41,16 +41,17 @@ type protocolTransportBootstrap struct {
 }
 
 type protocolTransportFrame struct {
-	Limits      *nativeTransportBudget `json:"limits,omitempty"`
-	LocalLimits *nativeTransportBudget `json:"local_limits,omitempty"`
-	Resources   map[string]any         `json:"resources,omitempty"`
-	Error       string                 `json:"error,omitempty"`
-	Event       string                 `json:"event"`
-	Genesis     string                 `json:"genesis_hash,omitempty"`
-	ID          uint64                 `json:"id,omitempty"`
-	Payload     json.RawMessage        `json:"payload,omitempty"`
-	Peer        string                 `json:"peer_key,omitempty"`
-	Schema      string                 `json:"schema"`
+	Limits        *nativeTransportBudget `json:"limits,omitempty"`
+	LocalLimits   *nativeTransportBudget `json:"local_limits,omitempty"`
+	Resources     map[string]any         `json:"resources,omitempty"`
+	Error         string                 `json:"error,omitempty"`
+	Event         string                 `json:"event"`
+	Genesis       string                 `json:"genesis_hash,omitempty"`
+	ID            uint64                 `json:"id,omitempty"`
+	Payload       json.RawMessage        `json:"payload,omitempty"`
+	Peer          string                 `json:"peer_key,omitempty"`
+	Schema        string                 `json:"schema"`
+	TrafficSchema string                 `json:"traffic_schema,omitempty"`
 }
 
 func readProtocolTransportFrame(reader io.Reader) ([]byte, error) {
@@ -106,8 +107,30 @@ func decodeProtocolTransportFrame(raw []byte) (protocolTransportFrame, error) {
 	if decodeStrictLimited(raw, &frame, 128, 64) != nil || frame.Schema != "gg.protocol.transport-frame.v1" ||
 		frame.Limits != nil && (frame.Event != "HELLO" && frame.Event != "READY" || !validNativeTransportBudget(frame.Limits)) ||
 		frame.Resources != nil && frame.Event != "READY" ||
+		frame.TrafficSchema != "" && frame.Event != "READY" ||
 		frame.LocalLimits != nil && (frame.Event != "READY" || !validNativeTransportBudget(frame.LocalLimits)) {
 		return frame, errProtocolTransport
+	}
+	return frame, nil
+}
+
+func readProtocolTransportRequest(connection net.Conn, genesis string, counter uint64) (protocolTransportFrame, error) {
+	if err := connection.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return protocolTransportFrame{}, err
+	}
+	raw, err := readProtocolTransportFrame(connection)
+	if err != nil {
+		return protocolTransportFrame{}, err
+	}
+	frame, err := decodeProtocolTransportFrame(raw)
+	if err != nil || counter == ^uint64(0) || frame.Event != "REQUEST" || frame.ID != counter+1 || frame.Genesis != genesis ||
+		frame.Peer != "" || frame.Error != "" || len(frame.Payload) == 0 || len(frame.Payload) > 65536 {
+		return protocolTransportFrame{}, errProtocolTransport
+	}
+	// An authenticated request can arrive at the end of the idle read window.
+	// Start its own finite response window after the complete frame is accepted.
+	if err := connection.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return protocolTransportFrame{}, err
 	}
 	return frame, nil
 }
@@ -199,10 +222,7 @@ func protocolTransportConnectionUsing(socket net.Conn, private cmted.PrivKey, ex
 	return connection, peer, remoteBudget, nil
 }
 
-func protocolTransportPeerRates(resources *nativeResources, budget nativeTransportBudget, allowed map[string]bool) map[string]*protocolTransportRate {
-	if resources == nil || resources.Mode != "SERVER" {
-		return nil
-	}
+func protocolTransportPeerRates(_ *nativeResources, budget nativeTransportBudget, allowed map[string]bool) map[string]*protocolTransportRate {
 	// Construct once from the validated allowlist (at most64), never on a
 	// socket reconnect. All sockets of one authenticated key share its mutex.
 	peers := make(map[string]*protocolTransportRate, len(allowed))
@@ -210,6 +230,15 @@ func protocolTransportPeerRates(resources *nativeResources, budget nativeTranspo
 		peers[key] = &protocolTransportRate{rate: float64(budget.RequestsPerConnectionSecond), burst: float64(budget.RequestsPerConnectionSecond)}
 	}
 	return peers
+}
+
+func protocolTransportAdmit(local, peer, global *protocolTransportRate) bool {
+	if local == nil || peer == nil || global == nil {
+		return false
+	}
+	// An exhausted socket/key must not spend another peer's global credit.
+	// Per-key buckets outlive sockets in every local resource profile.
+	return local.take() && peer.take() && global.take()
 }
 
 func runProtocolTransport(in io.Reader, out io.Writer) error {
@@ -255,7 +284,7 @@ func runProtocolTransport(in io.Reader, out io.Writer) error {
 	peerRates := protocolTransportPeerRates(boot.Resources, budget, allowed)
 	endpoint := net.JoinHostPort(boot.Host, strconv.Itoa(boot.Port))
 	var output sync.Mutex
-	emit := func(frame protocolTransportFrame) error {
+	emit := func(frame any) error {
 		output.Lock()
 		defer output.Unlock()
 		return writeProtocolTransportFrame(out, frame)
@@ -269,15 +298,16 @@ func runProtocolTransport(in io.Reader, out io.Writer) error {
 			return errProtocolTransport
 		}
 		defer socket.Close()
+		traffic := &protocolTransportTrafficConn{Conn: socket}
 		var offer *nativeTransportBudget
 		if boot.Resources != nil && boot.Resources.Mode == "SERVER" {
 			offer = &budget
 		}
-		connection, peer, peerBudget, err := protocolTransportConnectionUsing(socket, private, boot.Expected, boot.Genesis, false, nil, offer)
+		connection, peer, peerBudget, err := protocolTransportConnectionUsing(traffic, private, boot.Expected, boot.Genesis, false, nil, offer)
 		if err != nil {
 			return errProtocolTransport
 		}
-		ready := protocolTransportFrame{Event: "READY", Genesis: boot.Genesis, Peer: peer, Schema: "gg.protocol.transport-frame.v1"}
+		ready := protocolTransportFrame{Event: "READY", Genesis: boot.Genesis, Peer: peer, Schema: "gg.protocol.transport-frame.v1", TrafficSchema: protocolTransportTrafficSchema}
 		if boot.Resources != nil {
 			ready.Resources = attestation
 			ready.Limits = &peerBudget
@@ -286,36 +316,7 @@ func runProtocolTransport(in io.Reader, out io.Writer) error {
 		if emit(ready) != nil {
 			return errProtocolTransport
 		}
-		counter := uint64(0)
-		for {
-			raw, err := readProtocolTransportFrame(reader)
-			if err == io.EOF {
-				return nil
-			}
-			if err != nil {
-				return errProtocolTransport
-			}
-			request, err := decodeProtocolTransportFrame(raw)
-			if err != nil || counter == ^uint64(0) || request.ID != counter+1 || request.Event != "REQUEST" || request.Genesis != boot.Genesis || request.Peer != "" || request.Error != "" || len(request.Payload) == 0 || len(request.Payload) > 65536 {
-				return errProtocolTransport
-			}
-			counter = request.ID
-			_ = socket.SetDeadline(time.Now().Add(30 * time.Second))
-			if writeProtocolTransportFrame(connection, request) != nil {
-				return errProtocolTransport
-			}
-			raw, err = readProtocolTransportFrame(connection)
-			if err != nil {
-				return errProtocolTransport
-			}
-			reply, err := decodeProtocolTransportFrame(raw)
-			if err != nil || reply.Event != "RESPONSE" || reply.ID != counter || reply.Genesis != boot.Genesis || reply.Peer != "" {
-				return errProtocolTransport
-			}
-			if emit(reply) != nil {
-				return errProtocolTransport
-			}
-		}
+		return runProtocolTransportClientRequests(reader, emit, connection, traffic, boot.Genesis)
 	}
 	if len(allowed) == 0 || boot.Expected != "" {
 		return errProtocolTransport
@@ -396,29 +397,19 @@ func runProtocolTransport(in io.Reader, out io.Writer) error {
 				return
 			}
 			shared := peerRates[peer]
-			if boot.Resources != nil && boot.Resources.Mode == "SERVER" && shared == nil {
+			if shared == nil {
 				return
 			}
 			counter := uint64(0)
 			limit := protocolTransportRate{rate: float64(budget.RequestsPerConnectionSecond), burst: float64(budget.RequestsPerConnectionSecond)}
 			for {
-				_ = socket.SetDeadline(time.Now().Add(30 * time.Second))
-				raw, err := readProtocolTransportFrame(connection)
+				frame, err := readProtocolTransportRequest(connection, boot.Genesis, counter)
 				if err != nil {
-					return
-				}
-				frame, err := decodeProtocolTransportFrame(raw)
-				if err != nil || counter == ^uint64(0) || frame.Event != "REQUEST" || frame.ID != counter+1 || frame.Genesis != boot.Genesis || frame.Peer != "" || frame.Error != "" || len(frame.Payload) == 0 || len(frame.Payload) > 65536 {
 					return
 				}
 				counter = frame.ID
 				response := protocolTransportFrame{Event: "RESPONSE", Genesis: boot.Genesis, ID: counter, Error: "GG_PROTOCOL_RELAY_LIMIT", Schema: "gg.protocol.transport-frame.v1"}
-				admitted := false
-				if shared == nil {
-					admitted = global.take() && limit.take()
-				} else {
-					admitted = shared.take() && limit.take() && global.take()
-				}
+				admitted := protocolTransportAdmit(&limit, shared, &global)
 				if admitted {
 					mu.Lock()
 					if next == ^uint64(0) {

@@ -2,7 +2,7 @@
 
 package main
 
-// One private deterministic transition, never a consensus or persisted trust
+// One private deterministic batch transition, never a consensus or persisted trust
 // flag. Callers first revalidate/advance the current owned execution and still
 // stage exact originals, derive native state and commit synchronously. A hit
 // applies only to the identical committed state, height, clock and wire bytes.
@@ -13,8 +13,7 @@ import (
 	"sync"
 )
 
-const financialTransitionWireLimit = 4 << 20
-const financialTransitionReceiptLimit = 5000
+const financialTransitionWireLimit = financialDagMaxBatchWire
 const financialTransitionRetainedLimit uint64 = 64 << 20
 
 type financialCandidateKey struct {
@@ -87,16 +86,15 @@ func (cache *financialTransitionCache) retain(ctx context.Context, key financial
 	cache.clear()
 	if ctx.Err() != nil || key.when <= 0 || len(raw) == 0 || len(raw) > financialTransitionWireLimit || hashHex(raw) != key.wire ||
 		next == nil || next.provisional || !next.source.hasProtocol() || next.timeNs != key.when || next.money.Protocol == nil ||
-		next.money.Protocol.height != uint64(key.height) || next.anchor != key.genesis || next.source.hash() != key.source || len(next.pending) != 1 {
+		next.money.Protocol.height != uint64(key.height) || next.anchor != key.genesis || next.source.hash() != key.source || len(next.pending) == 0 {
 		return false
 	}
-	// Operations and cuts always use the existing full execution path. This
-	// first cache is limited to one ordinary public block of at most5000 TX.
+	// Operations and cuts always use the existing full execution path.
+	// Ordinary batches can be retained only within the allocation budget.
 	var batch financialDagBatch
-	if decodeStrictLimited(raw, &batch, DagMaxBatchBlocks, 64) != nil || len(batch.Operations) != 0 || len(batch.Blocks) != 1 {
+	if decodeStrictLimited(raw, &batch, DagMaxBatchBlocks, 64) != nil || len(batch.Operations) != 0 || len(batch.Blocks) != len(next.pending) {
 		return false
 	}
-	receipts := 0
 	for _, record := range next.pending {
 		// admit intentionally discards decoded block/envelope structs after
 		// execution. The native-computed summary and exact raw original remain
@@ -106,24 +104,21 @@ func (cache *financialTransitionCache) retain(ctx context.Context, key financial
 			len(record.Receipts) != record.Summary.Transactions {
 			return false
 		}
-		receipts += len(record.Receipts)
 	}
-	if receipts > financialTransitionReceiptLimit {
-		return false
-	}
-	// A coarse admission reserve plus a separate actual reachable-allocation
-	// walk. Neither changes transaction validity: oversized candidates simply
-	// execute again. The native process kernel memory cap remains independent.
-	coarse := uint64(28<<20) + uint64(len(raw))*4 + uint64(receipts)*4096
-	if coarse > financialTransitionRetainedLimit {
-		return false
-	}
-	owned := append([]byte(nil), raw...)
-	entry := &financialCandidateTransition{key: key, raw: owned, execution: next}
+	// Count the prospective exact-capacity wire copy before allocating it.
+	// The borrowed view stays local to the estimator; only owned bytes can
+	// reach the cache, and its byte bound and identity stay unchanged.
+	entry := &financialCandidateTransition{key: key, raw: raw[:len(raw):len(raw)], execution: next}
 	estimated, ok := estimateFinancialTransition(ctx, entry)
 	if !ok || ctx.Err() != nil {
 		return false
 	}
+	owned := make([]byte, len(raw))
+	copy(owned, raw)
+	if ctx.Err() != nil || hashHex(owned) != key.wire {
+		return false
+	}
+	entry.raw = owned
 	entry.estimated = estimated
 	cache.mu.Lock()
 	cache.entry = entry
@@ -131,17 +126,22 @@ func (cache *financialTransitionCache) retain(ctx context.Context, key financial
 	return true
 }
 
+type financialRetainedString struct {
+	address uintptr
+	length  int
+}
+
 // This is a conservative retained-size estimate, not a replacement for the
 // process resource contract. It counts full backing capacities, actual owned
-// tree/ref/node objects and dynamic strings/maps/raw records. Shared string
-// data is deliberately overcounted. Functions are borrowed authenticated disk
-// readers whose owner remains the backend; the genesis checked handle is also
+// tree/ref/node objects and dynamic strings/maps/raw records. Functions are
+// borrowed authenticated disk readers owned by the backend; the genesis checked handle is also
 // owned by that backend independently and may contain a concurrent auth cache.
 type financialRetainedWalk struct {
 	ctx     context.Context
 	bytes   uint64
 	steps   uint64
 	seen    map[uintptr]bool
+	strings map[financialRetainedString]struct{}
 	checked reflect.Type
 }
 
@@ -179,7 +179,20 @@ func (walk *financialRetainedWalk) dynamic(value reflect.Value) bool {
 			}
 		}
 	case reflect.String:
-		return value.Len() == 0 || walk.add(uint64(value.Len())*2+64)
+		if value.Len() == 0 {
+			return true
+		}
+		// Count an identical immutable backing span only once. Equal strings
+		// in different allocations still contribute separately.
+		span := financialRetainedString{address: value.Pointer(), length: value.Len()}
+		if _, seen := walk.strings[span]; seen {
+			return true
+		}
+		if !walk.add(uint64(span.length)*2 + 64) {
+			return false
+		}
+		walk.strings[span] = struct{}{}
+		return true
 	case reflect.Slice:
 		capacity := uint64(value.Cap())
 		size := uint64(value.Type().Elem().Size())
@@ -227,7 +240,10 @@ func (walk *financialRetainedWalk) dynamic(value reflect.Value) bool {
 }
 
 func estimateFinancialTransition(ctx context.Context, entry *financialCandidateTransition) (uint64, bool) {
-	walk := financialRetainedWalk{ctx: ctx, seen: map[uintptr]bool{}, checked: reflect.TypeOf((*checkedGenesisContext)(nil))}
+	walk := financialRetainedWalk{
+		ctx: ctx, seen: map[uintptr]bool{}, strings: map[financialRetainedString]struct{}{},
+		checked: reflect.TypeOf((*checkedGenesisContext)(nil)),
+	}
 	if ctx.Err() != nil || !walk.dynamic(reflect.ValueOf(entry)) || ctx.Err() != nil {
 		return walk.bytes, false
 	}

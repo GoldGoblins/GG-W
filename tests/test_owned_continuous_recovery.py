@@ -5,9 +5,11 @@ exercise deadlines; they do not replace the required actual >180s cold replay.
 The native tests separately construct genuine originals and retained segments.
 """
 from copy import deepcopy
+from contextlib import closing,nullcontext
 from pathlib import Path
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock,patch
@@ -19,6 +21,50 @@ from backend import gg_protocol_runtime as runtime
 from backend.terminal_cli import foreground_summary
 from tests.test_protocol_observation_sources import body as observation_body
 from backend import local_node_observation as observation
+
+
+class LiveCheckpointPipeBoundaries(unittest.TestCase):
+    def test_only_bound_verified_candidate_can_replace_owner_receipt(self):
+        profile=Mock();profile.public_certificate.return_value={'floor':True}
+        node=SimpleNamespace(_lock=threading.RLock(),_verification_pin=object(),binary=object(),
+            _stamp=object(),role='VALIDATOR',process_ready=Mock(return_value=True),sync_ready=Mock(return_value=False))
+        resource=SimpleNamespace(node=node,profile=profile,process=SimpleNamespace(pid=77),
+            attempt='b'*32,anchor={},live_checkpoint=True,cancel=threading.Event(),check=Mock())
+        audit={'certificate_height':16,'certificate_block':'a'*64,'state_root':'c'*64}
+        packet={'state':{'state_root':'c'*64}}
+        frame={'schema':'gg.native.owned-live-checkpoint.v1','attempt':resource.attempt,
+            'pid':77,'certificate':packet,'audit':audit}
+        profile.validate_startup_audit.return_value=audit
+        with patch.object(restore,'certificate_tip',return_value=(16,'a'*64)), \
+                patch('backend.gg_financial_protocol.verify_selected') as verify:
+            for invalid in ({**frame,'attempt':'d'*32},{**frame,'pid':78},
+                            {**frame,'audit':{**audit,'certificate_block':'e'*64}}):
+                with self.assertRaises(ValueError):restore._accept_live_checkpoint(resource,invalid)
+            verify.assert_not_called();profile.remember_startup_audit.assert_not_called()
+            verify.side_effect=ValueError('GG_CERTIFICATE_INVALID')
+            with self.assertRaisesRegex(ValueError,'GG_CERTIFICATE_INVALID'):
+                restore._accept_live_checkpoint(resource,frame)
+            profile.remember_startup_audit.assert_not_called()
+            verify.side_effect=None
+            restore._accept_live_checkpoint(resource,frame)
+            profile.remember_startup_audit.assert_called_once_with(audit,candidate=True)
+            profile.remember_startup_audit.reset_mock()
+            node.role='REPLICA'
+            restore._accept_live_checkpoint(resource,frame)
+            profile.remember_startup_audit.assert_not_called()
+            node.sync_ready.return_value=True
+            restore._accept_live_checkpoint(resource,frame)
+            profile.remember_startup_audit.assert_called_once_with(audit,candidate=True)
+
+    def test_replica_reused_audit_ready_requires_verified_height_and_has_no_vote(self):
+        report={'schema':'gg.owned.recovery-observation.v1','phase':'READY','requested_role':'REPLICA',
+            'work_done':'10','processed_height':'17','verified_through':'17','last_error':'',
+            'basis':'LOCAL_OWNED_NATIVE_PIPE_REPORT','node_ready':True,'full_original_audit_completed':False,
+            'snapshot_trust_used':False,'certificate_is_network_liveness':False,'network_contact_asserted':False,
+            'consensus_signing':False}
+        self.assertTrue(observation._valid_recovery(report,'REPLICA'))
+        self.assertFalse(observation._valid_recovery(dict(report,verified_through=None),'REPLICA'))
+        self.assertFalse(observation._valid_recovery(dict(report,consensus_signing=True),'REPLICA'))
 
 
 class ContinuousRecoveryBoundaries(unittest.TestCase):
@@ -60,6 +106,36 @@ class ContinuousRecoveryBoundaries(unittest.TestCase):
         for field in ('work_done','processed_height'):
             with self.assertRaises(ValueError):lease.accept(self.frame('SDK_START',work=maximum,height=maximum,**{field:2**63}))
 
+    def test_measured_steps_preserve_exact_counts_and_reset_only_on_clear_or_step_change(self):
+        lease=self.lease();lease.accept(self.frame())
+        large=2**53+1
+        archive={'step':'ARCHIVE_SEGMENTS','done':large,'total':large+2}
+        progress=lease.accept(self.frame('VERIFY_HISTORY',work=2,step_progress=archive))
+        self.assertEqual(progress['step_progress'],{'step':'ARCHIVE_SEGMENTS','done':str(large),'total':str(large+2)})
+        for invalid in (dict(archive,done=large-1),dict(archive,total=large+3),dict(archive,done=True),
+                        dict(archive,done=1.0),dict(archive,done='1'),dict(archive,done=large+3),
+                        dict(archive,total=2**63),dict(archive,done=0,total=0),dict(archive,extra=0),
+                        dict(archive,step='UNKNOWN'),dict(archive,step='FLOOR_CATCHUP'),None):
+            with self.subTest(invalid=invalid),self.assertRaisesRegex(ValueError,'GG_OWNED_RECOVERY_PROGRESS'):
+                lease.accept(self.frame('VERIFY_HISTORY',work=3,step_progress=invalid))
+        self.assertNotIn('step_progress',lease.accept(self.frame('VERIFY_HISTORY',work=3)))
+        lease.accept(self.frame('VERIFY_HISTORY',work=4,step_progress={'step':'ARCHIVE_SEGMENTS','done':0,'total':7}))
+        lease.accept(self.frame('VERIFY_HISTORY',work=5,step_progress={'step':'CHECKPOINT_HEIGHTS','done':0,'total':9}))
+        lease.accept(self.frame('VERIFY_HISTORY',work=6,step_progress={'step':'HISTORY_REPLAY','done':6,'total':7}))
+        lease.accept(self.frame('VERIFY_SDK_BINDINGS',work=7))
+        lease.accept(self.frame('SDK_START',work=8,step_progress={'step':'FLOOR_CATCHUP','done':12,'total':12}))
+        with self.assertRaisesRegex(ValueError,'GG_OWNED_RECOVERY_INCOMPLETE'):
+            lease.ready()
+
+    def test_measured_step_alone_does_not_renew_recovery_watchdog(self):
+        lease=self.lease();lease.accept(self.frame())
+        step={'step':'HISTORY_REPLAY','done':1,'total':2}
+        self.now=179
+        lease.accept(self.frame('VERIFY_HISTORY',work=1,step_progress=step))
+        self.now=180
+        with self.assertRaisesRegex(ValueError,'GG_OWNED_RECOVERY_STALLED'):
+            lease.accept(self.frame('VERIFY_HISTORY',work=1,step_progress=dict(step,done=2)))
+
     def test_binding_phase_typing_corruption_and_provisional_verification_fail_closed(self):
         for changes in ({'pid':78},{'pid':77.0},{'attempt':'c'*32},{'root':self.binding['root']+'-other'},
                         {'genesis_hash':'c'*64},{'native_node_ready':True},{'work_done':True},
@@ -92,7 +168,7 @@ class ContinuousRecoveryBoundaries(unittest.TestCase):
     def test_cancel_and_late_epoch_stop_keep_the_exact_child_and_profile_fence(self):
         owner=SimpleNamespace(_closed=False,_failed=False,_db=object(),_lease=object())
         profile=SimpleNamespace(_closed=False,_failed=False,_db=object(),_lease=object(),root=self.root)
-        old_child=SimpleNamespace(terminate=Mock());new_child=SimpleNamespace(terminate=Mock())
+        old_child=Mock(terminate=Mock());new_child=Mock(terminate=Mock())  # Exact hashable child identities.
         node=SimpleNamespace(settings={},profile=profile,owner=owner,anchor={},rpc_port=88,
             _process_owner=lambda:owner,_check_start=Mock(),_node={'process':old_child})
         resource=restore._HandoffResource(node);node._restore_resource=resource
@@ -113,18 +189,93 @@ class ContinuousRecoveryBoundaries(unittest.TestCase):
         self.assertEqual(public['phase'],'STOPPED');self.assertFalse(public['consensus_signing'])
 
     def test_actual_owned_observer_returns_during_blocked_start_and_old_worker_cannot_poison_new_epoch(self):
-        controller=runtime.ProtocolRuntime();entered=threading.Event();release=threading.Event()
+        sink=Mock()
+        controller=runtime.ProtocolRuntime(observation_sink=sink)
+        entered=threading.Event();snapshot_entered=threading.Event();release=threading.Event()
         node=SimpleNamespace(role='VALIDATOR',_node={'process':None},close=Mock())
         def start():entered.set();release.wait(2);raise ValueError('GG_PUBLIC_OLD_WORKER')
+        def snapshot():snapshot_entered.set();release.wait(2);return {'state':'RECOVERING'}
+        controller.snapshot=snapshot
         node.start=start;controller.node=node
         try:
             controller._start_owned_observer(node)
             self.assertTrue(entered.wait(1));self.assertTrue(node._recovering)
+            self.assertTrue(snapshot_entered.wait(1))
             self.assertIs(controller.node,node);self.assertIs(node._foreground_cancel,controller._cancel)
             newer=object();controller.node=newer;release.set();controller._thread.join(2)
             self.assertFalse(controller._thread.is_alive());self.assertIs(controller.node,newer)
             self.assertEqual(controller._error,'')
+            sink.assert_not_called()
         finally:release.set();controller._thread.join(2)
+
+    def test_owned_start_publishes_measured_progress_without_status_requests(self):
+        from backend import terminal_service
+
+        with patch.object(terminal_service.assets,'bootstrap'):
+            service=terminal_service.TerminalService(publish_observation=True)
+        self.addCleanup(service.close)
+        controller=service._protocol()
+        reader=observation.Reader(self.root)
+        release=threading.Event()
+        node=SimpleNamespace(role='VALIDATOR',profile=SimpleNamespace(name='Vote',_closed=False,_failed=False),
+            node_key='c'*64,_alive=lambda:False,settings={'peers':[]},_node={'process':None},
+            _stop_signal=threading.Event(),_closed=False,close=lambda:None,
+            anchor={'genesis_hash':'a'*64,'genesis':{'chain_id':'ggnet:'+'a'*24,
+                'financial_dag':{'network_id':'a'*64},'protocol':{'environment':'TESTNET'}}})
+        node.recovery_progress=lambda:restore.recovery_progress(node)
+        node.start=lambda:release.wait(10)
+        history=observation_body('Previously verified',1)
+        history.update(genesis_hash=node.anchor['genesis_hash'],certificate_height=17,state_root='e'*64,
+            rejected_transactions='0')
+        history['block_graph']['topology']='SDK_CERTIFIED_DAG_SUMMARY_WINDOW'
+        with closing(observation.Publisher(self.root)) as retained:
+            retained.publish(history)
+
+        def await_observation(predicate):
+            deadline=time.monotonic()+3
+            while time.monotonic()<deadline:
+                value=reader.snapshot()
+                if value is not None and predicate(value):return value
+                time.sleep(.025)
+            self.fail('Startup observation did not reach the local reader')
+
+        with patch.object(observation,'observation_root',return_value=self.root):
+            controller.node=node
+            controller.owner=SimpleNamespace(name='Owner',snapshot=lambda:{},
+                descriptor=lambda:{'label':'Owned Desktop','public_keys':['d'*64]})
+            try:
+                controller._start_owned_observer(node)
+                deadline=time.monotonic()+3
+                while time.monotonic()<deadline:
+                    publisher=service._observation_publisher
+                    if publisher is not None and publisher.path.exists():break
+                    time.sleep(.025)
+                self.assertTrue(reader.snapshot()['observation']['historical'])
+                reader._last_check=0
+                self.assertTrue(reader.select_owned_publisher(publisher))
+                first=reader.snapshot()
+                self.assertEqual(first['protocol_network']['recovery_startup']['phase'],'STARTING')
+                self.assertFalse(first['observation']['historical'])
+
+                for done in ('11','37'):
+                    progress=dict(node._recovery_progress_record[1],phase='VERIFY_HISTORY',work_done=done,
+                        step_progress={'step':'STORE_RECORDS','done':done,'total':'100'})
+                    node._recovery_progress_record=(node._node,progress)
+                    latest=await_observation(lambda value:value['protocol_network'].get('recovery_step_progress')==progress['step_progress'])
+                    self.assertEqual(latest['state'],'RECOVERING')
+                    self.assertFalse(latest['node_ready']);self.assertFalse(latest['consensus_signing'])
+                    self.assertEqual(latest['connection_state'],'UNOBSERVED');self.assertIsNone(latest['state_root'])
+                    self.assertGreater(latest['observation']['publication_sequence'],first['observation']['publication_sequence'])
+                    first=latest
+            finally:
+                controller._cancel.set();release.set()
+                if controller._thread is not None:controller._thread.join(4)
+                controller.node=None;controller.owner=None
+            self.assertFalse(controller._thread.is_alive())
+            service.close()
+            reader._last_check=0
+            self.assertTrue(reader.snapshot()['observation']['historical'])
+            self.assertEqual(reader.snapshot()['certificate_height'],17)
 
     def test_real_selected_source_and_cli_preserve_recovery_without_votes_or_contact(self):
         # The actual snapshot projector clears a dead/inactive epoch's cached
@@ -152,19 +303,36 @@ class ContinuousRecoveryBoundaries(unittest.TestCase):
             'basis':'LOCAL_OWNED_NATIVE_PIPE_REPORT','node_ready':False,'full_original_audit_completed':False,
             'snapshot_trust_used':False,'certificate_is_network_liveness':False,
             'network_contact_asserted':False,'consensus_signing':False}
+        measurement={'step':'HISTORY_REPLAY','done':'17','total':'21'}
+        original={'phase':'VERIFY_HISTORY','step_progress':measurement}
+        controller.node=SimpleNamespace(role='VALIDATOR',profile=SimpleNamespace(name='Vote'),
+            node_key='c'*64,_alive=lambda:False,settings={'peers':[]},recovery_progress=lambda:original,
+            anchor={'genesis_hash':'a'*64,'genesis':{'chain_id':'ggnet:'+'a'*24,
+                'financial_dag':{'network_id':'a'*64},'protocol':{'environment':'TESTNET'}}})
+        network=controller.snapshot()['protocol_network']
+        self.assertEqual(network['recovery_step_progress'],measurement)
+        self.assertEqual(network['recovery_startup'],{'phase':'VERIFY_HISTORY'})
+        self.assertEqual(original['step_progress'],measurement)
         value.update(state='RECOVERING',node_ready=False,consensus_signing=False,own_financial_accounts=[])
         value['protocol_network']['recovery_startup']=progress
+        value['protocol_network']['recovery_step_progress']=measurement
         with tempfile.TemporaryDirectory(prefix='gg-recovery-observation-') as directory:
             publisher=observation.Publisher(Path(directory));reader=observation.Reader(Path(directory))
             try:
                 publisher.publish(value);selected=reader.snapshot()
                 self.assertEqual(selected['state'],'RECOVERING')
                 self.assertEqual(selected['protocol_network']['recovery_startup']['work_done'],str(2**53+1))
+                self.assertEqual(selected['protocol_network']['recovery_step_progress'],measurement)
                 summary=foreground_summary('protocol.node_start',selected)
                 self.assertFalse(summary['node_ready']);self.assertFalse(summary['consensus_signing'])
                 self.assertFalse(summary['certificate_is_network_liveness'])
                 self.assertIsNone(summary['recovery_startup']['verified_through'])
                 self.assertEqual(summary['own_accounts'],[])
+                reader.select_source(selected['observation']['source_handle'])
+                with patch.object(observation.time,'monotonic',return_value=publisher._last_publish+6):
+                    stale=reader.snapshot()['protocol_network']
+                    self.assertEqual(stale['recovery_startup']['phase'],'UNAVAILABLE')
+                    self.assertNotIn('recovery_step_progress',stale)
             finally:publisher.close()
 
 
@@ -222,6 +390,9 @@ class RecoveryAmendmentBoundaries(unittest.TestCase):
             settings={'host':'127.0.0.1','port':23455,'server_key':pin['genesis']['protocol']['committee']['members'][0]['node_key']}
             node=light.LightProtocolNode(profile,owner,settings,binary=Path('PUBLIC-unused-native'),stamp=None)
             stack.callback(node.close)
+            # This pre-existing case tests real LIGHT readiness/query routing,
+            # not SDK crypto or verification ownership (covered separately).
+            stack.enter_context(patch.object(node,'verification',side_effect=lambda **kwargs:nullcontext()))
             with patch.object(light,'ProofTransportClient',TransportSeam):view=node.start()
             self.assertTrue(node.process_ready());self.assertEqual(view['role'],'LIGHT')
             self.assertFalse(view['native_sdk_process']);self.assertFalse(view['consensus_signing'])

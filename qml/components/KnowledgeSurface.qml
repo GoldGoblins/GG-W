@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import "KnowledgeTimeline.js" as Timeline
 
 Item {
     id: root
@@ -20,6 +21,7 @@ Item {
     readonly property bool narrow: width < 790
     property bool browserVisible: true
     property bool detailsVisible: true
+    property bool showRelations: false
     property bool importBusy: false
     property bool pageBusy: false
     property int viewRevision: 0
@@ -36,25 +38,84 @@ Item {
     property var payload: ({nodes: [], edges: [], sources: [], hits: [], counts: {}})
     property var selectedNode: null
     property var selectedHotspot: null
+    property var selectedObject: null
     property var selectedDetail: ({passages: []})
     property var pageView: null
     property var navigation: []
+    property var objectHistory: []
     readonly property var exampleScene: ({
+        id: "builtin-cell",
+        object_key: "biology:cell",
         title: "Cellens inre värld",
         image_url: Qt.resolvedUrl("../assets/knowledge-cell.png"),
         illustrative: true,
         hotspots: [
-            {id: "nucleus", label: "Cellkärna", x: 0.47, y: 0.40,
+            {id: "nucleus", label: "Cellkärna", object_key: "biology:nucleus", x: 0.47, y: 0.40,
                 summary: "En detalj i den illustrativa exempelbilden. Klicka på Zooma in för att undersöka den på nära håll.", citations: []},
-            {id: "golgi", label: "Golgiapparat", x: 0.72, y: 0.60,
+            {id: "golgi", label: "Golgiapparat", object_key: "biology:golgi", x: 0.72, y: 0.60,
                 summary: "Exempel på en markerad struktur. Egna illustrationer kan knytas till dokument, sidnummer och förklaringar.", citations: []},
-            {id: "mitochondrion", label: "Mitokondrie", x: 0.34, y: 0.68,
+            {id: "mitochondrion", label: "Mitokondrie", object_key: "biology:mitochondrion", x: 0.72, y: 0.28,
                 summary: "Bildens klickpunkter kan användas för att gå från en helhet till en specifik del.", citations: []},
             {id: "membrane", label: "Cellmembran", x: 0.20, y: 0.45,
                 summary: "Exempelbildens yttre gräns. Bilden är illustrativ och dess proportioner är inte ett mätresultat.", citations: []}
         ]
     })
+    readonly property var closeupScene: ({
+        id: "builtin-mitochondrion",
+        title: "Mitokondrie i närbild",
+        image_url: exampleScene.image_url,
+        illustrative: true,
+        hotspots: [{id: "mitochondrion", label: "Mitokondrie", object_key: "biology:mitochondrion",
+                    x: 0.346, y: 0.664, summary: "Mitokondrie i den nedre delen av cellbilden.", citations: []}]
+    })
     property var scene: exampleScene
+    readonly property string livingPreset: root.scene === root.exampleScene ? "cell"
+        : root.scene === root.closeupScene ? "mitochondrion" : ""
+    readonly property bool livingAvailable: !!root.livingPreset && !root.pageView && !root.bodySourceOpen
+    readonly property var objectReference: root.selectedObject ? (root.selectedObject.reference || null) : null
+    readonly property var otherOccurrences: root.selectedObject ? (root.selectedObject.occurrences || []).filter(function(row) {
+        return row.scene_id !== root.scene.id || row.part_id !== (root.selectedHotspot ? root.selectedHotspot.id : "")
+    }) : []
+    readonly property var primaryOccurrence: root.otherOccurrences.find(function(row) { return !row.stale })
+        || root.otherOccurrences[0] || null
+    readonly property var objectRelations: root.selectedObject ? (root.selectedObject.relations || []) : []
+    readonly property var objectMentions: root.selectedObject ? (root.selectedObject.mentions || []) : []
+    readonly property var additionalClaims: root.selectedObject ? (root.selectedObject.claims || []).filter(function(claim) {
+        return claim.text !== root.selectionSummary
+    }) : []
+
+    onLivingAvailableChanged: {
+        if (!root.livingAvailable && root.mode === "LIVING")
+            root.mode = "BILD"
+    }
+
+    property real sceneTime: 0
+    property bool timelinePlaying: false
+    onSceneChanged: { root.sceneTime = 0; root.timelinePlaying = false }
+    readonly property var timelineState: root.scene.timeline && !root.sceneStale
+        ? Timeline.stateAt(root.scene.timeline, root.sceneTime) : ({state: {}, hotspot_positions: [], indicators: []})
+    readonly property var displayedHotspots: {
+        var positions = root.timelineState.hotspot_positions || [], output = []
+        var hotspots = root.scene.hotspots || []
+        for (var i=0; i<hotspots.length; ++i) {
+            var copy = {}, item = hotspots[i]
+            for (var key in item) copy[key] = item[key]
+            for (var j=0; j<positions.length; ++j) if (positions[j].id === item.id) {
+                if (positions[j].x !== undefined) copy.x = positions[j].x
+                if (positions[j].y !== undefined) copy.y = positions[j].y
+            }
+            output.push(copy)
+        }
+        return output
+    }
+    Timer {
+        interval: 50; repeat: true
+        running: root.visible && root.timelinePlaying && !!root.scene.timeline && !root.sceneStale
+        onTriggered: {
+            root.sceneTime = Math.min(root.scene.timeline.duration_seconds, root.sceneTime + 0.05)
+            if (root.sceneTime >= root.scene.timeline.duration_seconds) root.timelinePlaying = false
+        }
+    }
     readonly property var libraryNodes: payload.nodes || []
     readonly property var searchHits: payload.hits || []
     readonly property var libraryEntries: {
@@ -65,15 +126,33 @@ Item {
             if (searchQuery.length && String(scenes[i].title || "").toLowerCase().indexOf(searchQuery.toLowerCase()) < 0) continue
             entries.push({id: scenes[i].id, label: scenes[i].title, kind: "SCENE", hotspot_count: scenes[i].hotspot_count})
         }
-        return entries.concat(searchQuery.length && searchHits.length ? searchHits : libraryNodes)
+        var objects = (payload.objects || []).map(function(object) {
+            return {id: object.key, label: object.label, kind: "KNOWLEDGE_OBJECT", objectKind: object.kind}
+        })
+        var material = searchQuery.length && searchHits.length ? searchHits : libraryNodes
+        return searchQuery.length || filterKind === "OBJECT"
+            ? objects.concat(entries, material) : entries.concat(material, objects)
     }
     readonly property var graphNodes: libraryNodes.slice(0, 64)
-    readonly property string selectionTitle: bodySourceOpen ? bodySourceTitle : selectedHotspot ? String(selectedHotspot.label || "Detalj")
+    readonly property string selectionTitle: bodySourceOpen ? bodySourceTitle : selectedObject ? String(selectedObject.label)
+        : selectedHotspot ? String(selectedHotspot.label || "Detalj")
         : (selectedNode ? String(selectedNode.label || "Material") : String(scene.title || "Kunskapsvärld"))
-    readonly property string selectionSummary: selectedHotspot ? String(selectedHotspot.summary || "")
+    readonly property string selectionSummary: selectedObject ? String(selectedObject.summary || "")
+        : selectedHotspot ? String(selectedHotspot.summary || "")
         : (selectedNode ? String(selectedNode.summary || "") : "Utforska helheten. Klicka på en detalj för att komma närmare.")
-    readonly property var passages: selectedHotspot && selectedHotspot.citations && selectedHotspot.citations.length
-        ? selectedHotspot.citations : (selectedDetail.passages || [])
+    readonly property var passages: {
+        if (!root.selectedObject)
+            return root.selectedHotspot && root.selectedHotspot.citations && root.selectedHotspot.citations.length
+                ? root.selectedHotspot.citations : (root.selectedDetail.passages || [])
+        var rows = []
+        for (var claim of root.selectedObject.claims || [])
+            for (var citation of claim.citations || [])
+                if (citation.source_id)
+                    rows.push({source_id: citation.source_id, source_title: citation.source_title,
+                               page: citation.page, quote: citation.quote, stale: citation.stale})
+        return rows
+    }
+    readonly property var selectedRelations: root.selectedNode ? (root.selectedDetail.relations || []) : (root.payload.relations || [])
     readonly property real leftWidth: !browserVisible || narrow || bodySourceOpen ? 0 : (compact ? 180 : 214)
     readonly property real rightWidth: !detailsVisible || narrow || bodySourceOpen ? 0 : (compact ? 238 : 284)
     readonly property bool showingText: !!root.pageView && root.pageView.status === "TEXT_READY"
@@ -83,6 +162,20 @@ Item {
 
     function parse(raw) {
         try { return JSON.parse(String(raw || "{}")) } catch (err) { return {status: "ERROR"} }
+    }
+
+    function relationLabel(value) {
+        var labels = {SUPPORTS: "Stöd", CONTRADICTS: "Motsägelse", INTERPRETATION: "Tolkning",
+            SOURCE_BOUND: "Källbundet citat", PROPOSED: "Föreslagen tolkning", STALE: "Källan har ändrats", UNAVAILABLE: "Källan saknas"}
+        return labels[value] || String(value || "Okänt")
+    }
+
+    function buildCodeMap(path) {
+        if (root.importBusy || !root.surfaceHost || !root.surfaceHost.knowledgeCodeMap) return false
+        if (!root.surfaceHost.knowledgeCodeMap(String(path))) return false
+        root.importBusy = true
+        root.notice = "Läser kodstruktur i bakgrunden…"
+        return true
     }
 
     function reasonLabel(reason) {
@@ -100,21 +193,47 @@ Item {
             TEXT_MUST_BE_UTF8: "Textfilen behöver vara sparad som UTF-8.",
             BINARY_TEXT_NOT_ALLOWED: "Filen är inte en textfil.",
             UNSUPPORTED_FILE_TYPE: "Filtypen stöds inte.",
+            CODE_MAP_DIRECTORY_READ_FAILED: "Mappen kunde inte läsas fullständigt. Ingen ny kodkarta importerades.",
             NO_SUPPORTED_FILES: "Inga filer av en typ som stöds hittades.",
             SELECT_ONE_TO_32_FILES: "Välj högst 32 filer åt gången."
         }
         return labels[String(reason || "")] || String(reason || "Filen kunde inte läsas.")
     }
 
+    function currentSourceRevision(sourceId, knownDetail) {
+        if (!root.surfaceHost || !root.surfaceHost.knowledgeDetail) return ""
+        var current = knownDetail && knownDetail.node && String(knownDetail.node.id) === String(sourceId)
+            ? knownDetail : parse(root.surfaceHost.knowledgeDetail(String(sourceId)))
+        return current.node && String(current.node.id) === String(sourceId)
+            ? String(current.node.revision || "") : ""
+    }
+
+    function invalidatePage() {
+        root.pageView = null
+        root.notice = "Källan har ändrats eller kunde inte kontrolleras. Öppna källsidan igen för att läsa aktuell version."
+    }
+
     function applySnapshot(result) {
         root.payload = result
-        if (root.scene && root.scene.id) {
+        if (root.selectedObject)
+            root.selectedObject = root.lookupObject(root.selectedObject.key)
+        if (root.selectedNode && root.selectedNode.id && root.surfaceHost && root.surfaceHost.knowledgeDetail) {
+            var currentDetail = parse(root.surfaceHost.knowledgeDetail(String(root.selectedNode.id)))
+            root.selectedDetail = currentDetail.status === "ERROR" ? {passages: [], relations: []} : currentDetail
+        }
+        if (root.pageView) {
+            var currentRevision = root.currentSourceRevision(root.pageView.source_id, currentDetail)
+            if (!currentRevision || currentRevision !== String(root.pageView.revision || "")) root.invalidatePage()
+        }
+        if (root.scene && root.scene.id && !root.livingPreset) {
             // Revalidate the displayed scene only. Library summaries do not
             // carry page revisions and a quote can survive a context edit.
             if (root.surfaceHost && root.surfaceHost.knowledgeScene) {
                 var checked = parse(root.surfaceHost.knowledgeScene(String(root.scene.id)))
                 if (checked.status === "SCENE_READY" && checked.scene) {
-                    root.scene = checked.scene
+                    // A library refresh is not a new playback session. Keep
+                    // the current state when the validated scene is identical.
+                    if (JSON.stringify(root.scene) !== JSON.stringify(checked.scene)) root.scene = checked.scene
                 } else {
                     var missing = {}
                     for (var field in root.scene) missing[field] = root.scene[field]
@@ -160,6 +279,7 @@ Item {
         root.pageView = null
         root.selectedHotspot = null
         root.selectedNode = null
+        root.selectedObject = null
         root.selectedDetail = {passages: []}
         root.mode = "BILD"
         root.notice = value.stale || value.source_changed
@@ -169,24 +289,25 @@ Item {
     }
 
     function openScene(id) {
-        if (!root.surfaceHost || !root.surfaceHost.knowledgeScene) return
-        var result = root.parse(root.surfaceHost.knowledgeScene(String(id)))
-        if (result.status !== "SCENE_READY" || !result.scene) {
-            root.notice = String(result.message || result.reason || "Vyn kunde inte öppnas.")
-            return
-        }
-        if (root.loadScene(result.scene)) {
-            root.selectedNode = null
-            root.selectedDetail = {passages: []}
-            if (!root.sceneStale) root.notice = ""
-        }
+        var target = root.sceneForId(id)
+        if (target && root.loadScene(target)) {
+            root.objectHistory = []
+            if (!root.sceneStale && target.object_key) root.selectedObject = root.lookupObject(target.object_key)
+        } else root.notice = "Vyn kunde inte öppnas."
     }
 
     function showExample() {
+        root.objectHistory = []
         root.loadScene(root.exampleScene)
-        root.selectedNode = null
-        root.selectedDetail = {passages: []}
         root.notice = ""
+    }
+
+    function sceneForId(id) {
+        if (id === root.exampleScene.id) return root.exampleScene
+        if (id === root.closeupScene.id) return root.closeupScene
+        if (!root.surfaceHost || !root.surfaceHost.knowledgeScene) return null
+        var result = root.parse(root.surfaceHost.knowledgeScene(String(id)))
+        return result.status === "SCENE_READY" ? result.scene : null
     }
 
     function importFiles(files) {
@@ -205,6 +326,8 @@ Item {
         if (remember !== false && root.selectedNode)
             root.navigation = root.navigation.concat([String(root.selectedNode.id)])
         root.selectedNode = detail.node
+        root.selectedObject = null
+        root.objectHistory = []
         root.viewRevision += 1
         root.queuedPage = null
         root.pageView = null
@@ -225,17 +348,130 @@ Item {
         root.queuedPage = null
         root.selectedHotspot = point
         root.selectedNode = null
+        root.selectedObject = point && point.object_key ? root.lookupObject(point.object_key) : null
         root.selectedDetail = {passages: []}
         root.detailsVisible = true
-        if (point.node_id && root.surfaceHost && root.surfaceHost.knowledgeDetail) {
+        if (root.selectedObject) {
+            root.showRelations = false
+        } else if (point && point.node_id && root.surfaceHost && root.surfaceHost.knowledgeDetail) {
             var result = parse(root.surfaceHost.knowledgeDetail(String(point.node_id)))
             root.selectedDetail = result
         }
     }
 
+    function selectLivingPart(partId) {
+        if (root.mode !== "LIVING" || !root.livingAvailable)
+            return
+        if (partId === "") {
+            root.selectHotspot(null)
+            root.showRelations = false
+            return
+        }
+        var point = root.scene.hotspots.find(function(item) { return item.id === partId })
+        if (point && point.object_key) root.selectHotspot(point)
+    }
+
+    function lookupObject(key) {
+        if (!key || !root.surfaceHost || !root.surfaceHost.knowledgeObject) return null
+        var result = root.parse(root.surfaceHost.knowledgeObject(String(key)))
+        return result.status === "OBJECT_READY" ? result.object : null
+    }
+
+    function rememberObjectView() {
+        var entry = {
+            scene: root.scene, mode: root.mode, time: root.sceneTime,
+            part: root.selectedHotspot ? root.selectedHotspot.id : "",
+            objectKey: root.selectedObject ? root.selectedObject.key : "",
+            nodeId: root.selectedNode ? String(root.selectedNode.id) : "",
+            page: root.pageView
+        }
+        root.objectHistory = root.objectHistory.slice(-29).concat([entry])
+    }
+
+    function openKnowledgeObject(key) {
+        var object = root.lookupObject(key)
+        if (!object) {
+            root.notice = "Objektet kunde inte läsas."
+            return
+        }
+        root.rememberObjectView()
+        root.pageView = null
+        var occurrence = (object.occurrences || []).find(function(row) {
+            return row.scene_id === root.scene.id && !row.stale
+        })
+        var point = occurrence && !root.sceneStale && (root.scene.hotspots || []).find(function(item) {
+            return item.id === occurrence.part_id && item.object_key === object.key
+        })
+        if (point && (root.mode === "LIVING" || root.mode === "BILD")) {
+            root.focusOccurrence(point, root.mode)
+            root.notice = ""
+            return
+        }
+        root.selectHotspot(null)
+        root.selectedObject = object
+        root.showRelations = false
+        root.notice = ""
+        if (livingViewer.item) livingViewer.item.selectPart("")
+    }
+
+    function focusOccurrence(point, mode) {
+        if (mode === "LIVING" && root.livingAvailable) root.mode = "LIVING"
+        root.selectHotspot(point)
+        if (livingViewer.item && root.mode === "LIVING") livingViewer.item.selectPart(point.id)
+        else if (root.mode === "BILD") raster.focusPoint(point.x, point.y, 1.8)
+    }
+
+    function followObjectOccurrence(occurrence) {
+        if (!root.selectedObject || occurrence.stale) return
+        var target = root.sceneForId(occurrence.scene_id)
+        var object = root.selectedObject
+        var valid = target && !target.stale && !target.source_changed
+        var wholeScene = valid && !occurrence.part_id && target.object_key === object.key
+        var point = valid && (target.hotspots || []).find(function(item) {
+            return item.id === occurrence.part_id && item.object_key === object.key
+        })
+        if (!point && !wholeScene) {
+            root.notice = "Förekomsten behöver kontrolleras innan den kan öppnas."
+            return
+        }
+        root.rememberObjectView()
+        if (!root.loadScene(target)) return
+        if (point) root.focusOccurrence(point, "LIVING")
+        else {
+            if (root.livingAvailable) root.mode = "LIVING"
+            root.selectedObject = object
+            root.detailsVisible = true
+        }
+    }
+
+    function openObjectSource(sourceId, page) {
+        if (root.pageBusy) return
+        root.requestSourcePage(String(sourceId), Number(page), !root.pageView)
+    }
+
+    function livingFallback() {
+        if (root.mode !== "LIVING")
+            return
+        root.showRaster()
+        root.notice = "Den levande bilden kunde inte visas. Bildläget är öppet."
+    }
+
+    function showRaster() {
+        root.mode = "BILD"
+        if (root.scene === root.closeupScene && !root.pageView) {
+            var point = root.closeupScene.hotspots[0]
+            raster.focusPoint(point.x, point.y, 3)
+        }
+    }
+
     function openPage(sourceId, page) {
+        root.requestSourcePage(sourceId, page, false)
+    }
+
+    function requestSourcePage(sourceId, page, rememberObject) {
         if (!root.surfaceHost || !root.surfaceHost.knowledgePage) return
-        var request = {source_id: String(sourceId), page: Number(page || 1), revision: root.viewRevision}
+        var request = {source_id: String(sourceId), page: Number(page || 1), revision: root.viewRevision,
+                       rememberObject: !!rememberObject}
         if (root.pageBusy) { root.queuedPage = request; return }
         root.requestedPage = request
         root.pageBusy = root.surfaceHost.knowledgePage(request.source_id, request.page)
@@ -246,6 +482,21 @@ Item {
     function back() {
         if (root.bodySourceOpen) {
             root.showBody()
+        } else if (root.objectHistory.length) {
+            var history = root.objectHistory.slice()
+            var entry = history.pop()
+            var scene = entry.scene.id ? root.sceneForId(entry.scene.id) : entry.scene
+            if (!scene || !root.loadScene(scene)) return
+            root.sceneTime = entry.time
+            var point = (scene.hotspots || []).find(function(item) { return item.id === entry.part })
+            if (point) root.focusOccurrence(point, entry.mode)
+            else if (entry.nodeId) root.selectNode(entry.nodeId, false, entry.page ? entry.page.page : 1)
+            else {
+                root.selectedObject = root.lookupObject(entry.objectKey)
+                if (entry.mode === "KARTA" || (entry.mode === "LIVING" && root.livingAvailable)) root.mode = entry.mode
+            }
+            root.objectHistory = history
+            if (entry.page && !entry.nodeId) root.openPage(entry.page.source_id, entry.page.page)
         } else if (root.navigation.length) {
             var previous = root.navigation.slice()
             var target = previous.pop()
@@ -257,6 +508,7 @@ Item {
             root.pageView = null
             root.selectedNode = null
             root.selectedHotspot = null
+            root.selectedObject = null
             root.selectedDetail = {passages: []}
             root.mode = "BILD"
             raster.resetView()
@@ -313,6 +565,8 @@ Item {
             var cached = Number(result.cached || 0)
             var errors = Number(result.errors || (result.status === "ERROR" ? 1 : 0))
             root.importSummary = imported + " nya · " + cached + " återanvända · " + errors + " kunde inte läsas"
+            if (result.status === "CODE_MAP_IMPORTED") root.importSummary = "Kodkarta: " + Number((result.counts || {}).files || 0) + " filer · " + Number((result.counts || {}).resolved_edges || 0) + " importkopplingar" + (result.map_status === "MAP_INCOMPLETE" ? " · ofullständig, se fel i underlaget" : "")
+            if (result.status === "CANCELLED") root.importSummary = "Inläsningen avbröts. Redan sparat underlag finns kvar."
             var messages = []
             var rows = result.results || []
             for (var i = 0; i < rows.length; ++i) {
@@ -332,13 +586,19 @@ Item {
             if (root.queuedPage) {
                 var next = root.queuedPage
                 root.queuedPage = null
-                if (next.revision === root.viewRevision) root.openPage(next.source_id, next.page)
+                if (next.revision === root.viewRevision) root.requestSourcePage(next.source_id, next.page, next.rememberObject)
                 return
             }
             if (!request || request.revision !== root.viewRevision) return
             if (result.source_id && String(result.source_id) !== request.source_id) return
             if (result.page && Number(result.page) !== request.page) return
             if ((result.status === "PAGE_READY" && result.image_url) || result.status === "TEXT_READY") {
+                var currentRevision = root.currentSourceRevision(request.source_id)
+                if (!result.revision || !currentRevision || String(result.revision) !== currentRevision) {
+                    root.invalidatePage()
+                    return
+                }
+                if (request.rememberObject) root.rememberObjectView()
                 root.pageView = result
                 root.mode = "BILD"
                 root.notice = ""
@@ -346,6 +606,7 @@ Item {
         }
     }
 
+    FolderDialog { id: codeMapDialog; title: "Välj kodmapp för strukturell karta"; onAccepted: root.buildCodeMap(String(selectedFolder)) }
     FileDialog {
         id: materialDialog
         title: "Välj kunskapsmaterial eller föremålsbilder"
@@ -395,6 +656,8 @@ Item {
         contentItem: GGText { colorKey: "ui.KnowledgeSurface.1";
             id: label
             text: control.text
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
             color: control.accent ? RuntimeTheme.GGTheme.panel : (control.active ? RuntimeTheme.GGTheme.bright : RuntimeTheme.GGTheme.text)
             font.pixelSize: 12
             horizontalAlignment: Text.AlignHCenter
@@ -436,6 +699,7 @@ Item {
             accent: true; enabled: !root.importBusy
             onClicked: materialDialog.open()
         }
+        AtlasButton { objectName: "knowledgeCodeMapButton"; text: root.width < 790 ? "Kod" : "Kodkarta"; enabled: !root.importBusy; onClicked: codeMapDialog.open() }
     }
 
     Item {
@@ -495,7 +759,8 @@ Item {
                         readonly property string nodeId: String(modelData.node_id || modelData.id || modelData.source_id || "")
                         background: Rectangle {
                             radius: 4
-                            color: root.selectedNode && String(root.selectedNode.id) === materialRow.nodeId
+                            color: (root.selectedNode && String(root.selectedNode.id) === materialRow.nodeId)
+                                || (root.selectedObject && root.selectedObject.key === materialRow.nodeId)
                                 ? RuntimeTheme.GGTheme.hover : (materialRow.hovered ? RuntimeTheme.GGTheme.hover : RuntimeTheme.GGTheme.raised)
                         }
                         contentItem: Column {
@@ -509,7 +774,9 @@ Item {
                                 text: materialRow.modelData.page ? "Sida " + materialRow.modelData.page
                                     : (materialRow.modelData.kind === "SCENE" ? "Klickbar vy · " + Number(materialRow.modelData.hotspot_count || 0) + " detaljer"
                                         : (materialRow.modelData.kind === "CONCEPT" ? "Begrepp · " + Number(materialRow.modelData.source_count || 0) + " källor"
-                                            : (materialRow.modelData.kind === "OBJECT" ? "Föremålsbild" : "Dokument")))
+                                            : (materialRow.modelData.kind === "KNOWLEDGE_OBJECT"
+                                                ? (materialRow.modelData.objectKind === "PHENOMENON" ? "Fenomen" : "Kunskapsobjekt")
+                                                : (materialRow.modelData.kind === "OBJECT" ? "Föremålsbild" : "Dokument"))))
                                 color: RuntimeTheme.GGTheme.positive; font.pixelSize: 10; elide: Text.ElideRight
                             }
                             GGText { colorKey: "ui.KnowledgeSurface.7";
@@ -520,6 +787,7 @@ Item {
                         }
                         onClicked: {
                             if (modelData.kind === "SCENE") root.openScene(nodeId)
+                            else if (modelData.kind === "KNOWLEDGE_OBJECT") root.openKnowledgeObject(nodeId)
                             else root.selectNode(nodeId, true, modelData.page || 1)
                             if (root.narrow) root.browserVisible = false
                         }
@@ -571,11 +839,65 @@ Item {
             KnowledgeRasterView { property string uiColorScope: "ui.widget.KnowledgeSurface.KnowledgeRasterView.10";
                 id: raster
                 anchors.fill: parent
+                anchors.bottomMargin: timelineControls.visible ? timelineControls.height : 0
                 visible: root.mode === "BILD" && !root.showingText
                 imageSource: root.pageView ? String(root.pageView.image_url || "") : String(root.scene.image_url || "")
-                hotspots: root.pageView ? [] : (root.scene.hotspots || [])
+                hotspots: root.pageView ? [] : root.displayedHotspots
                 selectedHotspotId: root.selectedHotspot ? String(root.selectedHotspot.id || "") : ""
                 onHotspotActivated: function(hotspot) { root.selectHotspot(hotspot) }
+            }
+            Loader {
+                id: livingViewer
+                objectName: "knowledgeLivingViewLoader"
+                anchors.fill: parent
+                anchors.topMargin: 73
+                anchors.bottomMargin: 50
+                active: root.visible && root.mode === "LIVING" && root.livingAvailable
+                source: Qt.resolvedUrl("KnowledgeLivingView.qml")
+                onLoaded: {
+                    var partId = root.selectedHotspot ? String(root.selectedHotspot.id || "") : ""
+                    if (partId) item.selectPart(partId)
+                    if (root.narrow)
+                        root.detailsVisible = false
+                }
+                onStatusChanged: {
+                    if (status === Loader.Error)
+                        Qt.callLater(root.livingFallback)
+                }
+            }
+            Binding {
+                target: livingViewer.item
+                property: "scenePreset"
+                value: root.livingPreset
+                when: livingViewer.item !== null && !!root.livingPreset
+                restoreMode: Binding.RestoreNone
+            }
+            Connections {
+                target: livingViewer.item
+                function onPartActivated(partId) { root.selectLivingPart(partId) }
+                function onUnavailable() { Qt.callLater(root.livingFallback) }
+            }
+            Rectangle {
+                id: timelineControls; objectName: "knowledgeTimelineControls"
+                anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; height: 112
+                visible: !!root.scene.timeline && !root.pageView && root.mode === "BILD"
+                color: RuntimeTheme.GGTheme.panel
+                ColumnLayout {
+                    anchors.fill: parent; anchors.margins: 8; spacing: 4
+                    RowLayout {
+                        Layout.fillWidth: true
+                        AtlasButton { objectName: "knowledgeTimelinePlay"; text: root.timelinePlaying ? "Paus" : "Spela"; enabled: !root.sceneStale; onClicked: { if (root.sceneTime >= root.scene.timeline.duration_seconds) root.sceneTime = 0; root.timelinePlaying = !root.timelinePlaying } }
+                        Slider { objectName: "knowledgeTimelineSeek"; Layout.fillWidth: true; from: 0; to: Number((root.scene.timeline || {}).duration_seconds || 1); value: root.sceneTime; enabled: !root.sceneStale; onMoved: { root.timelinePlaying = false; root.sceneTime = value } }
+                        GGText { colorKey: "ui.KnowledgeSurface.timelineTime"; text: root.sceneTime.toFixed(2) + " s"; color: root.muted; font.pixelSize: 11 }
+                    }
+                    GGText { colorKey: "ui.KnowledgeSurface.timelineScope"; Layout.fillWidth: true; text: root.sceneStale ? "Källan har ändrats. Tidslinjen är stoppad tills underlaget har kontrollerats." : ((root.scene.timeline || {}).illustrative || root.scene.illustrative ? "Illustrativt, författat förlopp – inte uppmätt fysik." : "Författad tidslinje med källhänvisningar – inte en fysikmodell."); color: root.muted; font.pixelSize: 10; wrapMode: Text.WordWrap }
+                    ListView {
+                        objectName: "knowledgeTimelineIndicators"; Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                        orientation: ListView.Horizontal; spacing: 12; model: root.timelineState.indicators || []
+                        ScrollBar.horizontal: GgScrollBar {}
+                        delegate: GGText { colorKey: "ui.KnowledgeSurface.timelineIndicator"; required property var modelData; width: Math.max(145, contentWidth); text: String(modelData.label) + ": " + Number(modelData.value).toFixed(2) + " " + String(modelData.unit || ""); textFormat: Text.PlainText; color: root.gold; font.pixelSize: 12 }
+                    }
+                }
             }
 
             Flickable {
@@ -668,10 +990,11 @@ Item {
             }
             Column {
                 anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 19
-                width: parent.width - 172; spacing: 5
+                width: Math.max(0, parent.width - sceneModes.width - 43); spacing: 5
                 GGText { colorKey: "ui.KnowledgeSurface.14";
                     text: root.pageView ? "KÄLLSIDA · " + String(root.pageView.page || 1)
                         : (root.scene.illustrative ? "ILLUSTRATIVT EXEMPEL" : "DITT MATERIAL")
+                    width: parent.width; elide: Text.ElideRight
                     color: root.scene.illustrative && !root.pageView ? RuntimeTheme.GGTheme.accent : RuntimeTheme.GGTheme.positive
                     font.pixelSize: 9; font.letterSpacing: 1.5
                 }
@@ -682,13 +1005,24 @@ Item {
                 }
             }
             Row {
+                id: sceneModes
                 anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 14; spacing: 5
-                AtlasButton { property string uiColorScope: "ui.control.KnowledgeSurface.11"; text: "Bild"; active: root.mode === "BILD"; onClicked: root.mode = "BILD" }
+                AtlasButton { property string uiColorScope: "ui.control.KnowledgeSurface.11"; text: "Bild"; active: root.mode === "BILD"; onClicked: root.showRaster() }
+                AtlasButton {
+                    objectName: "knowledgeLivingViewButton"
+                    text: "Levande bild"
+                    visible: root.livingAvailable
+                    active: root.mode === "LIVING"
+                    onClicked: {
+                        root.notice = ""
+                        root.mode = "LIVING"
+                    }
+                }
                 AtlasButton { property string uiColorScope: "ui.control.KnowledgeSurface.12"; text: "Karta"; active: root.mode === "KARTA"; onClicked: { root.mode = "KARTA"; graph.requestPaint() } }
             }
 
             Row {
-                anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 14
+                anchors.left: parent.left; anchors.bottom: timelineControls.visible ? timelineControls.top : parent.bottom; anchors.margins: 14
                 spacing: 5
                 AtlasButton { property string uiColorScope: "ui.control.KnowledgeSurface.13"; objectName: "knowledgeBack"; text: "‹ Tillbaka"; onClicked: root.back() }
                 AtlasButton { property string uiColorScope: "ui.control.KnowledgeSurface.14";
@@ -772,7 +1106,7 @@ Item {
                     text: root.selectionSummary
                     textFormat: Text.PlainText
                     color: RuntimeTheme.GGTheme.text; font.pixelSize: 12; wrapMode: Text.WordWrap
-                    maximumLineCount: 5; elide: Text.ElideRight
+                    maximumLineCount: root.selectedObject ? 8 : 5; elide: Text.ElideRight
                 }
                 GGText { colorKey: "ui.KnowledgeSurface.21";
                     objectName: "knowledgeStaleNotice"
@@ -787,27 +1121,156 @@ Item {
                     Layout.fillWidth: true; visible: !!root.selectedHotspot && root.mode === "BILD"
                     text: "Zooma in på detaljen"
                     onClicked: {
-                        raster.focusPoint(root.selectedHotspot.x, root.selectedHotspot.y, 2.7)
+                        var selected = root.selectedHotspot
+                        var current = root.displayedHotspots.find(function(point) {
+                            return point.id === selected.id
+                        }) || selected
+                        raster.focusPoint(current.x, current.y, 2.7)
                         if (root.narrow) root.detailsVisible = false
                     }
                 }
                 GGText { colorKey: "ui.KnowledgeSurface.22";
                     Layout.fillWidth: true
-                    text: root.passages.length ? "KÄLLOR OCH SIDOR" : (root.scene.illustrative && !root.selectedNode ? "OM EXEMPLET" : "KÄLLUNDERLAG")
+                    text: root.selectedObject ? "OBJEKT OCH KÄLLOR" : (root.passages.length ? "KÄLLOR OCH SIDOR"
+                        : (root.scene.illustrative && !root.selectedNode ? "OM EXEMPLET" : "KÄLLUNDERLAG"))
                     color: root.muted; font.pixelSize: 10; font.letterSpacing: 1
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    AtlasButton { text: root.selectedObject ? "Källor och länkar" : "Källsidor"; active: !root.showRelations; onClicked: root.showRelations = false }
+                    AtlasButton { objectName: "knowledgeRelationsButton"; text: "Samband (" + root.selectedRelations.length + ")"; active: root.showRelations; onClicked: root.showRelations = true }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: !root.showRelations && !!root.primaryOccurrence
+                    spacing: 6
+                    GGText { text: "Visas också i"; color: root.muted; font.pixelSize: 11 }
+                    AtlasButton {
+                        objectName: "knowledgeObjectOccurrence0"
+                        Layout.fillWidth: true
+                        text: root.primaryOccurrence ? String(root.primaryOccurrence.title)
+                            + (root.primaryOccurrence.stale ? " · källan har ändrats" : "") : ""
+                        enabled: !!root.primaryOccurrence && !root.primaryOccurrence.stale
+                        onClicked: root.followObjectOccurrence(root.primaryOccurrence)
+                    }
+                }
+                GGText { colorKey: "ui.KnowledgeSurface.relationScope"; visible: root.showRelations; Layout.fillWidth: true; text: "Citatkoppling, tolkning och motsägelse hålls isär. Kontrollerad citatidentitet innebär inget automatiskt faktagodkännande."; color: root.muted; font.pixelSize: 11; wrapMode: Text.WordWrap }
+                ListView {
+                    objectName: "knowledgeRelationsList"; visible: root.showRelations
+                    Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 14; model: root.selectedRelations
+                    ScrollBar.vertical: GgScrollBar {}
+                    delegate: Column {
+                        required property var modelData; width: ListView.view.width; spacing: 6
+                        GGText { colorKey: "ui.KnowledgeSurface.relationClaim"; width: parent.width; text: modelData.claim; textFormat: Text.PlainText; color: RuntimeTheme.GGTheme.text; font.pixelSize: 12; wrapMode: Text.WordWrap }
+                        GGText { colorKey: "ui.KnowledgeSurface.relationState"; width: parent.width; text: root.relationLabel(modelData.relation_type) + " · " + root.relationLabel(modelData.status); color: root.gold; font.pixelSize: 11; wrapMode: Text.WordWrap }
+                        Repeater {
+                            model: modelData.citations || []
+                            delegate: Column {
+                                required property var modelData; width: parent.width; spacing: 5
+                                GGText { colorKey: "ui.KnowledgeSurface.relationQuote"; width: parent.width; text: String(modelData.quote || "").slice(0, 320) + (String(modelData.quote || "").length > 320 ? "…" : ""); textFormat: Text.PlainText; color: root.muted; font.pixelSize: 11; wrapMode: Text.WordWrap }
+                                AtlasButton { text: modelData.stale ? "Öppna aktuell källsida" : "Öppna källsidan"; enabled: !root.pageBusy; onClicked: root.openPage(String(modelData.source_id), Number(modelData.page || 1)) }
+                            }
+                        }
+                    }
+                    GGText { colorKey: "ui.KnowledgeSurface.noRelations"; visible: !root.selectedRelations.length; width: parent.width; text: "Inga källbundna samband har registrerats för det valda materialet."; color: root.muted; font.pixelSize: 12; wrapMode: Text.WordWrap }
                 }
                 ListView {
                     id: passageList
+                    visible: !root.showRelations
                     objectName: "knowledgePassageList"
                     Layout.fillWidth: true; Layout.fillHeight: true
                     clip: true; spacing: 13; model: root.passages
+                    function resetScroll() {
+                        forceLayout()
+                        positionViewAtBeginning()
+                    }
+                    onModelChanged: Qt.callLater(resetScroll)
                     ScrollBar.vertical: GgScrollBar { property string uiColorScope: "ui.widget.KnowledgeSurface.GgScrollBar.23";}
+                    header: Column {
+                        width: passageList.width; spacing: 8
+                        onHeightChanged: Qt.callLater(passageList.resetScroll)
+                        Repeater {
+                            model: root.otherOccurrences.filter(function(row) { return row !== root.primaryOccurrence })
+                            delegate: AtlasButton {
+                                required property var modelData
+                                required property int index
+                                objectName: "knowledgeObjectOccurrence" + (index + 1)
+                                width: parent.width
+                                text: String(modelData.title) + (modelData.stale ? " · källan har ändrats" : "")
+                                enabled: !modelData.stale
+                                onClicked: root.followObjectOccurrence(modelData)
+                            }
+                        }
+                        Column {
+                            width: parent.width; visible: !!root.objectReference; spacing: 7
+                            GGText { colorKey: "ui.KnowledgeSurface.livingSource";
+                                objectName: "knowledgeLivingSource"
+                                width: parent.width
+                                text: root.objectReference ? "OpenStax · Biology 2e · " + root.objectReference.chapter
+                                    + "\n" + root.objectReference.section : ""
+                                textFormat: Text.PlainText
+                                color: root.muted; font.pixelSize: 12; wrapMode: Text.WordWrap
+                            }
+                            AtlasButton {
+                                text: "Öppna läroboken"
+                                onClicked: {
+                                    var url = root.objectReference ? String(root.objectReference.url) : ""
+                                    if (url.startsWith("https://openstax.org/books/biology-2e/pages/")) Qt.openUrlExternally(url)
+                                }
+                            }
+                        }
+                        GGText {
+                            width: parent.width; visible: root.objectRelations.length > 0
+                            text: "Relaterade objekt"; color: root.muted; font.pixelSize: 11
+                        }
+                        Repeater {
+                            model: root.objectRelations
+                            delegate: AtlasButton {
+                                required property var modelData
+                                width: parent.width
+                                text: (modelData.kind === "HAS_PART" ? "Har del: " : modelData.kind === "PART_OF" ? "Del av: " : "")
+                                    + String(modelData.label) + (modelData.stale ? " · källan har ändrats" : "")
+                                enabled: !modelData.stale
+                                onClicked: root.openKnowledgeObject(modelData.key)
+                            }
+                        }
+                        GGText {
+                            width: parent.width; visible: root.objectMentions.length > 0
+                            text: "Omnämns i materialet"; color: root.muted; font.pixelSize: 11
+                        }
+                        Repeater {
+                            model: root.objectMentions
+                            delegate: AtlasButton {
+                                required property var modelData
+                                width: parent.width; text: String(modelData.title) + " · s. " + Number(modelData.page)
+                                enabled: !root.pageBusy
+                                onClicked: root.openObjectSource(modelData.source_id, modelData.page)
+                            }
+                        }
+                        Repeater {
+                            model: root.additionalClaims
+                            delegate: GGText {
+                                required property var modelData
+                                width: parent.width; text: String(modelData.text) + (modelData.stale ? " · äldre källversion" : ""); textFormat: Text.PlainText
+                                color: RuntimeTheme.GGTheme.text; font.pixelSize: 12; wrapMode: Text.WordWrap
+                            }
+                        }
+                        GGText { colorKey: "ui.KnowledgeSurface.25";
+                            width: parent.width; visible: passageList.count === 0 && !root.selectedObject
+                            text: root.scene.illustrative && !root.selectedNode
+                                ? "Illustrationen visar hur navigationen fungerar. Den är inte ett mätresultat eller hämtad ur dina dokument. Lägg till eget material för källbelagda förklaringar."
+                                : "Ingen textkälla är kopplad till den här detaljen ännu. En bild i sig verifierar inte ett påstående."
+                            color: root.muted; font.pixelSize: 12; wrapMode: Text.WordWrap
+                        }
+                        Item { visible: !!root.selectedObject && passageList.count > 0; height: 4; width: 1 }
+                    }
                     delegate: Column {
                         required property var modelData
                         width: ListView.view.width; spacing: 7
                         GGText { colorKey: "ui.KnowledgeSurface.23";
                             width: parent.width
                             text: String(modelData.source_title || modelData.title || "Källa") + " · s. " + Number(modelData.page || 1)
+                                + (modelData.stale ? " · källan har ändrats" : "")
                             textFormat: Text.PlainText
                             color: RuntimeTheme.GGTheme.text; font.pixelSize: 11; wrapMode: Text.WordWrap
                         }
@@ -818,22 +1281,16 @@ Item {
                             color: RuntimeTheme.GGTheme.text; font.pixelSize: 12; wrapMode: Text.WordWrap
                         }
                         AtlasButton { property string uiColorScope: "ui.control.KnowledgeSurface.22";
-                            text: "Öppna källsidan ↗"
+                            text: modelData.stale ? "Öppna aktuell källsida" : "Öppna källsidan ↗"
                             visible: !!modelData.source_id
                             enabled: !root.pageBusy
                             onClicked: {
-                                root.openPage(String(modelData.source_id), Number(modelData.page || 1))
+                                if (root.selectedObject) root.openObjectSource(modelData.source_id, modelData.page || 1)
+                                else root.openPage(String(modelData.source_id), Number(modelData.page || 1))
                                 if (root.narrow) root.detailsVisible = false
                             }
                         }
                         Rectangle { width: parent.width; height: 1; color: RuntimeTheme.GGTheme.line }
-                    }
-                    GGText { colorKey: "ui.KnowledgeSurface.25";
-                        width: parent.width; visible: passageList.count === 0
-                        text: root.scene.illustrative && !root.selectedNode
-                            ? "Illustrationen visar hur navigationen fungerar. Den är inte ett mätresultat eller hämtad ur dina dokument. Lägg till eget material för källbelagda förklaringar."
-                            : "Ingen textkälla är kopplad till den här detaljen ännu. En bild i sig verifierar inte ett påstående."
-                        color: root.muted; font.pixelSize: 12; wrapMode: Text.WordWrap
                     }
                 }
                 GGText { colorKey: "ui.KnowledgeSurface.26";
@@ -889,7 +1346,10 @@ Item {
         Rectangle { GGColorTarget { colorKey: "ui.fill.KnowledgeSurface.2"; } width: 5; height: 5; radius: 2.5; color: root.importBusy || root.pageBusy ? root.gold : RuntimeTheme.GGTheme.positive }
         GGText { colorKey: "ui.KnowledgeSurface.28";
             Layout.fillWidth: true; elide: Text.ElideRight
-            text: root.notice || (root.mode === "KARTA" ? "Klicka på en källa eller ett begrepp" : "Scrolla för att zooma · dra för att flytta · klicka för att utforska")
+            text: root.notice || (root.mode === "KARTA" ? "Klicka på en källa eller ett begrepp"
+                : root.mode === "LIVING" ? (root.selectedHotspot ? "Klicka på samma del igen för att lägga tillbaka den"
+                    : "Hovra för att läsa · klicka för att öppna en del")
+                : "Scrolla för att zooma · dra för att flytta · klicka för att utforska")
             color: root.muted; font.pixelSize: 11; textFormat: Text.PlainText
         }
         GGText { colorKey: "ui.KnowledgeSurface.29"; visible: !root.narrow; text: "Navigation utan AI-kostnad"; color: RuntimeTheme.GGTheme.positive; font.pixelSize: 11 }

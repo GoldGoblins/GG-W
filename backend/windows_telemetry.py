@@ -12,6 +12,8 @@ from typing import Any
 
 import psutil
 
+from backend import windows_gpu_telemetry
+
 SCHEMA = "gg.ai-desktop.tmog-snapshot.v3"
 _samples: dict[str, deque] = {}
 _history_stamps: dict[str, float] = {}
@@ -168,7 +170,12 @@ def pulse() -> dict[str, Any]:
     memory = memory_sample["value"]
     frequency = frequency_sample["value"]
     battery = battery_sample["value"]
-    unavailable = ["gpu_busy", "temp_c", "energy_w", "load_average"]
+    # The sampler only schedules a finite background query. Its snapshot never
+    # waits for WMI/driver IO, and inventory reuses this same observation.
+    gpu = windows_gpu_telemetry.snapshot(include_processes=True)
+    unavailable = ["temp_c", "energy_w", "load_average"]
+    if gpu["gpu_busy"] is None:
+        unavailable.append("gpu_busy")
     if cores is None:
         unavailable.extend(("cpu_busy", "cores"))
     if memory is None:
@@ -182,6 +189,7 @@ def pulse() -> dict[str, Any]:
         energy_source = "AC" if plugged is True else "BATTERY" if plugged is False else "UNKNOWN"
     sampled_at = {name: _probe(name)["sampled_at"]
                   for name in ("cpu", "memory", "io", "frequency", "battery")}
+    sampled_at["gpu"] = gpu["gpu_sample"]["sampled_at"] if gpu["gpu_busy"] is not None else None
     return {
         "schema": SCHEMA,
         "platform": "Windows",
@@ -202,14 +210,15 @@ def pulse() -> dict[str, Any]:
         "net_iface": _interface[1],
         "net_rx_bps": _io_rates[0], "net_tx_bps": _io_rates[1],
         "disk_read_bps": _io_rates[2], "disk_write_bps": _io_rates[3],
-        "gpu_busy": None,
+        **gpu,
         "energy_w": None,
         "energy_source": energy_source,
         "dt": round(delta, 4),
         "sampled_at": sampled_at,
         "sample_clock": "monotonic_seconds",
-        "sample_errors": {name: sample["error"] for name, sample in _probe_cache.items()
+        "sample_errors": {**{name: sample["error"] for name, sample in _probe_cache.items()
                           if sample["error"] is not None},
+                          **({"gpu": gpu["gpu_sample"]["error"]} if gpu["gpu_sample"]["error"] else {})},
         "unavailable": unavailable,
     }
 
@@ -365,7 +374,7 @@ def snapshot(page: str = "", *, live: dict[str, Any] | None = None) -> dict[str,
             "mem_cached_kb", "mem_buffers_kb", "mem_shared_kb", "mem_slab_kb"])),
         "swap_used_kb": swap.used // 1024, "swap_total_kb": swap.total // 1024,
         "energy": {"watts": None, "source": data["energy_source"]},
-        "pressure": {}, "gpus": [], "temps": [], "drivers": [],
+        "pressure": {}, "gpus": data.get("gpus", []), "temps": [], "drivers": [],
         "process_count": count, "tasks_running": len(processes),
         "processes": processes, "tombstones": 0,
         "users": [{"name": name, "procs": count} for name, count in users.items()],
@@ -380,9 +389,9 @@ def snapshot(page: str = "", *, live: dict[str, Any] | None = None) -> dict[str,
     values = {"cpu": data["cpu_busy"], "mem": data["mem_pct"],
               "net": (data["net_rx_bps"] + data["net_tx_bps"]) / 1024,
               "disk": (data["disk_read_bps"] + data["disk_write_bps"]) / 1024,
-              "mhz": data["mhz"]}
+              "mhz": data["mhz"], "gpu": data.get("gpu_busy")}
     observed = data.get("sampled_at")
-    sources = {"cpu": "cpu", "mem": "memory", "net": "io", "disk": "io", "mhz": "frequency"}
+    sources = {"cpu": "cpu", "mem": "memory", "net": "io", "disk": "io", "mhz": "frequency", "gpu": "gpu"}
     if isinstance(observed, dict):
         stamps = [stamp for key, stamp in observed.items() if key in sources.values()
                   and not isinstance(stamp, bool) and isinstance(stamp, (int, float))
@@ -401,7 +410,7 @@ def snapshot(page: str = "", *, live: dict[str, Any] | None = None) -> dict[str,
         # page-query history behavior instead of treating every value as missing.
         for name, value in values.items():
             data[name + "_hist"] = _history(name, value)
-    for name in ("temp", "gpu", "energy"):
+    for name in ("temp", "energy"):
         data[name + "_hist"] = []
     _cached_snapshot = now, kind, data
     return data

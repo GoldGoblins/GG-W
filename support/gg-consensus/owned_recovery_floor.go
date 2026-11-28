@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
 	cmtjson "github.com/cometbft/cometbft/libs/json"
@@ -16,9 +17,150 @@ import (
 	"github.com/cometbft/cometbft/types"
 	"io"
 	"path/filepath"
+	"time"
 )
 
 var errOwnedRecoveryFloor = errors.New("GG_OWNED_RECOVERY_CERTIFICATE_FLOOR")
+
+// The constructor has already audited this ordinary local store. A replica
+// or a validator with signing locked may download verified SDK blocks below
+// the owner's floor. Restored origins and conflicts at a known floor keep the
+// strict pre-start checks. Called before Start, while the app is quiescent.
+func canOwnedRecoveryNodeCatchup(ctx context.Context, boot Bootstrap, app *Ledger, floor ownedRecoveryFloor, blocks *cmtstore.BlockStore, pv types.PrivValidator) (eligible bool) {
+	defer func() {
+		if recover() != nil {
+			eligible = false
+		}
+	}()
+	if ctx.Err() != nil || app == nil || blocks == nil || floor.height < 1 || !pubPattern.MatchString(floor.block) ||
+		boot.public == nil || boot.observer != nil ||
+		boot.ExpectedFresh == nil || !publicFinancialProtocol(boot.Genesis) ||
+		app.anchor != boot.GenesisHash || !bytes.Equal(canonical(app.genesis), canonical(boot.Genesis)) {
+		return false
+	}
+	if !ownedRecoveryCatchupSignerLocked(ctx, boot, pv) {
+		return false
+	}
+	backend, ok := app.financial.(*financialNativeApplication)
+	if !ok || backend.store == nil || backend.store.history == nil || backend.store.health() != nil {
+		return false
+	}
+	store := backend.store
+	last, base := blocks.Height(), blocks.Base()
+	return last < floor.height && app.state.Height >= 0 && app.state.Height <= last &&
+		(last == 0 && base == 0 || last > 0 && base == 1) &&
+		store.head.Schema == "gg.financial-dag.store.v1" && store.head.Recovery == nil && store.recoverySDK == nil &&
+		store.verifiedThrough >= 0 && store.verifiedThrough <= app.state.Height &&
+		bytes.Equal(canonical(store.head.State), canonical(app.state))
+}
+
+func ownedRecoveryCatchupSignerLocked(ctx context.Context, boot Bootstrap, pv types.PrivValidator) bool {
+	switch boot.public.Role {
+	case "REPLICA":
+		observer, ok := pv.(*nativeObserverPV)
+		return ok && observer != nil && boot.ValidatorSeed == ""
+	case "VALIDATOR":
+		signer, ok := pv.(*SafePV)
+		seed, err := hex.DecodeString(boot.ValidatorSeed)
+		if !ok || signer == nil || err != nil || len(seed) != ed25519.SeedSize || recoveryFrom(ctx) == nil {
+			return false
+		}
+		signer.mu.Lock()
+		defer signer.mu.Unlock()
+		return signer.inner != nil && signer.chain == boot.Genesis.ChainID && signer.recovery == ctx && !signer.recoveryReady &&
+			bytes.Equal(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), signer.inner.Key.PubKey.Bytes())
+	default:
+		return false
+	}
+}
+
+// Start also binds the SDK's existing private loopback RPC listener. Nothing
+// publishes PREPARED/READY or permits normal profile/account use until this
+// exact gate completes. Polls never renew the recovery stall lease: only newly
+// committed, SDK-executed heights count as completed work. The immutable cold
+// audit cut and sealed SDK-constructor callbacks remain unchanged.
+func waitOwnedRecoveryNodeFloor(ctx context.Context, app *Ledger, floor ownedRecoveryFloor, blocks *cmtstore.BlockStore, previous int64) error {
+	if app == nil || blocks == nil || floor.height < 1 || previous < 0 {
+		return errOwnedRecoveryFloor
+	}
+	from, target := previous, floor.height-1
+	if from < target {
+		if err := measureRecoveryStep(ctx, "FLOOR_CATCHUP", 0, target-from); err != nil {
+			return err
+		}
+	}
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Commit holds app.mu while installing both store.head and app.state.
+		// Never wait on that mutex without the same owned cancellation bound.
+		if !app.mu.TryRLock() {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-ticker.C:
+				continue
+			}
+		}
+		height, reached, valid := func() (height int64, reached, valid bool) {
+			defer app.mu.RUnlock()
+			defer func() {
+				if recover() != nil {
+					valid = false
+				}
+			}()
+			height = app.state.Height
+			backend, ok := app.financial.(*financialNativeApplication)
+			valid = ok && backend.store != nil && backend.store.health() == nil && height >= previous
+			if valid && blocks.Height() >= floor.height {
+				meta := blocks.LoadBlockMeta(floor.height)
+				valid = meta != nil && hex.EncodeToString(meta.BlockID.Hash) == floor.block
+				reached = valid && height >= floor.height-1
+			}
+			return
+		}()
+		if !valid {
+			return errOwnedRecoveryFloor
+		}
+		if height > previous {
+			if from < height && height < target {
+				if err := measureRecoveryStep(ctx, "FLOOR_CATCHUP", height-from, target-from); err != nil {
+					return err
+				}
+			}
+			if err := recoveryWork(ctx, uint64(height-previous), &height); err != nil {
+				return err
+			}
+			previous = height
+		}
+		if reached {
+			if from < target {
+				if err := measureRecoveryStep(ctx, "FLOOR_CATCHUP", target-from, target-from); err != nil {
+					return err
+				}
+				if err := measureRecoveryStep(ctx, "", 0, 0); err != nil {
+					return err
+				}
+			}
+			return ctx.Err()
+		}
+		if from < target && height >= target {
+			// Replayed heights are complete. Still wait for the independent
+			// block ID at the pinned certificate before attesting the floor.
+			if err := measureRecoveryStep(ctx, "", 0, 0); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
 
 func checkOwnedRecoveryNodeFloor(ctx context.Context, boot Bootstrap, app *Ledger, floor ownedRecoveryFloor, node *cmtnode.Node) (failure error) {
 	defer func() {

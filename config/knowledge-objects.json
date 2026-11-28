@@ -1,0 +1,71 @@
+{
+  "schema": "gg.knowledge-objects.v1",
+  "objects": [
+    {
+      "key": "biology:cell",
+      "kind": "TYPE",
+      "label": "Cell",
+      "aliases": ["Eukaryot cell", "Eukaryotic cell"],
+      "summary": "En eukaryot cell har en cellkärna och membranomslutna organeller.",
+      "reference": {"chapter": "4.3", "section": "Eukaryotic Cells", "url": "https://openstax.org/books/biology-2e/pages/4-3-eukaryotic-cells"},
+      "occurrences": [
+        {"scene_id": "builtin-cell", "part_id": "", "title": "Cellens inre värld", "label": "Cell"}
+      ],
+      "relations": [
+        {"kind": "HAS_PART", "key": "biology:nucleus"},
+        {"kind": "HAS_PART", "key": "biology:mitochondrion"},
+        {"kind": "HAS_PART", "key": "biology:golgi"}
+      ]
+    },
+    {
+      "key": "biology:nucleus",
+      "kind": "TYPE",
+      "label": "Cellkärna",
+      "aliases": ["Cellkärnan", "Cell nucleus"],
+      "summary": "Cellkärnan innehåller det mesta av cellens DNA. Kärnhöljet består av två membran. Porer i höljet reglerar utbytet med cytoplasman.",
+      "reference": {"chapter": "4.3", "section": "The Nucleus", "url": "https://openstax.org/books/biology-2e/pages/4-3-eukaryotic-cells"},
+      "occurrences": [
+        {"scene_id": "builtin-cell", "part_id": "nucleus", "title": "Cellens inre värld", "label": "Cellkärna"}
+      ],
+      "relations": [{"kind": "PART_OF", "key": "biology:cell"}]
+    },
+    {
+      "key": "biology:mitochondrion",
+      "kind": "TYPE",
+      "label": "Mitokondrie",
+      "aliases": ["Mitokondrier", "Mitokondrien", "Mitochondrion", "Mitochondria"],
+      "summary": "Mitokondrier bildar ATP vid cellandningen. Det inre membranet bildar veck som kallas cristae och ger mer yta för de processer som bildar ATP.",
+      "reference": {"chapter": "4.3", "section": "Mitochondria", "url": "https://openstax.org/books/biology-2e/pages/4-3-eukaryotic-cells"},
+      "occurrences": [
+        {"scene_id": "builtin-cell", "part_id": "mitochondrion", "title": "Cellens inre värld", "label": "Mitokondrie"},
+        {"scene_id": "builtin-mitochondrion", "part_id": "mitochondrion", "title": "Mitokondrie i närbild", "label": "Mitokondrie"}
+      ],
+      "relations": [
+        {"kind": "PART_OF", "key": "biology:cell"},
+        {"kind": "ASSOCIATED_WITH", "key": "biology:cellular-respiration"}
+      ]
+    },
+    {
+      "key": "biology:golgi",
+      "kind": "TYPE",
+      "label": "Golgiapparat",
+      "aliases": ["Golgiapparaten", "Golgi apparatus"],
+      "summary": "Golgiapparaten har staplar av platta membransäckar. Här bearbetas och sorteras bland annat proteiner innan de transporteras vidare.",
+      "reference": {"chapter": "4.4", "section": "The Golgi Apparatus", "url": "https://openstax.org/books/biology-2e/pages/4-4-the-endomembrane-system-and-proteins"},
+      "occurrences": [
+        {"scene_id": "builtin-cell", "part_id": "golgi", "title": "Cellens inre värld", "label": "Golgiapparat"}
+      ],
+      "relations": [{"kind": "PART_OF", "key": "biology:cell"}]
+    },
+    {
+      "key": "biology:cellular-respiration",
+      "kind": "PHENOMENON",
+      "label": "Cellandning",
+      "aliases": ["Cellandningen", "Cellular respiration"],
+      "summary": "Vid cellandningen överförs energi till ATP, som cellen kan använda.",
+      "reference": {"chapter": "4.3", "section": "Mitochondria", "url": "https://openstax.org/books/biology-2e/pages/4-3-eukaryotic-cells"},
+      "occurrences": [],
+      "relations": [{"kind": "ASSOCIATED_WITH", "key": "biology:mitochondrion"}]
+    }
+  ]
+}

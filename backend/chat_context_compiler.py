@@ -332,10 +332,10 @@ def compile_chat_prompt(
         stance
         + system_one_block
         + "Task mode: TASK_SCOPED throughout this chat/task. "
-        + "If an operation needs approval, ask the user in this same chat "
-        + "and accept only a simple ja/yes or nej/no; never ask the user "
-        + "to copy hashes or slash approval commands. Internal bindings, "
-        + "source hashes and approval records must never be shown to the user.\n"
+        + "Carry out requested local work directly. Keep the active approval "
+        + "for the same task, target and effects, including safe retries. "
+        + "Use the operator's confirmation only for a new protected effect "
+        + "that requires it. Keep internal approval identifiers private.\n"
         + "Citera inte olästa filer ur minnet.\n"
         + obligation
         + "Context selection: DEMAND_DRIVEN_PRIMARY_CURRENT\n"

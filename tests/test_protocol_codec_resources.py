@@ -222,7 +222,8 @@ class ProtocolCodecResourceTests(unittest.TestCase):
                         if close_pending[0]:raise ValueError('GG_PROTOCOL_RELAY_STOP_PENDING')
                         pipe._lease=None;pipe._protected_owners=();pipe._resource_retired=True
                     expected='RELAY_STOP_PENDING' if pending else 'PUBLIC_CONSTRUCTOR_FAILED|ACK_REQUIRED'
-                    with patch.object(runtime.ProofTransportServer,'__init__',construct),\
+                    with patch.object(runtime.host_pairing,'merge_allowed',side_effect=lambda _controller,_node,keys:keys),\
+                         patch.object(runtime.ProofTransportServer,'__init__',construct),\
                          patch.object(runtime.ProofTransportServer,'close',close),\
                          patch.object(runtime.termination,'process_terminal',side_effect=lambda process:process.poll() is not None):
                         with self.assertRaisesRegex(ValueError,expected):
@@ -252,6 +253,9 @@ class ProtocolCodecResourceTests(unittest.TestCase):
 
     def relay_start_fixture(self):
         from tests.test_protocol_transport_history import public_key
+        # These lifecycle cases use a synthetic owner with no pairing store.
+        pairing=patch.object(runtime.host_pairing,'merge_allowed',side_effect=lambda _controller,_node,keys:keys)
+        pairing.start();self.addCleanup(pairing.stop)
         controller=runtime.ProtocolRuntime();node=runtime.OwnedProtocolNode.__new__(runtime.OwnedProtocolNode)
         node.role='REPLICA';node.anchor={'PUBLIC':'unit anchor'};node.binary=None;node._stamp=None
         attest_codec_fixture(controller,node,bind=False);node._check_start=lambda:None
@@ -269,7 +273,115 @@ class ProtocolCodecResourceTests(unittest.TestCase):
         if pipe.process is not None:pipe.process.kill()
         pipe._lease=None;pipe._protected_owners=();pipe._native_retired=True;pipe._resource_retired=True
 
-    def test_full_stop_before_init_resumes_keeps_attempt_and_cannot_spawn_after_seed_reset(self):
+    @staticmethod
+    def bind_constructor_fixture(pipe,node,profile):
+        pipe._closed=False;pipe._resources=profile
+        pipe._protected_owners=(node.owner,node.profile)
+        pipe._lease=SimpleNamespace(facts={'verified':True})
+        pipe.process=pipe._spawn_pipe(node.profile)
+        limits=profile.transport()
+        pipe.ready={'resources':profile.ready(),'local_limits':limits,'limits':limits}
+
+    def test_relay_retries_unspawned_owner_contention_without_reopening_verified_inbox(self):
+        controller,node,args=self.relay_start_fixture()
+        controller.producer=Mock()
+        controller._owned=Mock(return_value=node.owner)
+        controller._schedule_inbox=Mock()
+        node.owner.descriptor=lambda:{'public_keys':('owner','producer','alternate')}
+        constructed=[]
+
+        def init(pipe,*values,**kwargs):
+            constructed.append(pipe)
+            if len(constructed)==1:raise ValueError('GG_NATIVE_PIPE_OWNER_BUSY')
+            self.assertTrue(constructed[0]._resource_retired)
+            self.bind_constructor_fixture(pipe,node,kwargs['resources'])
+
+        with patch.object(runtime.inbox,'ProtocolInbox') as load_inbox,\
+             patch.object(runtime.ProofTransportServer,'__init__',init),\
+             patch.object(runtime.ProofTransportServer,'_spawn_pipe',return_value=CodecProcessFixture()) as spawn,\
+             patch.object(runtime.ProofTransportServer,'close',self.constructor_close_fixture),\
+             patch.object(runtime.termination,'process_terminal',side_effect=lambda process:process.poll() is not None):
+            try:
+                result=controller.dispatch('protocol.relay_start',{**args,'accept_accounts':True})
+                self.assertEqual(result['state'],'AUTHENTICATED_PROOF_RELAY_STARTED')
+                self.assertIs(controller._relay,constructed[1])
+                self.assertIsNone(controller._codec_pending_relay)
+                self.assertIs(controller._inbox,load_inbox.return_value)
+                load_inbox.assert_called_once_with(node.owner,node.anchor,binary=node.binary,stamp=node._stamp)
+                controller.producer.reconcile.assert_called_once_with('producer')
+                controller._schedule_inbox.assert_called_once_with()
+                spawn.assert_called_once_with(node.profile)
+            finally:
+                controller.stop_node()
+
+    def test_relay_reopen_keeps_the_exact_queued_document_under_its_original_creator(self):
+        controller,node,args=self.relay_start_fixture()
+        controller.producer=Mock()
+        node.owner.descriptor=lambda:{'public_keys':('owner','producer','alternate')}
+        controller.producer.pending_broadcasts.return_value=()
+        document='a'*64
+        window={'first_nonce':'11','floor_sequence':'2','size':8,'count':1}
+        entry=SimpleNamespace(name='retained',_body={'document_hash':document,'producer_key':'producer',
+            'received_at_ns':'1','paused_nonce':None,'window':window})
+        book=SimpleNamespace(owner=node.owner,anchor=node.anchor,binary=node.binary,stamp=node._stamp,
+            entries={document:entry},_lock=threading.RLock(),_check_path=Mock())
+        replacement=SimpleNamespace(**{**vars(book),
+            'entries':{document:SimpleNamespace(name=entry.name,_body=deepcopy(entry._body))}})
+
+        def start(slot):
+            controller.dispatch('protocol.relay_start',{**args,'accept_accounts':True,'auto_forward':False,'producer_slot':slot})
+            return controller._relay_session
+
+        with patch.object(runtime.inbox,'ProtocolInbox',side_effect=(book,replacement,replacement)) as load_inbox, \
+             patch.object(runtime.ProofTransportServer,'__init__',
+                          lambda pipe,*args,**kwargs:self.bind_constructor_fixture(pipe,node,kwargs['resources'])), \
+             patch.object(runtime.ProofTransportServer,'_spawn_pipe',side_effect=lambda _profile:CodecProcessFixture()), \
+             patch.object(runtime.ProofTransportServer,'close',self.constructor_close_fixture), \
+             patch.object(runtime.termination,'process_terminal',side_effect=lambda process:process.poll() is not None):
+            try:
+                first=start(0)
+                old=controller._mining_relay_source(None,document_hash=document)
+                drain=controller._drains['producer']
+                drain['issued']['retained_core']={'first':11,'last':18}
+                controller._inbox_forwarded.add(document)
+                controller.dispatch('protocol.relay_stop',{})
+
+                second=start(1)
+                self.assertIsNot(second,first)
+                with self.assertRaisesRegex(ValueError,'GG_PROTOCOL_MINING_RELAY_QUEUE_EMPTY'):
+                    controller._mining_relay_source(None,document_hash=document)
+                controller.dispatch('protocol.relay_stop',{})
+
+                third=start(0)
+                self.assertIsNot(third,second)
+                current=controller._mining_relay_source(None,document_hash=document)
+                self.assertIs(current[3][0],entry)
+                self.assertIs(current[2][5],third)
+                self.assertIs(controller._inbox,book)
+                self.assertIs(controller._drains['producer'],drain)
+                self.assertIs(controller._relayed_sources[entry.name],entry)
+                self.assertEqual(drain['issued'],{'retained_core':{'first':11,'last':18}})
+                self.assertEqual(controller._inbox_forwarded,{document})
+                self.assertIs(entry._body['window'],window)
+                with self.assertRaisesRegex(ValueError,'GG_PROTOCOL_INBOX_FORWARD_STOPPED'):
+                    controller._check_inbox_mining(old[2],None)
+
+                controller.producer.pending_broadcasts.return_value=(('b'*64,'ATTEMPTED'),)
+                controller.producer.payment_admission_status.return_value={'ready':False}
+                with self.assertRaisesRegex(ValueError,'GG_PROTOCOL_MINING_RELAY_REVIEW_REQUIRED'):
+                    controller._mining_relay_source(None,document_hash=document)
+                controller.dispatch('protocol.relay_stop',{})
+                with patch.object(book,'stamp',object()):
+                    with self.assertRaisesRegex(ValueError,'GG_PROTOCOL_INBOX_SOURCE_CHANGED'):
+                        start(0)
+                    self.assertIsNone(controller._relay)
+                load_inbox.assert_called_once()
+                controller.producer.mine.assert_not_called()
+                controller.producer.submit_pending.assert_not_called()
+            finally:
+                controller.stop_node()
+
+    def test_stop_intent_before_init_resumes_keeps_attempt_and_prevents_spawn_after_seed_reset(self):
         controller,node,args=self.relay_start_fixture();entered=threading.Event();release=threading.Event()
         outcomes=[];errors=[];spawned=[]
         def init(pipe,*values,**kwargs):
@@ -290,13 +402,15 @@ class ProtocolCodecResourceTests(unittest.TestCase):
             worker=threading.Thread(target=start);worker.start()
             try:
                 self.assertTrue(entered.wait(1));relay=controller._relay;attempt=controller._codec_relay_attempt
-                with self.assertRaisesRegex(ValueError,'RELAY_STOP_PENDING'):controller.stop_node()
+                # Stop intent is concurrent. Full stop serializes behind dispatch.
+                controller.request_stop()
                 self.assertIs(controller._relay,relay);self.assertIs(controller._codec_pending_relay,relay)
                 self.assertIs(controller._codec_relay_attempt,attempt);self.assertTrue(attempt.constructing)
                 self.assertTrue(attempt.cancelled);self.assertFalse(relay._resource_retired)
             finally:release.set();worker.join(3)
             self.assertFalse(worker.is_alive())
-        self.assertEqual(outcomes,[]);self.assertTrue(errors);self.assertEqual(spawned,[])
+        self.assertEqual(outcomes,[]);self.assertRegex(str(errors[0]),'EPOCH_CHANGED');self.assertEqual(spawned,[])
+        controller.stop_node()
         self.assertIsNone(controller._relay);self.assertIsNone(controller._codec_relay_attempt)
 
     def test_child_returning_after_stop_is_retained_before_postspawn_cancel_and_closed(self):
@@ -323,11 +437,12 @@ class ProtocolCodecResourceTests(unittest.TestCase):
             worker=threading.Thread(target=start);worker.start()
             try:
                 self.assertTrue(entered.wait(1));attempt=controller._codec_relay_attempt
-                with self.assertRaisesRegex(ValueError,'RELAY_STOP_PENDING'):controller.stop_node()
+                controller.request_stop()
                 self.assertTrue(attempt.constructing);self.assertTrue(attempt.cancelled)
             finally:release.set();worker.join(3)
             self.assertFalse(worker.is_alive())
-        self.assertEqual(outcomes,[]);self.assertTrue(errors);self.assertIn(child,closed)
+        self.assertEqual(outcomes,[]);self.assertRegex(str(errors[0]),'EPOCH_CHANGED');self.assertIn(child,closed)
+        controller.stop_node()
         self.assertEqual(child.poll(),0);self.assertIsNone(controller._relay);self.assertIsNone(controller._codec_relay_attempt)
 
     def test_stop_after_binding_cannot_publish_late_relay_started_success(self):

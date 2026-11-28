@@ -50,12 +50,14 @@ class CryptoUiRuntime(QObject):
 
     def __init__(self, parent: QObject | None = None,
                  snapshot: Callable[[], dict[str, Any]] | None = None,
-                 ttl: float = 0.75) -> None:
+                 ttl: float = 0.75, *,
+                 action_overlay: Callable[[str], dict[str, Any] | None] | None = None) -> None:
         super().__init__(parent)
         if snapshot is None:
             from backend.crypto_host import status_payload
             snapshot = status_payload
         self._snapshot = snapshot
+        self._action_overlay = action_overlay
         self._ttl = ttl
         self._lock = threading.Lock()
         self._closed = False
@@ -110,14 +112,18 @@ class CryptoUiRuntime(QObject):
         self._start()
 
     def submit(self, name: str, callback: Callable[[], Any]) -> str:
+        return self.try_submit(name,callback)[1]
+
+    def try_submit(self, name: str, callback: Callable[[], Any]) -> tuple[bool,str]:
+        """Report queue admission explicitly; this is no action permission."""
         launch = False
         with self._lock:
             if self._closed:
-                return self._full
+                return False,self._full
             # Keep only one user action; neither double-click nor a later timer
             # can queue a second transaction behind an uncertain first action.
             if self._pending is not None or self._active:
-                return self._full
+                return False,self._full
             self._pending = (name, callback)
             self._operation = {"name": name, "state": "running", "error": ""}
             self._full = self._attach(self._body, self._operation)
@@ -132,7 +138,9 @@ class CryptoUiRuntime(QObject):
         if launch:
             self._start()
         with self._lock:
-            return self._full
+            accepted=not (self._operation.get('name')==name
+                and self._operation.get('error')=='CRYPTO_WORKER_START')
+            return accepted,self._full
 
     def _start(self) -> None:
         try:
@@ -148,6 +156,32 @@ class CryptoUiRuntime(QObject):
                 self._revision += 1
                 revision, raw = self._revision, self._full
             self._prepared.emit(revision, raw)
+
+    def interrupt(self, name: str, callback: Callable[[], Any]) -> str:
+        """One explicit node cleanup may replace a queued start and follow an
+        active start. Economic actions retain submit's no-extra-action rule.
+        """
+        if name != 'protocol.node_stop':
+            raise ValueError('CRYPTO_PRIORITY_RELEASE_REQUIRED')
+        launch = False
+        with self._lock:
+            if self._closed:
+                return self._full
+            if self._active == name or self._pending is not None and self._pending[0] == name:
+                return self._full
+            self._pending = (name, callback)
+            self._operation = {'name':name, 'state':'running', 'error':''}
+            self._full = self._attach(self._body, self._operation)
+            self._rail = self._attach(self._rail_body, self._operation)
+            self._revision += 1
+            revision, raw = self._revision, self._full
+            if not self._running:
+                self._running = True
+                launch = True
+        self._prepared.emit(revision, raw)
+        if launch:
+            self._start()
+        return raw
 
     def _run(self) -> None:
         while True:
@@ -166,8 +200,15 @@ class CryptoUiRuntime(QObject):
                     action_error = _result_error(result)
                 except Exception as exc:
                     action_error = _error(exc)
+            overlay = None
             try:
-                if isinstance(result, dict) and {"wallet", "lab", "chart"}.issubset(result):
+                if action and self._action_overlay is not None:
+                    overlay = self._action_overlay(action[0])
+                if overlay is not None:
+                    # An action can publish its result over the last status.
+                    # The next ordinary refresh still reads live state.
+                    payload = {**self._payload, **overlay}
+                elif isinstance(result, dict) and {"wallet", "lab", "chart"}.issubset(result):
                     payload = dict(result)
                 else:
                     payload = self._snapshot()
@@ -193,14 +234,17 @@ class CryptoUiRuntime(QObject):
                 if self._closed:
                     self._running = False
                     return
-                if action:
+                if self._pending is not None:
+                    self._operation = {'name':self._pending[0], 'state':'running', 'error':''}
+                elif action:
                     self._operation = {"name": action[0], "state": "error" if action_error else "done", "error": action_error}
                 full = self._attach(body, self._operation)
                 rail = self._attach(rail_body, self._operation)
                 changed = full != self._full
                 self._body, self._rail_body = body, rail_body
                 self._payload, self._full, self._rail = payload, full, rail
-                self._last_completed = time.monotonic()
+                if overlay is None:
+                    self._last_completed = time.monotonic()
                 self._revision += 1
                 revision = self._revision
                 again = self._pending is not None

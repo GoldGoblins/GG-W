@@ -30,7 +30,7 @@ from backend import gg_native_process_policy as native_policy
 
 
 def process_double():
-    return SimpleNamespace(returncode=73,poll=Mock(return_value=73),kill=Mock(),terminate=Mock(),
+    return Mock(returncode=73,poll=Mock(return_value=73),kill=Mock(),terminate=Mock(),
         stdin=SimpleNamespace(close=Mock()),stdout=SimpleNamespace(close=Mock()))
 
 
@@ -41,8 +41,10 @@ class NativeBroadcastResponseTests(unittest.TestCase):
             def _start_cancelled(self):return False
             def _unchanged(self):pass
             def _owned(self):return True
-        node=Transport();node.rpc_port=1
+            def _process_owner(self):return self.profile
+        node=Transport();node.rpc_port=1;node.profile=object();node._node={'process':object()}
         connection=Mock(sock=None);node._connection=connection
+        node._connection_completed=(connection,node.profile,node._node,node.rpc_port,rpc_transport.time.monotonic())
         connection.getresponse.return_value=SimpleNamespace(status=200,will_close=False,read=lambda maximum:json.dumps(value).encode())
         return node._rpc(method,b'PUBLIC exact batch' if method=='broadcast_tx_sync' else None)
 
@@ -256,7 +258,7 @@ class FixedNativePipeOwnershipTests(unittest.TestCase):
     def test_legacy_restart_cannot_replace_cached_exit_before_retirement(self):
         child=process_double();node={'process':child,'lease':object()}
         with patch.object(legacy,'_nodes',[node]),patch.object(legacy,'_stop_process',side_effect=ValueError('GG_CONSENSUS_STOP_FAILED')) as stop, \
-                patch.object(legacy.subprocess,'Popen') as spawn:
+                patch.object(legacy.stop_control,'popen') as spawn:
             with self.assertRaisesRegex(ValueError,'^GG_CONSENSUS_STOP_FAILED$'):legacy._launch(0)
         stop.assert_called_once_with(0);spawn.assert_not_called();self.assertIs(node['process'],child)
 

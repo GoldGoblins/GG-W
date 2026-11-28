@@ -22,6 +22,32 @@ type ledgerQueryClient struct {
 }
 
 func (client *ledgerQueryClient) Query(ctx context.Context, request *abci.RequestQuery) (*abci.ResponseQuery, error) {
+	if request.Path == "/gg/protocol/local-proposal-work" {
+		backend, ok := client.app.financial.(*financialNativeApplication)
+		version := string(request.Data)
+		if !ok || ctx.Err() != nil || request.Height != 0 || request.Prove || (version != "" && version != "v3") {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_LOCAL_PROPOSAL_WORK_UNAVAILABLE"}, nil
+		}
+		prepare, process := backend.lastPrepare.Load(), backend.lastProcess.Load()
+		if version == "" {
+			legacy := func(sample *financialProposalTiming) *financialProposalWork {
+				if sample == nil {
+					return nil
+				}
+				return &sample.financialProposalWork
+			}
+			return &abci.ResponseQuery{Value: canonical(map[string]any{
+				"schema": "gg.financial.local-proposal-work.v2", "prepare": legacy(prepare), "process": legacy(process),
+			})}, nil
+		}
+		return &abci.ResponseQuery{Value: canonical(map[string]any{
+			"schema":        "gg.financial.local-proposal-work.v3",
+			"prepare":       prepare,
+			"process":       process,
+			"empty_prepare": backend.lastEmptyPrepare.Load(),
+			"empty_process": backend.lastEmptyProcess.Load(),
+		})}, nil
+	}
 	if client.peers != nil && strings.HasPrefix(request.Path, "/p2p/filter/") {
 		if client.peers.allowed(ctx, request.Path) {
 			return &abci.ResponseQuery{Code: 0}, nil

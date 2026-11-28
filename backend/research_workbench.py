@@ -249,12 +249,20 @@ def observation(session, observation_id, start=1, count=80, query='', compact=Fa
                        total_characters=len(row['body']), complete=offset == 0 and len(fragment) == len(row['body']),
                        eof=offset+len(fragment) >= len(row['body']))
     lines = row['body'].splitlines(keepends=True)
+    line_offsets = []
+    position = 0
+    for line in lines:
+        line_offsets.append(position)
+        position += len(line)
     indexes = list(range(start-1, min(len(lines), start-1+count)))
     if query:
         indexes = [i for i, line in enumerate(lines) if str(query).casefold() in line.casefold()][:count]
     if compact:
         important = [i for i, line in enumerate(lines) if re.search(r'(?i)\b(error|fail(?:ed|ure)?|traceback|exception|assertion|timeout)\b', line)]
-        indexes = sorted(set(list(range(min(6, len(lines)))) + important[:24] + list(range(max(0, len(lines)-4), len(lines)))))
+        # Allocate the suffix first so many earlier failures cannot consume the
+        # entire budget before a decisive final error. Sort for display later.
+        indexes = list(dict.fromkeys(list(range(max(0, len(lines)-4), len(lines))) +
+                                    list(range(min(6, len(lines)))) + important[:24]))
     selected = []
     budget = 6000 if compact else 48000
     used = 0
@@ -263,17 +271,29 @@ def observation(session, observation_id, start=1, count=80, query='', compact=Fa
         remaining = budget-used
         if remaining <= 0:
             break
-        text = lines[i][:min(remaining, 512) if compact else remaining]
+        allowed = min(remaining, 512) if compact else remaining
+        in_line = max(0, len(lines[i])-allowed) if compact and i >= len(lines)-4 else 0
+        text = lines[i][in_line:in_line+allowed]
         clipped = len(text) != len(lines[i])
-        selected.append(dict(line=i+1, text=text, clipped=clipped))
+        selected.append(dict(line=i+1, text=text, clipped=clipped,
+                             character_offset=line_offsets[i]+in_line))
         used += len(text)
         complete_lines += int(not clipped)
+    selected.sort(key=lambda item: item['line'])
+    returned = ''.join(item['text'] for item in selected)
+    original_bytes, returned_bytes = len(row['body'].encode('utf-8')), len(returned.encode('utf-8'))
     return _result('OBSERVATION_READY', observation_id=observation_id, session=session,
                    source=row['source'], title=row['title'], version=row['version'], exit_code=row['exit_code'],
                    redacted=bool(row['redacted']), total_lines=len(lines), lines=selected,
                    omitted_lines=len(lines)-complete_lines, complete=complete_lines == len(lines),
+                   total_characters=len(row['body']), returned_characters=len(returned),
+                   omitted_characters=len(row['body'])-len(returned),
+                   content_measurement=dict(original_utf8_bytes=original_bytes, returned_utf8_bytes=returned_bytes,
+                                            saved_utf8_bytes=original_bytes-returned_bytes,
+                                            token_savings=None, scope='Content only; response metadata and billing not measured'),
                    retrieval=dict(operation='observation', session=session, observation_id=observation_id,
-                                  expected_version=row['version'], start=1, count=80))
+                                  expected_version=row['version'], start=1, count=80,
+                                  offset=0, length=16000))
 
 
 def _source_paths(paths, test_module):
@@ -301,6 +321,9 @@ def _source_paths(paths, test_module):
 def _version(paths, test_module):
     paths = _source_paths(paths, test_module)
     digest = hashlib.sha256()
+    # A receipt also depends on the fixed harness which evaluated the tests.
+    harness = Path(__file__).with_name('research_test_runner.py').read_bytes()
+    digest.update(b'research-test-runner\0' + hashlib.sha256(harness).digest())
     total = 0
     for rel in paths:
         path = PROJECT / rel
@@ -337,14 +360,17 @@ def _capture_test(test_module):
     exit_code = None
     # A temporary output file avoids unbounded PIPE memory. Only a bounded
     # prefix is retained; overflow explicitly invalidates the receipt.
-    with tempfile.TemporaryFile() as output:
-        process = subprocess.Popen([sys.executable, '-B', '-m', 'unittest', test_module],
+    with tempfile.TemporaryDirectory(prefix='gg-research-check-') as result_dir, tempfile.TemporaryFile() as output:
+        result_path = Path(result_dir) / 'result.json'
+        run_id = uuid.uuid4().hex
+        harness = Path(__file__).with_name('research_test_runner.py')
+        process = subprocess.Popen([sys.executable, '-B', str(harness), test_module, str(result_path), run_id],
                                    cwd=PROJECT, stdout=output, stderr=subprocess.STDOUT,
                                    env={**os.environ, 'PYTHONIOENCODING': 'utf-8', 'PYTHONUTF8': '1'})
         deadline = time.monotonic() + TEST_TIMEOUT
         try:
             while process.poll() is None:
-                if time.monotonic() >= deadline or output.tell() > MAX_BODY:
+                if time.monotonic() >= deadline or os.fstat(output.fileno()).st_size > MAX_BODY:
                     process.kill()
                     status = 'TIMEOUT' if time.monotonic() >= deadline else 'OUTPUT_LIMIT'
                     break
@@ -366,13 +392,31 @@ def _capture_test(test_module):
                 status = 'INVALID_OUTPUT'
         if status in {'OUTPUT_LIMIT', 'INVALID_OUTPUT'}:
             text = text[:MAX_BODY//2] + '\n[Output incomplete: ' + status + ']\n'
-    if status == 'ERROR':
-        tests = re.search(r'Ran ([0-9]+) tests? in ', text)
-        status = 'PASS' if exit_code == 0 and tests and int(tests[1]) > 0 and re.search(r'(?m)^OK(?:\s|$)', text) else 'FAIL'
-        if not tests or int(tests[1]) == 0:
-            status = 'NO_TESTS'
-        if re.search(r'\bskipped=|\bexpected failures=', text) and status == 'PASS':
-            status = 'INCOMPLETE'
+        if status == 'ERROR':
+            try:
+                if result_path.is_symlink():
+                    raise ValueError('TEST_RESULT_INVALID')
+                with result_path.open('rb') as stream:
+                    raw_result = stream.read(16001)
+                if len(raw_result) > 16000:
+                    raise ValueError('TEST_RESULT_LIMIT')
+                report = json.loads(raw_result.decode('utf-8'))
+                fields = ['tests_run', 'failures', 'errors', 'skipped', 'expected_failures', 'unexpected_successes']
+                if (report.get('schema') != 'gg.research-unittest-result.v1' or
+                        report.get('run_id') != run_id or report.get('module') != test_module or
+                        any(type(report.get(k)) is not int or not 0 <= report[k] <= 1000000 for k in fields)):
+                    raise ValueError('TEST_RESULT_INVALID')
+                if report['tests_run'] == 0:
+                    status = 'NO_TESTS'
+                elif exit_code != 0 or any(report[k] for k in ['failures', 'errors', 'unexpected_successes']):
+                    status = 'FAIL'
+                elif report['skipped'] or report['expected_failures']:
+                    status = 'INCOMPLETE'
+                else:
+                    status = 'PASS'
+            except (OSError, ValueError, TypeError, AttributeError):
+                status = 'INVALID_OUTPUT'
+                text += '\n[Structured test result missing or invalid]\n'
     return status, text, exit_code
 
 
@@ -618,10 +662,43 @@ def snapshot(batch_id='', task=''):
         items = [dict(r) for r in db.execute('SELECT id,position,url,state,note,observation_id FROM wb_items WHERE batch_id=? ORDER BY position LIMIT 512', (selected,))]
         observations = [dict(r) for r in db.execute('SELECT id,session,source,title,exit_code,redacted,created_at FROM wb_observations ORDER BY rowid DESC LIMIT 32')]
         tasks = [r[0] for r in db.execute('SELECT task FROM wb_requirements UNION SELECT task FROM wb_usage ORDER BY task LIMIT 128')]
+    evidence = claims(task) if task else dict(claims=[], total=0, truncated=False)
     return _result('READY', batches=batches, batch_id=selected, items=items, observations=observations,
                    tasks=tasks, requirements=requirements(task), sources=source_states(), usage=usage(task) if task else None,
+                   claims=evidence['claims'], claims_total=evidence['total'], claims_truncated=evidence['truncated'],
                    view_limits=dict(batches=32, observations=32, requirements=64, source_cards=96, source_history=32),
                    execution='AGENT_DRIVEN_EXPLICIT_CLAIMS', automatic_execution=False)
+
+
+def create_claim(task, statement, note=''):
+    from backend import research_evidence
+    return research_evidence.create_claim(task, statement, note)
+
+
+def cite_claim(claim_id, session, observation_id, quote, source_part='DOCUMENT', relation='SUPPORTS', limitation='', offset=None):
+    from backend import research_evidence
+    return research_evidence.cite_claim(claim_id, session, observation_id, quote, source_part, relation, limitation, offset)
+
+
+def claims(task='', limit=96):
+    from backend import research_evidence
+    return research_evidence.claims(task, limit)
+
+
+def delivery_summary(task, batch_id=''):
+    from backend import research_evidence
+    return research_evidence.delivery_summary(task, batch_id)
+
+
+def evaluate_files(suite_path, results_path):
+    from backend import research_evaluation
+    return research_evaluation.evaluate_files(suite_path, results_path)
+
+
+def evaluation_gate(suite_path, results_path, baseline, candidate):
+    from backend import research_evaluation
+    return research_evaluation.evaluate_gate_files(suite_path, results_path,
+        baseline=baseline, candidate=candidate)
 
 
 _OPERATIONS = {
@@ -630,6 +707,9 @@ _OPERATIONS = {
     'retry_source': retry_source, 'observe': observe, 'observation': observation,
     'add_requirement': add_requirement, 'verdict': task_verdict, 'usage': usage,
     'record_usage': record_usage, 'source_event': source_event, 'preflight_skill': preflight_skill,
+    'create_claim': create_claim, 'cite_claim': cite_claim, 'claims': claims, 'delivery_summary': delivery_summary,
+    'evaluate_files': evaluate_files,
+    'evaluation_gate': evaluation_gate,
 }
 
 

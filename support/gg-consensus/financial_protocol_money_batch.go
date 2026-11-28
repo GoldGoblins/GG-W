@@ -12,19 +12,22 @@ import (
 )
 
 type protocolAccountDelta struct {
-	address                         string
+	checkedAddress                  string
 	balance, nonce, originalBalance uint64
 	exists, wasPresent, dirty       bool
 }
 
 type protocolMoneyBatch struct {
-	tree        financialAccountTree
-	rows        map[string]*protocolAccountDelta
-	count, fees uint64
+	tree                        financialAccountTree
+	lookup                      func(context.Context, string) (Account, bool, error)
+	rows                        map[string]*protocolAccountDelta
+	count, fees                 uint64
+	volume                      financialAtomicVolume
+	requireRegisteredRecipients bool
 }
 
 func newProtocolMoneyBatch(tree financialAccountTree) *protocolMoneyBatch {
-	return &protocolMoneyBatch{tree: tree, rows: map[string]*protocolAccountDelta{}, count: tree.root.link.Count}
+	return &protocolMoneyBatch{tree: tree, lookup: tree.get, rows: map[string]*protocolAccountDelta{}, count: tree.root.link.Count}
 }
 
 func (batch *protocolMoneyBatch) account(ctx context.Context, address string) (*protocolAccountDelta, error) {
@@ -34,13 +37,13 @@ func (batch *protocolMoneyBatch) account(ctx context.Context, address string) (*
 	if len(batch.rows) >= 2*financialMaxTransactions {
 		return nil, errFinancialAccount
 	}
-	account, exists, err := batch.tree.get(ctx, address)
+	account, exists, err := batch.lookup(ctx, address)
 	if err != nil {
 		return nil, err
 	}
-	row := &protocolAccountDelta{address: address, exists: exists, wasPresent: exists}
+	row := &protocolAccountDelta{checkedAddress: address, exists: exists, wasPresent: exists}
 	if exists {
-		balance, ok := financialAccountAmount(account.Balance, batch.tree.rules.MaxTotal)
+		balance, ok := financialAccountAmount(account.Balance, batch.tree.rules.limit())
 		if !ok {
 			return nil, errFinancialAccount
 		}
@@ -48,6 +51,13 @@ func (batch *protocolMoneyBatch) account(ctx context.Context, address string) (*
 	}
 	batch.rows[address] = row
 	return row, nil
+}
+
+func (row *protocolAccountDelta) finalAccount(address string) (addressCheckedAccount, error) {
+	if (row.checkedAddress == "" || address != row.checkedAddress) && !financialAccountAddress(address) {
+		return addressCheckedAccount{}, errFinancialAccount
+	}
+	return addressCheckedAccount{Address: address, Balance: strconv.FormatUint(row.balance, 10), Nonce: row.nonce}, nil
 }
 
 func (batch *protocolMoneyBatch) apply(ctx context.Context, envelope Envelope, fee uint64) (string, error) {
@@ -89,10 +99,13 @@ func (batch *protocolMoneyBatch) apply(ctx context.Context, envelope Envelope, f
 	if err != nil {
 		return "", err
 	}
+	if !to.exists && batch.requireRegisteredRecipients {
+		return "REJECTED_UNREGISTERED_RECIPIENT", nil
+	}
 	if !to.exists && batch.count >= batch.tree.rules.MaxAccounts {
 		return "REJECTED_ACCOUNT_LIMIT", nil
 	}
-	if to.balance > batch.tree.rules.MaxTotal || amount > batch.tree.rules.MaxTotal-to.balance {
+	if to.balance > batch.tree.rules.limit() || amount > batch.tree.rules.limit()-to.balance {
 		return "REJECTED_FUNDS", nil
 	}
 	if fee > economicMaxUint-batch.fees {
@@ -108,6 +121,7 @@ func (batch *protocolMoneyBatch) apply(ctx context.Context, envelope Envelope, f
 	to.balance += amount
 	to.dirty = true
 	batch.fees += fee
+	batch.volume = batch.volume.add(financialAtomicVolume{low: amount})
 	return "APPLIED", nil
 }
 
@@ -140,8 +154,11 @@ func (batch *protocolMoneyBatch) finishWithWorkspaceLimit(ctx context.Context, l
 				if phase == 0 && !debit || phase == 1 && debit {
 					continue
 				}
-				var err error
-				next, err = next.set(ctx, Account{Address: address, Balance: strconv.FormatUint(row.balance, 10), Nonce: row.nonce})
+				account, err := row.finalAccount(address)
+				if err != nil {
+					return batch.tree, err
+				}
+				next, err = next.setWithCheckedAddress(ctx, account)
 				if err != nil {
 					return batch.tree, err
 				}

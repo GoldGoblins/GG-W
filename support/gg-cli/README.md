@@ -22,6 +22,293 @@ walletproven, utan Qt/Solders/Pillow. AI-signerpublicering ingick inte i det
 Linuxprovet. En fysisk Termux-enhet är ännu inte testad.
 Androids native paketbyggen och terminalflöde är därför inte verifierade här.
 
+## Börja här med DAGoblin TESTNET
+
+Den finansiella kedjan använder **`protocol.*`**, signerad TESTNET-genesis,
+verifierade SDK-certifikat och beständiga skyddade profiler. Samma CLI kan
+köra en validator, en full replika eller en LIGHT-klient. LIGHT har ingen
+rösträtt och behöver en uttryckligen betrodd signerad relayadress.
+De äldre `lan.*`, `dag.test` och `network.test` som beskrivs längre ned är
+separata testlägen. CLI visar den certifierade regelversionen, exempelvis v9,
+från samma kedja och redan verifierade genesis.
+
+Vanlig start i en terminal visar en numrerad meny: välj **Light** eller
+**Vanlig nod**, status, wallets, resursinställningar och frånkoppling.
+Menyn erbjuder även **Skicka tokens**, **Betalningshistorik/kvitton**,
+**Skapa wallet** och **Walletregistrering/status**. Betalning granskas och
+godkänns i samma flöde. Kvittokontroll sänder aldrig originalet igen.
+Ny walletregistrering är avgiftsfri med lokalt engångsarbete efter en
+certifierad aktivering av v8 eller senare regler. Registreringen startar ingen fortsatt mining. Den befintliga
+genesis och äldre konton bevaras.
+Menyval 14 förbereder en ny enhet från betrodda offentliga nätverksfiler.
+Värdens menyval 17 exporterar filerna; 15 och 16 parar eller tar bort enheten.
+Menyval 18 återansluter samma sparade nätverk utan att sända betalningar igen.
+Light har begränsad automatisk återanslutning vid transportavbrott. En vanlig
+nod får synka sin historik färdigt. Menyval 19 och 20 startar respektive stoppar
+ett uttryckligen bekräftat, tidsbegränsat miningjobb på en egen fullnod.
+För Light finns poolarbete i 21 och stopp i 22. Välj egen registrerad wallet,
+granska poolens signerade provision och bekräfta körtiden. Pooloperatören
+ansvarar för utbetalningarna; räknade andelar är inga betalningskvitton.
+Menyval 23 hanterar egen pool, delning, certifierade inkomster och skyddade
+utbetalningar med separat engångssändning och kvittokontroll. Menyval 24
+registrerar en egen producent efter granskning av engångsarbete och avgift.
+Menyval 25 hanterar certifierad nätverksstyrning, medlemsval, offentliga förslag
+och egna röster. En vanlig fullnod kan dela en producentcertifierad
+anslutningsfil; det tilldelar ingen rösträtt. Desktop visar samma funktioner.
+Stöd för efterföljande ändringar av den kända walletpolicyn finns i samma
+förslagsflöde. Varje nytt förslag binds till certifierad regelversion och
+föregående beslut; ingen adminwallet ersätter röstvikt eller beredskap.
+Stödet är verifierat offline och ännu inte aktiverat på testkedjan. Se
+[walletpolicyns versionsgräns](../../knowledge/dagoblin-wallet-registration.md).
+Proofreläets LOW- och SERVER-lägen delar en ändlig anropskvot per
+autentiserad identitet över samtidiga anslutningar och återanslutningar.
+En redan uttömd anslutnings- eller identitetskvot får inte förbruka reläets
+gemensamma kvot. Detta är lokalt överbelastningsskydd; ingen konsensusregel
+eller garanti för rättvis leverans under varje angrepp ändras.
+
+För ett tidsatt prov kan ett relä med `accept_accounts=true` använda
+`auto_forward=false`. Reläet sparar signerade original så att kön kan
+kontrolleras före arbetsstart. När en lokal kö och reläkön körs på varsin
+ägd producentplats kan båda väljas i samma körning.
+
+```text
+: protocol.mine_start {"producer_slots":[0,1],"duration_seconds":120,"compute":"CPU_GPU","produce_empty":false}
+```
+
+Platserna delar nodens resursbudget och GPU-kö. Varje plats följer sin
+egen väntan på certifikat och sina tidigare sändningsförsök.
+Reläplatsen arbetar med den aktiva reläsessionen och dess kö vid start.
+När reläet stängs fortsätter den lokala producentplatsen.
+
+På en ansluten validator eller replika läser `protocol.proposal_observation {}`
+den egna kärnans senaste arbetsprov från ABCI `PrepareProposal` och
+`ProcessProposal`. Varje prov har förslagets höjd, storlek i ABCI-byte,
+exekveringstid, lagringstid och utfall. Tomma pulser kan visas i egna fält
+`empty_prepare` och `empty_process`, så att senaste prov med paket går att läsa
+efter en tom puls. `started_unix_ns` anger den lokala starttiden och `lock_wait_ns`
+är väntan på läslåset. Varje fält gäller det senast avslutade anropet i den fasen.
+Nyare kärnor visar antal först kontrollerade paket och
+varför paket avvisades i det steget, inklusive avvikande epok eller arbetsankare.
+Under `certified_commit` visas höjd och runda från det
+senast verifierade certifikatet i samma nodprocess. Jämför höjderna före
+korrelation. ABCI-storleken mäts före SDK-transportens komprimering.
+
+På en redan ansluten Light-klient läser `protocol.traffic_status {}` den
+befintliga klientprocessens kumulativa `sent_bytes`, `received_bytes` och
+`requests`, som exakta decimalsträngar. Själva statusfrågan är lokal och
+sänder inget till nätverket. Äldre native-versioner utan funktionen svarar
+att mätningen saknas; klienten provar inte ett okänt nätverksanrop.
+Räknarna sitter under SDK-krypteringen och inkluderar dess handskakning och
+ramning. De mäter TCP-strömmens data, utan TCP/IP-pakethuvuden eller
+återsändningar. Lokala processrör, CLI-utskrifter och andra P2P-anslutningar
+ingår inte. Detta är mätdata, inget betalnings- eller konsensusbevis.
+För en egen betalning jämförs före/efter på samma process och nodepok,
+med den befintliga klientvägen utan global bakgrundsbevakning. Saknas ett
+slutprov är mätningen ofullständig. Signerat original, kvittolatens, CPU
+och uppmätt processminne måste redovisas separat; en profilgräns är ingen
+uppmätt minnestopp.
+
+För publika transaktionspaket finns även en separat lokal ingång som inte
+startar walletservice, SDK-verifierare eller anslutning:
+
+```text
+python gg-cli.py --carrier discover
+python gg-cli.py --carrier pack --kind payment --pin pin.json --input original.json --output paket.txt
+python gg-cli.py --carrier unpack --pin pin.json --input paket.txt --output mottaget.json
+```
+
+`--kind operation` stöder signerade protokollauktorisationer och `--kind proof`
+publika SDK-bevisdokument. Den lokalt betrodda pinnade nätverksfilen väljs
+oberoende av mottagna paket. Originalets bytes bevaras. Ett återsammansatt
+bevis är fortfarande **UNVERIFIED** tills befintlig SDK-verifiering genomförts;
+`REASSEMBLED` betyder ingen betalning, saldoändring eller konsensus.
+
+Verifiera ett sparat betalningskvitto med SDK:t och en i förväg betrodd
+nätverkspin. Använd kvittofilen från `protocol.proof` med `kind` satt till
+`receipt` och ange transaktions-ID:t från ditt eget original.
+
+```text
+python gg-cli.py --json --command protocol.receipt_verify --args '{"pin_path":"pin.json","proof_path":"kvitto.json","transaction_id":"<64 hextecken>"}'
+```
+
+Svaret innehåller verifierat utfall, certifikathöjd och regelversion. Kontrollen
+sker lokalt med det installerade SDK:t utan att öppna någon nodprofil.
+
+Läs en befintlig lokal testnätsjournal från en separat GG-CLI genom att ge
+`testnet_root` den absoluta sökvägen till journalens arbetskatalog. GG-CLI
+läser den katalogens signerade topologi och verifierar bevis mot dess nätverkspin.
+
+```text
+python gg-cli.py --json --command protocol.scan_search --args '{"query":"526","testnet_root":"C:/sokvag/till/dagoblin-local-testnet"}'
+```
+
+`testnet_root` stöds också av `protocol.scan_overview`, `protocol.scan_wallet`,
+`protocol.scan_receipt` och `protocol.scan_inclusion`. Ett kvitto som hämtas med
+`protocol.scan_receipt` visar `SDK_VERIFIED_RECEIPT` efter verifiering. När
+`testnet_root` är angiven begränsas hela läsningen till den katalogen.
+
+Ange också `proof_path` i `protocol.scan_receipt` för att spara hela det
+publika kvittobeviset. Använd blockhash, radens `index` och `transaction_id`
+från blockets sökresultat. Filen kan sedan kontrolleras med
+`protocol.receipt_verify` och en separat betrodd nätverkspin. Välj ett nytt
+filnamn för varje export.
+
+```text
+python gg-cli.py --json --command protocol.scan_receipt --args '{"block_hash":"<blockhash>","index":0,"transaction_id":"<transaktions-id>","testnet_root":"C:/sokvag/till/dagoblin-local-testnet","proof_path":"kvitto.json"}'
+```
+
+För signerade inkluderingstider kan `protocol.scan_inclusion` läsa den
+befintliga journalen mot ett sparat certifikat från mätfönstret. Kör
+`protocol.proof kind=certificate path=fonsterslut.json` i den anslutna
+GG-CLI:n när fönstret slutar. Filen innehåller det verifierade publika
+certifikatet. En befintlig fil skrivs aldrig över.
+
+```text
+python gg-cli.py --json --command protocol.scan_inclusion --args '{"start":"388","limit":1,"include_sdk_window":true,"certificate_path":"fonsterslut.json"}'
+```
+
+Varje sida täcker högst 16 DAG-block och kan följa högst 128 SDK-höjder
+bakåt från certifikatet. Journalen behöver vara tillgänglig för lokal läsning.
+Använd samma slutcertifikat för alla sidor som ska ingå i en mätning.
+Stäm av att alla positioner mellan de certifierade starträknarna och
+sluträknarna finns med. Summera utförda betalningar från DAG-raderna.
+SDK-fönstret täcker bara höjderna från den första till den sista inkluderings-
+höjden på sidan. Betrakta SDK-höjder som ingen sida täcker som okända.
+Inkluderingstiden kommer från det signerade SDK-blocket. Nodens lokalt
+observerade certifieringstid mäts separat.
+
+Vid osäker diskåterställning, håll signeraren stoppad och jämför två
+offentliga SDK-bevis med en nätverkspin som valts i förväg.
+
+```text
+python gg-cli.py --json --command protocol.recovery_review --args '{"pin_path":"pin.json","reference_path":"separat-checkpoint.json","recovered_path":"atervunnen-checkpoint.json"}'
+```
+
+Hämta referensbeviset från en autentiserad källa utanför den återställda
+diskbilden. CLI verifierar båda bevisen från genesis med SDK:t utan att
+öppna profiler, skriva till kommittécachen eller ansluta en nod. Ett äldre
+återställt bevis ligger efter referensen. Om det återställda beviset ligger
+före referensen krävs ytterligare historikbevis för att jämföra kedjorna.
+Även en matchning i höjd, block och tillståndsrot lämnar signering spärrad i
+det här kommandot. Återuppta signering först när senaste signeringsjournal
+och betrodd kvorumkontext har fastställts.
+
+GG2 återanvänder den gamla fragmentkodningen med en uttryckligen separat
+version och ändliga gränser. Standardpaket på 96 bytes blir 132 ASCII-tecken plus
+radslut i filen. MTU 64–512 stöds. Ett maximalt bevis på 256 KiB vid MTU 64 kräver omkring
+20 171 paket; det är ett storleksprov, ingen snabb radioöverföring. Transportens
+standardlivslängd är sju dagar, inte en ändrad giltighetstid för transaktionen
+eller ett tillstånd att hålla en bakgrundssändare igång. Dubblettcachen är
+begränsad och ligger i RAM; ekonomisk engångsinlämning ligger fortsatt i
+befintliga skyddade journaler och native-nonceregler.
+
+Upptäckt inventerar passivt och håller okänd hårdvara som **PRESENT_UNVERIFIED**.
+Registrerade adapterprofiler kan ange paketgräns och kodning; förbindelseplaner
+skiljer rå payload-MTU från fysisk kodningskostnad. Denna ingång öppnar inte
+serieport, sänder SMS/radio, spelar in ljud eller vidarebefordrar automatiskt
+till kedjan. KISS-hjälparna är bara inramning, inte AX.25-adressering eller
+verifierad TNC-kompatibilitet. Drivrutinsanslutning, explicit gatewayinlämning
+och fysiska telefon-/radioprov återstår. Se
+[jämförelsen med Kaspa, Solana, Sui och Bitchat](../../knowledge/research/dagoblin/network-and-offline-comparison-2026-11-15.md).
+Det gemensamma interna adaptergränssnittet i `backend.gg_carrier_link` väljer
+deterministiskt bland källregistrerade **redan öppna** adapterhandtag. Binär-,
+text- och KISS-strömmar kan läsas i delar via `backend.gg_carrier_stream`.
+Paketstorleken minskas automatiskt för adapterns verifierade payloadgräns och
+kodningens värsta kostnad för längdfält, base64 eller escaping. Ett upptäckt
+nätverkskort eller en COM-port blir aldrig ett sådant handtag automatiskt.
+
+Adapterns ägare ansvarar för exakt godkänt mål, färsk behörighetskontroll,
+avbrytbar I/O och fysisk stängning. Överföringen lånar handtaget exklusivt för
+ett dokument och en ändlig deadline; en obligatorisk callback binder originalet
+varaktigt före första skrivning enligt ägarens befintliga journalpolicy.
+Detta interna gränssnitt är ännu inte kopplat till fysisk drivrutinsöppning
+eller en ny aktiv CLI-funktion. Korta skrivningar, timeout eller fel efter
+ett skrivförsök ger **OUTCOME_UNKNOWN**, utan automatisk länkväxling eller
+omsändning. `CARRIER_WRITTEN` är enbart lokal skrivning, inte `APPLIED`.
+
+När en betrodd nätverksplan redan sparats finns även direktkommandon:
+
+```text
+python gg-cli.py --menu
+python gg-cli.py --connect light
+python gg-cli.py --connect node
+```
+
+Båda lägena dimensionerar CPU, trådar och minnesgräns efter enheten och dina
+sparade inställningar vid anslutning. Vanlig nod är en replika utan automatisk
+mining eller rösträtt. Varje läge behåller sin egen nodhistorik och använder
+samma wallet. En helt ny enhet behöver fortfarande betrodd bootstrap och egen
+skyddad identitet enligt operatörsguiden. `--tui` öppnar den tidigare fulla
+terminalvyn. Se [gränssnittskontraktet](../../knowledge/dagoblin-interface-contract.md).
+
+Kontrollera installationen och läs aktuell lokal nodstatus:
+
+```text
+python gg-cli.py --check --json
+python gg-cli.py --json --command protocol.status
+```
+
+Kontrollen installerar inget och startar inga noder. Pythonberoenden och en
+versions- och källverifierad nativekärna är två olika förutsättningar. En
+installerad GG Desktop-kärna hos samma användare kan återanvändas. Terminalens
+UI-/wallettillstånd ligger separat från Desktop. Skyddade DAGoblin-profiler
+använder enhetens gemensamma profillager med dess ägar- och signerarlås;
+samma identitet får inte startas som två nya noder. En ny enhet
+bygger nativekärnan uttryckligen, när dess byggförutsättningar finns:
+
+```text
+python support/gg-consensus/install_toolchain.py --native-only
+```
+
+Bygget kan hämta versionsbundna byggberoenden. Linux/Termux kräver en separat
+installerad Go-kompilator med minst versionen i
+`support/gg-consensus/toolchain.json`; Windows följer samma fils verifierade
+verktygskedja. Android/arm64 är fortfarande experimentellt. Att bygga en ZIP
+eller korskompilera kärnan bevisar inte körning på en telefon.
+
+Följ [operatörsceremonin](../../knowledge/dagoblin-protocol-operators.md) för
+egna lokala profiler, gemensam granskad genesis, alla väljares acceptanser,
+bootstrap, telefonens klientkort och relayns allowlista. När en lokal
+`protocol.start_plan` har skapat en validerad plan kan den hållas i foreground
+under ett ändligt prov:
+
+```text
+python gg-cli.py --foreground --duration-seconds 60 --command "protocol.run path=ceremony/my-run/run.json"
+```
+
+För att fortsätta ge kontokommandon medan noden kör används samma interaktiva
+session i en riktig terminal:
+
+```text
+python gg-cli.py --interactive --view network --command "protocol.run path=ceremony/my-run/run.json"
+```
+
+`:` öppnar kommandoraden. Öppna konto, granska och signera där i samma session;
+en fristående engångsprocess behåller inte en tidigare granskningsavsikt.
+Profiler med olika lösenord kan först öppnas en i taget med
+`--interactive --command "protocol.owner_open profile=MyOwner"` och därefter
+`:protocol.validator_open profile=MyValidator`, `:protocol.account_open profile=MyAccount`
+och `:protocol.run path=ceremony/my-run/run.json`. Dold upplåsning sker lokalt.
+En färsk portabel `protocol.run` använder annars samma upplåsningsflöde för
+de profiler som planen öppnar. Lösenord lagras inte i CLI-argument eller historik.
+
+För en uttryckligen vald, redan installerad kärna stöds miljövariabeln
+`GG_CONSENSUS_TOOLS` med absolut verktygskatalog. Samma käll-, kvitto- och
+binärkontroller gäller; detta installerar eller kopierar ingen kärna.
+
+Kör skyddade profilkommandon i en riktig terminal utan `--json` för synlig
+bekräftelse och dold lösenordsinmatning när plattformen kräver det. Skriv
+aldrig lösenord eller seed i kommandot. Ctrl+C eller tidsgränsen stänger bara
+den egna processens runtime; profiler och signerad historik bevaras.
+Ett separat engångskommando styr inte en redan körande CLI-process.
+
+En lokal miljö med signerade adresser på `127.0.0.1` kan inte göras till
+mobil-/LAN-nät genom att redigera bootstrapfilen. Varje ny enhet behöver sin
+egen skyddade identitet och rätt signerade nätverksunderlag. Kvitterad
+inlämning räknas inte som utförd betalning: kräv verifierat `APPLIED`-kvitto
+och kontobevis mot samma genesis. Gamla fysiska LAN-prov är inte ett
+godkännande av dagens v7-runtime på Linux eller Termux.
+
 ## Starta från checkout eller käll-ZIP
 
 Python 3.10 eller senare behövs. Packa upp ZIP-filen och öppna dess huvudmapp.
@@ -356,6 +643,20 @@ python support/dagoblin/analyze.py --json
 python support/dagoblin/analyze.py --input capacity.json
 ```
 
+För körda TESTNET-prov tar operationen `certified_observation_window`
+verifierade räknarställningar från samma nod med monotona tidsavstånd från
+provstart. En ökning som kan ha inträffat i flera sekunder ger osäkra
+sekundvärden. Ett oförändrat certifierat tillstånd kan belägga ett uppehåll.
+`protocol.status` och CLI:ns förgrundsrapport visar
+`certified_observed_monotonic_ns` för färska SDK-avläsningar tillsammans
+med certifikathöjd, genesis och tillståndsrot. Använd samma nod och
+anslutningsgeneration under fönstret. Upprepade rapporter med samma
+avläsningstid är en enda mätpunkt.
+Med `allow_boundary_brackets: true` får den första mätpunkten ligga före
+fönstret och den sista efter det. `certified_deltas_within_window` anger
+minsta och största möjliga ökning i själva fönstret. En ökning som korsar
+en gräns räknas bara i den övre gränsen.
+
 Den skiljer Gbit/s, Gib/s och GiB/s och räknar på länk, signerare/verifierare,
 disk och minnesfönster. Exakta rationaltal visas som strängar. Resultaten är
 villkorade kapacitetsscenarier, inte uppmätt TPS. Bytebaserade tak och estimat
@@ -413,8 +714,9 @@ I den signerade monetära LAN-sessionen kan kommandot
 dela den offentliga betalningsfilen i högst åtta egna block. Filens schema är
 `gg.financial.signed-payments.v1`; kontosignaturer och nätverksankare kontrolleras.
 Producentens lokala index måste tillhöra den egna skyddade nodprofilen.
-Originalen lagras atomiskt före sändning. Ett återförsök med samma väntande
-betalningar återanvänder exakt samma original. Kö- eller mempoolsvar innebär
+Originalen lagras atomiskt före sändning. Ett förbrukat sändningsförsök
+upprepas inte; vid förlorat svar undersöks det befintliga originalets
+certifierade utfall. Kö- eller mempoolsvar innebär
 inte att betalningarna utförts: använd SDK-certifierat kontotillstånd och
 verifierade kvitton. Privata nycklar ska inte ingå i betalningsfilen.
 Detta är ett begränsat privat LAN-flöde; kapacitetsmålet och publik drift är
@@ -454,3 +756,36 @@ Verifierade leverantörssidor:
 [psutil](https://pypi.org/project/psutil/),
 [PyCryptodome 3.23.0](https://pypi.org/project/pycryptodome/3.23.0/),
 [solders 0.29.0](https://pypi.org/project/solders/0.29.0/).
+### Externa signerare och skyddad överlämning
+
+`examples/native_payment.py` kan skapa ett native-v7-original med en extern
+signeringsfunktion. Funktionen får bara bytes att signera; privata nycklar
+behöver inte lämnas till GG. Kodexemplet hanterar inte plånbokens lagring,
+användarens betalningsgranskning eller ägarskapet över en nonce.
+
+Den gemensamma Python-kärnan erbjuder nu `ExternalDocumentJournal` i
+`backend.gg_external_payment_sender` och `OwnedLightExternalPaymentRelay` i
+`backend.gg_external_payment_relay`. Journalen behåller det exakta signerade
+originalet och synkar ett förbrukat sändningsförsök före första överlämningen.
+Ett förlorat svar ger ett oklart utfall som ska undersökas med kvittobevis.
+En ny nonce eller automatisk omsändning får inte användas som felåterhämtning.
+Mottagarens lagringskvitto betyder inte att betalningen är `APPLIED`.
+
+Anroparen måste äga en redan startad autentiserad `LightProtocolNode`, dess
+profiler och en uttrycklig `OwnedPublicVerification`. Samma absoluta deadline
+(högst 60 sekunder), samma verifierarinstans och journalens exakta
+`cancellation`-händelse binds till hela betalningsförsöket. Konstruera adaptern
+och anropa journalen inom verifierarens `activated()`-scope. Stäng först
+adaptern och verifieraren, därefter journalen och den egna noden. Om stängning
+ger `STOP_PENDING` ska de exakta resurserna behållas tills avvecklingen är
+bekräftad. En vanlig adapterstängning lämnar den befintliga LIGHT-transporten
+öppen; avbrott under ett osäkert IPC-anrop kan göra just den transporten
+obrukbar. Den ersätts inte automatiskt.
+
+Den nya journalens skydd mot filutbyte kräver för närvarande Windows.
+På andra plattformar avvisas skapandet; detta begränsar inte befintliga
+GG-CLI-konton eller det fristående kodexemplets format. Den nya adapterns
+verkliga transport- och betalningsacceptans redovisas separat från källproven.
+Den ersätter inte heller granskningen av LIGHT-nodens befintliga uppstarts-
+och certifikathantering. Hjälparna ger ingen ny rösträtt, endpoint, automatisk
+bakgrundskörning eller rätt att skapa en ny genesis.

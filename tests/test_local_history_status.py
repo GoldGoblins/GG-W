@@ -94,6 +94,34 @@ class LocalHistoryStatus(unittest.TestCase):
         self.assertEqual(history.normalize_observation(value, GENESIS, 'REPLICA', running=True, now=12)['state'], 'STALE')
         self.assertEqual(history.normalize_observation(value, GENESIS, 'REPLICA', running=False, now=12)['state'], 'UNAVAILABLE')
 
+    def test_checkpoint_and_suffix_reports_require_verified_history_and_a_matching_view(self):
+        source = dict(report(), mode='CHECKPOINT_AND_SUFFIX',
+            full_replay_required_on_cold_start=False, checkpoint_trusted=True)
+        value = history.observation(source, GENESIS, 'REPLICA', running=True, observed_at=10, now=12)
+        self.assertEqual(value['state'], 'READY')
+        self.assertEqual(value['report'], source)
+        self.assertEqual(value['archive_health_basis'], 'CHECKPOINT_SDK_JOURNAL_AND_READ_TIME_CHECKS')
+        self.assertIs(value['is_sdk_certificate'], False)
+        self.assertIs(value['is_peer_contact'], False)
+        self.assertEqual(history.normalize_observation(value, GENESIS, 'REPLICA', running=True, now=12), value)
+        self.assertEqual(history.normalize_observation(value, GENESIS, 'REPLICA', running=True, now=16)['state'], 'STALE')
+
+        for field, replacement in (('verified_through', '0'), ('checkpoint_trusted', False),
+                ('checkpoint_trusted', 1), ('full_replay_required_on_cold_start', True)):
+            with self.subTest(field=field, replacement=replacement):
+                checked = history.observation(dict(source, **{field: replacement}), GENESIS, 'REPLICA',
+                    running=True, observed_at=10, now=12)
+                self.assertEqual(checked['state'], 'UNAVAILABLE')
+                self.assertIsNone(checked['report'])
+
+        for field, replacement in (('archive_health_basis', 'LAST_FULL_REPLAY_AND_READ_TIME_CHECKS'),
+                ('is_sdk_certificate', True), ('is_peer_contact', True), ('report', report())):
+            with self.subTest(field=field):
+                checked = history.normalize_observation(dict(value, **{field: replacement}), GENESIS,
+                    'REPLICA', running=True, now=12)
+                self.assertEqual(checked['state'], 'UNAVAILABLE')
+                self.assertIsNone(checked['report'])
+
     def test_owned_query_failure_clears_previous_report_and_restart_binds_exact_process(self):
         node = object.__new__(OwnedProtocolNode)
         process = object()

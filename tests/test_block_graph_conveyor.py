@@ -98,6 +98,72 @@ ApplicationWindow {
         assert len({str(js('proposerColor('+str(index)+')')) for index in range(8)})==8
         bad=data(16);bad['parallel_dag']['block_graph']['producer_count']=17;publish(bad)
         assert not graph.property('supportedTopology') and graph.property('shownCount')==0
+
+        # Certified windows compact their producer indices independently of the roster.
+        producer_a,producer_c=digest(3,100),digest(3,102)
+        first,second,third=(digest(3,index) for index in (1,2,3))
+        roster=[{'index':index,'producer_key':key,'display_name':name} for index,key,name in
+                [(0,producer_a,'A'),(1,digest(3,101),'B'),(2,producer_c,'C')]]
+        certified=[]
+        for index,(identifier,proposer,parents) in enumerate([
+                (first,1,[digest(3,0)]),(second,0,[first]),(third,1,[first,second])],1):
+            certified.append({'hash':identifier,'height':str(index),'rank':str(index),
+                'layout_rank':index-1,'producer_sequence':str(index),'canonical_index':str(index),
+                'certificate_height':'100','parent_hashes':parents,'state':'SDK_CERTIFIED',
+                'proposer_index':proposer,'transaction_count':1,'applied':'1','rejected':'0',
+                'sdk_admission_verified':True,'canonical_membership_verified':True})
+        publish({'parallel_dag':{'mode':'FINANCIAL_SDK_CERTIFIED_VIEW','protocol_network':{'active':False},
+            'producers':roster,'block_graph':{'topology':'SDK_CERTIFIED_DAG_SUMMARY_WINDOW',
+            'stale':True,'producer_count':2,'producer_identities':[roster[0],{**roster[2],'index':1}],
+            'blocks':certified,'edges':[{'from':third,'to':first}]}},'ui_operation':{}})
+        wait(25)
+        assert graph.property('edgeCount')==3
+        assert js('producerColorIndex(1)')==2
+        js('selectBlock('+json.dumps(second)+')')
+        markers={item.property('blockHash'):item for item in descendants(graph) if item.objectName()=='relationBlock'}
+        marker=next(child for child in markers[first].childItems() if child.objectName()=='relationBlockMarker')
+        assert marker.property('color')==markers[first].property('producerColor')
+        assert js('nodeItem('+json.dumps(first)+').children.find(function(item){return item.objectName==="relationBlockMarker"}).border.width')==0
+        applied_bars=[item for item in descendants(dashboard) if item.objectName()=='dagMeasurementBar' and item.property('kind')=='applied']
+        assert [item.property('barColor') for item in applied_bars]==[markers[identifier].property('producerColor') for identifier in (first,second,third)]
+        edges={(item.property('fromHash'),item.property('toHash')):item for item in descendants(graph) if item.objectName()=='relationEdge'}
+        assert set(edges)=={(first,second),(first,third),(second,third)}
+        assert not edges[first,second].property('emphasized') and edges[second,third].property('emphasized')
+        assert not edges[first,third].property('emphasized')
+        for (parent,child),edge in edges.items():
+            path=next(item for item in edge.children() if item.property('strokeColor') is not None)
+            color=path.property('strokeColor')
+            color.setAlpha(255)
+            direct=parent==second
+            assert edge.property('selectedRelation')==direct
+            if direct:
+                assert color.red()>color.green() and color.red()>color.blue()
+            else:
+                assert color==markers[parent].property('producerColor')
+        js('resumeLive()')
+        assert all(not edge.property('selectedRelation') for edge in edges.values())
+
+        # One observation can add several certified proofs in one scene update.
+        # The retained geometry should move by animation over the full distance.
+        burst=certified.copy()
+        for index in range(4,12):
+            burst.append({**burst[-1], 'hash':digest(3,index), 'height':str(index),
+                'rank':str(index), 'layout_rank':index-1, 'producer_sequence':str(index),
+                'canonical_index':str(index), 'parent_hashes':[burst[-1]['hash']]})
+        publish({'parallel_dag':{'mode':'FINANCIAL_SDK_CERTIFIED_VIEW',
+            'protocol_network':{'active':True},'producers':roster,
+            'block_graph':{'topology':'SDK_CERTIFIED_DAG_SUMMARY_WINDOW','stale':False,
+                'producer_count':2,'blocks':burst}},'ui_operation':{}})
+        assert graph.property('_flowOffset')>6*graph.property('pointPitch')
+        assert graph.property('animationRunning')
+        assert graph.property('edgeCount')==11
+        js('selectBlock('+json.dumps(first)+')')
+        assert graph.property('highlightedCount')>3
+        for edge in descendants(graph):
+            if edge.objectName()=='relationEdge':
+                outgoing=edge.property('fromHash')==first
+                assert edge.property('emphasized')==outgoing
+
         assert not warnings,warnings
         print(json.dumps({'status':'PASS','software_only':True,'source':'Synthetic public topology fixture',
             'actual_supplied_keys_preserved':128,'dynamic_producer_counts':[8,16],

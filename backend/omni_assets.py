@@ -29,11 +29,25 @@ NATIVE_SOL='solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp/native:SOL'
 def db(write=False):
     with _LOCK:
         ROOT.mkdir(parents=True,exist_ok=True)
-        connection=sqlite3.connect(ROOT/'omni.sqlite3',timeout=5)
+        connection=sqlite3.connect(ROOT/'omni.sqlite3',timeout=0)
         connection.row_factory=sqlite3.Row
-        connection.execute('PRAGMA journal_mode=WAL')
-        connection.execute('PRAGMA foreign_keys=ON')
-        connection.executescript('''
+        try:
+            deadline=time.monotonic()+5
+            while True:
+                try:
+                    connection.execute('PRAGMA journal_mode=WAL').fetchone()
+                    break
+                except sqlite3.OperationalError as error:
+                    remaining=deadline-time.monotonic()
+                    # SQLite's busy handler can decline to wait during a
+                    # journal-mode change if a peer still holds a read lock.
+                    code=getattr(error,'sqlite_errorcode',0) & 0xff
+                    if code!=sqlite3.SQLITE_BUSY or remaining<=0:
+                        raise
+                    time.sleep(min(.05,remaining))
+            connection.execute('PRAGMA busy_timeout=5000')
+            connection.execute('PRAGMA foreign_keys=ON')
+            connection.executescript('''
           CREATE TABLE IF NOT EXISTS networks(id TEXT PRIMARY KEY,body TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY,chain_id TEXT NOT NULL REFERENCES networks(id),body TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,chain_id TEXT NOT NULL,address TEXT NOT NULL,label TEXT NOT NULL,provider TEXT NOT NULL,UNIQUE(chain_id,address));
@@ -42,9 +56,8 @@ def db(write=False):
           CREATE TABLE IF NOT EXISTS activity(seq INTEGER PRIMARY KEY AUTOINCREMENT,ts REAL NOT NULL,scope TEXT NOT NULL,kind TEXT NOT NULL,asset_id TEXT NOT NULL,message TEXT NOT NULL,dedupe TEXT UNIQUE);
           CREATE TABLE IF NOT EXISTS bot_markets(asset_id TEXT PRIMARY KEY,pair TEXT NOT NULL,provider TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS paper_states(asset_id TEXT PRIMARY KEY,body TEXT NOT NULL);
-        ''')
-        if write: connection.execute('BEGIN IMMEDIATE')
-        try:
+            ''')
+            if write: connection.execute('BEGIN IMMEDIATE')
             yield connection
             connection.commit()
         except Exception:

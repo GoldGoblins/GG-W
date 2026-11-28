@@ -5,7 +5,7 @@ import io
 import os
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 
 from backend import gg_native_resources as resources,gg_consensus as native
 from backend import gg_protocol_node as protocol,gg_posix_native as posix
@@ -25,6 +25,25 @@ def settings():
 
 
 class NativeResourceContractTests(unittest.TestCase):
+    def test_measured_cpu_rate_paces_batches_up_to_the_ram_and_credit_limits(self):
+        with patch.object(resources.time,'monotonic',return_value=100) as clock:
+            budget=resources.LiveWorkBudget(None)
+            budget.configure({'cpu':5})
+            budget.observe_submission(65536,30_000_000,100_000_000)
+            self.assertEqual(budget.snapshot()['bottlenecks'],['cpu'])
+            self.assertEqual(budget.submission_rate(),109226)
+            self.assertEqual(budget.staging_limit(),218453)
+            self.assertEqual(budget.reserve_submission_prefix((200000,)),(0,'WAITING_FOR_RESOURCE_BUDGET'))
+
+            clock.return_value=102
+            self.assertEqual(budget.reserve_submission_prefix((200000,)),(1,None))
+            self.assertEqual(budget.reserve_submission_prefix((200000,)),(0,'WAITING_FOR_RESOURCE_BUDGET'))
+
+            budget.configure({'ram':1})
+            self.assertEqual(budget.staging_limit(),167772)
+            self.assertEqual(budget.reserve_submission_prefix((200000,),protected_head=True),
+                (0,'WORK_EXCEEDS_RESOURCE_BUDGET'))
+
     def test_low_defaults_keep_exact_existing_budgets_and_reject_ambient_escalation(self):
         self.assertIs(resources.resolve(),resources.LOW)
         self.assertEqual(resources.LOW.environment(),{"GOMAXPROCS":"2","GOMEMLIMIT":"256MiB"})
@@ -207,7 +226,7 @@ class NativeResourceContractTests(unittest.TestCase):
 
     def test_owned_restore_ready_requires_exact_integer_sdk_facts_before_publication(self):
         from backend import gg_protected_restore as restore
-        process=SimpleNamespace(pid=123)
+        process=Mock(pid=123)  # Popen-like hashable identity; never launched.
         for selected in (resources.LOW,server(go_max_procs=256,verify_workers=256)):
             node=SimpleNamespace(settings={"resources":selected.wire()},
                 _native_ready=lambda process:{"pid":process.pid,"rpc_port":23450,"p2p_port":23451})

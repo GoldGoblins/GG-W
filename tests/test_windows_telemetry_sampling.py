@@ -17,6 +17,9 @@ class WindowsTelemetrySamplingTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
+        self.stack.enter_context(patch.object(metrics.windows_gpu_telemetry, "snapshot", return_value={
+            "gpu_busy": None, "gpus": [], "gpu_processes": [],
+            "gpu_sample": {"sampled_at": None, "status": "UNAVAILABLE", "error": None}}))
         self.clock = 0.0
         self.stack.enter_context(patch.multiple(metrics, _probe_cache={}, _previous_io=None,
             _last_pulse_at=None, _io_rates=(0., 0., 0., 0.), _interface=(None, ""),

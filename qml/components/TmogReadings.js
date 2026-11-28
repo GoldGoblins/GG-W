@@ -8,6 +8,8 @@ function finiteValue(raw) {
 function probeKey(key) {
     if (key === "cpu_busy" || key === "cores")
         return "cpu"
+    if (key === "gpu_busy")
+        return "gpu"
     if (key.indexOf("mem_") === 0)
         return "memory"
     if (key === "mhz" || key === "mhz_max")
@@ -36,6 +38,16 @@ function metadataAvailable(payload, key) {
             return false
         var age = finiteValue(payload.cpu_sample_age_ms)
         if (age !== null && age > 1000)
+            return false
+    }
+    if (probe === "gpu" && payload.gpu_sample) {
+        var sample = payload.gpu_sample
+        var age = finiteValue(sample.age_ms)
+        var sampled = finiteValue(sample.sampled_at)
+        var ttl = finiteValue(sample.stale_after_ms)
+        if ((sample.status !== "READY" && sample.status !== "PARTIAL")
+                || age === null || age < 0 || age > Math.min(ttl === null ? 15000 : ttl, 15000)
+                || sampled === null || sampled < 0 || sample.error)
             return false
     }
     return true

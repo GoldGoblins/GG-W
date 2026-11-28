@@ -2,6 +2,7 @@
 import "." as RuntimeTheme
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import "TmogReadings.js" as Readings
 
 Item {
@@ -218,10 +219,31 @@ Item {
     }
 
     function gpuLabel() {
-        var rows = root.status.gpus
+        var rows = root.gpuRows()
         if (rows && rows.length !== undefined && rows.length > 0)
             return String(rows[0].name || rows[0].model || "GPU 0")
         return "GPU 0"
+    }
+
+    function gpuPayload() { return root.hasReadingPulse && root.readingPulse.gpu_sample ? root.readingPulse : root.status }
+    function gpuRows() {
+        var value = root.gpuPayload(), sample = value.gpu_sample
+        var pulse = root.hasReadingPulse ? root.readingPulse : {}
+        if (value.error || value.pending || (value.sample_errors || {}).gpu
+                || pulse.error || pulse.pending || (pulse.sample_errors || {}).gpu) return []
+        var ttl = sample && sample.stale_after_ms !== undefined ? sample.stale_after_ms : 15000
+        if (sample && ((sample.status !== "READY" && sample.status !== "PARTIAL") || sample.error
+                || typeof ttl !== "number" || !isFinite(ttl) || ttl < 0
+                || typeof sample.age_ms !== "number" || !isFinite(sample.age_ms) || sample.age_ms < 0
+                || sample.age_ms > Math.min(ttl, 15000)
+                || typeof sample.sampled_at !== "number" || !isFinite(sample.sampled_at) || sample.sampled_at < 0)) return []
+        return value.gpus || []
+    }
+    function gpuMiB(value) { return typeof value === "number" && isFinite(value) && value >= 0 ? (value / 1048576).toFixed(1) + " MiB" : "okänt" }
+    function gpuMemoryText() {
+        var rows = root.gpuRows()
+        if (!rows.length) return "GPU-minne okänt"
+        return "Dedikerat " + root.gpuMiB(rows[0].dedicated_used_bytes) + " · delat " + root.gpuMiB(rows[0].shared_used_bytes)
     }
 
     function rangeLabel() {
@@ -1372,17 +1394,18 @@ Item {
                                     }
                                     GGText { colorKey: "ui.TmogSurface.26";
                                         width: parent.width
-                                        text: "SYS TEMP " + root.metricText("temp_c", 0, " C")
+                                        text: root.gpuPayload().gpu_sample ? root.gpuMemoryText() : "SYS TEMP " + root.metricText("temp_c", 0, " C")
                                             + " · PKG " + root.metricText("energy_w", 1, " W")
                                         color: root.muted
                                         font.family: "monospace"
                                         font.pixelSize: 10
                                         wrapMode: Text.WordWrap
                                     }
+                                    GgButton { objectName: "tmogGpuMemory"; text: "GPU-minne per PID"; visible: !!root.gpuPayload().gpu_sample; onClicked: gpuMemoryPopup.open() }
                                     TmogSpark { property string uiColorScope: "ui.widget.TmogSurface.TmogSpark.17";
                                         seriesColorKey: root.historyColorKey("gpu_hist")
                                         width: parent.width
-                                        height: Math.max(30, parent.height - 74)
+                                        height: Math.max(20, parent.height - (root.gpuPayload().gpu_sample ? 112 : 74))
                                         values: root.arr("gpu_hist")
                                         yMax: 100
                                         stroke: RuntimeTheme.GGTheme.blue
@@ -2464,6 +2487,32 @@ Item {
 }
     }
 
+    Popup {
+        id: gpuMemoryPopup; anchors.centerIn: parent; width: Math.min(650, root.width-24); height: Math.min(520, root.height-24)
+        modal: true; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle { color: RuntimeTheme.GGTheme.panel; border.color: RuntimeTheme.GGTheme.edge; radius: 5 }
+        contentItem: ColumnLayout {
+            RowLayout {
+                Layout.fillWidth: true
+                GGText { colorKey: "ui.TmogSurface.gpuMemoryTitle"; Layout.fillWidth: true; text: "Drivrutinsrapporterat GPU-minne"; color: RuntimeTheme.GGTheme.bright; font.pixelSize: 15 }
+                GgButton { text: "Stäng"; onClicked: gpuMemoryPopup.close() }
+            }
+            GGText { colorKey: "ui.TmogSurface.gpuMemoryScope"; Layout.fillWidth: true; text: "Allokeringar från WDDM. Delat minne kan förekomma i flera PID-rader och får inte summeras till fysiskt GPU-minne. Modellvikter, KV-cache och total kapacitet är inte uppmätta."; color: RuntimeTheme.GGTheme.muted; font.pixelSize: 11; wrapMode: Text.WordWrap }
+            GGText { colorKey: "ui.TmogSurface.gpuMemoryFreshness"; Layout.fillWidth: true; text: !root.gpuRows().length ? "GPU-minne okänt · inget aktuellt prov" : String((root.gpuPayload().gpu_sample || {}).status || "UNKNOWN") + " · provets ålder " + String((root.gpuPayload().gpu_sample || {}).age_ms === null ? "okänd" : (root.gpuPayload().gpu_sample || {}).age_ms) + " ms"; color: RuntimeTheme.GGTheme.accent; font.pixelSize: 11; wrapMode: Text.WordWrap }
+            ListView {
+                Layout.fillWidth: true; Layout.preferredHeight: Math.min(110, root.gpuRows().length * 30); clip: true; model: root.gpuRows(); spacing: 6
+                ScrollBar.vertical: GgScrollBar {}
+                delegate: GGText { colorKey: "ui.TmogSurface.gpuMemoryAdapter"; required property var modelData; width: ListView.view.width; text: String(modelData.name || "GPU") + " · dedikerat " + root.gpuMiB(modelData.dedicated_used_bytes) + " · delat " + root.gpuMiB(modelData.shared_used_bytes); textFormat: Text.PlainText; color: RuntimeTheme.GGTheme.text; font.pixelSize: 11; wrapMode: Text.WordWrap }
+            }
+            ListView {
+                objectName: "tmogGpuProcesses"; Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 7
+                model: root.gpuRows().length ? (root.gpuPayload().gpu_processes || []) : []
+                ScrollBar.vertical: GgScrollBar {}
+                delegate: GGText { colorKey: "ui.TmogSurface.gpuMemoryProcess"; required property var modelData; width: ListView.view.width; text: "PID " + String(modelData.pid) + " · dedikerat " + root.gpuMiB(modelData.dedicated_used_bytes) + " · delat " + root.gpuMiB(modelData.shared_used_bytes); color: RuntimeTheme.GGTheme.text; font.pixelSize: 11; wrapMode: Text.WordWrap }
+            }
+            GGText { colorKey: "ui.TmogSurface.gpuPidScope"; Layout.fillWidth: true; text: "PID gäller räknaren vid provtillfället; processens livstid är inte verifierad."; color: RuntimeTheme.GGTheme.muted; font.pixelSize: 10; wrapMode: Text.WordWrap }
+        }
+    }
     Item {
         id: hole
         objectName: "workspaceTmogHole"

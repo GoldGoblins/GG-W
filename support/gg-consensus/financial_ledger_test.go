@@ -49,6 +49,109 @@ func commitFinancialSDK(t *testing.T, app *Ledger, raw []byte) {
 	}
 }
 
+func TestFinancialOwnedLiveCheckpointCut(t *testing.T) {
+	ctx := context.Background()
+	app, backend, keys, producers, _ := publicProtocolSDKFixture(t)
+	payer := keys[app.genesis.FinancialAccounts.Allocations[0].Address]
+	worker := publicFixtureKey("live-checkpoint-cut-worker")
+	payment := publicFixturePayment(backend.current, payer, publicFixtureAddress(worker), 0, "33")
+	_, block, _ := publicFixtureBlock(t, backend.current, producers[0], worker, []Envelope{payment})
+	commitFinancialSDK(t, app, publicFixtureBatch(t, backend.current, nil, block))
+	if backend.liveCheckpointCut() != nil {
+		t.Fatal("ordinary commit retained an owned checkpoint cut")
+	}
+	backend.enableOwnedLiveCheckpoint()
+	if backend.liveCheckpointCut() != nil {
+		t.Fatal("request alone published an uncommitted cut")
+	}
+	for len(app.history) < HistoryLimit {
+		commitFinancialSDK(t, app, nil)
+	}
+	expectedState := app.state
+	expectedWindow := append([]State(nil), app.history...)
+	expectedHead, expectedTime := backend.store.head, backend.store.timeNs
+	if err := backend.store.history.drainTo(ctx, expectedHead, 0); err != nil {
+		t.Fatal(err)
+	}
+	expectedArchives, ok := backend.store.history.liveDescriptorCommitment()
+	if !ok || expectedArchives.Segments == 0 {
+		t.Fatal("fixture did not publish an archive at the old cut")
+	}
+	commitFinancialSDK(t, app, nil)
+	cut := backend.liveCheckpointCut()
+	if cut == nil || cut.state.Height+1 != app.state.Height || cut.state.StateRoot != expectedState.StateRoot ||
+		cut.journal != expectedHead.Journal || cut.timeNs != expectedTime || cut.archives != expectedArchives ||
+		cut.nextSegment != expectedArchives.Segments+1 || len(cut.window) != HistoryLimit || cut.window[0].Height != 0 || app.history[0].Height != 1 {
+		t.Fatal("published cut mixed successor state, archive prefix or query-window eviction")
+	}
+	if derived, err := financialNativeState(cut.state, cut.execution, cut.state.Height); err != nil ||
+		!bytes.Equal(canonical(derived), canonical(expectedState)) || cut.execution.applied != 1 {
+		t.Fatal("cut execution did not retain the previous committed payment", err)
+	}
+	commitFinancialSDK(t, app, nil)
+	if next := backend.liveCheckpointCut(); next == nil || next.state.Height != cut.state.Height+1 ||
+		!bytes.Equal(canonical(cut.window), canonical(expectedWindow)) {
+		t.Fatal("new commit changed a previously captured window")
+	}
+	when := time.Unix(0, backend.store.timeNs+1000000)
+	if _, err := app.FinalizeBlock(ctx, &abci.RequestFinalizeBlock{Height: app.state.Height + 1, Time: when}); err != nil {
+		t.Fatal(err)
+	}
+	backend.store.write = func(*leveldb.Batch) error { return errFinancialStore }
+	if _, err := app.Commit(ctx, &abci.RequestCommit{}); err == nil || backend.liveCheckpointCut() != nil {
+		t.Fatal("failed or unhealthy commit exposed a checkpoint candidate")
+	}
+}
+
+func TestFinancialIdleReplayMatchesLiveStateAcrossEpochAndAnchors(t *testing.T) {
+	app, backend, keys, producers, root := publicProtocolSDKFixture(t)
+	payer := keys[app.genesis.FinancialAccounts.Allocations[0].Address]
+	worker := publicFixtureKey("idle-replay-worker")
+	pay := func(nonce uint64) {
+		payment := publicFixturePayment(backend.current, payer, publicFixtureAddress(worker), nonce, "33")
+		_, block, _ := publicFixtureBlock(t, backend.current, producers[0], worker, []Envelope{payment})
+		commitFinancialSDK(t, app, publicFixtureBatch(t, backend.current, nil, block))
+	}
+	pay(0)
+	verifiedIdle, settlements := 0, uint64(0)
+	for index := 0; index < 270; index++ {
+		ctx := context.Background()
+		when := backend.store.timeNs + int64(time.Second/8)
+		before := app.state
+		_, expected, reused := replayIdleFinancialHeight(backend.current, before, when)
+		if reused {
+			verifiedIdle++
+		}
+		if _, err := app.FinalizeBlock(ctx, &abci.RequestFinalizeBlock{Height: before.Height + 1, Time: time.Unix(0, when)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := app.Commit(ctx, &abci.RequestCommit{}); err != nil {
+			t.Fatal(err)
+		}
+		if reused && !bytes.Equal(canonical(expected), canonical(app.state)) {
+			t.Fatalf("idle replay differs at live height %d", app.state.Height)
+		}
+		settlements = app.state.Protocol.Settlements
+	}
+	if verifiedIdle < 250 || settlements < 3 || app.state.Protocol.WorkAnchorHeight < 1 {
+		t.Fatal("fixture missed idle heights, settlements or work anchor refresh")
+	}
+	pay(1)
+	live := app.state
+	history := append([]State(nil), app.history...)
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cold, err := newFinancialLedger(app.genesis, app.anchor, root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cold.Close()
+	if !bytes.Equal(canonical(live), canonical(cold.state)) || !bytes.Equal(canonical(history), canonical(cold.history)) || live.FinancialDAG.Applied != 2 {
+		t.Fatal("cold state, proof window or executed payments differ")
+	}
+}
+
 func TestFinancialSDK5000PaymentsAreProposedCommittedAndColdReplayed(t *testing.T) {
 	app, backend, accounts, producers, root := financialSDKFixture(t)
 	inputs := make([][]byte, 5000)

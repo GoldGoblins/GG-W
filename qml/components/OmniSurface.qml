@@ -26,7 +26,7 @@ Item {
     property var networkStopErrors: ({})
     readonly property var telemetryWindow: root.Window.window
     readonly property bool telemetryWindowVisible: !telemetryWindow || telemetryWindow.visible && telemetryWindow.visibility !== Window.Minimized
-    readonly property bool telemetryVisible: visible && telemetryWindowVisible
+    readonly property string telemetryPage: (page === "TESTNET" || page === "DAG") && visible && telemetryWindowVisible ? page : ""
     property var pendingNftBinding:null
     property string nftSourceChainId:""
     readonly property var assets: state.assets || []
@@ -35,9 +35,11 @@ Item {
     readonly property var operation: state.ui_operation || ({})
     readonly property bool busy: operation.state === "running"
     readonly property bool approvalPending: operation.state === "approval_required"
-    readonly property bool networkPage: page === "CONSENSUS" || page === "TESTNET" || page === "LAB" || page === "NODE" || page === "DAG"
-    readonly property bool detailsVisible: networkPage && !!networkLoader.item && networkLoader.item.detailsVisible
-    function toggleDetails() { if (networkLoader.item) networkLoader.item.toggleDetails() }
+    readonly property bool networkPage: page === "CONSENSUS" || page === "TESTNET" || page === "LAB" || page === "NODE" || page === "DAG" || page === "SCAN"
+    readonly property bool detailsAvailable: networkPage && page !== "SCAN"
+    readonly property bool detailsVisible: detailsAvailable && !!networkLoader.item && !!networkLoader.item.detailsVisible
+    readonly property string dagNetworkLabel: page === "DAG" && networkLoader.item ? networkLoader.item.networkLabel : "DAGoblin · TESTNÄT"
+    function toggleDetails() { if (detailsAvailable && networkLoader.item && networkLoader.item.toggleDetails) networkLoader.item.toggleDetails() }
     readonly property var selectedAsset: {
         for (var i=0;i<assets.length;i++) if (assets[i].id === (selectedId || state.selected_asset)) return assets[i]
         return assets.length ? assets[0] : ({})
@@ -61,6 +63,20 @@ Item {
     }
     function reconcileTelemetrySession(next) {
         var key=telemetryPatch.network_page==="TESTNET"?"testnet":telemetryPatch.network_page==="DAG"?"parallel_dag":""
+        var catalog=next.local_node_sources
+        if(key==="parallel_dag"&&desktopProtocolSourceChanged(catalog,telemetryPatch.local_node_sources)) {
+            telemetryPatch=({})
+            pendingTelemetry=""
+            return
+        }
+        // A full source response can deliberately clear the selected body.
+        // Retaining the previous automatic telemetry would hide that choice
+        // and keep another node/account visible until the next packet.
+        if(key==="parallel_dag"&&catalog&&catalog.view_available!==false&&!next[key]&&(catalog.state==="CHOICE_REQUIRED"||catalog.state==="UNAVAILABLE")) {
+            telemetryPatch=({})
+            pendingTelemetry=""
+            return
+        }
         if(!key || !next[key] || !telemetryPatch[key])return
         var identity=key==="testnet"?"session":"chain_id", incoming=next[key], patch=telemetryPatch[key]
         // A full action response establishes the new engine session. An idle
@@ -71,8 +87,16 @@ Item {
         }
     }
     function observationTime(body){return Number((body||{}).observation_at||((body||{}).block_graph||{}).observed_at||0)}
+    function desktopProtocolSourceChanged(left,right) {
+        var a=left||({}), b=right||({})
+        var aOwned=a.desktop_protocol===true, bOwned=b.desktop_protocol===true
+        return aOwned!==bOwned || aOwned && a.desktop_protocol_generation!==b.desktop_protocol_generation
+    }
     function olderSourceChoice(incoming,current) {
-        return current&&current.selection==="EXPLICIT"&&(!incoming||incoming.reader_handle===current.reader_handle&&Number(incoming.selection_revision||0)<Number(current.selection_revision||0))
+        if(incoming&&current&&desktopProtocolSourceChanged(incoming,current)&&
+                typeof incoming.desktop_source_observed_at==="number"&&typeof current.desktop_source_observed_at==="number")
+            return incoming.desktop_source_observed_at<current.desktop_source_observed_at
+        return current&&(!incoming?current.selection==="EXPLICIT":incoming.reader_handle===current.reader_handle&&Number(incoming.selection_revision||0)<Number(current.selection_revision||0))
     }
     function sameObservationSource(left,right) {
         var a=(left||{}).observation||({}),b=(right||{}).observation||({})
@@ -89,7 +113,13 @@ Item {
     function preserveNewerObservation(next,key){
         var old=networkState[key], incoming=next[key]
         if(!old || !incoming || incoming.state==="STOPPED")return next
-        if(key==="parallel_dag"&&((old.observation||{}).read_only||(incoming.observation||{}).read_only)&&!sameObservationSource(old,incoming))return next
+        if(key==="parallel_dag"&&desktopProtocolSourceChanged(next.local_node_sources,networkState.local_node_sources))return next
+        if(key==="parallel_dag"&&((old.observation||{}).read_only||(incoming.observation||{}).read_only)) {
+            if(!sameObservationSource(old,incoming))return next
+            if(Number((old.observation||{}).publication_sequence||0)>Number((incoming.observation||{}).publication_sequence||0)) {
+                var observed=Object.assign({},next);observed[key]=old;return observed
+            }
+        }
         var identity=key==="testnet"?"session":"chain_id"
         if(!old[identity] || old[identity]!==incoming[identity] || observationTime(old)<=observationTime(incoming))return next
         var body=Object.assign({},incoming)
@@ -110,13 +140,20 @@ Item {
         if(!patch[key])return base
         var old=body[key]||({}), fresh=patch[key]
         if(key==="parallel_dag") {
-            var oldCli=(old.observation||{}).read_only===true
             var freshCli=(fresh.observation||{}).read_only===true&&(fresh.observation||{}).source==="LOCAL_CLI"
-            if(freshCli&&catalog&&catalog.selected_handle!==fresh.observation.source_handle)return body
+            if(catalog&&freshCli&&catalog.selected_handle!==fresh.observation.source_handle)return body
+            if(catalog&&catalog.view_available===true&&catalog.state==="SELECTED"&&!freshCli)return body
+            if(catalog&&desktopProtocolSourceChanged(catalog,body.local_node_sources))
+                return Object.assign({},base,{parallel_dag:fresh})
+            var oldCli=(old.observation||{}).read_only===true
             if(freshCli&&oldCli&&sameObservationSource(fresh,old)&&typeof fresh.observation.publication_sequence==="number"&&fresh.observation.publication_sequence<Number(old.observation.publication_sequence||0))return base
             // Observing an already running CLI is a read-only source change,
             // never permission to start/adopt a node or replace an owned peer.
-            if(freshCli&&(oldCli||(!old.state||old.state==="STOPPED")&&!(old.lan_setup||{}).active)||oldCli&&!freshCli&&fresh.state==="STOPPED") {
+            var followsTestnet=freshCli&&catalog&&catalog.selection==="AUTOMATIC"&&!(old.lan_setup||{}).active&&(
+                catalog.automatic_testnet===true&&fresh.observation.owned_testnet===true||
+                fresh.environment==="TESTNET"&&fresh.mode==="FINANCIAL_SDK_CERTIFIED_VIEW"&&
+                ((catalog.selected_source||{}).live===true||fresh.observation.historical===true))
+            if(freshCli&&(oldCli||followsTestnet||(!old.state||old.state==="STOPPED")&&!(old.lan_setup||{}).active)||oldCli&&!freshCli&&fresh.state==="STOPPED") {
                 var observed=Object.assign({},base);observed[key]=fresh;return observed
             }
         }
@@ -131,10 +168,10 @@ Item {
         return result
     }
     function applyTelemetry(raw) {
-        if(!telemetryVisible)return
+        if(!telemetryPage)return
         try {
             var patch=JSON.parse(raw)
-            if(patch.network_page!==page)return
+            if(patch.network_page!==telemetryPage)return
             if(page==="DAG"&&typeof patch.observed_monotonic==="number"&&patch.observed_monotonic<lastDagObservationMonotonic)return
             if(patch.error) {
                 var key=page==="TESTNET"?"testnet":"parallel_dag", failed=Object.assign({},networkState[key]||({}))
@@ -153,16 +190,15 @@ Item {
     }
     function flushTelemetry(){var raw=pendingTelemetry;pendingTelemetry="";if(raw)applyTelemetry(raw)}
     function queueTelemetry(raw){
-        if(!telemetryVisible || (page!=="TESTNET" && page!=="DAG"))return
+        if(!telemetryPage)return
         pendingTelemetry=raw
         if(!telemetryFlush.running)telemetryFlush.start()
     }
     function setTelemetryView() {
-        var selected=telemetryVisible && (page==="TESTNET" || page==="DAG")?page:""
         if(surfaceHost && surfaceHost.setNetworkTelemetryOwner)
-            surfaceHost.setNetworkTelemetryOwner(root,selected)
+            surfaceHost.setNetworkTelemetryOwner(root,telemetryPage)
         else if(surfaceHost && surfaceHost.setNetworkTelemetryView)
-            surfaceHost.setNetworkTelemetryView(selected)
+            surfaceHost.setNetworkTelemetryView(telemetryPage)
     }
     function pull() { if (visible && surfaceHost && surfaceHost.omniStatus) apply(surfaceHost.omniStatus()) }
     function selectObservationSource(handle) {
@@ -215,10 +251,10 @@ Item {
         return "Saldo ej hämtat"
     }
     onVisibleChanged: if (visible) pull()
-    onTelemetryVisibleChanged: setTelemetryView()
-    onPageChanged: {telemetryPatch=({});pendingTelemetry="";setTelemetryView()}
-    onSurfaceHostChanged: setTelemetryView()
-    Component.onCompleted: {pull();setTelemetryView()}
+    onTelemetryPageChanged: Qt.callLater(setTelemetryView)
+    onPageChanged: {telemetryPatch=({});pendingTelemetry=""}
+    onSurfaceHostChanged: Qt.callLater(setTelemetryView)
+    Component.onCompleted: {pull();Qt.callLater(setTelemetryView)}
     Component.onDestruction: {
         telemetryFlush.stop();pendingTelemetry=""
         if(surfaceHost && surfaceHost.setNetworkTelemetryOwner)surfaceHost.setNetworkTelemetryOwner(root,"")
@@ -237,22 +273,36 @@ Item {
     Loader {
         id: networkLoader; objectName: "omniNetworkLoader"; anchors.fill: parent
         active: root.networkPage; visible: active
-        sourceComponent: root.page === "DAG" ? dagComponent : root.page === "CONSENSUS" ? consensusComponent : root.page === "TESTNET" ? testnetComponent : labComponent
+        sourceComponent: root.page === "DAG" ? dagComponent : root.page === "SCAN" ? scanComponent : root.page === "CONSENSUS" ? consensusComponent : root.page === "TESTNET" ? testnetComponent : labComponent
+    }
+    Component {
+        id: scanComponent
+        DagoblinScanPanel { surfaceHost:root.surfaceHost;onDagoblinRequested:root.page="DAG" }
     }
     Component {
         id:dagComponent
-        GGParallelDagDashboard { property string uiColorScope: "ui.widget.OmniSurface.GGParallelDagDashboard.1";
-            state:root.networkState;surfaceHost:root.surfaceHost
-            stopRequested:!!root.requestedNetworkStops.DAG;stopError:String(root.networkStopErrors.DAG||"")
-            onActionRequested:function(name,args){root.run(name,args)}
-            onRefreshRequested:root.pull()
-            onSourceSelectionRequested:function(handle){root.selectObservationSource(handle)}
-            onPageRequested:function(page){root.page=page}
+        Item {
+            readonly property bool detailsVisible: localDagDashboard.detailsVisible
+            readonly property string networkLabel: localDagDashboard.paymentNetworkView ? "DAGoblin · TESTNÄT" :
+                localDagDashboard.lanOwned ? "DAGoblin · PRIVAT LAN-LABB" : "DAGoblin · LOKALT PROTOKOLLABB"
+            function toggleDetails() { localDagDashboard.toggleDetails() }
+            GGParallelDagDashboard { property string uiColorScope: "ui.widget.OmniSurface.GGParallelDagDashboard.1";
+                compactNavigation: root.embedded
+                id: localDagDashboard
+                anchors.fill: parent
+                state:root.networkState;surfaceHost:root.surfaceHost
+                stopRequested:!!root.requestedNetworkStops.DAG;stopError:String(root.networkStopErrors.DAG||"")
+                onActionRequested:function(name,args){root.run(name,args)}
+                onRefreshRequested:root.pull()
+                onSourceSelectionRequested:function(handle){root.selectObservationSource(handle)}
+                onPageRequested:function(page){root.page=page}
+            }
         }
     }
     Component {
         id: consensusComponent
         GGConsensusDashboard { property string uiColorScope: "ui.widget.OmniSurface.GGConsensusDashboard.2";
+            compactNavigation: root.embedded
             state: root.state; surfaceHost: root.surfaceHost
             onWebRequested: function(url) { root.browseRequested(url) }
             onActionRequested: function(name, args) { root.run(name, args) }
@@ -263,6 +313,7 @@ Item {
     Component {
         id: testnetComponent
         GGTestnetDashboard { property string uiColorScope: "ui.widget.OmniSurface.GGTestnetDashboard.3";
+            compactNavigation: root.embedded
             state: root.state; liveObservation:root.networkState.testnet||({});surfaceHost: root.surfaceHost
             stopRequested:!!root.requestedNetworkStops.TESTNET;stopError:String(root.networkStopErrors.TESTNET||"")
             onActionRequested: function(name, args) { root.run(name, args) }
@@ -273,6 +324,7 @@ Item {
     Component {
         id: labComponent
         NetworkDashboard { property string uiColorScope: "ui.widget.OmniSurface.NetworkDashboard.4";
+            compactNavigation: root.embedded
             state: root.state; surfaceHost: root.surfaceHost
             onWebRequested: function(url) { root.browseRequested(url) }
             onActionRequested: function(name, args) { root.run(name, args) }
@@ -290,7 +342,7 @@ Item {
             Label { colorKey: "ui.OmniSurface.1"; visible:!root.embedded; width:parent.width; text:"OMNI · plånbok / bidrag / nätverkslabb"; color:RuntimeTheme.GGTheme.bright; font.bold:true; font.pixelSize:15 }
             Flow {
                 width:parent.width; spacing:6
-                CryptoPick { property string uiColorScope: "ui.control.OmniSurface.1";visible:root.embedded;width:190;model:[{id:"WALLET",name:"Konton & tillgångar"},{id:"BOTS",name:"Paperbotar"},{id:"LAB",name:"Nätverkslabb"},{id:"NODE",name:"Nod & webbvy"},{id:"NFT",name:"NFT-inspektör"},{id:"ACTIVITY",name:"Aktivitet"}];textRole:"name";currentIndex:{for(var i=0;i<model.length;i++)if(model[i].id===root.page)return i;return 0} onActivated:root.page=model[currentIndex].id}
+                CryptoPick { property string uiColorScope: "ui.control.OmniSurface.1";objectName:"omniSecondaryPicker";visible:root.embedded && root.page!=="BOTS";width:190;model:[{id:"WALLET",name:"Konton & tillgångar"},{id:"NFT",name:"NFT-inspektör"},{id:"ACTIVITY",name:"Aktivitet"}];textRole:"name";currentIndex:{for(var i=0;i<model.length;i++)if(model[i].id===root.page)return i;return 0} onActivated:root.page=model[currentIndex].id}
                 Repeater {
                     model:root.embedded ? [] : ["WALLET","NFT","BOTS","NODE","LAB","ACTIVITY"]
                     Action { property string uiColorScope: "ui.control.OmniSurface.2"; required property string modelData; text:modelData; checkable:true; checked:root.page===modelData; onClicked:root.page=modelData }
@@ -304,22 +356,22 @@ Item {
                 text:root.busy ? "Arbetar · "+String(root.operation.name || "") : String(root.operation.error || root.state.error || "")
                 Accessible.role: Accessible.StaticText; Accessible.name:text
             }
+            Label { visible:root.page==="WALLET";colorKey: "ui.OmniSurface.3"; width:parent.width; text:"Välj tillgång med nätverk och kontraktsadress. Samma ticker på två nätverk är två olika tillgångar." }
+            CryptoPick { property string uiColorScope: "ui.control.OmniSurface.4";
+                id:assetChoice; objectName:"omniAssetPicker";visible:root.page==="WALLET"||root.page==="BOTS"; width:parent.width; model:root.assets; textRole:"symbol"
+                currentIndex:{for(var i=0;i<root.assets.length;i++)if(root.assets[i].id===root.selectedAsset.id)return i;return -1}
+                displayText:root.selectedAsset.symbol ? root.selectedAsset.symbol+" · "+root.networkName(root.selectedAsset.chain_id) : "Läser tillgångar…"
+                delegate:ItemDelegate { property string uiColorScope: "ui.control.OmniSurface.5";
+                    required property var modelData;required property int index;width:assetChoice.width
+                    highlighted:assetChoice.highlightedIndex===index
+                    contentItem:GGText { colorKey: "ui.OmniSurface.4"; text:modelData.symbol+" · "+root.networkName(modelData.chain_id)+" · "+modelData.reference;color:RuntimeTheme.GGTheme.text;font.family:"monospace";font.pixelSize:11;elide:Text.ElideRight;textFormat:Text.PlainText }
+                    background:Rectangle { color:parent.highlighted || parent.hovered ? RuntimeTheme.GGTheme.line : RuntimeTheme.GGTheme.panel }
+                }
+                Accessible.name:"Tillgång och nätverk"
+                onActivated: { root.nftSourceChainId="";root.selectedId=root.assets[currentIndex].id; root.run("select_asset",{id:root.selectedId}) }
+            }
             Column {
                 width:parent.width; spacing:9; visible:root.page==="WALLET"
-                Label { colorKey: "ui.OmniSurface.3"; width:parent.width; text:"Välj tillgång med nätverk och kontraktsadress. Samma ticker på två nätverk är två olika tillgångar." }
-                CryptoPick { property string uiColorScope: "ui.control.OmniSurface.4";
-                    id:assetChoice; objectName:"omniAssetPicker"; width:parent.width; model:root.assets; textRole:"symbol"
-                    currentIndex:{for(var i=0;i<root.assets.length;i++)if(root.assets[i].id===root.selectedAsset.id)return i;return -1}
-                    displayText:root.selectedAsset.symbol ? root.selectedAsset.symbol+" · "+root.networkName(root.selectedAsset.chain_id) : "Läser tillgångar…"
-                    delegate:ItemDelegate { property string uiColorScope: "ui.control.OmniSurface.5";
-                        required property var modelData;required property int index;width:assetChoice.width
-                        highlighted:assetChoice.highlightedIndex===index
-                        contentItem:GGText { colorKey: "ui.OmniSurface.4"; text:modelData.symbol+" · "+root.networkName(modelData.chain_id)+" · "+modelData.reference;color:RuntimeTheme.GGTheme.text;font.family:"monospace";font.pixelSize:11;elide:Text.ElideRight;textFormat:Text.PlainText }
-                        background:Rectangle { color:parent.highlighted || parent.hovered ? RuntimeTheme.GGTheme.line : RuntimeTheme.GGTheme.panel }
-                    }
-                    Accessible.name:"Tillgång och nätverk"
-                    onActivated: { root.nftSourceChainId="";root.selectedId=root.assets[currentIndex].id; root.run("select_asset",{id:root.selectedId}) }
-                }
                 Label { colorKey: "ui.OmniSurface.5"; width:parent.width; color:RuntimeTheme.GGTheme.muted; font.pixelSize:10; text:String(root.selectedAsset.id || "")+" · "+String(root.selectedAsset.metadata || "") }
                 Repeater {
                     model:root.accounts
@@ -380,7 +432,7 @@ Item {
             Column {
                 width:parent.width; spacing:9; visible:root.page==="BOTS"
                 Label { colorKey: "ui.OmniSurface.20"; width:parent.width; text:"Botar · "+String(root.selectedAsset.symbol || "")+" · "+root.networkName(root.selectedAsset.chain_id); font.bold:true }
-                Label { colorKey: "ui.OmniSurface.21"; width:parent.width; text:"Sex separata paperkonton per tillgång. Välj tillgång under WALLET. Kopplingen till ett börspar är din valda prisreferens; en ticker bevisar inte tokenkontraktets identitet." }
+                Label { colorKey: "ui.OmniSurface.21"; width:parent.width; text:"Sex separata paperkonton per tillgång. Börsparet används som prisreferens. Samma ticker kan finnas på flera nätverk." }
                 CryptoField { property string uiColorScope: "ui.widget.OmniSurface.CryptoField.21"; id:marketPair; width:parent.width; placeholderText:"Spotpar mot USDT, t.ex. BTCUSDT"; Accessible.name:placeholderText }
                 Action { property string uiColorScope: "ui.control.OmniSurface.13"; text:"Koppla vald prisreferens"; enabled:!root.busy && marketPair.text.trim().length>0; onClicked:root.run("bind_market",{asset_id:root.selectedAsset.id,pair:marketPair.text.trim().toUpperCase()}) }
                 Label { colorKey: "ui.OmniSurface.22"; width:parent.width; color:RuntimeTheme.GGTheme.muted; text:String((root.state.bots || {}).state || "MARKET_MAPPING_REQUIRED")+" · "+String((root.state.bots || {}).pair || "")+"\nAnalys sker per manuellt startat steg, på stängda staplar. Inga riktiga order skickas." }

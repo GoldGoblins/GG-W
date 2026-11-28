@@ -23,9 +23,9 @@ type protocolRegistryRules struct {
 }
 
 func (rules protocolRegistryRules) valid() bool {
-	return rules.Schema == "gg.protocol.registry-rules.v1" && pubPattern.MatchString(rules.Genesis) &&
+	return rules.Schema == "gg.protocol.registry-rules.v1" && canonicalFinancialHex(rules.Genesis) &&
 		rules.MaxEntries > 0 && rules.MaxEntries <= 1<<32 && rules.MaxValueBytes > 0 && rules.MaxValueBytes <= 16384 &&
-		(rules.Namespace == "producers" || rules.Namespace == "roles" || rules.Namespace == "epoch_work" || rules.Namespace == "membership" || rules.Namespace == "rewards" || rules.Namespace == "operations")
+		(rules.Namespace == "producers" || rules.Namespace == "roles" || rules.Namespace == "epoch_work" || rules.Namespace == "membership" || rules.Namespace == "rewards" || rules.Namespace == "operations" || rules.Namespace == holderFeeNamespace)
 }
 
 func (rules protocolRegistryRules) hash() string {
@@ -60,6 +60,7 @@ type protocolRegistryNodeBody struct {
 type checkedProtocolRegistryRules struct {
 	value protocolRegistryRules
 	hash  string
+	empty protocolRegistryLink
 }
 type checkedProtocolRegistryNode struct {
 	body    protocolRegistryNodeBody
@@ -85,13 +86,14 @@ func checkProtocolRegistryRules(rules protocolRegistryRules) (*checkedProtocolRe
 	if !rules.valid() {
 		return nil, errProtocolRegistry
 	}
-	return &checkedProtocolRegistryRules{value: rules, hash: rules.hash()}, nil
+	hash := rules.hash()
+	return &checkedProtocolRegistryRules{value: rules, hash: hash, empty: protocolRegistryEmpty(hash)}, nil
 }
 func (tree protocolRegistryTree) rulesBound() bool {
 	return tree.checked != nil && tree.rules == tree.checked.value && tree.rulesHash == tree.checked.hash
 }
 func checkProtocolRegistryNodeValue(node protocolRegistryNode, rules *checkedProtocolRegistryRules) (*checkedProtocolRegistryNode, []byte, error) {
-	if rules == nil || !validProtocolRegistryNodeShape(node, rules.value, rules.hash) {
+	if rules == nil || !validProtocolRegistryNodeShape(node, rules) {
 		return nil, nil, errProtocolRegistry
 	}
 	// Own before hashing: future caller mutation cannot change this witness.
@@ -104,7 +106,7 @@ func checkProtocolRegistryNodeValue(node protocolRegistryNode, rules *checkedPro
 	}
 	link := protocolRegistryLink{Count: node.Left.Count + node.Right.Count + 1,
 		Hash: hashHex(append([]byte("GG-PROTOCOL-REGISTRY-NODE-v1\x00"), raw...)), Height: node.Height}
-	if !validProtocolRegistryLinkBound(link, rules.value, rules.hash) {
+	if !validProtocolRegistryLinkBound(link, rules) {
 		return nil, nil, errProtocolRegistry
 	}
 	return &checkedProtocolRegistryNode{body: protocolRegistryBody(node), payload: payload, link: link, rules: rules}, raw, nil
@@ -141,21 +143,20 @@ func protocolRegistryEmpty(rulesHash string) protocolRegistryLink {
 }
 
 func validProtocolRegistryLink(link protocolRegistryLink, rules protocolRegistryRules, rulesHash string) bool {
-	if !rules.valid() || rulesHash != rules.hash() {
-		return false
-	}
-	return validProtocolRegistryLinkBound(link, rules, rulesHash)
+	checked, err := checkProtocolRegistryRules(rules)
+	return err == nil && rulesHash == checked.hash && validProtocolRegistryLinkBound(link, checked)
 }
 
-// Only a rulesBound tree/checked constructor may use this hash-free helper.
-func validProtocolRegistryLinkBound(link protocolRegistryLink, rules protocolRegistryRules, rulesHash string) bool {
-	if !pubPattern.MatchString(link.Hash) || link.Count > rules.MaxEntries {
+// The owned rules record binds the empty link to the exact registry namespace and genesis.
+func validProtocolRegistryLinkBound(link protocolRegistryLink, rules *checkedProtocolRegistryRules) bool {
+	maximum := rules.value.MaxEntries
+	if !canonicalFinancialHex(link.Hash) || link.Count > maximum {
 		return false
 	}
 	if link.Count == 0 {
-		return link == protocolRegistryEmpty(rulesHash)
+		return link == rules.empty
 	}
-	if link.Height < 1 || link.Height > protocolRegistryPathMax || uint64(link.Height) > link.Count || link.Hash == protocolRegistryEmpty(rulesHash).Hash {
+	if link.Height < 1 || link.Height > protocolRegistryPathMax || uint64(link.Height) > link.Count || link.Hash == rules.empty.Hash {
 		return false
 	}
 	// An AVL root cannot advertise a shallow height for too many records, or
@@ -165,7 +166,7 @@ func validProtocolRegistryLinkBound(link protocolRegistryLink, rules protocolReg
 	}
 	a, b := uint64(0), uint64(1)
 	for height := 1; height < link.Height; height++ {
-		if a > rules.MaxEntries || b >= rules.MaxEntries || a > rules.MaxEntries-b-1 {
+		if a > maximum || b >= maximum || a > maximum-b-1 {
 			return false
 		}
 		a, b = b, a+b+1
@@ -178,10 +179,11 @@ func protocolRegistryNodeLink(node protocolRegistryNode) protocolRegistryLink {
 		Hash: hashHex(append([]byte("GG-PROTOCOL-REGISTRY-NODE-v1\x00"), canonical(node)...)), Height: node.Height}
 }
 
-func validProtocolRegistryNodeShape(node protocolRegistryNode, rules protocolRegistryRules, rulesHash string) bool {
-	if node.Schema != "gg.protocol.registry-node.v1" || node.Rules != rulesHash || !pubPattern.MatchString(node.Key) ||
-		len(node.Value) == 0 || len(node.Value) > rules.MaxValueBytes || !validProtocolRegistryLinkBound(node.Left, rules, rulesHash) ||
-		!validProtocolRegistryLinkBound(node.Right, rules, rulesHash) || node.Left.Count >= rules.MaxEntries || node.Right.Count > rules.MaxEntries-1-node.Left.Count {
+func validProtocolRegistryNodeShape(node protocolRegistryNode, rules *checkedProtocolRegistryRules) bool {
+	maximum := rules.value.MaxEntries
+	if node.Schema != "gg.protocol.registry-node.v1" || node.Rules != rules.hash || !canonicalFinancialHex(node.Key) ||
+		len(node.Value) == 0 || len(node.Value) > rules.value.MaxValueBytes || !validProtocolRegistryLinkBound(node.Left, rules) ||
+		!validProtocolRegistryLinkBound(node.Right, rules) || node.Left.Count >= maximum || node.Right.Count > maximum-1-node.Left.Count {
 		return false
 	}
 	height := node.Left.Height
@@ -192,8 +194,9 @@ func validProtocolRegistryNodeShape(node protocolRegistryNode, rules protocolReg
 	return difference >= -1 && difference <= 1 && node.Height == height+1
 }
 func validProtocolRegistryNode(node protocolRegistryNode, rules protocolRegistryRules, rulesHash string) bool {
-	return rules.valid() && rulesHash == rules.hash() && validProtocolRegistryNodeShape(node, rules, rulesHash) &&
-		validProtocolRegistryLinkBound(protocolRegistryNodeLink(node), rules, rulesHash)
+	checked, err := checkProtocolRegistryRules(rules)
+	return err == nil && rulesHash == checked.hash && validProtocolRegistryNodeShape(node, checked) &&
+		validProtocolRegistryLinkBound(protocolRegistryNodeLink(node), checked)
 }
 
 func newProtocolRegistry(rules protocolRegistryRules) (protocolRegistryTree, error) {
@@ -202,7 +205,7 @@ func newProtocolRegistry(rules protocolRegistryRules) (protocolRegistryTree, err
 		return protocolRegistryTree{}, err
 	}
 	return protocolRegistryTree{rules: rules, rulesHash: checked.hash, checked: checked,
-		root: protocolRegistryRef{link: protocolRegistryEmpty(checked.hash)}}, nil
+		root: protocolRegistryRef{link: checked.empty}}, nil
 }
 func (tree protocolRegistryTree) load(ctx context.Context, ref protocolRegistryRef, lower, upper string) (*protocolRegistryNode, protocolRegistryRef, protocolRegistryRef, error) {
 	if err := ctx.Err(); err != nil {
@@ -212,7 +215,7 @@ func (tree protocolRegistryTree) load(ctx context.Context, ref protocolRegistryR
 		return nil, protocolRegistryRef{}, protocolRegistryRef{}, errProtocolRegistry
 	}
 	if ref.link.Count == 0 {
-		if ref.link != protocolRegistryEmpty(tree.rulesHash) || ref.node != nil {
+		if ref.link != tree.checked.empty || ref.node != nil {
 			return nil, protocolRegistryRef{}, protocolRegistryRef{}, errProtocolRegistry
 		}
 		return nil, protocolRegistryRef{}, protocolRegistryRef{}, nil
@@ -225,7 +228,7 @@ func (tree protocolRegistryTree) load(ctx context.Context, ref protocolRegistryR
 			return nil, left, right, errProtocolRegistry
 		}
 	} else {
-		if tree.read == nil || !validProtocolRegistryLinkBound(ref.link, tree.rules, tree.rulesHash) {
+		if tree.read == nil || !validProtocolRegistryLinkBound(ref.link, tree.checked) {
 			return nil, left, right, errProtocolRegistry
 		}
 		var err error
@@ -342,7 +345,7 @@ func (tree protocolRegistryTree) put(ctx context.Context, ref protocolRegistryRe
 		return protocolRegistryRef{}, err
 	}
 	if node == nil {
-		empty := protocolRegistryRef{link: protocolRegistryEmpty(tree.rulesHash)}
+		empty := protocolRegistryRef{link: tree.checked.empty}
 		return tree.make(key, value, empty, empty)
 	}
 	if depth == protocolRegistryPathMax {
@@ -363,7 +366,7 @@ func (tree protocolRegistryTree) put(ctx context.Context, ref protocolRegistryRe
 }
 
 func (tree protocolRegistryTree) set(ctx context.Context, key string, value []byte) (protocolRegistryTree, error) {
-	if !pubPattern.MatchString(key) || len(value) == 0 || len(value) > tree.rules.MaxValueBytes {
+	if !canonicalFinancialHex(key) || len(value) == 0 || len(value) > tree.rules.MaxValueBytes {
 		return tree, errProtocolRegistry
 	}
 	root, err := tree.put(ctx, tree.root, key, value, 0, "", "")
@@ -379,7 +382,7 @@ func (tree protocolRegistryTree) set(ctx context.Context, key string, value []by
 }
 
 func (tree protocolRegistryTree) get(ctx context.Context, key string) ([]byte, bool, error) {
-	if !pubPattern.MatchString(key) {
+	if !canonicalFinancialHex(key) {
 		return nil, false, errProtocolRegistry
 	}
 	ref, lower, upper := tree.root, "", ""
@@ -405,7 +408,7 @@ func (tree protocolRegistryTree) get(ctx context.Context, key string) ([]byte, b
 
 func (tree protocolRegistryTree) proof(ctx context.Context, key string) (protocolRegistryProof, error) {
 	proof := protocolRegistryProof{Key: key, Path: []protocolRegistryNode{}, Rules: tree.rulesHash, Schema: "gg.protocol.registry-proof.v1"}
-	if !pubPattern.MatchString(key) {
+	if !canonicalFinancialHex(key) {
 		return proof, errProtocolRegistry
 	}
 	ref, lower, upper := tree.root, "", ""
@@ -437,7 +440,7 @@ func (tree protocolRegistryTree) proof(ctx context.Context, key string) (protoco
 }
 
 func verifyProtocolRegistryProof(ctx context.Context, proof protocolRegistryProof, expected protocolRegistryLink, rules protocolRegistryRules, expectedKey string) ([]byte, bool, error) {
-	if !pubPattern.MatchString(expectedKey) || proof.Key != expectedKey || proof.Schema != "gg.protocol.registry-proof.v1" || proof.Rules != rules.hash() ||
+	if !canonicalFinancialHex(expectedKey) || proof.Key != expectedKey || proof.Schema != "gg.protocol.registry-proof.v1" || proof.Rules != rules.hash() ||
 		len(proof.Path) > protocolRegistryPathMax || !validProtocolRegistryLink(expected, rules, rules.hash()) {
 		return nil, false, errProtocolRegistry
 	}
@@ -508,7 +511,7 @@ func (tree protocolRegistryTree) stage(ctx context.Context, save func(string, []
 }
 
 func (tree protocolRegistryTree) freeze(read func(string) (protocolRegistryNode, error)) (protocolRegistryTree, error) {
-	if read == nil || !tree.rulesBound() || !validProtocolRegistryLinkBound(tree.root.link, tree.rules, tree.rulesHash) {
+	if read == nil || !tree.rulesBound() || !validProtocolRegistryLinkBound(tree.root.link, tree.checked) {
 		return tree, errProtocolRegistry
 	}
 	result := tree

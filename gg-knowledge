@@ -9,7 +9,7 @@ import sys
 
 PROJECT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT))
-from backend import knowledge_atlas, knowledge_scenes
+from backend import knowledge_atlas, knowledge_code_map, knowledge_objects, knowledge_scenes
 from backend.platform_support import configure_stdio
 
 
@@ -23,8 +23,13 @@ def main() -> int:
     search = sub.add_parser("search", help="Search stored complete page text")
     search.add_argument("query", nargs="?", default="")
     search.add_argument("--kind", choices=["ALL", "SOURCE", "CONCEPT", "OBJECT"], default="ALL")
+    search.add_argument("--literal", action="store_true", help="Require all entered terms, including question words")
     detail = sub.add_parser("detail", help="Get a source or literal concept and its page citations")
     detail.add_argument("node_id")
+    objects = sub.add_parser("objects", help="Find shared knowledge objects by name or key")
+    objects.add_argument("query", nargs="?", default="")
+    object_detail = sub.add_parser("object", help="Read a shared object, its sources and appearances")
+    object_detail.add_argument("key")
     page = sub.add_parser("page", help="Read one exact complete page, or create its cached raster")
     page.add_argument("source_id")
     page.add_argument("page", type=int)
@@ -33,14 +38,42 @@ def main() -> int:
     publisher.add_argument("manifest", type=Path)
     scenes = sub.add_parser("scenes", help="List saved raster scenes")
     scenes.add_argument("scene_id", nargs="?")
+    related = sub.add_parser("relations", help="Read typed claims and their citation freshness")
+    related.add_argument("--source", default="")
+    related.add_argument("--query", default="")
+    relation = sub.add_parser("relation-add", help="Add an explicit claim with source/page/revision/quote citations")
+    relation.add_argument("manifest", type=Path)
+    code_map = sub.add_parser("code-map", help="Map selected Python source without importing or executing it")
+    code_map.add_argument("path", type=Path)
+    code_map.add_argument("--import", dest="import_map", action="store_true", help="Import the map into KNOWLEDGE")
+    benchmark = sub.add_parser("search-benchmark", help="Compare lexical search on frozen revision-bound page labels")
+    benchmark.add_argument("manifest", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "import":
             value = knowledge_atlas.import_paths(args.paths, root=args.root)
         elif args.command == "search":
-            value = knowledge_atlas.snapshot(args.query, args.kind, root=args.root)
+            value = knowledge_atlas.snapshot(args.query, args.kind, root=args.root,
+                                             question_terms=not args.literal)
+        elif args.command == "relations":
+            value = knowledge_atlas.relations(args.source, args.query, root=args.root)
+        elif args.command == "relation-add":
+            if args.manifest.stat().st_size > 32768:
+                raise ValueError("RELATION_MANIFEST_TOO_LARGE")
+            value = knowledge_atlas.add_relation(json.loads(args.manifest.read_text(encoding="utf-8")), root=args.root)
+        elif args.command == "code-map":
+            value = (knowledge_code_map.import_map(args.path, root=args.root) if args.import_map else
+                     knowledge_code_map.build(args.path))
+        elif args.command == "search-benchmark":
+            if args.manifest.stat().st_size > 32768:
+                raise ValueError("BENCHMARK_MANIFEST_TOO_LARGE")
+            value = knowledge_atlas.search_benchmark(json.loads(args.manifest.read_text(encoding="utf-8")), root=args.root)
         elif args.command == "detail":
             value = knowledge_atlas.detail(args.node_id, root=args.root)
+        elif args.command == "objects":
+            value = {"status": "READY", "objects": knowledge_objects.search(args.query, root=args.root)}
+        elif args.command == "object":
+            value = knowledge_objects.detail(args.key, root=args.root)
         elif args.command == "page":
             getter = knowledge_atlas.page_image if args.raster else knowledge_atlas.source_page
             value = getter(args.source_id, args.page, root=args.root)

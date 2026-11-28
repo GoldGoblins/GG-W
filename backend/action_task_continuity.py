@@ -316,6 +316,9 @@ def _sync(
         ),
     }
 
+    if isinstance(source.get('capture_failure'), dict):
+        mandate_object['capture_failure'] = copy.deepcopy(source['capture_failure'])
+
     execution_object = {
         "schema": EVIDENCE_SCHEMA,
         "execution_eligibility": copy.deepcopy(

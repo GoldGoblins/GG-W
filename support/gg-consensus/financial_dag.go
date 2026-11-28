@@ -8,12 +8,14 @@ package main
 // legacy genesis, block formats and nonfinancial sources are unchanged.
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 const financialDagMaxBatchWire = 48 * 1024 * 1024
@@ -173,23 +175,57 @@ type financialDagBlock struct {
 }
 
 func financialDagPaymentRoot(payments []Envelope) string {
-	root, _ := hex.DecodeString(dagRoot(payments, financialDomain+"DAG-PAYMENT-TREE\x00"))
+	const domain = financialDomain + "DAG-PAYMENT-TREE\x00"
+	var root [sha256.Size]byte
+	digest := sha256.New()
+	if len(payments) == 0 {
+		root = sha256.Sum256([]byte(domain + "EMPTY\x00"))
+	} else {
+		// Only the current level is needed to compute a root. Use binary
+		// digests and reuse its storage for all parent levels. Proof paths
+		// still use the original tree builder.
+		level := make([][sha256.Size]byte, len(payments))
+		leaf := []byte(domain + "L\x00")
+		node := []byte(domain + "N\x00")
+		for i, payment := range payments {
+			digest.Reset()
+			digest.Write(leaf)
+			digest.Write(canonical(payment))
+			digest.Sum(level[i][:0])
+		}
+		for len(level) > 1 {
+			for i := 0; i < len(level); i += 2 {
+				right := min(i+1, len(level)-1)
+				digest.Reset()
+				digest.Write(node)
+				digest.Write(level[i][:])
+				digest.Write(level[right][:])
+				digest.Sum(level[i/2][:0])
+			}
+			level = level[:(len(level)+1)/2]
+		}
+		root = level[0]
+	}
 	var count [8]byte
 	binary.BigEndian.PutUint64(count[:], uint64(len(payments)))
-	raw := append([]byte(financialDomain+"DAG-PAYMENT-ROOT\x00"), count[:]...)
-	return hashHex(append(raw, root...))
+	digest.Reset()
+	digest.Write([]byte(financialDomain + "DAG-PAYMENT-ROOT\x00"))
+	digest.Write(count[:])
+	digest.Write(root[:])
+	return hex.EncodeToString(digest.Sum(nil))
 }
 
 type financialDagRecord struct {
-	Block     financialDagBlock
-	Hash      string
-	Raw       []byte
-	Receipts  []financialReceipt
-	Summary   financialSummary
-	Context   financialExecutionContext
-	Creator   financialDagCreator
-	Protocol  *financialProtocolBlock
-	workShare *verifiedMiningShare
+	Block                  financialDagBlock
+	Hash                   string
+	Raw                    []byte
+	Receipts               []financialReceipt
+	Summary                financialSummary
+	Context                financialExecutionContext
+	Creator                financialDagCreator
+	Protocol               *financialProtocolBlock
+	workShare              *verifiedMiningShare
+	proposalAuthentication *financialProposalAuthentication
 }
 
 func decodeFinancialDagBlock(ctx context.Context, raw []byte, source financialDagSource, anchor string, epoch uint64, consensusTimeNs int64, protocol ...*financialProtocolExecution) (financialDagRecord, error) {
@@ -303,6 +339,8 @@ type financialDagExecution struct {
 	rawBytes     uint64
 	attempts     uint64
 	applied      uint64
+	volume       financialAtomicVolume
+	volumeLast   string
 	rejected     uint64
 	checkpoint   uint64
 	previous     string
@@ -447,7 +485,44 @@ type financialDagBatch struct {
 
 // consensusTimeNs==0 computes mempool admissibility only. Its provisional
 // result cannot be chained or cut and must never be persisted as certified.
-func (execution *financialDagExecution) applyBatch(ctx context.Context, raw []byte, consensusTimeNs int64) (*financialDagExecution, error) {
+func (execution *financialDagExecution) applyBatch(ctx context.Context, raw []byte, consensusTimeNs int64, predecessor ...State) (*financialDagExecution, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	batch, err := decodeFinancialDagBatch(raw)
+	if err != nil {
+		return nil, err
+	}
+	return execution.applyDecodedBatch(ctx, batch, len(raw), consensusTimeNs, financialBatchAdmission{}, predecessor...)
+}
+
+func decodeFinancialDagBatch(raw []byte) (financialDagBatch, error) {
+	var batch financialDagBatch
+	if len(raw) == 0 || len(raw) > financialDagMaxBatchWire ||
+		decodeStrictLimited(raw, &batch, DagMaxBatchBlocks, 64) != nil || !streamCanonicalEqual(raw, batch) {
+		return financialDagBatch{}, errors.New("GG_FINANCIAL_DAG_BATCH")
+	}
+	return batch, nil
+}
+
+type financialBatchAdmission struct {
+	records         *[]financialProposalBlock
+	preparation     *int
+	payments        *financialPaymentAuthenticationCache
+	checkedPayments *[]financialPaymentAuthenticationEntry
+}
+
+// These bytes belong to one PrepareProposal scan. Keep them with the decoded
+// original for readmission, outside the execution and its retained cache.
+type financialProposalBlock struct {
+	financialDagRecord
+	payments financialPreparedPayments
+}
+
+// Call with a canonically decoded batch, possibly with only its unsigned
+// predecessor and sequence rebased. All context and signed contents still
+// need validation. Admissions are usable only after the whole call succeeds.
+func (execution *financialDagExecution) applyDecodedBatch(ctx context.Context, batch financialDagBatch, wireBytes int, consensusTimeNs int64, admission financialBatchAdmission, predecessor ...State) (*financialDagExecution, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -455,12 +530,11 @@ func (execution *financialDagExecution) applyBatch(ctx context.Context, raw []by
 	if err != nil || execution.provisional || execution.checkpoint == dagSegmentCounterMax {
 		return nil, errFinancialDag
 	}
-	var batch financialDagBatch
 	expectedSchema := "gg.financial-dag.batch.v1"
 	if execution.source.hasProtocol() {
 		expectedSchema = "gg.financial-dag.batch.v2"
 	}
-	if len(raw) == 0 || len(raw) > financialDagMaxBatchWire || decodeStrictLimited(raw, &batch, DagMaxBatchBlocks, 64) != nil || !streamCanonicalEqual(raw, batch) ||
+	if wireBytes == 0 || wireBytes > financialDagMaxBatchWire ||
 		batch.Schema != expectedSchema || batch.GenesisHash != execution.anchor || batch.SourceHash != execution.source.hash() || batch.Previous != before ||
 		batch.Sequence != execution.checkpoint+1 || batch.Blocks == nil || len(batch.Blocks)+len(batch.Operations) < 1 || len(batch.Blocks) > DagMaxBatchBlocks ||
 		len(batch.Operations) > protocolMaxOperations || !execution.source.hasProtocol() && batch.Operations != nil ||
@@ -477,7 +551,30 @@ func (execution *financialDagExecution) applyBatch(ctx context.Context, raw []by
 		if next.money.Protocol.height == dagSegmentCounterMax {
 			return nil, errFinancialProtocol
 		}
-		next.money.Protocol.height++
+		if len(predecessor) > 1 {
+			return nil, errFinancialProtocol
+		}
+		if len(predecessor) == 1 {
+			before := predecessor[0]
+			if before.Height < 0 || before.GenesisHash != execution.anchor || uint64(before.Height) != execution.money.Protocol.height {
+				return nil, errFinancialProtocol
+			}
+			derived, err := financialNativeState(before, execution, before.Height)
+			if err != nil || derived.StateRoot != before.StateRoot {
+				return nil, errFinancialProtocol
+			}
+			if err := advanceProtocolHeight(ctx, &next.money, before); err != nil {
+				return nil, err
+			}
+		} else {
+			height := next.money.Protocol.height + 1
+			state := next.money.Protocol.state
+			if state.RuleUpgrades != nil && state.RuleUpgrades.Pending != nil && height >= state.RuleUpgrades.Pending.Decision.Body.ActivationHeight ||
+				state.PendingCommittee != nil && height >= state.PendingCommittee.EffectiveHeight {
+				return nil, errFinancialProtocol
+			}
+			next.money.Protocol.height = height
+		}
 	}
 	previousOperation := ""
 	for _, operation := range batch.Operations {
@@ -498,8 +595,13 @@ func (execution *financialDagExecution) applyBatch(ctx context.Context, raw []by
 		if len(encoded) > (remaining+2)/3*4 {
 			return nil, errors.New("GG_FINANCIAL_DAG_BATCH_LIMIT")
 		}
+		// Strict base64 checks padding and trailing bits but ignores CR and LF.
+		// Reject those explicitly to keep the canonical encoding without re-encoding.
+		if strings.IndexByte(encoded, '\r') >= 0 || strings.IndexByte(encoded, '\n') >= 0 {
+			return nil, errors.New("GG_FINANCIAL_DAG_BATCH_ENCODING")
+		}
 		wire, err := base64.StdEncoding.Strict().DecodeString(encoded)
-		if err != nil || len(wire) > remaining || base64.StdEncoding.EncodeToString(wire) != encoded {
+		if err != nil || len(wire) > remaining {
 			return nil, errors.New("GG_FINANCIAL_DAG_BATCH_ENCODING")
 		}
 		remaining -= len(wire)
@@ -510,8 +612,31 @@ func (execution *financialDagExecution) applyBatch(ctx context.Context, raw []by
 		if record.Block.Body.Rank < previousRank || record.Block.Body.Rank == previousRank && record.Hash <= previousHash {
 			return nil, errors.New("GG_FINANCIAL_DAG_BATCH_ORDER")
 		}
-		if err := next.admit(ctx, record); err != nil {
+		if (admission.records != nil || admission.payments != nil) && next.source.hasProtocol() && len(record.Block.Body.Payments) > 0 {
+			var checked financialProposalAuthentication
+			if admission.payments != nil {
+				checked = admission.payments.lookup(record.Hash)
+			}
+			record.proposalAuthentication = &checked
+		}
+		var prepared financialPreparedPayments
+		var retained *financialPreparedPayments
+		// Estimate the extra canonical bytes, decoded values and slice
+		// entries. The prepared form is optional at every wire size.
+		if charge := len(wire) + 256*len(record.Block.Body.Payments); admission.records != nil &&
+			admission.preparation != nil && charge <= *admission.preparation {
+			*admission.preparation -= charge
+			retained = &prepared
+		}
+		if err := next.admit(ctx, record, retained); err != nil {
 			return nil, err
+		}
+		if admission.records != nil {
+			*admission.records = append(*admission.records, financialProposalBlock{record, prepared})
+		}
+		if admission.checkedPayments != nil && record.proposalAuthentication != nil {
+			*admission.checkedPayments = append(*admission.checkedPayments,
+				financialPaymentAuthenticationEntry{record.Hash, *record.proposalAuthentication})
 		}
 		previousRank, previousHash = record.Block.Body.Rank, record.Hash
 	}
@@ -521,10 +646,18 @@ func (execution *financialDagExecution) applyBatch(ctx context.Context, raw []by
 	if _, err := next.commitment(); err != nil {
 		return nil, err
 	}
+	if next.source.hasProtocol() {
+		if err := validateProtocolRuleUpgradeRegistry(ctx, next.money.Protocol, next.genesis, next.anchor); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return next, nil
 }
 
-func (execution *financialDagExecution) admit(ctx context.Context, record financialDagRecord) error {
+func (execution *financialDagExecution) admit(ctx context.Context, record financialDagRecord, prepared *financialPreparedPayments) error {
 	body := record.Block.Body
 	var producer protocolProducerRecord
 	var author financialDagAuthor
@@ -591,10 +724,24 @@ func (execution *financialDagExecution) admit(ctx context.Context, record financ
 	if maximum == dagSegmentCounterMax || body.Rank != maximum+1 || !ownsParent || body.Sequence != author.Sequence+1 {
 		return errors.New("GG_FINANCIAL_DAG_CAUSAL_SEQUENCE")
 	}
-	inputs, decoded, err := prepareFinancialDecodedPayments(body.Payments)
-	if err != nil {
-		return err
+	var inputs [][]byte
+	var decoded *financialDecodedPayments
+	var err error
+	if prepared != nil && prepared.decoded != nil {
+		if prepared.core != record.Hash {
+			return errFinancialDag
+		}
+		inputs, decoded = prepared.inputs, prepared.decoded
+	} else {
+		inputs, decoded, err = prepareFinancialDecodedPayments(body.Payments)
+		if err != nil {
+			return err
+		}
+		if prepared != nil {
+			*prepared = financialPreparedPayments{core: record.Hash, inputs: inputs, decoded: decoded}
+		}
 	}
+	decoded.proposal = record.proposalAuthentication
 	binding := financialExecutionContext{BlockHash: record.Hash, Checkpoint: execution.checkpoint, Epoch: execution.epoch,
 		Genesis: execution.anchor, OrderIndex: execution.blocks + 1, Schema: "gg.financial.execution-context.v1", SourceHash: execution.source.hash()}
 	result, err := executeFinancialMoneyWithDecoded(ctx, execution.genesis, execution.anchor, execution.money, binding, inputs, decoded)
@@ -664,6 +811,8 @@ func (execution *financialDagExecution) admit(ctx context.Context, record financ
 	execution.rawBytes += uint64(len(record.Raw))
 	execution.attempts += uint64(len(body.Payments))
 	execution.applied += uint64(result.Summary.Applied)
+	execution.volume = execution.volume.add(result.volume)
+	execution.volumeLast = record.Hash
 	execution.rejected += uint64(result.Summary.Rejected)
 	if !execution.source.hasProtocol() {
 		execution.heads[body.Producer] = record.Hash
@@ -680,6 +829,7 @@ func (execution *financialDagExecution) admit(ctx context.Context, record financ
 	record.Block = financialDagBlock{} // full decoded envelopes are transient
 	record.Protocol = nil
 	record.workShare = nil
+	record.proposalAuthentication = nil
 	record.Receipts, record.Summary = result.Receipts, result.Summary
 	record.Context, record.Creator = binding, creator
 	execution.pending[record.Hash] = record

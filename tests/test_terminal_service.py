@@ -20,6 +20,63 @@ class TerminalServiceTests(unittest.TestCase):
         self.service=terminal_service.TerminalService()
         self.addCleanup(self.service.close)
 
+    def test_pending_close_retains_service_for_cleanup_retry_and_blocks_new_commands(self):
+        closing=Mock(side_effect=[ValueError('GG_PROTOCOL_WORK_STOP_PENDING'),None])
+        self.service._protocol_runtime=SimpleNamespace(request_stop=lambda:None,close=closing)
+        with self.assertRaisesRegex(ValueError,'GG_PROTOCOL_WORK_STOP_PENDING'):
+            self.service.close()
+        self.assertFalse(self.service._closed)
+        self.assertTrue(self.service._closing)
+        with self.assertRaisesRegex(ValueError,'TERMINAL_CLOSED'):
+            self.service.dispatch('protocol.status',{})
+        self.service.close()
+        self.assertTrue(self.service._closed)
+        self.assertEqual(closing.call_count,2)
+
+    def test_selected_protocol_owner_keeps_stopped_native_view_without_starting_demo(self):
+        body={'state':'STOPPED','protocol_network':{'active':False,'source_profile':'FixtureOwner'},
+              'lan_setup':{'active':False},'own_financial_accounts':[]}
+        self.service._protocol_runtime=SimpleNamespace(active=False,owner=object(),
+            snapshot=lambda:body.copy(),request_stop=lambda:None,close=lambda:None)
+        with patch.object(self.service,'_publish_lan',side_effect=lambda value:value):
+            view=self.service.snapshot()
+        self.assertEqual(view['lan_dag']['protocol_network']['source_profile'],'FixtureOwner')
+        self.assertEqual(view['parallel_dag']['state'],'STOPPED')
+        self.assertEqual(view['consensus']['state'],'STOPPED')
+
+    def test_wallet_shows_the_same_certified_account_as_the_owned_node(self):
+        genesis='a'*64
+        address='b'*64
+        chain='dagoblin-testnet:'+genesis
+        account_id=chain+'@'+address
+        owned={'profile':'LocalGovD','label':'LocalGovD','address':address,'local':True,'exists':True,
+               'state':'BOUND','certificate_height':13,'balance_atomic':'9007199254740993',
+               'verification_scope':'SDK_CERTIFIED_ACCOUNT_MEMBERSHIP_OR_ABSENCE_NOT_FULL_HISTORY_REPLAY'}
+        body={'mode':'FINANCIAL_SDK_CERTIFIED_VIEW','environment':'TESTNET','genesis_hash':genesis,
+              'connection_state':'CONNECTED','node_ready':True,
+              'protocol_network':{'active':True,'wallet_asset':{'symbol':'GG-TEST','decimals':6},
+                                  'account_sources':[{'profile':'LocalGovD','address':address}]},
+              'own_financial_accounts':[owned,{**owned,'profile':'AnotherWallet','address':'c'*64}]}
+        read=Mock(return_value=body)
+        self.service._protocol_runtime=SimpleNamespace(active=True,owner=object(),snapshot=read,
+                                                      request_stop=lambda:None,close=lambda:None)
+        status=self.service.snapshot()
+        read.assert_called_once_with()
+        network=status['lan_dag']['own_financial_accounts'][0]
+        [position]=status['wallet']['positions']
+        self.assertEqual((position['profile'],position['atomic']),(network['profile'],network['balance_atomic']))
+        self.assertEqual((position['account_id'],position['symbol'],position['quantity']),(account_id,'GG-TEST','9007199254.740993'))
+        self.assertIsNone(position['value_usd'])
+        self.assertTrue(position['balance_current'])
+        self.assertEqual(self.service.dispatch('wallet.status')['positions'],[position])
+        self.assertEqual(self.service.dispatch('wallet.receive',{'account_id':account_id}),
+            {'chain_id':chain,'address':'0x'+address,'label':'LocalGovD','scope':'DAGOBLIN_TESTNET'})
+        with self.assertRaisesRegex(ValueError,'OMNI_ACCOUNT_NOT_FOUND'):
+            self.service.dispatch('wallet.receive',{'account_id':chain+'@'+'c'*64})
+        body['connection_state']='UNOBSERVED'
+        [last_verified]=self.service.dispatch('wallet.status')['positions']
+        self.assertFalse(last_verified['balance_current'])
+
     def test_independent_account_create_unlocks_explicitly_and_open_does_not_prompt_again(self):
         from backend import gg_financial_account as accounts
         self.stack.enter_context(patch.object(accounts,'ROOT',Path(self.tmp.name)/'native-accounts'))

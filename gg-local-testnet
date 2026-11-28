@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Control the owned, local DAGoblin testnet; JSON contains public state only."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+PROJECT = Path(__file__).resolve().parent
+if str(PROJECT) not in sys.path:
+    sys.path.insert(0, str(PROJECT))
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError('LOCAL_TESTNET_ARGUMENTS_INVALID')
+
+
+def _root(value):
+    path = Path(value)
+    if not path.is_absolute() or '..' in path.parts or str(path).startswith(('\\\\', '//')):
+        raise ValueError('LOCAL_TESTNET_ROOT_INVALID')
+    from backend.platform_files import is_link, owned_by_current_user
+    for parent in (path, *path.parents):
+        if is_link(parent):
+            raise ValueError('LOCAL_TESTNET_ROOT_LINK_FORBIDDEN')
+    existing = next((p for p in (path, *path.parents) if p.exists()), None)
+    if existing is None or not existing.is_dir() or not owned_by_current_user(existing):
+        raise ValueError('LOCAL_TESTNET_ROOT_OWNER_INVALID')
+    return path
+
+
+def main(argv=None, *, api=None):
+    try:
+        from backend.gg_local_testnet_limits import DEFAULT_STORAGE_BYTES, MAX_STORAGE_BYTES
+        parser = _Parser(prog='gg-local-testnet', description=__doc__)
+        parser.add_argument('--root', type=_root, help='Owned absolute local test workspace')
+        parser.add_argument('--seconds', type=int, default=900, help='Finite first-trial lifetime, at most 900 seconds')
+        parser.add_argument('--max-bytes', type=int, default=DEFAULT_STORAGE_BYTES,
+                            help=f'Finite trial storage budget: default 512 MiB; explicit limit at most {MAX_STORAGE_BYTES // 1024**3} GiB')
+        parser.add_argument('--count', type=int, default=60, help='LIVE: at most 100 verified test payments')
+        parser.add_argument('--interval-seconds', type=int, default=5, help='LIVE: spacing 1..30 seconds, total projected span at most 840 seconds')
+        parser.add_argument('action', choices=('prepare', 'start', 'status', 'probe', 'live', 'new-live', 'recover', 'stop',
+                                              'storage-review','storage-apply','storage-cancel'))
+        args = parser.parse_args(argv)
+        if not 1 <= args.seconds <= 900 or not 1 <= args.max_bytes <= MAX_STORAGE_BYTES:
+            raise ValueError('LOCAL_TESTNET_TRIAL_BUDGET_INVALID')
+        if api is None:
+            from backend import gg_local_testnet as api
+        kwargs = {'root': args.root} if args.root is not None else {}
+        if args.action == 'start':
+            kwargs.update(seconds=args.seconds, max_bytes=args.max_bytes)
+        if args.action in ('live','new-live'):
+            if not 1 <= args.count <= 100 or not 1 <= args.interval_seconds <= 30 or (args.count-1)*args.interval_seconds > 840:
+                raise ValueError('LOCAL_TESTNET_LIVE_LIMITS')
+            kwargs.update(count=args.count, interval_seconds=args.interval_seconds)
+        result = getattr(api, args.action.replace('-','_'))(**kwargs)
+        if not isinstance(result, dict):
+            raise ValueError('LOCAL_TESTNET_PUBLIC_STATE_REQUIRED')
+        rendered = json.dumps(result, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+        if len(rendered.encode('utf-8')) > 1024**2:
+            raise ValueError('LOCAL_TESTNET_PUBLIC_STATE_TOO_LARGE')
+        print(rendered)
+        return 1 if result.get('state') == 'ERROR' or result.get('error') else 0
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        from backend.gg_local_testnet_limits import STORAGE_CHECK_ERRORS
+        code = str(error)
+        if code not in STORAGE_CHECK_ERRORS:
+            code = 'LOCAL_TESTNET_COMMAND_FAILED'
+        print(json.dumps({'schema':'gg.local-testnet.v1', 'state':'ERROR',
+                          'last_error':code}, separators=(',', ':')))
+        return 2
+
+
+if __name__ == '__main__':
+    from backend.platform_support import configure_stdio
+    configure_stdio()
+    raise SystemExit(main())

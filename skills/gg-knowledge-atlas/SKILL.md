@@ -74,6 +74,23 @@ saved views. The app's KNOWLEDGE panel can open the new scene. Check the
 hotspots, zoom, reset/back and source-page navigation at the actual app size.
 If material changes, revisit any view marked stale.
 
+## Reuse an object across scenes
+
+Run `gg-knowledge objects "Part name"` before defining an object. Add an
+`object` field to a hotspot to give it a canonical identity, for example
+`"object": {"key": "mechanics:hex-nut", "kind": "TYPE", "label": "Sexkantsmutter"}`.
+Use the same namespaced key for the same identity in different scenes.
+Use `TYPE` for a class of objects, `INSTANCE` for one specific object, and
+`PHENOMENON` for a process or event. Optional `aliases` record other spellings
+or names. Choose the key based on identity and keep it stable as sources change.
+Set `object` at the top level as well when the entire scene depicts a specific
+whole. The whole and its identified hotspots link to each other as parts and
+whole, so a shared part can lead to the other scenes that use it.
+`gg-knowledge object KEY` lists its appearances, sourced explanations and exact
+mentions in imported pages. Curated unambiguous labels can resolve automatically.
+An exact text mention makes a source discoverable. Claim citations still need
+an exact quote from the source page.
+
 Navigation and search run locally with no model calls. Reuse cached imagery
 and source pages. A single raster supports zoom and pan; a genuine alternate
 angle or cutaway requires another authored image. Keep those distinctions

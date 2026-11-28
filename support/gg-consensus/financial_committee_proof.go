@@ -40,9 +40,30 @@ func committeeValidatorSet(committee publicCommittee) (*types.ValidatorSet, erro
 	return types.NewValidatorSet(validators), nil
 }
 
+func hasEd25519ValidatorKeys(set *types.ValidatorSet) bool {
+	if len(set.Validators) == 0 {
+		return false
+	}
+	for _, validator := range set.Validators {
+		if validator == nil {
+			return false
+		}
+		key, ok := validator.PubKey.(cmted.PubKey)
+		if !ok || len(key) != cmted.PubKeySize {
+			return false
+		}
+	}
+	return true
+}
+
 func verifyHeaderWithSets(raw []byte, genesis Genesis, current, next *types.ValidatorSet) (*types.SignedHeader, error) {
 	if len(raw) == 0 || len(raw) > 64*1024 || current == nil || next == nil {
 		return nil, errors.New("GG_HEADER_SIZE")
+	}
+	// Recovery can supply SDK validator sets directly. Apply the same key policy
+	// as our genesis and committee constructors before trusting a set hash or vote.
+	if !hasEd25519ValidatorKeys(current) || !hasEd25519ValidatorKeys(next) {
+		return nil, errors.New("GG_HEADER_VALIDATOR_KEY_TYPE")
 	}
 	var header types.SignedHeader
 	if cmtjson.Unmarshal(raw, &header) != nil || header.ValidateBasic(genesis.ChainID) != nil {

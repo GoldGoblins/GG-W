@@ -6,7 +6,7 @@ _web_sample=None
 _consensus_sample=None
 
 
-def snapshot():
+def snapshot(*,local_wallet_node=None,desktop_source_observed_at=None):
     result=store.snapshot(); result['lab']=omni_lab.snapshot()
     from backend import network_profiles
     result['network_readiness']=network_profiles.snapshot()
@@ -25,18 +25,29 @@ def snapshot():
     result['consensus_web']=gg_consensus_web.snapshot()
     from backend import gg_parallel_dag,lan_dag_runtime
     result['lan_dag']=lan_dag_runtime.snapshot()
-    result['parallel_dag']=result['lan_dag'] if lan_dag_runtime.active_manager() is not None else gg_parallel_dag.snapshot()
+    owned_lan=lan_dag_runtime.active_manager() is not None
+    result['parallel_dag']=result['lan_dag']
     from backend.local_node_observation import source_reader
     observation=source_reader().view()
-    available=lan_dag_runtime.active_manager() is None
+    local_protocol=(local_wallet_node or {}).get('protocol_network') or {}
+    desktop_protocol=not owned_lan and local_protocol.get('active') is True
+    available=not owned_lan and not desktop_protocol
     result['local_node_sources']={**observation['local_node_sources'],'view_available':available}
-    if available and (observation['local_node_sources']['sources'] or observation['local_node_sources']['selection']=='EXPLICIT'):
+    if desktop_source_observed_at is not None:
+        result['local_node_sources']['desktop_source_observed_at']=desktop_source_observed_at
+    if desktop_protocol:
+        result['local_node_sources']['desktop_protocol']=True
+        result['local_node_sources']['desktop_protocol_generation']=local_protocol.get('connection_generation',0)
+        result['parallel_dag']=result['lan_dag']=local_wallet_node
+    elif available and (observation['local_node_sources']['sources'] or observation['local_node_sources']['selection']=='EXPLICIT'):
         # A required/vanished explicit choice must never fall through to a
         # different local engine or leave the preceding account visible.
         result['parallel_dag']=observation['parallel_dag'];result['lan_dag']=observation['parallel_dag']
+    elif available:
+        result['parallel_dag']=gg_parallel_dag.snapshot()
     result['consensus_sample']=_consensus_sample if _consensus_sample and _consensus_sample['genesis']['chain_id']==result['consensus']['chain_id'] else None
     from backend import omni_wallet
-    result['wallet_overview']=omni_wallet.snapshot(result,result['lab'])
+    result['wallet_overview']=omni_wallet.snapshot(result,result['lab'],local_node=local_wallet_node)
     from backend import solana_transfers
     result['wallet_transfer']=solana_transfers.snapshot(store.preference('selected_transfer') or '')
     result['wallet_transfers']=solana_transfers.list_snapshot()

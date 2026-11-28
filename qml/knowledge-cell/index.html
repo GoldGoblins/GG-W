@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="sv">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none'; script-src 'self' qrc:; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>Cellens inre värld</title>
+    <link rel="stylesheet" href="cell.css">
+    <script src="cell.js" defer></script>
+</head>
+<body>
+    <main id="cell-explorer" aria-label="Interaktiv bild av en cell">
+        <div id="cell-stage">
+            <canvas id="cell-canvas" aria-label="Illustrativ cell med valbara organeller"></canvas>
+            <div id="cell-tooltip" role="tooltip" hidden>
+                <strong></strong>
+                <span></span>
+            </div>
+        </div>
+        <footer>
+            <nav aria-label="Välj en del av cellen">
+                <button type="button" data-part="nucleus" aria-pressed="false">Cellkärna</button>
+                <button type="button" data-part="mitochondrion" aria-pressed="false">Mitokondrie</button>
+                <button type="button" data-part="golgi" aria-pressed="false">Golgiapparat</button>
+            </nav>
+            <p id="cell-caption" role="status">Välj en del för att se dess struktur.</p>
+        </footer>
+    </main>
+</body>
+</html>

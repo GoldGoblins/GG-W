@@ -420,9 +420,9 @@ def prepare_resume(path: Path) -> dict:
         _session_metadata(path)
         if path.is_symlink() or path.with_name("." + path.name + ".image-commit").exists():
             raise RuntimeError("Session requires Linux history recovery before resuming.")
-        with path.open("rb") as source:
-            for line in source:
-                json.loads(line)
+        from backend.codex_wallet import snapshot
+
+        snapshot(session=path, validate_contents=True)
         return {"status": "unchanged", "history_maintenance": "UNAVAILABLE_WINDOWS"}
     root = _session_root(path)
     with (root / ".image-storage.lock").open("a+b") as lock:

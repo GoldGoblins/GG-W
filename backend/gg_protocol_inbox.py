@@ -35,14 +35,37 @@ def document_header(raw,trust):
     if (not isinstance(value,dict) or set(value)!={'schema','genesis_hash','payments'} or value['schema']!=wire.PAYMENT_DOCUMENT
             or value['genesis_hash']!=trust['genesis_hash'] or pack(value)!=raw or not isinstance(value['payments'],list)
             or not 1<=len(value['payments'])<=wire.MAX_PAYMENTS):raise ValueError('GG_PROTOCOL_INBOX_DOCUMENT')
-    rows=value['payments']
+    return _document_header_from_rows(value['payments'],trust,len(raw),hashlib.sha256(raw).hexdigest())
+
+
+def _document_header_from_rows(rows,trust,size,identifier):
     try:
         sender=financial.account_address(rows[0]['body']['sender']);first=wire.counter(rows[0]['body']['nonce'],maximum=2**64-2)
         for index,row in enumerate(rows):
             if row['body']['sender']!=sender or wire.counter(row['body']['nonce'],maximum=2**64-2)!=first+index:raise ValueError()
     except (ValueError,KeyError,TypeError):raise ValueError('GG_PROTOCOL_INBOX_SINGLE_ACCOUNT_NONCES') from None
-    return {'schema':'gg.protocol.relay-document-header.v1','genesis_hash':trust['genesis_hash'],'document_hash':hashlib.sha256(raw).hexdigest(),
-            'document_bytes':len(raw),'sender':sender,'first_nonce':str(first),'end_nonce':str(first+len(rows))}
+    return {'schema':'gg.protocol.relay-document-header.v1','genesis_hash':trust['genesis_hash'],'document_hash':identifier,
+            'document_bytes':size,'sender':sender,'first_nonce':str(first),'end_nonce':str(first+len(rows))}
+
+
+def _authenticated_document(raw,trust,*,expected_header=None,review=None,check=lambda:None):
+    if type(raw) is not bytes or not 0<len(raw)<=wire.MAX_RAW:raise ValueError('GG_PROTOCOL_INBOX_DOCUMENT_LIMIT')
+    identifier=hashlib.sha256(raw).hexdigest()
+    if expected_header is not None and (expected_header['document_bytes']!=len(raw) or expected_header['document_hash']!=identifier):
+        raise ValueError('GG_PROTOCOL_RELAY_UPLOAD_INCOMPLETE')
+    header=None
+    def inspect(rows):
+        nonlocal header
+        header=_document_header_from_rows(rows,trust,len(raw),identifier)
+        if expected_header is not None and header!=expected_header:raise ValueError('GG_PROTOCOL_RELAY_UPLOAD_INCOMPLETE')
+        if review is not None:review(header,rows)
+    try:
+        _,verified=wire._verify_payment_document_for_reuse(raw,trust,check=check,check_rows=inspect)
+    except ValueError:
+        check()
+        raise
+    check()
+    return header,verified.restore(raw,trust)
 
 
 def validate_header(value,trust):
@@ -53,6 +76,34 @@ def validate_header(value,trust):
     first=wire.counter(value['first_nonce'],maximum=2**64-2);end=wire.counter(value['end_nonce'],maximum=2**64-1)
     if not first<end<=first+wire.MAX_PAYMENTS:raise ValueError('GG_PROTOCOL_INBOX_HEADER')
     return deepcopy(value)
+
+
+def validate_signing_window(body):
+    """Validate a preserved reservation within its signed original range."""
+    window=body['window']
+    if window is None:return
+    if (not isinstance(window,dict) or set(window)!={'floor_sequence','first_nonce','count','size'}
+            or type(window['count']) is not int or not 1<=window['count']<=8
+            or type(window['size']) is not int or not 1<=window['size']<=5000):raise ValueError('GG_PROTOCOL_INBOX_SIGNING_WINDOW')
+    wire.counter(window['floor_sequence']);first=wire.counter(window['first_nonce'],maximum=2**64-2)
+    if not int(body['first_nonce'])<=first<int(body['end_nonce']):raise ValueError('GG_PROTOCOL_INBOX_SIGNING_WINDOW')
+
+
+def validate_admission_record(record,identifier,trust,owner_key):
+    """Check the signed admission metadata without opening the owned queue."""
+    if not isinstance(record,dict) or set(record)!={'body','signature'}:raise ValueError('GG_PROTOCOL_INBOX_ADMISSION')
+    body=record['body']
+    if (not isinstance(body,dict) or set(body)!=FIELDS or body['schema']!='gg.protocol.inbox-admission.v1'
+            or body['genesis_hash']!=trust['genesis_hash'] or body['owner_key']!=owner_key
+            or body['document_hash']!=identifier):raise ValueError('GG_PROTOCOL_INBOX_ADMISSION')
+    protocol._hash(body['producer_key'])
+    header={name:body[name] for name in ('genesis_hash','document_hash','document_bytes','sender','first_nonce','end_nonce')}
+    validate_header({'schema':'gg.protocol.relay-document-header.v1',**header},trust)
+    wire.counter(body['received_at_ns'],positive=True,maximum=2**64-1)
+    protocol._signature(owner_key,record['signature'],DOMAIN+pack(body))
+    validate_signing_window(body)
+    if body['paused_nonce'] is not None and not int(body['first_nonce'])<=wire.counter(body['paused_nonce'],maximum=2**64-2)<int(body['end_nonce']):raise ValueError('GG_PROTOCOL_INBOX_PAUSE_NONCE')
+    return body
 
 
 def admission_job(header,packet,trust,worker_key,receiver_key,*,binary=None,stamp=None):
@@ -87,14 +138,22 @@ class InboxEntry:
         if self._tip is not None and (tip[0]<self._tip[0] or tip[0]==self._tip[0] and tip!=self._tip):raise ValueError('GG_PROTOCOL_INBOX_CERTIFICATE_REWIND_OR_CONFLICT')
         self._account=result;self._tip=tip;self._packet=deepcopy(packet)
 
-    def pending(self,packet):
+    def retire_if_consumed(self,packet,*,check=lambda:None):
+        """Record the end of the nonce range while leaving payment outcomes unresolved."""
         with self._lock:
-            self.remember_account(packet);nonce=self._nonce(self._account)
-            if nonce>=int(self._body['end_nonce']):self.book.mark_done(self,packet);return None
+            self.remember_account(packet)
+            if self._nonce(self._account)<int(self._body['end_nonce']):return False
+            check();self.book.mark_done(self,packet)
+            return True
+
+    def pending(self,packet):
+        """Return the authenticated originals following the certified account nonce."""
+        with self._lock:
+            if self.retire_if_consumed(packet):return None
+            nonce=self._nonce(self._account)
             if nonce<int(self._body['first_nonce']):return None
             if self._payments is None:self._payments=wire.decode_payment_document(self.raw,self.book.anchor,authenticated=True)
-            offset=nonce-int(self._body['first_nonce']);rows=self._payments.rows(offset)
-            return pack({'schema':wire.PAYMENT_DOCUMENT,'genesis_hash':self.book.anchor['genesis_hash'],'payments':rows})
+            return self._payments.suffix(nonce-int(self._body['first_nonce']))
 
     def snapshot(self):
         nonce=self._nonce(self._account) if self._account is not None else None
@@ -106,7 +165,7 @@ class InboxEntry:
     def remember_window(self,window):
         with self.book.owner._lock,self.book._lock:
             body={**deepcopy(self._body),'window':deepcopy(window)}
-            self.book._check_window(body);self.book._save(body);self._body=body
+            validate_signing_window(body);self.book._save(body);self._body=body
 
     def pause(self,nonce):
         with self.book.owner._lock,self.book._lock:
@@ -155,30 +214,12 @@ class ProtocolInbox:
         self._write(self._path(body['document_hash'],'.admission.json'),raw)
 
     def _validate(self,record,identifier):
-        if not isinstance(record,dict) or set(record)!={'body','signature'}:raise ValueError('GG_PROTOCOL_INBOX_ADMISSION')
-        body=record['body']
-        if (not isinstance(body,dict) or set(body)!=FIELDS or body['schema']!='gg.protocol.inbox-admission.v1'
-                or body['genesis_hash']!=self.anchor['genesis_hash'] or body['owner_key']!=self.owner_key or body['document_hash']!=identifier
-                or body['producer_key'] not in self.owner.descriptor()['public_keys'][1:]):raise ValueError('GG_PROTOCOL_INBOX_ADMISSION')
-        header={name:body[name] for name in ('genesis_hash','document_hash','document_bytes','sender','first_nonce','end_nonce')}
-        validate_header({'schema':'gg.protocol.relay-document-header.v1',**header},self.anchor)
-        wire.counter(body['received_at_ns'],positive=True,maximum=2**64-1)
-        protocol._signature(self.owner_key,record['signature'],DOMAIN+pack(body))
-        self._check_window(body)
-        if body['paused_nonce'] is not None and not int(body['first_nonce'])<=wire.counter(body['paused_nonce'],maximum=2**64-2)<int(body['end_nonce']):raise ValueError('GG_PROTOCOL_INBOX_PAUSE_NONCE')
+        body=validate_admission_record(record,identifier,self.anchor,self.owner_key)
+        if body['producer_key'] not in self.owner.descriptor()['public_keys'][1:]:raise ValueError('GG_PROTOCOL_INBOX_ADMISSION')
         if body['terminal_proof'] is not None:
             result=financial.verify_account(body['terminal_proof'],self.anchor,body['sender'],binary=self.binary,stamp=self.stamp)
             if InboxEntry._nonce(result)<int(body['end_nonce']):raise ValueError('GG_PROTOCOL_INBOX_TERMINAL_PROOF')
         return body
-
-    def _check_window(self,body):
-        window=body['window']
-        if window is None:return
-        if (not isinstance(window,dict) or set(window)!={'floor_sequence','first_nonce','count','size'}
-                or type(window['count']) is not int or not 1<=window['count']<=8
-                or type(window['size']) is not int or not 1<=window['size']<=5000):raise ValueError('GG_PROTOCOL_INBOX_SIGNING_WINDOW')
-        wire.counter(window['floor_sequence']);first=wire.counter(window['first_nonce'],maximum=2**64-2)
-        if not int(body['first_nonce'])<=first<int(body['end_nonce']):raise ValueError('GG_PROTOCOL_INBOX_SIGNING_WINDOW')
 
     def _load(self):
         with self.owner._lock,self._lock:
@@ -202,9 +243,8 @@ class ProtocolInbox:
                     self._unlink(self._path(identifier,'.document'));continue
                 raw=self._read(self._path(identifier,'.document'),wire.MAX_RAW);total+=len(raw)
                 if hashlib.sha256(raw).hexdigest()!=identifier or len(raw)!=body['document_bytes'] or total>MAX_BYTES or len(self.entries)>=MAX_ACTIVE:raise ValueError('GG_PROTOCOL_INBOX_DOCUMENT')
-                header=document_header(raw,self.anchor)
+                header,values=_authenticated_document(raw,self.anchor)
                 if any(header[name]!=body[name] for name in header if name!='schema'):raise ValueError('GG_PROTOCOL_INBOX_ADMISSION')
-                values=wire.decode_payment_document(raw,self.anchor,authenticated=True)
                 entry=InboxEntry(self,body,raw);entry._payments=values;self.entries[identifier]=entry
             # Unacknowledged crash leftovers belong only to this dedicated
             # public cache. Validate their exact content-addressed document
@@ -212,18 +252,21 @@ class ProtocolInbox:
             for path in self.root.glob('*.document'):
                 identifier=path.name.removesuffix('.document');protocol._hash(identifier)
                 if self._path(identifier,'.admission.json').exists():continue
-                raw=self._read(path,wire.MAX_RAW);header=document_header(raw,self.anchor)
+                raw=self._read(path,wire.MAX_RAW);header,_=_authenticated_document(raw,self.anchor)
                 if header['document_hash']!=identifier:raise ValueError('GG_PROTOCOL_INBOX_DOCUMENT')
-                wire.decode_payment_document(raw,self.anchor,authenticated=True);self._unlink(path)
+                self._unlink(path)
 
-    def accept(self,raw,producer_key):
+    def accept(self,raw,producer_key,*,expected_header=None,review=None,check=lambda:None):
+        # The relay supplies its owned account-proof review as a local callback.
+        # It consumes these authenticated rows before the durable write locks.
+        header,values=_authenticated_document(raw,self.anchor,expected_header=expected_header,review=review,check=check)
+        identifier=header['document_hash']
         with self.owner._lock,self._lock:
-            header=document_header(raw,self.anchor);identifier=header['document_hash']
+            check()
             if producer_key not in self.owner.descriptor()['public_keys'][1:]:raise ValueError('GG_PROTOCOL_INBOX_PRODUCER_OWNER')
             if identifier in self.entries:return self.entries[identifier]
             if len(self.entries)>=MAX_ACTIVE or sum(row._body['document_bytes'] for row in self.entries.values())+len(raw)>MAX_BYTES:raise ValueError('GG_PROTOCOL_INBOX_RESOURCE_LIMIT')
             self._prune_terminal()
-            values=wire.decode_payment_document(raw,self.anchor,authenticated=True)
             body={name:value for name,value in header.items() if name!='schema'}
             body.update(schema='gg.protocol.inbox-admission.v1',owner_key=self.owner_key,producer_key=producer_key,received_at_ns=str(time.time_ns()),terminal_proof=None,window=None,paused_nonce=None)
             self._write(self._path(identifier,'.document'),raw);self._save(body)
@@ -268,3 +311,27 @@ class ProtocolInbox:
             body=self._validate(unpack(self._read(path,MAX_META)),identifier)
             return {'state':'NONCES_CONSUMED_OUTCOME_UNRESOLVED','document_hash':identifier,'account_proof':deepcopy(body['terminal_proof']),
                     'payments_executed_asserted':False}
+
+    def receipt_location(self,identifier,nonce):
+        """Return a discovery hint; only a separate SDK receipt proves outcome."""
+        protocol._hash(identifier);number=wire.counter(nonce,maximum=2**64-2)
+        with self.owner._lock,self._lock:
+            entry=self.entries.get(identifier)
+            if entry is not None:body=entry._body
+            else:
+                path=self._path(identifier,'.admission.json')
+                if not path.exists():return {'state':'RECEIPT_LOCATION_UNAVAILABLE'}
+                body=self._validate(unpack(self._read(path,MAX_META)),identifier)
+            window=body.get('window')
+            if (window is None or not int(body['first_nonce'])<=number<int(body['end_nonce'])
+                    or number<int(window['first_nonce'])):
+                return {'state':'RECEIPT_LOCATION_UNAVAILABLE'}
+            offset=(number-int(window['first_nonce']))//window['size']
+            if offset>=window['count']:return {'state':'RECEIPT_LOCATION_UNAVAILABLE'}
+            sequence=int(window['floor_sequence'])+1+offset
+            row=self.owner._db.execute('SELECT identifier FROM protocol_cores WHERE producer=? AND sequence=?',
+                (body['producer_key'],sequence)).fetchone()
+            if row is None:return {'state':'RECEIPT_LOCATION_UNAVAILABLE'}
+            return {'state':'RECEIPT_LOCATION','block':row[0],
+                'index':(number-int(window['first_nonce']))%window['size'],
+                'payments_executed_asserted':False,'scope':'UNTRUSTED_DISCOVERY_REQUIRE_EXACT_SDK_RECEIPT'}

@@ -4,23 +4,24 @@ package main
 
 // A separate, explicit v5 store. All selected SDK heights (including empty
 // ones), original signed financial batches and cuts survive in one journal.
-// There is no snapshot-only recovery, history pruning, permissive DB repair,
-// or legacy protocol migration. Exact logical history may be repacked only
-// after full semantic replay. Original candidates sync before a proposal vote;
+// A checkpoint can skip semantic replay of an SDK-authenticated original
+// prefix. Original candidates sync before a proposal vote;
 // journal + head select atomically. Replay retains only the bounded active DAG.
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/syndtr/goleveldb/leveldb"
-	"github.com/syndtr/goleveldb/leveldb/opt"
 	"math/bits"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/opt"
+	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
 var errFinancialStore = errors.New("GG_FINANCIAL_STORE_UNAVAILABLE")
@@ -77,27 +78,31 @@ func validFinancialStoreRecovery(head financialStoreHead, genesis Genesis, ancho
 }
 
 type financialStore struct {
-	history         *financialHistory
-	verifiedThrough int64
-	recoverySDK     *financialSDKRecovery // owned full replay only; never decoded from disk
-	mu              sync.Mutex
-	closeMu         sync.Mutex
-	readers         sync.WaitGroup
-	receiptSlots    chan struct{}
-	tree            dagClosedSegments
-	producerViews   []financialProducerView
-	lineageCache    dagMetadataCache
-	accountCache    financialAccountCache
-	accountRules    financialAccountRules
-	protocolRules   map[string]protocolRegistryRules
-	protocolCache   protocolRegistryCache
-	execution       *financialDagExecution
-	db              *leveldb.DB
-	head            financialStoreHead
-	timeNs          int64
-	failed          bool
-	candidates      map[string]int
-	write           func(*leveldb.Batch) error // owned fault injection wraps synchronous IO
+	history                *financialHistory
+	verifiedThrough        int64
+	checkpointUsed         bool
+	pendingCheckpoint      []byte // prepared during replay, published after the owner ACK
+	pendingCheckpointAudit *ownedFinancialCheckpointAudit
+	startupAuditUsed       bool
+	recoverySDK            *financialSDKRecovery // owned full replay only; never decoded from disk
+	mu                     sync.Mutex
+	closeMu                sync.Mutex
+	readers                sync.WaitGroup
+	receiptSlots           chan struct{}
+	tree                   dagClosedSegments
+	producerViews          []financialProducerView
+	lineageCache           dagMetadataCache
+	accountCache           financialAccountCache
+	accountRules           financialAccountRules
+	protocolRules          map[string]protocolRegistryRules
+	protocolCache          protocolRegistryCache
+	execution              *financialDagExecution
+	db                     *leveldb.DB
+	head                   financialStoreHead
+	timeNs                 int64
+	failed                 bool
+	candidates             map[string]int
+	write                  func(*leveldb.Batch) error // owned fault injection wraps synchronous IO
 }
 
 func (store *financialStore) health() error {
@@ -153,6 +158,38 @@ func financialJournalHash(raw []byte) string {
 	return hashHex(append([]byte(financialDomain+"JOURNAL\x00"), raw...))
 }
 
+// Only the cold replay loop calls this, after deriving and validating the
+// exact predecessor itself. With no batch, epoch settlement or governance
+// transition, all account, registry and DAG roots carry over unchanged.
+// The next clock fields and root are still computed and checked at this height.
+func replayIdleFinancialHeight(execution *financialDagExecution, before State, when int64) (*financialDagExecution, State, bool) {
+	protocol := execution.money.Protocol
+	if protocol == nil || execution.provisional || before.Protocol == nil || before.Height < 1 ||
+		before.Height >= int64(dagSegmentCounterMax) || protocol.height != uint64(before.Height) ||
+		protocol.state.PendingCommittee != nil || protocol.state.RuleUpgrades != nil && protocol.state.RuleUpgrades.Pending != nil {
+		return execution, before, false
+	}
+	genesis := execution.genesis
+	epoch, err := economicEpochAt(genesis.Protocol.Economics, uint64(genesis.GenesisTime), uint64(when/1000000000))
+	if when <= 0 || err != nil || epoch != protocol.state.Economics.NextEpoch {
+		return execution, before, false
+	}
+	next := execution.clone()
+	protocol = next.money.Protocol
+	if err := advanceProtocolHeight(context.Background(), &next.money, before); err != nil {
+		return execution, before, false
+	}
+	protocol = next.money.Protocol
+	protocol.state.TimeNs = strconv.FormatInt(when, 10)
+	advanceFinancialClockAnchors(protocol, genesis, before)
+	after := before // Retained account and DAG values are immutable during replay.
+	after.Height++
+	commitment := protocol.commitment()
+	after.Protocol = &commitment
+	sealState(&after)
+	return next, after, true
+}
+
 func openFinancialStore(ctx context.Context, genesis Genesis, anchor, root string, create bool) (*financialStore, []State, *financialDagExecution, error) {
 	return openFinancialStoreMode(ctx, genesis, anchor, root, create, false)
 }
@@ -187,7 +224,7 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 		return nil, nil, nil, errFinancialStore
 	}
 	db, err := leveldb.OpenFile(path, &opt.Options{ErrorIfExist: create, ErrorIfMissing: !create, Strict: opt.StrictAll,
-		Compression: opt.NoCompression, WriteBuffer: 4 * 1024 * 1024, BlockCacheCapacity: 4 * 1024 * 1024, OpenFilesCacheCapacity: 32})
+		Compression: opt.SnappyCompression, WriteBuffer: 4 * 1024 * 1024, BlockCacheCapacity: 4 * 1024 * 1024, OpenFilesCacheCapacity: 32})
 	if err != nil {
 		return nil, nil, nil, errFinancialStore
 	}
@@ -209,7 +246,7 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 		return nil, nil, nil, err
 	}
 	if execution.source.hasGeneralAccounts() {
-		store.accountRules, err = financialAccountRulesFor(genesis, anchor)
+		store.accountRules, err = financialAccountStorageRulesFor(genesis, anchor)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -266,132 +303,203 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 		!pubPattern.MatchString(saved.Journal) || validateState(saved.State, execution.genesis, anchor) != nil {
 		return nil, nil, nil, errFinancialStore
 	}
-	store.history, err = openFinancialHistory(ctx, db, resolved, anchor, execution.source.hash(), true)
-	if err != nil {
-		return nil, nil, nil, err
+	var resume *financialCheckpointResume
+	cached, cachedOK := ctx.Value(ownedRecoveryStartupAuditKey{}).(ownedStartupCheckpoint)
+	floor, _ := ctx.Value(ownedRecoveryFloorKey{}).(ownedRecoveryFloor)
+	if cachedOK && saved.Recovery == nil && floor.height-1 <= saved.State.Height {
+		store.history, err = openFinancialHistoryWithAudit(ctx, db, resolved, anchor, execution.source.hash(), true, &cached.audit.Archives)
+		if err == nil {
+			store.history.retainedThrough.Store(saved.State.Height)
+			request := financialCheckpointCommand{Genesis: genesis, GenesisHash: anchor, MinimumCertificateHeight: floor.height, MinimumCertificateBlock: floor.block}
+			resume, err = resumeCachedFinancialCheckpoint(ctx, store, saved, request, cached.cache, cached.audit)
+			if err != nil && store.history.failed.Load() {
+				return nil, nil, nil, err
+			}
+		}
+		if cancelled := ctx.Err(); cancelled != nil {
+			return nil, nil, nil, cancelled
+		}
 	}
+	if resume == nil {
+		store.history, err = openFinancialHistory(ctx, db, resolved, anchor, execution.source.hash(), true)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	store.startupAuditUsed = resume != nil
 	store.history.fault = fault
 	store.history.syncWrite = func(batch *leveldb.Batch) error { return store.write(batch) }
 	store.history.retainedThrough.Store(saved.State.Height)
-	// Strict inventory catches missing, extra and nonconsecutive selected entries
-	// before replay. Candidate leftovers are bounded and never selected by startup.
-	iter := store.history.iterator(ctx)
-	count, heads := int64(0), 0
-	receipts, nodes, lineageNodes, accountNodes := uint64(0), uint64(0), uint64(0), uint64(0)
-	blockOrderRows := uint64(0)
-	protocolNodes, protocolRewards := uint64(0), uint64(0)
-	committeeStates := uint64(0)
-	headers, expectedHeaders := int64(0), int64(0)
-	if saved.Recovery != nil {
-		expectedHeaders = saved.Recovery.Height
-		if !saved.Recovery.Complete {
-			expectedHeaders = saved.State.Height + 1
+	var count int64
+	var lineageNodes, accountNodes, protocolNodes, protocolRewards uint64
+	if store.startupAuditUsed {
+		count = saved.State.Height
+		if err := store.loadFinancialCandidates(ctx); err != nil {
+			return nil, nil, nil, err
 		}
-	}
-	inventoryErr := error(nil)
-	for iter.Next() {
-		if ctx.Err() != nil {
-			inventoryErr = ctx.Err()
-			break
+	} else {
+		// Strict inventory catches missing, extra and nonconsecutive selected entries
+		// before replay. Candidate leftovers are bounded and never selected by startup.
+		var recordsTotal, inspected int64
+		if recovery := recoveryFrom(ctx); recovery != nil && recovery.stepProgressEnabled {
+			recordsTotal, err = store.history.logicalKeyCount(ctx)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if recordsTotal > 0 {
+				if err := measureRecoveryStep(ctx, "STORE_RECORDS", 0, recordsTotal); err != nil {
+					return nil, nil, nil, err
+				}
+			}
 		}
-		if err := recoveryWork(ctx, uint64(len(iter.Key())+len(iter.Value())+1), nil); err != nil {
-			inventoryErr = err
-			break
+		iter := store.history.iterator(ctx)
+		heads := 0
+		receipts, nodes := uint64(0), uint64(0)
+		blockOrderRows := uint64(0)
+		committeeStates := uint64(0)
+		headers, expectedHeaders := int64(0), int64(0)
+		if saved.Recovery != nil {
+			expectedHeaders = saved.Recovery.Height
+			if !saved.Recovery.Complete {
+				expectedHeaders = saved.State.Height + 1
+			}
 		}
-		key := string(iter.Key())
-		if key == "head" {
-			heads++
-			continue
-		}
-		if strings.HasPrefix(key, "j/") {
-			if count == int64(dagSegmentCounterMax) {
-				inventoryErr = errFinancialStore
+		inventoryErr := error(nil)
+		for iter.Next() {
+			if ctx.Err() != nil {
+				inventoryErr = ctx.Err()
 				break
 			}
-			count++
-			if key != financialHeightKey(count) || len(iter.Value()) > financialJournalMaxWire {
-				inventoryErr = errFinancialStore
-				break
-			}
-		} else if height, ok := financialSDKHeaderHeight(key); ok && expectedHeaders > 0 {
-			headers++
-			if height != headers || headers > expectedHeaders || len(iter.Value()) > dagArchiveHeaderLimit {
-				inventoryErr = errFinancialStore
-				break
-			}
-		} else if strings.HasPrefix(key, "c/") && len(store.candidates) < financialCandidateLimit {
-			value := iter.Value()
-			if len(value) == 0 || len(value) > financialDagMaxBatchWire || key != "c/"+hashHex(value) {
-				inventoryErr = errFinancialStore
-				break
-			}
-			store.candidates[key] = len(value)
-		} else if strings.HasPrefix(key, "p/") && pubPattern.MatchString(strings.TrimPrefix(key, "p/")) && len(iter.Value()) <= financialReceiptArchiveMaxWire {
-			receipts++
-		} else if publicFinancialProtocol(genesis) && validFinancialBlockOrderKey(key, saved.State.FinancialDAG.Blocks) && pubPattern.Match(iter.Value()) {
-			blockOrderRows++
-		} else if strings.HasPrefix(key, "t/") && validFinancialSummaryNodeKey(key, saved.State.FinancialDAG.Blocks) && pubPattern.Match(iter.Value()) {
-			nodes++
-		} else if genesis.FinancialDAG.hasLineage() && strings.HasPrefix(key, financialLineagePrefix) && lineageNodes < dagSegmentCounterMax {
-			if _, err := decodeFinancialLineageNode(strings.TrimPrefix(key, financialLineagePrefix), iter.Value()); err != nil {
+			if err := recoveryWork(ctx, uint64(len(iter.Key())+len(iter.Value())+1), nil); err != nil {
 				inventoryErr = err
 				break
 			}
-			lineageNodes++
-		} else if genesis.FinancialDAG.hasGeneralAccounts() && strings.HasPrefix(key, financialAccountPrefix) && accountNodes < dagSegmentCounterMax {
-			if _, err := decodeFinancialStoredAccount(strings.TrimPrefix(key, financialAccountPrefix), iter.Value(), store.accountRules); err != nil {
-				inventoryErr = err
+			key := string(iter.Key())
+			if key == "head" {
+				heads++
+			} else if strings.HasPrefix(key, "j/") {
+				if count == int64(dagSegmentCounterMax) {
+					inventoryErr = errFinancialStore
+					break
+				}
+				count++
+				if key != financialHeightKey(count) || len(iter.Value()) > financialJournalMaxWire {
+					inventoryErr = errFinancialStore
+					break
+				}
+			} else if height, ok := financialSDKHeaderHeight(key); ok && expectedHeaders > 0 {
+				headers++
+				if height != headers || headers > expectedHeaders || len(iter.Value()) > dagArchiveHeaderLimit {
+					inventoryErr = errFinancialStore
+					break
+				}
+			} else if strings.HasPrefix(key, "c/") && len(store.candidates) < financialCandidateLimit {
+				value := iter.Value()
+				if len(value) == 0 || len(value) > financialDagMaxBatchWire || key != "c/"+hashHex(value) {
+					inventoryErr = errFinancialStore
+					break
+				}
+				store.candidates[key] = len(value)
+			} else if strings.HasPrefix(key, "p/") && pubPattern.MatchString(strings.TrimPrefix(key, "p/")) && len(iter.Value()) <= financialReceiptArchiveMaxWire {
+				receipts++
+			} else if publicFinancialProtocol(genesis) && validFinancialBlockOrderKey(key, saved.State.FinancialDAG.Blocks) && pubPattern.Match(iter.Value()) {
+				blockOrderRows++
+			} else if strings.HasPrefix(key, "t/") && validFinancialSummaryNodeKey(key, saved.State.FinancialDAG.Blocks) && pubPattern.Match(iter.Value()) {
+				nodes++
+			} else if genesis.FinancialDAG.hasLineage() && strings.HasPrefix(key, financialLineagePrefix) && lineageNodes < dagSegmentCounterMax {
+				if _, err := decodeFinancialLineageNode(strings.TrimPrefix(key, financialLineagePrefix), iter.Value()); err != nil {
+					inventoryErr = err
+					break
+				}
+				lineageNodes++
+			} else if genesis.FinancialDAG.hasGeneralAccounts() && strings.HasPrefix(key, financialAccountPrefix) && accountNodes < dagSegmentCounterMax {
+				if _, err := decodeFinancialStoredAccount(strings.TrimPrefix(key, financialAccountPrefix), iter.Value(), store.accountRules); err != nil {
+					inventoryErr = err
+					break
+				}
+				accountNodes++
+			} else if publicFinancialProtocol(genesis) && strings.HasPrefix(key, protocolRegistryPrefix) && protocolNodes < dagSegmentCounterMax {
+				if _, err := decodeStoredProtocolRegistry(strings.TrimPrefix(key, protocolRegistryPrefix), iter.Value(), store.protocolRules); err != nil {
+					inventoryErr = err
+					break
+				}
+				protocolNodes++
+			} else if publicFinancialProtocol(genesis) && strings.HasPrefix(key, protocolRewardPrefix) && protocolRewards < 1<<32 {
+				var receipt protocolRewardReceipt
+				if len(iter.Value()) > protocolRewardMaxWire || decodeStrictLimited(iter.Value(), &receipt, economicMaxRecipients, 64) != nil ||
+					!streamCanonicalEqual(iter.Value(), receipt) ||
+					!validProtocolRewardReceiptAtCap(receipt, genesis, anchor, store.accountRules.limit()) ||
+					key != protocolRewardPrefix+protocolRewardReceiptID(receipt) {
+					inventoryErr = errFinancialProtocol
+					break
+				}
+				protocolRewards++
+			} else if publicFinancialProtocol(genesis) && strings.HasPrefix(key, "vc/") && committeeStates < dagSegmentCounterMax {
+				var decision State
+				committeeStates++
+				if key != financialCommitteeStateKey(committeeStates) || len(iter.Value()) > 256*1024 || decodeStrictLimited(iter.Value(), &decision, 128, 64) != nil ||
+					!streamCanonicalEqual(iter.Value(), decision) || validateState(decision, genesis, anchor) != nil || decision.Protocol == nil || decision.Protocol.PendingCommittee == nil ||
+					decision.Protocol.PendingCommittee.Next.Epoch != committeeStates || decision.Protocol.PendingCommittee.DecidedHeight != uint64(decision.Height) {
+					inventoryErr = errCommittee
+					break
+				}
+			} else {
+				inventoryErr = errFinancialStore
 				break
 			}
-			accountNodes++
-		} else if publicFinancialProtocol(genesis) && strings.HasPrefix(key, protocolRegistryPrefix) && protocolNodes < dagSegmentCounterMax {
-			if _, err := decodeStoredProtocolRegistry(strings.TrimPrefix(key, protocolRegistryPrefix), iter.Value(), store.protocolRules); err != nil {
-				inventoryErr = err
-				break
+			if recordsTotal > 0 {
+				inspected++
+				if inspected < recordsTotal {
+					if err := measureRecoveryStep(ctx, "STORE_RECORDS", inspected, recordsTotal); err != nil {
+						inventoryErr = err
+						break
+					}
+				}
 			}
-			protocolNodes++
-		} else if publicFinancialProtocol(genesis) && strings.HasPrefix(key, protocolRewardPrefix) && protocolRewards < 1<<32 {
-			var receipt protocolRewardReceipt
-			if len(iter.Value()) > protocolRewardMaxWire || decodeStrictLimited(iter.Value(), &receipt, economicMaxRecipients, 64) != nil ||
-				!streamCanonicalEqual(iter.Value(), receipt) || !validProtocolRewardReceipt(receipt, genesis, anchor) || key != protocolRewardPrefix+protocolRewardReceiptID(receipt) {
-				inventoryErr = errFinancialProtocol
-				break
-			}
-			protocolRewards++
-		} else if publicFinancialProtocol(genesis) && strings.HasPrefix(key, "vc/") && committeeStates < dagSegmentCounterMax {
-			var decision State
-			committeeStates++
-			if key != financialCommitteeStateKey(committeeStates) || len(iter.Value()) > 256*1024 || decodeStrictLimited(iter.Value(), &decision, 128, 64) != nil ||
-				!streamCanonicalEqual(iter.Value(), decision) || validateState(decision, genesis, anchor) != nil || decision.Protocol == nil || decision.Protocol.PendingCommittee == nil ||
-				decision.Protocol.PendingCommittee.Next.Epoch != committeeStates || decision.Protocol.PendingCommittee.DecidedHeight != uint64(decision.Height) {
-				inventoryErr = errCommittee
-				break
-			}
-		} else {
+		}
+		if iter.Error() != nil {
 			inventoryErr = errFinancialStore
-			break
 		}
-	}
-	if iter.Error() != nil {
-		inventoryErr = errFinancialStore
-	}
-	iter.Release()
-	if inventoryErr != nil {
-		return nil, nil, nil, inventoryErr
-	}
-	if heads != 1 || headers != expectedHeaders || count != saved.State.Height || receipts != saved.State.FinancialDAG.Blocks || nodes != 2*receipts-uint64(bits.OnesCount64(receipts)) {
-		return nil, nil, nil, errFinancialStore
-	}
-	if publicFinancialProtocol(genesis) {
-		if blockOrderRows != saved.State.FinancialDAG.Blocks {
+		iter.Release()
+		if inventoryErr != nil {
+			return nil, nil, nil, inventoryErr
+		}
+		if heads != 1 || headers != expectedHeaders || count != saved.State.Height || receipts != saved.State.FinancialDAG.Blocks || nodes != 2*receipts-uint64(bits.OnesCount64(receipts)) {
 			return nil, nil, nil, errFinancialStore
 		}
-		expected := saved.State.Protocol.Committee.Epoch
-		if saved.State.Protocol.PendingCommittee != nil {
-			expected = saved.State.Protocol.PendingCommittee.Next.Epoch
+		if publicFinancialProtocol(genesis) {
+			if blockOrderRows != saved.State.FinancialDAG.Blocks {
+				return nil, nil, nil, errFinancialStore
+			}
+			expected := saved.State.Protocol.Committee.Epoch
+			if saved.State.Protocol.PendingCommittee != nil {
+				expected = saved.State.Protocol.PendingCommittee.Next.Epoch
+			}
+			if committeeStates != expected {
+				return nil, nil, nil, errCommittee
+			}
 		}
-		if committeeStates != expected {
-			return nil, nil, nil, errCommittee
+		if recordsTotal > 0 {
+			if inspected != recordsTotal {
+				return nil, nil, nil, errFinancialStore
+			}
+			if err := measureRecoveryStep(ctx, "STORE_RECORDS", inspected, recordsTotal); err != nil {
+				return nil, nil, nil, err
+			}
+			if err := measureRecoveryStep(ctx, "", 0, 0); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+		var resumeErr error
+		resume, resumeErr = resumeFinancialCheckpoint(ctx, store, saved, genesis, anchor, resolved)
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
+		}
+		if resumeErr != nil && store.history.failed.Load() {
+			return nil, nil, nil, resumeErr
+		}
+		if resume != nil && protocolRewards != saved.State.Protocol.Settlements {
+			return nil, nil, nil, errFinancialProtocol
 		}
 	}
 	sdkReplay, err := newFinancialStoredSDKReplay(func(key string) ([]byte, error) {
@@ -401,7 +509,7 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 		return nil, nil, nil, store.history.rejectRecord(ctx, errFinancialStore)
 	}
 	var lineageReplay *financialLineageScratch
-	if genesis.FinancialDAG.hasLineage() {
+	if resume == nil && genesis.FinancialDAG.hasLineage() {
 		lineageReplay, err = newFinancialLineageScratch()
 		if err != nil {
 			return nil, nil, nil, err
@@ -414,7 +522,7 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 		}()
 	}
 	var accountReplay *financialAccountScratch
-	if genesis.FinancialDAG.hasGeneralAccounts() {
+	if resume == nil && genesis.FinancialDAG.hasGeneralAccounts() {
 		accountReplay, err = newFinancialAccountScratch(store.accountRules)
 		if err != nil {
 			return nil, nil, nil, err
@@ -436,7 +544,7 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 		}
 	}
 	var protocolReplay *financialProtocolScratch
-	if execution.source.hasProtocol() {
+	if resume == nil && execution.source.hasProtocol() {
 		protocolReplay, err = newFinancialProtocolScratch(genesis, anchor)
 		if err != nil {
 			return nil, nil, nil, err
@@ -457,11 +565,51 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 			return nil, nil, nil, err
 		}
 	}
-	cuts, err := newFinancialHistoryCutCursor(store.history)
-	if err != nil || cuts.check(0, state.StateRoot, DagZero) != nil {
-		return nil, nil, nil, errFinancialHistory
+	// Keep only the final history window that callers can query after opening.
+	firstRetainedHeight := count - HistoryLimit + 1
+	if firstRetainedHeight > 0 {
+		history = make([]State, 0, HistoryLimit)
 	}
-	for height := int64(1); height <= count; height++ {
+	firstReplayHeight := int64(1)
+	var cuts *financialHistoryCutCursor
+	capture := newFinancialCheckpointCapture(ctx, saved, resume)
+	var verifiedCachedAudit *ownedFinancialCheckpointAudit
+	if resume != nil {
+		proof := resume.journal
+		execution, store.tree = resume.execution, resume.receipts
+		store.head.Journal, store.timeNs = proof.journal, proof.timeNs
+		store.checkpointUsed = true
+		firstReplayHeight, cuts = proof.through+1, proof.cuts
+		state = proof.history[len(proof.history)-1]
+		if !store.startupAuditUsed && resume.cacheDigest != "" {
+			verifiedCachedAudit = makeOwnedCheckpointAudit(ctx, store, state, proof.journal, proof.timeNs, cuts.sequence, resume.cacheDigest)
+		}
+		history = make([]State, 0, HistoryLimit)
+		for _, snapshot := range proof.history {
+			capture.retain(ctx, snapshot, nil)
+			if snapshot.Height >= firstRetainedHeight {
+				history = append(history, snapshot)
+			}
+		}
+		store.producerViews, err = financialProducerViews(nil, execution)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	} else {
+		capture.retain(ctx, state, nil)
+		cuts, err = newFinancialHistoryCutCursor(store.history)
+		if err != nil || cuts.check(0, state.StateRoot, DagZero) != nil {
+			return nil, nil, nil, errFinancialHistory
+		}
+	}
+	replayFrom := firstReplayHeight - 1
+	replayTotal := count - replayFrom
+	if replayTotal > 0 {
+		if err := measureRecoveryStep(ctx, "HISTORY_REPLAY", 0, replayTotal); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	for height := firstReplayHeight; height <= count; height++ {
 		if ctx.Err() != nil {
 			return nil, nil, nil, ctx.Err()
 		}
@@ -475,18 +623,32 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 		if !ok || when < store.timeNs || when > int64(dagSegmentCounterMax)-5000000000 {
 			return nil, nil, nil, errFinancialStore
 		}
-		execution, err = advanceFinancialExecution(ctx, execution, state, when)
-		if err != nil {
-			return nil, nil, nil, err
+		idle := bytes.Equal(entry.Transaction, []byte("null"))
+		reused := false
+		if idle {
+			execution, state, reused = replayIdleFinancialHeight(execution, state, when)
 		}
-		if !bytes.Equal(entry.Transaction, []byte("null")) {
-			execution, err = financialTransition(ctx, execution, entry.Transaction, when)
+		if !reused {
+			if height == 1 {
+				execution, err = advanceFinancialExecution(ctx, execution, state, when)
+			} else {
+				execution, err = advanceBoundFinancialExecution(ctx, execution, state, when)
+			}
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if !idle {
+				execution, err = financialTransition(ctx, execution, entry.Transaction, when)
+				if err != nil {
+					return nil, nil, nil, errFinancialStore
+				}
+			}
+			state, err = financialNativeState(state, execution, height)
 			if err != nil {
 				return nil, nil, nil, errFinancialStore
 			}
 		}
-		state, err = financialNativeState(state, execution, height)
-		if err != nil || state.StateRoot != entry.After {
+		if state.StateRoot != entry.After {
 			return nil, nil, nil, errFinancialStore
 		}
 		if state.Protocol != nil && state.Protocol.PendingCommittee != nil && state.Protocol.PendingCommittee.DecidedHeight == uint64(height) {
@@ -548,12 +710,18 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 		if err := cuts.check(height, state.StateRoot, store.head.Journal); err != nil {
 			return nil, nil, nil, err
 		}
+		if height < count {
+			if err := measureRecoveryStep(ctx, "HISTORY_REPLAY", height-replayFrom, replayTotal); err != nil {
+				return nil, nil, nil, err
+			}
+		}
 		if err := recoveryWork(ctx, 1, &height); err != nil {
 			return nil, nil, nil, err
 		}
-		history = append(history, state)
-		if len(history) > HistoryLimit {
-			history = append([]State(nil), history[len(history)-HistoryLimit:]...)
+		capture.retain(ctx, state, execution)
+		capture.recordAudit(ctx, store, cuts, state)
+		if height >= firstRetainedHeight {
+			history = append(history, state)
 		}
 	}
 	if cuts.next != nil {
@@ -561,6 +729,14 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 	}
 	if !bytes.Equal(canonical(state), canonical(saved.State)) || store.head.Journal != saved.Journal || saved.TimeNs != strconv.FormatInt(store.timeNs, 10) {
 		return nil, nil, nil, errFinancialStore
+	}
+	if replayTotal > 0 {
+		if err := measureRecoveryStep(ctx, "HISTORY_REPLAY", replayTotal, replayTotal); err != nil {
+			return nil, nil, nil, err
+		}
+		if err := measureRecoveryStep(ctx, "", 0, 0); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	store.head = saved
 	if lineageReplay != nil {
@@ -588,6 +764,9 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 		}
 		store.execution = execution.clone()
 	}
+	if resume != nil {
+		store.execution = execution.clone()
+	}
 	if err = store.history.resolvePending(ctx, store.head); err != nil {
 		return nil, nil, nil, err
 	}
@@ -603,11 +782,48 @@ func openFinancialStoreModeFault(ctx context.Context, genesis Genesis, anchor, r
 		return nil, nil, nil, err
 	}
 	store.verifiedThrough = saved.State.Height
+	if execution.source.hasProtocol() {
+		if err = validateProtocolRuleUpgradeRegistry(ctx, execution.money.Protocol, genesis, anchor); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	store.pendingCheckpointAudit = verifiedCachedAudit
+	if capture != nil && len(capture.raw) > 0 {
+		store.pendingCheckpoint = capture.raw
+		// A resumed prefix was checked against its original SDK header chain
+		// through the known floor. For a pure replay, verify that same binding
+		// before offering any reusable owner audit.
+		if capture.audit != nil && resume == nil {
+			if err := capture.checkOriginalSDKBinding(ctx, store, saved, genesis, anchor); err != nil {
+				capture.audit = nil
+				if store.history.failed.Load() || ctx.Err() != nil {
+					return nil, nil, nil, err
+				}
+			}
+		}
+		store.pendingCheckpointAudit = capture.audit
+	}
 	valid = true
 	if sdkReplay != nil && saved.Recovery != nil && saved.Recovery.Complete {
 		store.recoverySDK = sdkReplay.sdk
 	}
 	return store, history, execution, nil
+}
+
+func (store *financialStore) loadFinancialCandidates(ctx context.Context) error {
+	iter := store.db.NewIterator(util.BytesPrefix([]byte("c/")), nil)
+	defer iter.Release()
+	for iter.Next() {
+		key, value := string(iter.Key()), iter.Value()
+		if len(store.candidates) >= financialCandidateLimit || len(value) == 0 || len(value) > financialDagMaxBatchWire || key != "c/"+hashHex(value) {
+			return errFinancialStore
+		}
+		if err := recoveryWork(ctx, uint64(len(key)+len(value)+1), nil); err != nil {
+			return err
+		}
+		store.candidates[key] = len(value)
+	}
+	return iter.Error()
 }
 
 func (store *financialStore) stage(ctx context.Context, raw []byte) error {
@@ -640,11 +856,15 @@ func (store *financialStore) stage(ctx context.Context, raw []byte) error {
 	return nil
 }
 
-func (store *financialStore) commit(ctx context.Context, state State, execution *financialDagExecution, raw []byte, when int64) error {
-	return store.commitWithSDKHeader(ctx, state, execution, raw, when, nil)
+func (store *financialStore) commit(ctx context.Context, state State, execution *financialDagExecution, raw []byte, when int64, previous *financialLiveCheckpointCut) error {
+	return store.commitState(ctx, state, execution, raw, when, nil, previous)
 }
 
 func (store *financialStore) commitWithSDKHeader(ctx context.Context, state State, execution *financialDagExecution, raw []byte, when int64, sdkHeader []byte) error {
+	return store.commitState(ctx, state, execution, raw, when, sdkHeader, nil)
+}
+
+func (store *financialStore) commitState(ctx context.Context, state State, execution *financialDagExecution, raw []byte, when int64, sdkHeader []byte, previous *financialLiveCheckpointCut) error {
 	var protocolBase *financialDagExecution
 	var protocolBefore State
 	if execution.source.hasProtocol() {
@@ -659,6 +879,11 @@ func (store *financialStore) commitWithSDKHeader(ctx context.Context, state Stat
 		var err error
 		protocolBase, err = advanceFinancialExecution(ctx, base, protocolBefore, when)
 		if err != nil {
+			return err
+		}
+		// Lazy registry readers acquire store.mu. Validate the candidate before
+		// entering the synchronous commit section, never from commitment().
+		if err = validateProtocolRuleUpgradeRegistry(ctx, execution.money.Protocol, execution.genesis, execution.anchor); err != nil {
 			return err
 		}
 	}
@@ -691,6 +916,18 @@ func (store *financialStore) commitWithSDKHeader(ctx context.Context, state Stat
 		if err := store.history.drainTo(ctx, store.head, financialHistoryLowWatermark); err != nil {
 			store.failed = true
 			return err
+		}
+	}
+	// The archive drain seals immutable records at the previous app head. Take
+	// its synchronized descriptor prefix before committing the new app height.
+	// The caller only publishes the candidate once this whole commit succeeds.
+	if previous != nil && store.head.Recovery == nil && previous.state.Height == store.head.State.Height &&
+		previous.state.StateRoot == store.head.State.StateRoot && store.history.archivedCutHeight <= previous.state.Height {
+		if archives, ok := store.history.liveDescriptorCommitment(); ok {
+			previous.journal = store.head.Journal
+			previous.timeNs = store.timeNs
+			previous.nextSegment = archives.Segments + 1
+			previous.archives = archives
 		}
 	}
 	before := *store.head.State.FinancialDAG

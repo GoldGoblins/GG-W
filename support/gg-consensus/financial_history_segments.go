@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -41,6 +43,7 @@ const financialHistoryReferenceBytes = 4096
 const financialHistoryActiveTarget uint64 = 128 << 20
 const financialHistoryLowWatermark uint64 = 64 << 20
 const financialHistoryDiskReserve uint64 = 8 << 20
+const financialHistoryDescriptorDomain = "gg.financial.history.descriptors.v1\x00"
 
 var errFinancialHistory = errors.New("GG_FINANCIAL_HISTORY_UNAVAILABLE")
 
@@ -74,6 +77,49 @@ type financialHistorySegment struct {
 	Header financialHistorySegmentHeader `json:"header"`
 	Schema string                        `json:"schema"`
 }
+
+type financialHistoryDescriptorCommitment struct {
+	Segments uint64 `json:"segments"`
+	Digest   string `json:"digest"`
+}
+
+type financialHistoryDescriptorHasher struct {
+	segments uint64
+	digest   [sha256.Size]byte
+}
+
+func newFinancialHistoryDescriptorHasher(anchor, source string) financialHistoryDescriptorHasher {
+	return financialHistoryDescriptorHasher{
+		digest: sha256.Sum256([]byte(financialHistoryDescriptorDomain + "empty\x00" + anchor + "\x00" + source)),
+	}
+}
+
+// raw is the exact canonical descriptor admitted by financialHistory.segment.
+func (h *financialHistoryDescriptorHasher) add(raw []byte) {
+	digest := sha256.New()
+	_, _ = io.WriteString(digest, financialHistoryDescriptorDomain+"next\x00")
+	_, _ = digest.Write(h.digest[:])
+	_, _ = digest.Write(raw)
+	copy(h.digest[:], digest.Sum(nil))
+	h.segments++
+}
+
+func (h financialHistoryDescriptorHasher) commitment() financialHistoryDescriptorCommitment {
+	return financialHistoryDescriptorCommitment{Segments: h.segments, Digest: hex.EncodeToString(h.digest[:])}
+}
+
+func (prior financialHistoryDescriptorCommitment) append(raw []byte) (financialHistoryDescriptorCommitment, error) {
+	if prior.Segments >= dagSegmentCounterMax || !canonicalFinancialHex(prior.Digest) {
+		return financialHistoryDescriptorCommitment{}, errFinancialHistory
+	}
+	hasher := financialHistoryDescriptorHasher{segments: prior.Segments}
+	if _, err := hex.Decode(hasher.digest[:], []byte(prior.Digest)); err != nil {
+		return financialHistoryDescriptorCommitment{}, errFinancialHistory
+	}
+	hasher.add(raw)
+	return hasher.commitment(), nil
+}
+
 type financialHistoryReference struct {
 	Index   int        `json:"index"`
 	Length  int        `json:"length"`
@@ -89,6 +135,7 @@ type financialHistoryRecord struct {
 }
 type financialHistory struct {
 	pending              *financialHistorySegment
+	appendPending        bool
 	failed               atomic.Bool
 	retainedThrough      atomic.Int64
 	db                   *leveldb.DB
@@ -99,8 +146,23 @@ type financialHistory struct {
 	activeBytes          uint64
 	archivedBytes        uint64
 	archivedOriginals    int64
+	archivedCutHeight    int64
+	auditedDescriptors   financialHistoryDescriptorCommitment
+	usingDescriptorAudit bool
 	// Only native owned tests may supply fault. Never decoded or exposed in JSON.
 	fault func(string) error
+}
+
+// The caller holds store.mu. The in-memory head and commitment advance together
+// after a successful sync. Neither an unresolved intent nor a failed write can
+// supply a fresh commitment to checkpoint capture.
+func (h *financialHistory) liveDescriptorCommitment() (financialHistoryDescriptorCommitment, bool) {
+	commitment := h.auditedDescriptors
+	if h.failed.Load() || h.pending != nil || h.appendPending || !h.hasHead || !h.head.Initialized ||
+		commitment.Segments != h.head.Segments || !canonicalFinancialHex(commitment.Digest) {
+		return financialHistoryDescriptorCommitment{}, false
+	}
+	return commitment, true
 }
 
 func historySegmentKey(sequence uint64) string  { return fmt.Sprintf("zs/segment/%020d", sequence) }
@@ -468,6 +530,12 @@ func (h *financialHistory) read(ctx context.Context, get func(string) ([]byte, e
 		return nil, errFinancialHistory
 	}
 	if !historyReference(raw) {
+		if h.usingDescriptorAudit && historyImmutableKey(key) {
+			queue, err := get(financialHistoryActive + key)
+			if err != nil || !financialHistoryActiveSize(queue, key, raw) {
+				return nil, errFinancialHistory
+			}
+		}
 		return raw, nil
 	}
 	reference, version, err := historyDecodeReference(raw, key)
@@ -533,6 +601,16 @@ func (h *financialHistory) read(ctx context.Context, get func(string) ([]byte, e
 	return value, nil
 }
 func (h *financialHistory) get(ctx context.Context, key string) ([]byte, error) {
+	if h.usingDescriptorAudit {
+		// A seal replaces the original and removes its queue entry atomically.
+		// Observe both keys in the same view even if a live seal races a reader.
+		snapshot, err := h.db.GetSnapshot()
+		if err != nil {
+			return nil, h.rejectRecord(ctx, errFinancialHistory)
+		}
+		defer snapshot.Release()
+		return h.read(ctx, func(key string) ([]byte, error) { return snapshot.Get([]byte(key), nil) }, key)
+	}
 	return h.read(ctx, func(key string) ([]byte, error) { return h.db.Get([]byte(key), nil) }, key)
 }
 
@@ -597,7 +675,7 @@ func (it *financialHistoryIterator) Next() bool {
 		physical := it.Iterator.Value()
 		if it.h.head.Initialized && historyImmutableKey(key) && !historyReference(physical) {
 			queue, e := it.h.db.Get([]byte(financialHistoryActive+key), nil)
-			if e != nil || len(queue) != 8 || binary.BigEndian.Uint64(queue) != uint64(len(key)+len(physical)+6) {
+			if e != nil || !financialHistoryActiveSize(queue, key, physical) {
 				it.failure = errFinancialHistory
 				return false
 			}
@@ -616,6 +694,29 @@ func (it *financialHistoryIterator) Error() error {
 }
 func (h *financialHistory) iterator(ctx context.Context) *financialHistoryIterator {
 	return &financialHistoryIterator{Iterator: h.db.NewIterator(nil, nil), h: h, ctx: ctx}
+}
+
+// The caller owns the store and has not opened the SDK for writes. Count just
+// its logical keys, without resolving archived values a second time.
+func (h *financialHistory) logicalKeyCount(ctx context.Context) (int64, error) {
+	iter := h.db.NewIterator(nil, nil)
+	defer iter.Release()
+	var count int64
+	for iter.Next() {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if !historyMetadataKey(string(iter.Key())) {
+			if count == int64(ownedRecoveryCounterMax) {
+				return 0, errFinancialHistory
+			}
+			count++
+			if err := recoveryWork(ctx, 1, nil); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return count, iter.Error()
 }
 
 type historyBatchTracker struct{ actions map[string]uint64 }
@@ -727,9 +828,14 @@ func (h *financialHistory) initialize(ctx context.Context) error {
 	if err := h.faultAt("INITIALIZE_COMPLETE_SYNC"); err != nil {
 		return err
 	}
-	return h.checkActive(ctx)
+	return h.checkActive(ctx, true)
 }
-func (h *financialHistory) checkActive(ctx context.Context) error {
+
+func financialHistoryActiveSize(queue []byte, key string, raw []byte) bool {
+	return len(queue) == 8 && binary.BigEndian.Uint64(queue) == uint64(len(key)+len(raw)+6)
+}
+
+func (h *financialHistory) checkActive(ctx context.Context, scanPhysical bool) error {
 	iter := h.db.NewIterator(util.BytesPrefix([]byte(financialHistoryActive)), nil)
 	defer iter.Release()
 	total := uint64(0)
@@ -740,7 +846,7 @@ func (h *financialHistory) checkActive(ctx context.Context) error {
 		key := strings.TrimPrefix(string(iter.Key()), financialHistoryActive)
 		raw, err := h.db.Get([]byte(key), nil)
 		size := uint64(len(key) + len(raw) + 6)
-		if !historyImmutableKey(key) || err != nil || historyReference(raw) || len(iter.Value()) != 8 || binary.BigEndian.Uint64(iter.Value()) != size || size > ^uint64(0)-total {
+		if !historyImmutableKey(key) || err != nil || historyReference(raw) || !financialHistoryActiveSize(iter.Value(), key, raw) || size > ^uint64(0)-total {
 			return errFinancialHistory
 		}
 		total += size
@@ -751,7 +857,7 @@ func (h *financialHistory) checkActive(ctx context.Context) error {
 	if iter.Error() != nil {
 		return errFinancialHistory
 	}
-	if h.head.Initialized {
+	if scanPhysical && h.head.Initialized {
 		physical := h.db.NewIterator(nil, nil)
 		for physical.Next() {
 			if err := ctx.Err(); err != nil {
@@ -760,11 +866,11 @@ func (h *financialHistory) checkActive(ctx context.Context) error {
 			}
 			key := string(physical.Key())
 			raw := physical.Value()
-			if !historyImmutableKey(key) || historyReference(raw) {
+			if historyReference(raw) || !historyImmutableKey(key) {
 				continue
 			}
 			queue, e := h.db.Get([]byte(financialHistoryActive+key), nil)
-			if e != nil || len(queue) != 8 || binary.BigEndian.Uint64(queue) != uint64(6+len(key)+len(raw)) {
+			if e != nil || !financialHistoryActiveSize(queue, key, raw) {
 				physical.Release()
 				return errFinancialHistory
 			}
@@ -779,9 +885,29 @@ func (h *financialHistory) checkActive(ctx context.Context) error {
 	return nil
 }
 func openFinancialHistory(ctx context.Context, db *leveldb.DB, root, anchor, source string, writable bool) (*financialHistory, error) {
+	return openFinancialHistoryWithAudit(ctx, db, root, anchor, source, writable, nil)
+}
+
+// An expected commitment must come from protected recovery metadata. The
+// caller keeps the archive exclusively owned and independently verifies the
+// application checkpoint, new originals and SDK state before admitting it.
+func openFinancialHistoryWithAudit(ctx context.Context, db *leveldb.DB, root, anchor, source string, writable bool, expected *financialHistoryDescriptorCommitment) (*financialHistory, error) {
+	return openFinancialHistoryView(ctx, db, root, anchor, source, writable, expected, false)
+}
+
+// A detached proof query verifies selected records and their proofs against the
+// pinned certificate. Keep the full payload audit for opening a node's store.
+func openFinancialHistoryForProof(ctx context.Context, db *leveldb.DB, root, anchor, source string) (*financialHistory, error) {
+	return openFinancialHistoryView(ctx, db, root, anchor, source, false, nil, true)
+}
+
+func openFinancialHistoryView(ctx context.Context, db *leveldb.DB, root, anchor, source string, writable bool, expected *financialHistoryDescriptorCommitment, proofOnly bool) (*financialHistory, error) {
 	h := &financialHistory{db: db, root: root, anchor: anchor, source: source, head: financialHistoryHead{Anchor: anchor, Digest: DagZero, Schema: "gg.financial.history.head.v1", Source: source}}
 	raw, err := db.Get([]byte("zs/head"), nil)
 	if err == leveldb.ErrNotFound {
+		if expected != nil {
+			return nil, errFinancialHistory
+		}
 		iter := db.NewIterator(util.BytesPrefix([]byte("z")), nil)
 		exists := iter.Next()
 		iterErr := iter.Error()
@@ -792,6 +918,7 @@ func openFinancialHistory(ctx context.Context, db *leveldb.DB, root, anchor, sou
 		if _, err := os.Lstat(h.directory()); !os.IsNotExist(err) {
 			return nil, errFinancialHistory
 		}
+		h.auditedDescriptors = newFinancialHistoryDescriptorHasher(anchor, source).commitment()
 		return h, nil
 	}
 	h.hasHead = true
@@ -799,7 +926,7 @@ func openFinancialHistory(ctx context.Context, db *leveldb.DB, root, anchor, sou
 		return nil, errFinancialHistory
 	}
 	if pendingRaw, pendingErr := db.Get([]byte("zs/intent"), nil); pendingErr == nil {
-		if !writable || !h.head.Initialized {
+		if expected != nil || !writable || !h.head.Initialized {
 			return nil, errFinancialHistory
 		}
 		segment, e := h.segment(func(string) ([]byte, error) { return pendingRaw, nil }, h.head.Segments+1)
@@ -811,13 +938,53 @@ func openFinancialHistory(ctx context.Context, db *leveldb.DB, root, anchor, sou
 		return nil, errFinancialHistory
 	}
 
-	if err = h.validate(ctx); err != nil {
+	if err = h.validateArchive(ctx, expected, nil, proofOnly); err != nil {
 		return nil, err
 	}
 	return h, nil
 }
 func (h *financialHistory) validate(ctx context.Context) error {
-	get := func(key string) ([]byte, error) { return h.db.Get([]byte(key), nil) }
+	return h.validateWithDescriptorAudit(ctx, nil, nil)
+}
+
+func (h *financialHistory) validateWithDescriptorAudit(ctx context.Context, expected *financialHistoryDescriptorCommitment, random io.Reader) (failure error) {
+	return h.validateArchive(ctx, expected, random, false)
+}
+
+func (h *financialHistory) validateArchive(ctx context.Context, expected *financialHistoryDescriptorCommitment, random io.Reader, proofOnly bool) (failure error) {
+	var receipt financialHistoryDescriptorCommitment
+	if expected != nil {
+		receipt = *expected
+	}
+	h.auditedDescriptors = financialHistoryDescriptorCommitment{}
+	h.usingDescriptorAudit = false
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	descriptors := newFinancialHistoryDescriptorHasher(h.anchor, h.source)
+	var selected []uint64
+	var prefix uint64
+	var samples []financialHistorySegment
+	measured := int64(h.head.Segments)
+	if proofOnly {
+		measured = 0
+	}
+	if expected != nil {
+		if h.failed.Load() || h.pending != nil || !h.head.Initialized || receipt.Segments > h.head.Segments || !canonicalFinancialHex(receipt.Digest) {
+			return errFinancialHistory
+		}
+		prefix = receipt.Segments
+		if prefix == 0 && descriptors.commitment() != receipt {
+			return errFinancialHistory
+		}
+		var err error
+		selected, err = financialHistorySampleSequences(prefix, random)
+		if err != nil {
+			return err
+		}
+		samples = make([]financialHistorySegment, 0, len(selected))
+		measured = int64(h.head.Segments-prefix) + int64(len(selected))
+	}
 	iter := h.db.NewIterator(util.BytesPrefix([]byte(financialHistoryMeta)), nil)
 	defer iter.Release()
 	count := uint64(0)
@@ -825,6 +992,27 @@ func (h *financialHistory) validate(ctx context.Context) error {
 	h.archivedBytes = 0
 	h.archivedOriginals = 0
 	lastCut := int64(0)
+	if measured != 0 {
+		if err := measureRecoveryStep(ctx, "ARCHIVE_SEGMENTS", 0, measured); err != nil {
+			return err
+		}
+		defer func() {
+			if failure != nil {
+				_ = measureRecoveryStep(ctx, "", 0, 0)
+			}
+		}()
+	}
+	var inspected int64
+	inspect := func(segment financialHistorySegment) error {
+		if _, err := h.inspectFile(ctx, segment, false); err != nil {
+			return err
+		}
+		inspected++
+		if inspected < measured {
+			return measureRecoveryStep(ctx, "ARCHIVE_SEGMENTS", inspected, measured)
+		}
+		return nil
+	}
 	for iter.Next() {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -837,7 +1025,8 @@ func (h *financialHistory) validate(ctx context.Context) error {
 			return errFinancialHistory
 		}
 		count++
-		segment, err := h.segment(get, count)
+		raw := iter.Value()
+		segment, err := h.segment(func(string) ([]byte, error) { return raw, nil }, count)
 		if err != nil || segment.Header.Previous != previous || segment.Header.CutHeight < lastCut {
 			return errFinancialHistory
 		}
@@ -852,21 +1041,113 @@ func (h *financialHistory) validate(ctx context.Context) error {
 			return errFinancialHistory
 		}
 		h.archivedBytes += uint64(segment.Bytes)
-		if _, err = h.inspectFile(ctx, segment, false); err != nil {
-			return err
-		}
+		descriptors.add(raw)
 		previous = segment.Digest
-		if err := recoveryWork(ctx, 1, nil); err != nil {
+		if proofOnly {
+			if err := h.inspectArchivedFileMetadata(segment); err != nil {
+				return err
+			}
+		} else if count > prefix {
+			if err := inspect(segment); err != nil {
+				return err
+			}
+		} else {
+			if len(samples) < len(selected) && count == selected[len(samples)] {
+				samples = append(samples, segment)
+			} else if err := h.inspectArchivedFileMetadata(segment); err != nil {
+				return err
+			}
+			if count == prefix {
+				// The old file metadata must be authenticated before any
+				// selected historical payload can support this startup.
+				if descriptors.commitment() != receipt || len(samples) != len(selected) {
+					return errFinancialHistory
+				}
+				for _, sample := range samples {
+					if err := inspect(sample); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if err := recoveryWork(ctx, uint64(len(raw))+1, nil); err != nil {
 			return err
 		}
 	}
-	if iter.Error() != nil || count != h.head.Segments || previous != h.head.Digest {
+	if iter.Error() != nil || count != h.head.Segments || previous != h.head.Digest || inspected != measured {
 		return errFinancialHistory
+	}
+	if measured != 0 {
+		if err := measureRecoveryStep(ctx, "ARCHIVE_SEGMENTS", measured, measured); err != nil {
+			return err
+		}
+		if err := measureRecoveryStep(ctx, "", 0, 0); err != nil {
+			return err
+		}
 	}
 	if err := h.inventoryFiles(ctx); err != nil {
 		return err
 	}
-	return h.checkActive(ctx)
+	// An authenticated prefix does not need an exhaustive reverse index scan.
+	// All queued originals are still checked here. Unindexed raw originals are
+	// rejected before use by read; a cold audit still detects every orphan.
+	if !proofOnly {
+		if err := h.checkActive(ctx, expected == nil); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	h.auditedDescriptors = descriptors.commitment()
+	h.archivedCutHeight = lastCut
+	h.usingDescriptorAudit = expected != nil || proofOnly && h.head.Initialized
+	return nil
+}
+
+func financialHistorySampleSequences(segments uint64, random io.Reader) ([]uint64, error) {
+	if segments > dagSegmentCounterMax {
+		return nil, errFinancialHistory
+	}
+	if segments <= 6 {
+		selected := make([]uint64, segments)
+		for index := range selected {
+			selected[index] = uint64(index) + 1
+		}
+		return selected, nil
+	}
+	if random == nil {
+		random = rand.Reader
+	}
+	// Draw two interior positions without replacement. The second draw ranges
+	// over one fewer position and skips the slot occupied by the first.
+	interior := segments - 4
+	bound := new(big.Int).SetUint64(interior)
+	first, err := rand.Int(random, bound)
+	if err != nil {
+		return nil, err
+	}
+	second, err := rand.Int(random, bound.SetUint64(interior-1))
+	if err != nil {
+		return nil, err
+	}
+	a, b := first.Uint64(), second.Uint64()
+	if b >= a {
+		b++
+	}
+	return []uint64{1, 2, min(a, b) + 3, max(a, b) + 3, segments - 1, segments}, nil
+}
+
+func (h *financialHistory) inspectArchivedFileMetadata(segment financialHistorySegment) error {
+	path := filepath.Join(h.directory(), historySegmentName(segment.Header.Segment))
+	file, info, err := financialRecoveryOpenFile(path)
+	if err != nil {
+		return errFinancialHistory
+	}
+	if file.Close() != nil || info.Size() != segment.Bytes {
+		return errFinancialHistory
+	}
+	return nil
 }
 func (h *financialHistory) inventoryFiles(ctx context.Context) error {
 	info, err := os.Lstat(h.directory())
@@ -1113,7 +1394,11 @@ func historyWrite(writer io.Writer, digest hash.Hash, raw []byte) error {
 	return nil
 }
 func (h *financialHistory) seal(ctx context.Context, cut financialStoreHead) error {
-	if !h.head.Initialized || h.head.Segments == dagSegmentCounterMax || cut.Anchor != h.anchor || cut.Source != h.source {
+	if !h.head.Initialized || h.head.Segments == dagSegmentCounterMax || cut.Anchor != h.anchor || cut.Source != h.source ||
+		cut.State.Height < h.archivedCutHeight {
+		return errFinancialHistory
+	}
+	if _, ok := h.liveDescriptorCommitment(); !ok {
 		return errFinancialHistory
 	}
 	if _, err := h.db.Get([]byte("zs/intent"), nil); err != leveldb.ErrNotFound {
@@ -1221,6 +1506,7 @@ func (h *financialHistory) seal(ctx context.Context, cut financialStoreHead) err
 	}
 	intent := new(leveldb.Batch)
 	intent.Put([]byte("zs/intent"), canonical(segment))
+	h.appendPending = true
 	if h.write(intent) != nil {
 		return errFinancialHistory
 	}
@@ -1306,6 +1592,19 @@ func (h *financialHistory) commitSegment(ctx context.Context, segment financialH
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	header := segment.Header
+	if h.head.Segments == dagSegmentCounterMax || h.auditedDescriptors.Segments != h.head.Segments ||
+		header.Segment != h.head.Segments+1 || header.Previous != h.head.Digest || header.CutHeight < h.archivedCutHeight ||
+		header.Anchor != h.anchor || header.Source != h.source || header.Count != len(records) || len(records) == 0 ||
+		header.FirstHeight > 0 && header.FirstHeight != h.archivedOriginals+1 || segment.Bytes < 1 ||
+		segment.Bytes > financialHistorySegmentBytes || uint64(segment.Bytes) > ^uint64(0)-h.archivedBytes {
+		return errFinancialHistory
+	}
+	raw := canonical(segment)
+	commitment, err := h.auditedDescriptors.append(raw)
+	if err != nil {
+		return err
+	}
 	layers := historyLayers(records)
 	batch := new(leveldb.Batch)
 	retired := uint64(0)
@@ -1328,7 +1627,7 @@ func (h *financialHistory) commitSegment(ctx context.Context, segment financialH
 	next := h.head
 	next.Segments = segment.Header.Segment
 	next.Digest = segment.Digest
-	batch.Put([]byte(historySegmentKey(next.Segments)), canonical(segment))
+	batch.Put([]byte(historySegmentKey(next.Segments)), raw)
 	batch.Put([]byte("zs/head"), canonical(next))
 	batch.Delete([]byte("zs/intent"))
 	if err := h.faultAt("METADATA_BEFORE_SYNC"); err != nil {
@@ -1338,6 +1637,9 @@ func (h *financialHistory) commitSegment(ctx context.Context, segment financialH
 		return errFinancialHistory
 	}
 	h.head = next
+	h.auditedDescriptors = commitment
+	h.archivedCutHeight = header.CutHeight
+	h.appendPending = false
 	h.activeBytes -= retired
 	h.archivedBytes += uint64(segment.Bytes)
 	if segment.Header.FirstHeight > 0 {
@@ -1350,14 +1652,11 @@ func (h *financialHistory) recoverIntent(ctx context.Context, writable bool) err
 		return err
 	}
 	raw, err := h.db.Get([]byte("zs/intent"), nil)
-	if err == leveldb.ErrNotFound {
-		return nil
-	}
-	if err != nil || !writable || !h.head.Initialized || len(raw) > financialHistoryHeaderBytes {
+	if err != nil || h.pending == nil || !writable || !h.head.Initialized || len(raw) > financialHistoryHeaderBytes {
 		return errFinancialHistory
 	}
 	segment, parsedErr := h.segment(func(string) ([]byte, error) { return raw, nil }, h.head.Segments+1)
-	if parsedErr != nil || segment.Header.Previous != h.head.Digest {
+	if parsedErr != nil || segment != *h.pending || segment.Header.Previous != h.head.Digest {
 		return errFinancialHistory
 	}
 	final := filepath.Join(h.directory(), historySegmentName(segment.Header.Segment))
@@ -1371,13 +1670,16 @@ func (h *financialHistory) recoverIntent(ctx context.Context, writable bool) err
 			return e
 		}
 		if pending, e := os.Lstat(stage); e == nil {
-			if !os.SameFile(info, pending) || os.Remove(stage) != nil || financialHistorySyncDirectory(h.directory()) != nil {
+			if !os.SameFile(info, pending) || os.Remove(stage) != nil {
 				return errFinancialHistory
 			}
 		} else if !os.IsNotExist(e) {
 			return errFinancialHistory
 		}
-		if e = h.checkActive(ctx); e != nil {
+		if e := financialHistorySyncDirectory(h.directory()); e != nil {
+			return e
+		}
+		if e = h.checkActive(ctx, true); e != nil {
 			return e
 		}
 		return h.commitSegment(ctx, segment, records)

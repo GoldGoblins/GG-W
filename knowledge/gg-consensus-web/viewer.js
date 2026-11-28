@@ -1,11 +1,13 @@
 "use strict";
 (() => {
   const element = id => document.getElementById(id);
-  const packet = element("packet"), button = element("verify"), result = document.querySelector(".result");
+  const packet = element("packet"), address = element("wallet-address");
+  const button = element("verify"), result = document.querySelector(".result");
   let trust = null, worker = null, timeout = null;
   const byteLength = value => new TextEncoder().encode(value).length;
   const errors = {
-    GG_PROOF_PIN_MISMATCH: "Bevispaketet tillhör inte den här sidans GG-nät.",
+    GG_PROOF_PIN_MISMATCH: "Beviset matchar inte det valda nätet eller den valda adressen.",
+    GG_PROOF_WALLET_ADDRESS: "Ange 0x följt av 64 gemena hextecken.",
     GG_PROOF_LIMIT: "Bevispaketet överskrider 256 KiB.",
     GG_PROOF_TIMEOUT: "Kontrollen tog mer än 3 sekunder och avbröts.",
     GG_PROOF_INVALID: "Bevispaketet kunde inte verifieras."
@@ -14,24 +16,47 @@
     const dt = document.createElement("dt"), dd = document.createElement("dd");
     dt.textContent = label; dd.textContent = String(value); element("result-details").append(dt, dd);
   }
-  function finish(value, started) {
+  function endVerification() {
     if (timeout) clearTimeout(timeout);
     if (worker) worker.terminate();
     worker = null; timeout = null; button.disabled = !trust;
+  }
+  function resetResult() {
+    endVerification();
+    result.className = "result"; element("result-details").replaceChildren();
+    element("result-title").textContent = "Inget bevis har kontrollerats.";
+    element("result-status").textContent = "Väntar på bevispaket";
+    element("elapsed").textContent = "";
+  }
+  function finish(value, started) {
+    endVerification();
     element("elapsed").textContent = Math.round(performance.now() - started) + " ms · lokal kontroll";
     element("result-details").replaceChildren();
     const good = value && value.verified === true;
-    result.className = "result " + (good ? "good" : "bad");
-    element("result-status").textContent = good ? "Godkänd" : "Avvisad";
-    element("result-title").textContent = good ? "Certifierad saldobild vid höjd " + value.state_height : (errors[value && value.error] || errors.GG_PROOF_INVALID);
+    const account = good && value.verified_account;
+    const absent = account && account.exists === false;
+    result.className = "result " + (absent ? "absent" : good ? "good" : "bad");
+    element("result-status").textContent = absent ? "Bevisad frånvaro" : good ? "Godkänd" : "Avvisad";
+    element("result-title").textContent = good
+      ? (absent ? "Wallet saknas vid höjd " : "Certifierat bevis vid höjd ") + value.state_height
+      : (errors[value && value.error] || errors.GG_PROOF_INVALID);
     if (good) {
-      if (value.verified_account) {
-        const account = value.verified_account;
-        const atomic = String(account.balance_atomic).padStart(account.decimals + 1, "0");
-        const whole = atomic.slice(0, -account.decimals).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-        const fraction = atomic.slice(-account.decimals).replace(/0+$/, "");
-        detail("Certifierat saldo", whole + (fraction ? "." + fraction : "") + " " + account.symbol);
-        detail("Konto", account.address);
+      if (account) {
+        if (!absent) {
+          const atomic = String(account.balance_atomic).padStart(account.decimals + 1, "0");
+          const integer = account.decimals ? atomic.slice(0, -account.decimals) : atomic;
+          const whole = integer.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+          const fraction = account.decimals ? atomic.slice(-account.decimals).replace(/0+$/, "") : "";
+          detail("Certifierat saldo", whole + (fraction ? "." + fraction : "") + " " + account.symbol);
+        }
+        detail("Konto", account.exists === undefined ? account.address : "0x" + account.address);
+      }
+      const holder = value.verified_holder;
+      if (holder?.kind === "accrual") detail("Upplupen utdelning", holder.amount_atomic + " atomer");
+      if (holder?.kind === "credit") {
+        detail("Certifierad utdelningsinsättning", holder.amount_atomic + " atomer");
+        detail("Avgift för utdelningsanspråket", holder.fee_atomic + " atomer");
+        detail("Utdelningens certifierade höjd", holder.height);
       }
       detail("Saldobild / certifikat", value.state_height + " / " + value.certificate_height);
       const weighted = typeof value.voting_power_total === "string" && typeof value.quorum_voting_power_required === "string";
@@ -51,24 +76,28 @@
   packet.addEventListener("input", () => {
     const length = byteLength(packet.value);
     element("packet-size").textContent = (length / 1024).toFixed(1) + " / 256 KiB";
+    resetResult();
   });
+  address.addEventListener("input", resetResult);
   element("clear").addEventListener("click", () => {
-    if (worker) worker.terminate(); if (timeout) clearTimeout(timeout);
-    worker = null; timeout = null; packet.value = ""; packet.dispatchEvent(new Event("input"));
-    button.disabled = !trust; result.className = "result"; element("result-details").replaceChildren();
-    element("result-title").textContent = "Ingen saldobild har kontrollerats.";
-    element("result-status").textContent = "Väntar på bevispaket"; element("elapsed").textContent = "";
+    if (!address.readOnly) address.value = "";
+    packet.value = ""; packet.dispatchEvent(new Event("input"));
   });
   button.addEventListener("click", () => {
     if (!trust || worker) return;
     const started = performance.now();
     if (!packet.value || byteLength(packet.value) > 262144) { finish({ verified: false, error: "GG_PROOF_LIMIT" }, started); return; }
+    let request;
+    try { request = GGProofPolicy.pinWallet(trust, address.value.trim()); }
+    catch (error) { finish({ verified: false, error: GGProofPolicy.publicError(error) }, started); return; }
     button.disabled = true; element("result-status").textContent = "Kontrollerar…";
-    worker = new Worker("/verify-worker.js");
-    timeout = setTimeout(() => finish({ verified: false, error: "GG_PROOF_TIMEOUT" }, started), 3000);
-    worker.onmessage = event => finish(event.data, started);
-    worker.onerror = () => finish({ verified: false, error: "GG_PROOF_INVALID" }, started);
-    worker.postMessage({ packet: packet.value, trust });
+    const current = new Worker("/verify-worker.js");
+    worker = current;
+    const settle = value => { if (worker === current) finish(value, started); };
+    timeout = setTimeout(() => settle({ verified: false, error: "GG_PROOF_TIMEOUT" }), 3000);
+    current.onmessage = event => settle(event.data);
+    current.onerror = () => settle({ verified: false, error: "GG_PROOF_INVALID" });
+    current.postMessage({ packet: packet.value, trust: request });
   });
   fetch("/trust.json", { cache: "no-store", credentials: "omit" }).then(async response => {
     if (!response.ok) throw new Error("unavailable");
@@ -77,6 +106,10 @@
     const pinned = JSON.parse(raw);
     if (!pinned.genesis || typeof pinned.genesis_hash !== "string") throw new Error("invalid");
     trust = Object.freeze(pinned);
+    if (pinned.expected_financial_account !== undefined) {
+      address.value = "0x" + pinned.expected_financial_account;
+      address.readOnly = true;
+    }
     element("chain").textContent = pinned.genesis.chain_id;
     element("network-symbol").textContent = pinned.genesis.symbol;
     const committee = pinned.genesis.protocol && pinned.genesis.protocol.committee;
@@ -85,6 +118,19 @@
     element("connection").textContent = "Lokal förankring låst";
     element("artifact").textContent = "Verifieraren: " + (pinned.verifier_wasm_bytes / 1048576).toFixed(2) + " MiB. Laddas vid kontroll; arbetaren avslutas efteråt.";
     button.disabled = false;
+    if (pinned.proof_available === true && !packet.value) {
+      try {
+        const response = await fetch("/proof.json", { cache: "no-store", credentials: "omit" });
+        if (!response.ok) return;
+        const raw = await response.text();
+        if (packet.value) return;
+        GGProofPolicy.pinPacket(raw, pinned);
+        packet.value = raw;
+        packet.dispatchEvent(new Event("input"));
+      } catch {
+        // A failed prefill leaves the public input available.
+      }
+    }
   }).catch(() => {
     element("connection").textContent = "Förankring saknas";
     element("result-title").textContent = "Öppna en ny certifikatkontroll från GG.";

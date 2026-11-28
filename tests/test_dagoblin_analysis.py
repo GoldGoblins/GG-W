@@ -250,6 +250,612 @@ class CapacityTests(unittest.TestCase):
                 self.plan(**change)
 
 
+class CertifiedObservationTests(unittest.TestCase):
+    def sample(self, milliseconds, blocks, payments):
+        return {"offset_ns": milliseconds * 1_000_000, "blocks": blocks, "applied_payments": payments}
+
+    def test_gap_places_no_observed_increments_into_the_later_second(self):
+        result = a.certified_observation_window(window_seconds=4, observations=[
+            self.sample(0, 400, 9000), self.sample(800, 401, 9003),
+            self.sample(2200, 409, 9803), self.sample(3000, 409, 9803),
+        ])
+        rows = result["per_second_bounds"]
+        self.assertEqual(rows[0]["applied_min"], 3)
+        self.assertEqual(rows[0]["applied_max"], 803)
+        self.assertEqual(rows[1]["activity"], "UNKNOWN")
+        self.assertEqual(rows[2]["activity"], "UNKNOWN")
+        self.assertIsNone(rows[3]["applied_max"])
+        self.assertEqual(result["certain_activity_seconds"], [0])
+        self.assertEqual(result["unknown_seconds"], [1, 2, 3])
+        self.assertEqual(result["certified_deltas_between_samples"]["applied_payments"], 803)
+        self.assertFalse(result["continuous_activity_proven"])
+
+    def test_unchanged_counters_establish_a_stall_and_exact_end_belongs_to_its_second(self):
+        baseline = self.sample(0, 30, 200)
+        middle = self.sample(1000, 31, 204)
+        end = self.sample(2000, 32, 208)
+        result = a.certified_observation_window(window_seconds=2, observations=[baseline, middle, end])
+        self.assertTrue(result["continuous_activity_proven"])
+        self.assertEqual([row["applied_min"] for row in result["per_second_bounds"]], [4, 4])
+        quiet = a.certified_observation_window(window_seconds=3, observations=[baseline, self.sample(3000, 30, 200)])
+        self.assertEqual(quiet["certain_stall_seconds"], [0, 1, 2])
+        self.assertEqual(quiet["unknown_seconds"], [])
+
+    def test_total_caps_possible_active_seconds_and_empty_blocks_keep_their_counts(self):
+        result = a.certified_observation_window(window_seconds=5, observations=[
+            self.sample(0, 400, 800), self.sample(1000, 403, 800), self.sample(5000, 404, 900),
+        ])
+        self.assertEqual(result["certain_stall_seconds"], [0])
+        self.assertEqual(result["per_second_bounds"][0]["blocks_min"], 3)
+        self.assertEqual(result["per_second_bounds"][0]["applied_max"], 0)
+        self.assertEqual(result["unknown_seconds"], [1, 2, 3, 4])
+        self.assertEqual(result["fully_covered_seconds"], 5)
+        self.assertTrue(result["continuous_activity_disproven"])
+
+    def test_early_burst_cannot_supply_activity_to_seconds_it_does_not_overlap(self):
+        result = a.certified_observation_window(window_seconds=4, observations=[
+            self.sample(0, 400, 800), self.sample(500, 500, 900), self.sample(4000, 501, 901),
+        ])
+        self.assertEqual(result["minimum_seconds_without_both_advances"], 2)
+        self.assertTrue(result["continuous_activity_disproven"])
+        self.assertEqual(result["certain_stall_seconds"], [])
+        self.assertEqual(result["unknown_seconds"], [1, 2, 3])
+
+    def test_cross_second_intervals_can_leave_all_seconds_possible(self):
+        result = a.certified_observation_window(window_seconds=3, observations=[
+            self.sample(0, 8, 100), self.sample(1300, 9, 101),
+            self.sample(2300, 10, 102), self.sample(3000, 11, 103),
+        ])
+        self.assertEqual(result["minimum_seconds_without_both_advances"], 0)
+        self.assertFalse(result["continuous_activity_disproven"])
+        self.assertFalse(result["continuous_activity_proven"])
+
+    def test_boundary_brackets_cover_the_window_without_assigning_edge_deltas_to_it(self):
+        result = a.certified_observation_window(window_seconds=3, allow_boundary_brackets=True, observations=[
+            self.sample(-100, 8, 100), self.sample(800, 9, 103),
+            self.sample(2200, 10, 107), self.sample(3100, 11, 112),
+        ])
+        self.assertEqual(result["fully_covered_seconds"], 3)
+        self.assertEqual(result["certified_deltas_between_samples"], {"blocks": 3, "applied_payments": 12})
+        self.assertEqual(result["certified_deltas_within_window"], {
+            "blocks": {"min": 1, "max": 3}, "applied_payments": {"min": 4, "max": 12},
+        })
+        self.assertEqual([row["applied_min"] for row in result["per_second_bounds"]], [0, 0, 0])
+        self.assertEqual(result["unknown_seconds"], [0, 1, 2])
+        self.assertFalse(result["continuous_activity_proven"])
+
+    def test_brackets_with_unchanged_counters_can_prove_stalls_at_both_edges(self):
+        result = a.certified_observation_window(window_seconds=120, allow_boundary_brackets=True, observations=[
+            self.sample(-50, 8, 100), self.sample(120070, 8, 100),
+        ])
+        self.assertEqual(result["fully_covered_seconds"], 120)
+        self.assertEqual(result["minimum_seconds_without_both_advances"], 120)
+        self.assertEqual(result["certain_stall_seconds"], list(range(120)))
+        self.assertEqual(result["certified_deltas_within_window"]["applied_payments"], {"min": 0, "max": 0})
+
+    def test_edge_brackets_are_explicit_and_cannot_submit_extra_outside_samples(self):
+        first, second, last = self.sample(-200, 8, 100), self.sample(-100, 8, 100), self.sample(1200, 9, 105)
+        with self.assertRaises(ValueError):
+            a.certified_observation_window(window_seconds=1, observations=[first, last])
+        with self.assertRaises(ValueError):
+            a.certified_observation_window(window_seconds=1, observations=[first, second, last],
+                                           allow_boundary_brackets=True)
+        result = a.certified_observation_window(window_seconds=1, observations=[
+            first, self.sample(0, 9, 105), self.sample(1000, 9, 105), self.sample(1100, 10, 110),
+        ], allow_boundary_brackets=True)
+        self.assertEqual(result["certified_deltas_within_window"]["applied_payments"], {"min": 0, "max": 0})
+        self.assertEqual(result["certain_stall_seconds"], [0])
+
+    def test_rejects_rewound_counters_duplicate_times_and_after_window_samples(self):
+        baseline = self.sample(0, 8, 100)
+        for bad in (self.sample(0, 9, 101), self.sample(500, 7, 101),
+                    self.sample(500, 9, 99), self.sample(500, 8, 101),
+                    self.sample(1001, 9, 101), {**baseline, "blocks": True}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                a.certified_observation_window(window_seconds=1, observations=[baseline, bad])
+
+
+class SignedInclusionWindowTests(unittest.TestCase):
+    origin = 1_780_000_000_000_000_000
+    second = 1_000_000_000
+
+    def checkpoint(self, height, blocks, applied, rejected=0, offset=None):
+        result = {"certificate_height": height, "certified_blocks": blocks,
+                  "certified_transactions": applied, "rejected_transactions": rejected}
+        if offset is not None:
+            result["certified_time_ns"] = str(self.origin + offset)
+        return result
+
+    def batch(self, position, height, offset, blocks=1, applied=10, rejected=0):
+        return {"first_position": position, "sdk_height": height, "time_ns": str(self.origin + offset),
+                "blocks": blocks, "applied": applied, "rejected": rejected}
+
+    def window(self, duration, start, end, batches, uncertainty=0):
+        return a.signed_inclusion_window(window_seconds=duration,
+            start_utc_ns=[self.origin, self.origin + uncertainty], start=start, end=end, batches=batches)
+
+    def test_certified_window_assigns_each_inclusive_second_boundary_once(self):
+        result = self.window(3, self.checkpoint(50, 8, 80, offset=0),
+            self.checkpoint(53, 11, 110, offset=3*self.second),
+            [self.batch(9+i, 50+i, (i+1)*self.second) for i in range(3)])
+        self.assertEqual(result["certain_activity_seconds"], [0,1,2])
+        self.assertEqual(result["fully_covered_seconds"], 3)
+        self.assertTrue(result["continuous_activity_proven"])
+        self.assertEqual(result["longest_payment_gap_ns"], {"min": self.second, "max": self.second})
+
+    def test_applied_rate_uses_only_seconds_with_certified_payments(self):
+        start = self.checkpoint(50, 8, 80, offset=0)
+        end = self.checkpoint(54, 12, 111, rejected=1, offset=5*self.second)
+        batches = [self.batch(9, 50, self.second//2, applied=10),
+                   self.batch(10, 51, self.second, applied=0, rejected=1),
+                   self.batch(11, 52, 2*self.second, applied=0),
+                   self.batch(12, 53, 4*self.second, applied=21)]
+        result = self.window(5, start, end, batches)
+        self.assertEqual(result["certain_activity_seconds"], [0, 3])
+        self.assertEqual(result["certain_stall_seconds"], [1, 2, 4])
+        self.assertEqual(result["applied_tx_per_active_second"], F(31, 2))
+        partial = self.window(5, start, self.checkpoint(54, 12, 111, rejected=1), batches)
+        self.assertIsNone(partial["applied_tx_per_active_second"])
+
+    def test_populated_seconds_still_allow_a_gap_longer_than_one_second(self):
+        result = self.window(2, self.checkpoint(50, 8, 80, offset=0),
+            self.checkpoint(53, 11, 100, offset=2*self.second),
+            [self.batch(9, 50, self.second//10), self.batch(10, 51, self.second, applied=0),
+             self.batch(11, 52, 19*self.second//10)])
+        self.assertEqual(result["certain_activity_seconds"], [0, 1])
+        self.assertEqual(result["certain_stall_seconds"], [])
+        gap = 18*self.second//10
+        self.assertEqual(result["longest_payment_gap_ns"], {"min": gap, "max": gap})
+        self.assertFalse(result["continuous_activity_proven"])
+        self.assertTrue(result["continuous_activity_disproven"])
+
+    def test_gap_bounds_respect_start_uncertainty_and_partial_history(self):
+        start = self.checkpoint(50, 8, 80, offset=0)
+        end = self.checkpoint(52, 10, 100, offset=22*self.second//10)
+        batches = [self.batch(9, 50, self.second//10), self.batch(10, 51, 16*self.second//10)]
+        result = self.window(2, start, end, batches, uncertainty=self.second//5)
+        self.assertEqual(result["longest_payment_gap_ns"],
+                         {"min": 14*self.second//10, "max": 15*self.second//10})
+        self.assertTrue(result["continuous_activity_disproven"])
+        partial = self.window(2, start, self.checkpoint(52, 10, 100), batches, uncertainty=self.second//5)
+        self.assertEqual(partial["longest_payment_gap_ns"],
+                         {"min": 14*self.second//10 - 1, "max": None})
+        self.assertFalse(partial["continuous_activity_proven"])
+
+    def test_retained_cli_pages_reconcile_a_signed_height_across_page_boundaries(self):
+        start = dict(self.checkpoint(51, 8, 80, offset=0), genesis_hash='a'*64)
+        end = dict(self.checkpoint(53, 11, 115, rejected=1, offset=2*self.second),
+                   genesis_hash='a'*64, certificate_hash='b'*64)
+        first = dict(index='9', block='1'*64, height=51, time_ns=str(self.origin+self.second),
+                     applied=10, rejected=0, producer_key='a'*64)
+        second = dict(index='10', block='2'*64, height=52, time_ns=str(self.origin+2*self.second),
+                      applied=20, rejected=0, producer_key='b'*64)
+        third = dict(second, index='11', block='3'*64, applied=5, rejected=1)
+        page = dict(state='READY', source='RETAINED', kind='inclusion', certificate_height=53,
+                    genesis_hash=end['genesis_hash'], certificate_hash=end['certificate_hash'])
+        arguments = dict(window_seconds=2, start_utc_ns=[str(self.origin)]*2, start=start, end=end)
+        head = dict(page, blocks=[first, second])
+        result = a.signed_inclusion_window(**arguments, pages=[head, dict(page, blocks=[third])])
+        self.assertTrue(result['continuous_activity_proven'])
+        self.assertEqual(result['per_second_bounds'][1]['applied_min'], 25)
+        self.assertEqual(result['certified_deltas_between_checkpoints'], {'blocks':3,'applied':35,'rejected':1})
+        self.assertEqual(result['producer_attribution'], {
+            'paid_blocks_by_key': {'a'*64: {'min':1,'max':1}, 'b'*64: {'min':2,'max':2}},
+            'complete': True, 'rows_missing_producer_key': 0,
+        })
+        legacy = dict(third)
+        del legacy['producer_key']
+        partial = a.signed_inclusion_window(**arguments, pages=[head, dict(page, blocks=[legacy])])
+        self.assertEqual(partial['producer_attribution'], {
+            'paid_blocks_by_key': {'a'*64: {'min':1,'max':None}, 'b'*64: {'min':1,'max':None}},
+            'complete': False, 'rows_missing_producer_key': 1,
+        })
+        live = [dict(head, source='LIVE'), dict(page, source='LIVE', blocks=[third])]
+        self.assertEqual(a.signed_inclusion_window(**arguments, pages=live), result)
+
+        wrong_pages = [
+            dict(page, blocks=[third], source='LIVE'),
+            dict(page, blocks=[third], genesis_hash='c'*64),
+            dict(page, blocks=[third], certificate_hash='c'*64),
+            dict(page, blocks=[dict(third, time_ns=str(self.origin+2*self.second+1))]),
+            dict(page, blocks=[dict(third, block=second['block'])]),
+            dict(page, blocks=[dict(third, index='12')]),
+            dict(page, blocks=[dict(third, applied=4)]),
+            dict(page, blocks=[dict(third, producer_key='invalid')]),
+        ]
+        for bad in wrong_pages:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                a.signed_inclusion_window(**arguments, pages=[head,bad])
+        with self.assertRaises(ValueError):
+            a.signed_inclusion_window(**arguments, pages=[head])
+
+    def test_five_wallet_routes_count_only_payments_certainly_inside_the_window(self):
+        wallets=[character*64 for character in '12345']
+        start=dict(self.checkpoint(50,8,80,offset=0),genesis_hash='a'*64)
+        end=dict(self.checkpoint(52,10,100,offset=2*self.second+1),genesis_hash='a'*64,certificate_hash='b'*64)
+        page=dict(state='READY',source='RETAINED',kind='inclusion',certificate_height=52,
+                  genesis_hash=end['genesis_hash'],certificate_hash=end['certificate_hash'],route_wallets=wallets)
+        boundary=[[0]*5 for _ in wallets];boundary[0][1]=1
+        inside=[[int(i!=j and (i,j)!=(0,1)) for j in range(5)] for i in range(5)]
+        rows=[dict(index='9',block='c'*64,height=50,time_ns=str(self.origin+1),applied=1,rejected=0,
+                   applied_routes=boundary),
+              dict(index='10',block='d'*64,height=51,time_ns=str(self.origin+self.second),applied=19,rejected=0,
+                   applied_routes=inside)]
+        def analyze(latest, pages):
+            return a.signed_inclusion_window(window_seconds=2,start_utc_ns=[self.origin,latest],
+                                             start=start,end=end,pages=pages)['payment_routes']
+        pages=[dict(page,blocks=[row]) for row in rows]
+        certain=analyze(self.origin,pages)
+        self.assertEqual(len(certain['directions']),20)
+        self.assertTrue(certain['all_directions_proven'])
+        uncertain=analyze(self.origin+1,pages)
+        self.assertFalse(uncertain['all_directions_proven'])
+        route=uncertain['directions'][0]
+        self.assertEqual((route['sender'],route['recipient'],route['applied_min'],route['applied_max']),
+                         (wallets[0],wallets[1],0,1))
+        with self.assertRaises(ValueError):
+            analyze(self.origin,[pages[0],dict(pages[1],route_wallets=wallets[::-1])])
+
+    def test_reconciled_older_slice_only_proves_stalls_strictly_inside_its_times(self):
+        result = self.window(5, self.checkpoint(50, 8, 80), self.checkpoint(60, 11, 104, 1),
+            [self.batch(9, 50, 15*self.second//10, blocks=2, applied=14, rejected=1),
+             self.batch(11, 58, 35*self.second//10)])
+        self.assertEqual(result["certified_deltas_between_checkpoints"], {"blocks":3,"applied":24,"rejected":1})
+        self.assertEqual(result["certain_activity_seconds"], [1,3])
+        self.assertEqual(result["certain_stall_seconds"], [2])
+        self.assertEqual(result["unknown_seconds"], [0,4])
+        self.assertFalse(result["continuous_activity_proven"])
+
+    def test_inclusion_at_last_unbounded_timestamp_can_have_more_blocks_at_same_height(self):
+        start, end = self.checkpoint(50, 8, 80), self.checkpoint(52, 10, 100)
+        first = self.batch(9, 50, 0)
+        for last, covered, lower in ((self.second, 0, 10), (self.second+1, 1, 0)):
+            with self.subTest(last=last):
+                result = self.window(1, start, end, [first,self.batch(10,51,last)])
+                self.assertEqual(result["fully_covered_seconds"], covered)
+                self.assertEqual(result["per_second_bounds"][0]["applied_min"], lower)
+                self.assertEqual(result["per_second_bounds"][0]["applied_max"], 0 if covered else None)
+
+    def test_uncertain_utc_origin_keeps_an_inclusion_possible_in_both_seconds(self):
+        result = self.window(2,self.checkpoint(50,8,80,offset=0),
+            self.checkpoint(53,9,90,offset=2*self.second+2),
+            [self.batch(9,51,self.second+1)],uncertainty=2)
+        self.assertEqual(result["unknown_seconds"], [0,1])
+        self.assertEqual([row["applied_max"] for row in result["per_second_bounds"]], [10,10])
+        self.assertEqual([row["applied_min"] for row in result["per_second_bounds"]], [0,0])
+
+    def test_checkpoint_deltas_and_position_sequence_are_required(self):
+        start, end = self.checkpoint(50,8,80), self.checkpoint(54,10,100)
+        first = self.batch(9,50,self.second)
+        alternatives = (
+            self.batch(11,51,2*self.second),
+            self.batch(10,50,2*self.second),
+            self.batch(10,51,self.second),
+            self.batch(10,54,2*self.second),
+            self.batch(10,51,2*self.second,applied=9),
+            self.batch(10,51,2*self.second,rejected=1),
+        )
+        for invalid in alternatives:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.window(2,start,end,[first,invalid])
+
+    def test_zero_deltas_prove_a_quiet_window_when_state_times_cover_it(self):
+        start = self.checkpoint(50,8,80,offset=0)
+        end = self.checkpoint(52,8,80,offset=2*self.second)
+        result = self.window(2,start,end,[])
+        self.assertEqual(result["certain_stall_seconds"], [0,1])
+        with self.assertRaises(ValueError):
+            self.window(2,start,{**end,"certificate_height":50},[])
+
+
+class RecordedFiveNodeReportTests(unittest.TestCase):
+    def report(self):
+        roles = "ABCDE"
+        samples = []
+        for second in (0, 1, 2, 3, 120):
+            row = {role: {
+                "fresh_certificate": True, "worker_active": role != "E", "payments": str(min(second, 1)),
+                "outer_cpu_s": 100 + index + int(second == 120) * 2,
+                "native_cpu_s": 50 + index + int(second == 120) * 3,
+            } for index, role in enumerate(roles)}
+            samples.append({"second": second, "sample_monotonic_ns": str((second + 5) * 10**9), "roles": row})
+        return {
+            "schema": "gg.dagoblin.five-node-observed-120s.v1",
+            "duration_s": 120, "cpu_logical_processors": 10, "resource_sample_elapsed_s": 120,
+            "profiles": {role: "local-publisher-" + role for role in roles},
+            "cpu_sources_by_role": {role: {"outer": "outer-" + role, "native_job": "job-" + role} for role in roles},
+            "resource_deltas": {role: {"outer_cpu_s": 2, "native_cpu_s": 3} for role in roles},
+            "samples": samples,
+            "proof": {"blocks": 4, "applied": 40, "rejected": 0,
+                      "creator_blocks": {role: 1 for role in "ABCD"},
+                      "confirmed_directions": {"A->E": 20, "E->D": 20},
+                      "exact_receipt": {"state": "APPLIED", "tx": "private-test-marker"}},
+        }
+
+    def test_disjoint_exact_cpu_and_certified_summary_without_publishing_identifiers(self):
+        summary = a.recorded_five_node_report(self.report())
+        self.assertEqual(summary["cpu"]["endpoint_span_seconds"], F(120))
+        self.assertEqual(summary["cpu"]["outer_cpu_seconds"], F(10))
+        self.assertEqual(summary["cpu"]["native_job_cpu_seconds"], F(15))
+        self.assertEqual(summary["cpu"]["combined_percent_of_logical_machine"], F(25, 12))
+        self.assertEqual(summary["recorded_proof_summary"]["directions_with_applied_payments"], 2)
+        self.assertEqual(summary["recorded_proof_summary"]["creator_blocks"], dict.fromkeys("ABCD", 1))
+        self.assertNotIn("private-test-marker", repr(summary))
+        self.assertNotIn("local-publisher", repr(summary))
+
+    def report_with_gpu_window(self):
+        report = self.report()
+        start = 1_795_796_000_000_000_000
+        report.update(utc_start_ns=str(start), clock_calibration_uncertainty_ns=10_000)
+        intervals = []
+        for second in range(120):
+            first = start + second * 10**9
+            intervals.append({"second":second, "from_unix_ns":first, "through_unix_ns":first+10**9,
+                "from_uncertainty_ns":1_000, "through_uncertainty_ns":1_000, "aligned_to_schedule":True,
+                "physical_busy_percent":20 if second < 60 else 10,
+                "process_group_busy_percent":{"A":5, "B":None, "C":0, "D":0, "E":None}})
+        report["gpu_window"] = {"schema":"gg.local.windows-gpu-window.v1",
+            "provider":"Windows WDDM GPU Engine PDH raw utilization counter",
+            "metric":"BUSIEST_HARDWARE_ENGINE_PER_SCOPE", "planned_start_unix_ns":start,
+            "duration_seconds":120, "alignment_tolerance_ns":100_000_000, "intervals":intervals}
+        return report
+
+    def report_with_same_window(self):
+        report = self.report_with_gpu_window()
+        roles = "ABCDE"
+        wallets = dict(zip(roles, (character * 64 for character in "12345")))
+        report.update(monotonic_start_ns=5 * 10**9, cpu_sources_by_role={
+            role: {"outer": "outer-" + role, "native_job": "job-" + role} for role in roles})
+        report["gpu_window"]["process_group_basis"] = {
+            role: "DIRECT_OPENCL_WORKER" if role == "A" else "FIXED_PIDS" for role in roles}
+        origin = int(report["utc_start_ns"])
+        offsets = [-10**8] + [second * 10**9 + 5 * 10**8 for second in range(120)] + [120 * 10**9 + 10**8]
+        matrix = [[int(source != target) for target in range(5)] for source in range(5)]
+        blocks = [
+            dict(index=str(101 + index), block=f"{index:064x}", height=1000 + index,
+                 time_ns=str(origin + offset), applied=20, rejected=0, applied_routes=matrix)
+            for index, offset in enumerate(offsets)
+        ]
+        end_height = blocks[-1]["height"] + 1
+        page = dict(state="READY", source="RETAINED", kind="inclusion", certificate_height=end_height,
+                    genesis_hash="a" * 64, certificate_hash="c" * 64, route_wallets=list(wallets.values()))
+        report["signed_inclusion"] = dict(
+            wallets_by_role=wallets, pages=[dict(page, blocks=blocks[i:i+16]) for i in range(0, len(blocks), 16)],
+            start=dict(certificate_height=1000, genesis_hash="a" * 64, certificate_hash="b" * 64,
+                       certified_time_ns=str(origin - 10**9), certified_blocks=100,
+                       certified_transactions=200, rejected_transactions=5),
+            end=dict(certificate_height=end_height, genesis_hash="a" * 64, certificate_hash="c" * 64,
+                     certified_time_ns=str(origin + 121 * 10**9), certified_blocks=100 + len(blocks),
+                     certified_transactions=200 + len(blocks) * 20, rejected_transactions=5))
+        return report
+
+    def test_same_window_derives_routes_continuity_and_resources_from_reconciled_evidence(self):
+        report = self.report_with_same_window()
+        result = a.recorded_five_node_report(report)
+        evidence = result["same_window_evidence"]
+        included = evidence["signed_inclusion"]
+        self.assertTrue(evidence["complete_archive_and_resource_coverage"])
+        self.assertEqual(evidence["cpu"]["combined_percent_of_logical_machine"], F(25, 12))
+        self.assertEqual(evidence["physical_gpu_measured_seconds"], 120)
+        self.assertEqual(evidence["direct_opencl_worker_roles_with_measured_activity"], ["A"])
+        self.assertEqual(evidence["aligned_fresh_certificate_samples_by_role"], dict.fromkeys("ABCDE", 5))
+        self.assertFalse(evidence["five_node_observation_coverage"]["complete"])
+        self.assertEqual(evidence["five_node_observation_coverage"]["sample_points_with_all_five"], 5)
+        self.assertEqual(included["basis"], "CALLER_VERIFIED_CANONICAL_SDK_INCLUSIONS")
+        self.assertEqual(included["certified_deltas_between_checkpoints"]["applied"], 2440)
+        self.assertEqual(included["window_counter_bounds"]["applied"], {"min": 2400, "max": 2400})
+        self.assertTrue(included["continuous_activity_proven"])
+        routes = included["payment_routes"]
+        self.assertTrue(routes["all_20_directions_proven"])
+        self.assertEqual(routes["proven_direction_count"], 20)
+        self.assertEqual(routes["directions"][0],
+                         {"sender_role": "A", "recipient_role": "B", "applied_min": 120, "applied_max": 120})
+        self.assertEqual(result["recorded_proof_summary"]["directions_with_applied_payments"], 2)
+        self.assertNotIn("outer-A", repr(result))
+        self.assertNotIn(report["signed_inclusion"]["wallets_by_role"]["A"], repr(result))
+
+    def test_same_window_distinguishes_missing_and_stale_final_validator_observations(self):
+        for final in ("fresh", "missing", "stale"):
+            with self.subTest(final=final):
+                report = self.report_with_same_window()
+                samples = report["samples"]
+                samples[-1:-1] = [
+                    {"second": second, "sample_monotonic_ns": str((5 + second) * 10**9),
+                     "roles": {role: dict(row) for role, row in samples[3]["roles"].items()}}
+                    for second in range(4, 120)
+                ]
+                if final == "missing":
+                    del samples[-1]["roles"]["D"]
+                elif final == "stale":
+                    samples[-1]["roles"]["D"]["fresh_certificate"] = False
+                evidence = a.recorded_five_node_report(report)["same_window_evidence"]
+                coverage = evidence["five_node_observation_coverage"]
+                self.assertTrue(evidence["signed_inclusion"]["continuous_activity_proven"])
+                self.assertEqual(evidence["complete_archive_and_resource_coverage"], final != "missing")
+                self.assertEqual(coverage, {
+                    "complete": final == "fresh",
+                    "required_sample_points": 121,
+                    "sample_points_with_all_five": 121 if final == "fresh" else 120,
+                    "missing_or_unaligned_by_second": [] if final == "fresh" else [{"second": 120, "roles": ["D"]}],
+                })
+
+    def test_same_window_marks_missing_or_misaligned_cpu_and_physical_gpu(self):
+        for change in (
+            lambda report: report.pop("cpu_sources_by_role"),
+            lambda report: report["cpu_sources_by_role"]["B"].update(native_job="OUTER-a"),
+            lambda report: report["samples"][-1].update(sample_monotonic_ns=125_101_000_000),
+        ):
+            report = self.report_with_same_window()
+            report.pop("resource_sample_elapsed_s")
+            change(report)
+            evidence = a.recorded_five_node_report(report)["same_window_evidence"]
+            self.assertTrue(evidence["signed_inclusion"]["continuous_activity_proven"])
+            self.assertIsNone(evidence["cpu"]["combined_percent_of_logical_machine"])
+            self.assertFalse(evidence["complete_archive_and_resource_coverage"])
+        report = self.report_with_same_window()
+        report["gpu_window"]["intervals"][0]["physical_busy_percent"] = None
+        evidence = a.recorded_five_node_report(report)["same_window_evidence"]
+        self.assertEqual(evidence["physical_gpu_measured_seconds"], 119)
+        self.assertFalse(evidence["complete_archive_and_resource_coverage"])
+
+    def test_same_window_rejects_mismatched_wallets_checkpoints_pages_and_gpu_scope(self):
+        for change in (
+            lambda report, archive: archive["wallets_by_role"].update(E=archive["wallets_by_role"]["A"]),
+            lambda report, archive: archive["pages"][0]["route_wallets"].reverse(),
+            lambda report, archive: archive["pages"].pop(),
+            lambda report, archive: archive["start"].pop("certificate_hash"),
+            lambda report, archive: archive["end"].update(genesis_hash="d" * 64),
+            lambda report, archive: report["gpu_window"]["process_group_basis"].pop("E"),
+        ):
+            report = self.report_with_same_window()
+            change(report, report["signed_inclusion"])
+            with self.assertRaises(ValueError):
+                a.recorded_five_node_report(report)
+
+    def test_same_window_ignores_reported_routes_when_no_certain_direction_was_included(self):
+        report = self.report_with_same_window()
+        archive = report["signed_inclusion"]
+        routes = {source + "->" + target: 1 for source in "ABCDE" for target in "ABCDE" if source != target}
+        report["proof"]["confirmed_directions"] = routes
+        archive["pages"] = []
+        for field in ("certified_blocks", "certified_transactions"):
+            archive["end"][field] = archive["start"][field]
+        evidence = a.recorded_five_node_report(report)["same_window_evidence"]["signed_inclusion"]
+        self.assertEqual(evidence["payment_routes"]["proven_direction_count"], 0)
+        self.assertEqual(len(evidence["payment_routes"]["directions"]), 20)
+        self.assertFalse(evidence["payment_routes"]["all_20_directions_proven"])
+        self.assertEqual(evidence["certain_stall_seconds"], list(range(120)))
+
+    def test_same_window_uses_the_uncertain_cut_and_does_not_require_light_gpu(self):
+        report = self.report_with_same_window()
+        report["gpu_window"]["process_group_basis"].pop("E")
+        for row in report["gpu_window"]["intervals"]:
+            row["process_group_busy_percent"].pop("E")
+        archive = report["signed_inclusion"]
+        archive["pages"][-1]["blocks"].pop()
+        archive["end"]["certified_blocks"] -= 1
+        archive["end"]["certified_transactions"] -= 20
+        archive["end"]["certified_time_ns"] = str(int(report["utc_start_ns"]) + 120 * 10**9)
+        result = a.recorded_five_node_report(report)
+        evidence = result["same_window_evidence"]
+        self.assertNotIn("E", result["recorded_gpu_window"]["recorded_scope_roles"])
+        self.assertEqual(evidence["physical_gpu_measured_seconds"], 120)
+        self.assertEqual(evidence["signed_inclusion"]["fully_covered_seconds"], 119)
+        self.assertEqual(evidence["signed_inclusion"]["window_counter_bounds"]["applied"], {"min": 2400, "max": None})
+        self.assertFalse(evidence["complete_archive_and_resource_coverage"])
+
+    def test_physical_gpu_windows_keep_role_gaps_and_distinguish_measured_zero(self):
+        report = self.report_with_gpu_window()
+        rows = report["gpu_window"]["intervals"]
+        rows[60].update(through_unix_ns=None, through_uncertainty_ns=None, aligned_to_schedule=False)
+        rows[61].update(from_unix_ns=None, from_uncertainty_ns=None, aligned_to_schedule=False)
+        for row in rows[60:62]:
+            row.update(physical_busy_percent=None, process_group_busy_percent=dict.fromkeys("ABCDE"))
+        result = a.recorded_five_node_report(report)["recorded_gpu_window"]
+        self.assertEqual(result["aligned_seconds"], 118)
+        self.assertEqual(result["physical"], {"measured_seconds":118, "mean_percent":F(890, 59)})
+        self.assertEqual(result["by_role"]["A"], {"measured_seconds":118, "mean_percent":F(5)})
+        self.assertEqual(result["by_role"]["C"], {"measured_seconds":118, "mean_percent":F(0)})
+        self.assertEqual(result["by_role"]["E"], {"measured_seconds":0, "mean_percent":None})
+
+    def test_gpu_report_keeps_the_owned_cohort_separate_from_whole_device_utilization(self):
+        report = self.report_with_same_window()
+        rows = report['gpu_window']['intervals']
+        for row in rows:
+            row['cohort_busy_percent'] = 7 if row['second'] < 60 else 5
+        result = a.recorded_five_node_report(report)
+        window = result['recorded_gpu_window']
+        self.assertEqual(window['physical']['mean_percent'],15)
+        self.assertEqual(window['cohort'],{'measured_seconds':120,'mean_percent':F(6)})
+        self.assertEqual(result['same_window_evidence']['cohort_gpu_measured_seconds'],120)
+        for conflicting in (4,21):
+            rows[0]['cohort_busy_percent'] = conflicting
+            with self.assertRaises(ValueError):
+                a.recorded_five_node_report(report)
+
+    def test_overlapping_or_unbound_cpu_sources_have_no_aggregate(self):
+        for missing in (True,False):
+            report = self.report()
+            if missing:
+                report.pop('cpu_sources_by_role')
+            else:
+                report['cpu_sources_by_role']['B']['native_job'] = 'OUTER-A'
+            summary = a.recorded_five_node_report(report)
+            self.assertFalse(summary['cpu']['distinct_recorded_sources'])
+            self.assertIsNone(summary['cpu']['combined_percent_of_logical_machine'])
+            self.assertIsNone(summary['cpu']['native_job_cpu_seconds'])
+            self.assertEqual(summary['roles']['A']['native_job_cpu_seconds'],F(3))
+
+    def test_gpu_report_rejects_another_window_forged_alignment_and_role_busy_above_physical(self):
+        for change in (
+            lambda report, gpu: gpu.update(planned_start_unix_ns=gpu['planned_start_unix_ns']+10**9),
+            lambda report, gpu: gpu['intervals'][0].update(aligned_to_schedule=False),
+            lambda report, gpu: gpu['intervals'][0]['process_group_busy_percent'].update(A=50),
+            lambda report, gpu: gpu['intervals'][1].update(second=0),
+        ):
+            report = self.report_with_gpu_window()
+            change(report, report['gpu_window'])
+            with self.assertRaises(ValueError):
+                a.recorded_five_node_report(report)
+
+    def test_stale_and_missing_intervals_and_queue_finish_are_distinct_from_inclusion(self):
+        report = self.report()
+        report["samples"][2]["roles"]["A"]["fresh_certificate"] = False
+        report["samples"][3]["roles"].pop("A")
+        report["samples"][2]["roles"]["C"]["wait"] = "APPROVED_ACCOUNT_QUEUE_COMPLETE"
+        report["results_context"] = {"actual_queue_end_seconds": {"C": "9/5"}}
+        result = a.recorded_five_node_report(report)
+        desktop, cli = result["roles"]["A"], result["roles"]["C"]
+        self.assertEqual(desktop["payment_counter_advanced_intervals"], 1)
+        self.assertEqual(desktop["payment_counter_unchanged_intervals"], 0)
+        self.assertEqual(desktop["payment_counter_unobserved_intervals"], 119)
+        self.assertEqual(desktop["present_without_fresh_certificate_samples"], 1)
+        self.assertEqual(desktop["missing_samples"], 117)
+        self.assertEqual(cli["longest_unchanged_sample_span_seconds"], F(2))
+        self.assertEqual(cli["first_queue_complete_sample_second"], 2)
+        self.assertEqual(cli["recorded_queue_finish_seconds"], F(9, 5))
+
+    def test_missing_and_reset_native_counters_and_duplicate_sources_never_become_totals(self):
+        report = self.report()
+        report["samples"][-1]["roles"]["A"]["native_cpu_s"] = None
+        report["samples"][-1]["roles"]["B"]["native_cpu_s"] = 1
+        summary = a.recorded_five_node_report(report)
+        self.assertEqual(summary["cpu"]["native_job_roles_measured"], 3)
+        self.assertEqual(summary["cpu"]["outer_cpu_seconds"], F(10))
+        self.assertIsNone(summary["cpu"]["native_job_cpu_seconds"])
+        self.assertIsNone(summary["cpu"]["combined_percent_of_logical_machine"])
+        report["profiles"]["B"] = report["profiles"]["A"].upper()
+        summary = a.recorded_five_node_report(report)
+        self.assertFalse(summary["cpu"]["distinct_recorded_roles"])
+        self.assertIsNone(summary["cpu"]["outer_cpu_seconds"])
+
+    def test_inconsistent_deltas_wrong_window_and_repeated_samples_fail(self):
+        for mutation in (
+            lambda report: report["resource_deltas"]["A"].update(outer_cpu_s=3),
+            lambda report: report.update(resource_sample_elapsed_s=121),
+            lambda report: report["samples"].insert(1, report["samples"][0]),
+            lambda report: report["proof"]["confirmed_directions"].update({"C->C": 5}),
+        ):
+            report = self.report()
+            mutation(report)
+            with self.assertRaises(ValueError):
+                a.recorded_five_node_report(report)
+
+    def test_cli_report_decimals_are_exact_and_existing_calculation_parser_is_unchanged(self):
+        report = self.report()
+        report["physical_gpu_samples"], report["physical_gpu_mean_percent"] = 120, 0.125
+        command = [sys.executable, "-B", str(Path(a.__file__)), "--five-node-report", "-"]
+        result = subprocess.run(command, input=json.dumps(report), text=True, capture_output=True, timeout=5, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        saved = json.loads(result.stdout)
+        self.assertEqual(saved["recorded_physical_gpu"], {"mean_percent": "1/8", "samples": 120})
+        self.assertEqual(saved["cpu"]["combined_percent_of_logical_machine"], "25/12")
+        bad_json = json.dumps(report).replace("0.125", "1e99999999")
+        result = subprocess.run(command, input=bad_json, text=True, capture_output=True, timeout=5, check=False)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertEqual(json.loads(result.stdout)["status"], "INVALID_INPUT")
+
+
 class ComparisonAndCliTests(unittest.TestCase):
     def contract(self):
         return {field: {"evidence": field + "-same"} for field in a.COMPARISON_FIELDS}

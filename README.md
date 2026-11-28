@@ -332,6 +332,28 @@ alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
 
+## Patch notes · 2026-11-28 · DAGoblin, wallet and Data Vault
+
+**DAGoblin TESTNET.** Desktop and GG-CLI share the payment, proof and receipt
+runtime. The patch adds certified network and account recovery improvements,
+configurable CPU/GPU mining, and better reporting of producer waits and
+payment inclusion. Retained signed originals keep their identity through
+reconciliation. A new wallet payment can use a configured signed relay when
+local producers are busy. Confirmation uses the connection that was reviewed.
+
+**Wallet and network.** GGScan and per-asset wallet history surface verified
+payments and receipts. The network dashboard can reuse an incrementally
+maintained, verified GG turnover total. Recovery views show measured work
+when the engine has a known total.
+
+**Desktop.** Data Vault browses the application's original folders and can link
+an existing Obsidian vault. Open text in CODE to edit the original. This
+update also includes startup, chat restoration and Crypto view fixes.
+
+This is a source update for the existing test network. Continuous two-minute
+payment throughput and acceptance on separate physical devices remain open.
+Run `git pull` in GG-W and restart the app to load the patch.
+
 ## Patch notes · 2026-10-29 · complete desktop, network and CLI update
 
 This update includes the complete distributable source delta since the latest

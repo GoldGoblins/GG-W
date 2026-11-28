@@ -24,12 +24,12 @@ Item {
     })[assetId] || ""
     readonly property bool localImage:{var base=String(Qt.resolvedUrl("../assets/"));return sourceUrl.indexOf(base)===0 && /^[A-Za-z0-9_-]+\.(png|webp|svg)$/i.test(sourceUrl.slice(base.length))}
     readonly property color badgeColor:({btc:"#f7931a",usdc:"#2775ca",usdt:"#26a17b",kas:"#70c7ba",avax:"#e84142",pol:"#8247e5"})[logoKey] || RuntimeTheme.GGTheme.panel
+    onLogoKeyChanged: if (mark) mark.requestPaint()
     Rectangle {anchors.fill:parent;radius:width/2;color:root.badgeColor;border.color:root.logoKey ? "transparent" : RuntimeTheme.GGTheme.line}
     Image {id:provided;anchors.fill:parent;visible:root.localImage && status===Image.Ready;source:root.localImage ? root.sourceUrl : "";sourceSize.width:Math.ceil(root.width*2);sourceSize.height:Math.ceil(root.height*2);fillMode:Image.PreserveAspectFit;asynchronous:true}
     Canvas {
         id:mark;anchors.fill:parent;visible:!provided.visible && ["eth","sol","bnb","pol","trx","ada","avax","kas","usdc","usdt"].indexOf(root.logoKey)>=0
         onWidthChanged:requestPaint();onHeightChanged:requestPaint();onVisibleChanged:requestPaint()
-        Connections {target:root;function onLogoKeyChanged(){mark.requestPaint()}}
         onPaint:{
             var c=getContext("2d");c.reset();c.scale(width/32,height/32)
             function polygon(points,color){c.fillStyle=color;c.beginPath();c.moveTo(points[0][0],points[0][1]);for(var i=1;i<points.length;i++)c.lineTo(points[i][0],points[i][1]);c.closePath();c.fill()}

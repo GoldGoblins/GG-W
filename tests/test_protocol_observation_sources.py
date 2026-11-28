@@ -30,12 +30,13 @@ def body(label, count):
             'environment': 'TESTNET', 'chain_id': 'presentation-shared-chain',
             'network_id': digest('same-network'), 'genesis_hash': digest('same-genesis'),
             'node_key': digest('node-' + label), 'role': 'VALIDATOR',
+            'node_ready': True, 'connection_state': 'CONNECTED',
             'certificate_height': None, 'state_root': None,
             'certified_blocks': str(count), 'certified_transactions': str(count * 3),
             'lan_setup': {'active': True, 'invites': []},
             'lan': {'scope': 'LOCAL_TESTNET_PROTOCOL_ACCEPTANCE', 'label': label,
-                    'connection_state': 'UNOBSERVED', 'authenticated_peers': []},
-            'block_graph': {'blocks': [], 'edges': [], 'stale': True},
+                    'connection_state': 'CONNECTED', 'authenticated_peers': []},
+            'block_graph': {'blocks': [], 'edges': [], 'stale': False},
             'protocol_network': {'mode': 'LOCAL_ACCEPTANCE', 'node_role': 'VALIDATOR',
                                  'source_profile': label, 'native_profile': label + 'Vote',
                                  'account_sources': [{'profile': label + 'Account', 'address': digest(label + '-account')}]},
@@ -95,6 +96,25 @@ class ObservationSources(unittest.TestCase):
         self.assertEqual(view['local_node_sources']['selection'], 'AUTOMATIC')
         self.publish('WinB', 29)
         self.assertIsNone(self.refresh()['parallel_dag'])
+
+    def test_rate_deadline_invalidates_telemetry_before_the_source_expires(self):
+        publisher=observation.Publisher(self.root)
+        self.publishers.append(publisher)
+        packet=body('WinA',11)
+        packet['block_graph']['metrics']={'bps':0,'tps':0,'window_seconds':2,
+            'rate_basis':'SDK_CERTIFIED_COUNTER_DELTAS_LOCAL_MONOTONIC_OBSERVATION',
+            'valid_until_monotonic':self.now+.7}
+        publisher.publish(packet)
+        before=self.refresh()['parallel_dag']
+        revision=self.reader.telemetry_revision()
+        self.assertEqual(before['block_graph']['metrics']['bps'],0)
+
+        after=self.refresh(.6)['parallel_dag']
+        self.assertNotEqual(self.reader.telemetry_revision(),revision)
+        self.assertFalse(after['observation']['stale'])
+        self.assertEqual(after['certified_blocks'],'11')
+        self.assertIsNone(after['block_graph']['metrics']['bps'])
+        self.assertIsNone(after['block_graph']['metrics']['tps'])
 
     def test_selected_close_and_reappearance_never_fall_back_or_resume_implicitly(self):
         first = self.publish('WinA', 11); self.publish('WinB', 29)
@@ -339,7 +359,7 @@ OmniSurface {objectName:"sourceHub";anchors.fill:parent;surfaceHost:fixtureHost;
             return value.toVariant() if hasattr(value, 'toVariant') else value
         try:
             QTest.qWait(80)
-            assert picker.property('visible') and picker.property('count') == 2
+            assert picker.property('visible') and picker.property('count') == 3
             assert picker.property('currentIndex') == -1
             assert js('sourceUnavailable', dashboard) is True
             assert js('producerCount', dashboard) == 0
@@ -350,6 +370,7 @@ OmniSurface {objectName:"sourceHub";anchors.fill:parent;surfaceHost:fixtureHost;
             QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(int(point.x()), int(point.y())))
             QTest.qWait(30)
             assert js('popup.visible', picker) is True
+            QTest.keyClick(window, Qt.Key.Key_Down)
             QTest.keyClick(window, Qt.Key.Key_Down)
             QTest.keyClick(window, Qt.Key.Key_Return)
             QTest.qWait(50)
@@ -362,7 +383,7 @@ OmniSurface {objectName:"sourceHub";anchors.fill:parent;surfaceHost:fixtureHost;
             # Select the other actual delegate by pointer, not by invoking a
             # backend method or constructing a replacement UI body.
             target = next(row for row in reader.view()['local_node_sources']['sources'] if row['handle'] != chosen_handle)
-            index = next(i for i, row in enumerate(reader.view()['local_node_sources']['sources']) if row['handle'] == target['handle'])
+            index = next(i for i, row in enumerate(js('sourceOptions', dashboard)) if row['handle'] == target['handle'])
             QTest.mouseClick(window, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(int(point.x()), int(point.y())))
             QTest.qWait(30)
             item = js('popup.contentItem.itemAtIndex(' + str(index) + ')', picker)
@@ -385,20 +406,20 @@ OmniSurface {objectName:"sourceHub";anchors.fill:parent;surfaceHost:fixtureHost;
             assert js('networkState.parallel_dag.observation.source_handle') == target['handle']
             js('apply(' + json.dumps(json.dumps({'assets': [], 'local_node_sources': old_catalog, 'parallel_dag': old})) + ')')
             assert js('networkState.parallel_dag.observation.source_handle') == target['handle']
-            # Closing the selected file clears the instruments and preserves
-            # the visible unavailable selection, while the other file remains.
+            # A choice made in the UI follows the remaining live node after
+            # its selected publisher stops.
             selected_pub = first if selected['lan']['label'] == literal else second
             selected_pub.close(); reader._last_check = -float('inf')
-            unavailable = reader.view()
-            js('applyTelemetry(' + json.dumps(json.dumps({'network_page': 'DAG', 'observed_monotonic': time.monotonic() + 1, **unavailable})) + ')')
-            assert js('networkState.parallel_dag') is None
-            assert picker.property('visible') and js('sourceUnavailable', dashboard) is True
-            assert js('producerCount', dashboard) == 0
-            assert js('metricAt(0).value', dashboard) == '\u2014'
+            replacement = reader.view()
+            js('applyTelemetry(' + json.dumps(json.dumps({'network_page': 'DAG', 'observed_monotonic': time.monotonic() + 1, **replacement})) + ')')
+            assert js('networkState.local_node_sources.selection') == 'AUTOMATIC'
+            assert js('networkState.parallel_dag.observation.source_handle') == chosen_handle
+            assert not picker.property('visible') and js('sourceUnavailable', dashboard) is False
+            assert js('metricAt(0).value', dashboard) == chosen['certified_blocks']
             assert not host.actions and not warnings and not image_requests, (warnings, image_requests)
             print(json.dumps({'status': 'PASS', 'actual_offscreen_QML': True,
                               'actual_two_publisher_selection': True, 'combo_mouse_and_keyboard': True,
-                              'source_stop_clears_view': True, 'same_chain_account_mix_rejected': True,
+                              'source_stop_follows_live_peer': True, 'same_chain_account_mix_rejected': True,
                               'native_nodes_started': False, 'images_captured': False}))
         finally:
             first.close(); second.close(); window.close(); engine.setNetworkAccessManagerFactory(None); engine.deleteLater(); app.processEvents()

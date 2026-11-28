@@ -53,7 +53,7 @@ class ProtectedReplicaRecoveryJournalTests(unittest.TestCase):
         # loop run, without a native process, socket or SDK proof claim.
         from backend import gg_native_resources as resources
         archive=Path(self.temp.name)/'PUBLIC-early-ready.ggfin';archive.write_bytes(b'not a native archive proof')
-        child=SimpleNamespace(pid=17,stdin=io.BytesIO(),stdout=io.BytesIO(),poll=lambda:None,
+        child=Mock(pid=17,stdin=io.BytesIO(),stdout=io.BytesIO(),poll=lambda:None,
             terminate=Mock(),kill=Mock())
         node=SimpleNamespace(profile=self.profile,owner=self.owner,anchor=self.pin,role='REPLICA',
             settings={'resources':resources.LOW.wire()},member={'host':'127.0.0.1','p2p_port':23451},
@@ -69,7 +69,8 @@ class ProtectedReplicaRecoveryJournalTests(unittest.TestCase):
         reserve=SimpleNamespace(bind=Mock(),getsockname=lambda:('127.0.0.1',23450),close=Mock())
         with patch.object(restore,'_reserve_p2p_endpoint',return_value=reserve), \
                 patch.object(restore.socket,'socket',return_value=reserve), \
-                patch.object(restore.subprocess,'Popen',return_value=child), \
+                patch.object(restore.stop_control,'popen',return_value=child), \
+                patch.object(restore.stop_control,'expected_fields',return_value={}), \
                 patch('backend.gg_posix_native.launch',return_value=child), \
                 patch.object(restore,'contain_owned_native',return_value=SimpleNamespace(facts={},close=Mock())), \
                 patch.object(restore.threading,'Thread'),patch.object(restore.pipes,'bind_owned_pipe'), \
@@ -161,7 +162,7 @@ class ProtectedReplicaRecoveryJournalTests(unittest.TestCase):
         self.assertEqual(transport._protected_context(self.profile.native_node_signer(),self.pin,self.owner,self.profile),(self.owner,self.profile))
 
     def test_profile_close_retains_real_protected_journals_until_declared_child_terminal(self):
-        child=SimpleNamespace(pid=12345,terminate=Mock())
+        child=Mock(pid=12345,terminate=Mock())
         node=SimpleNamespace(profile=self.profile,owner=self.owner,anchor=self.pin,_lock=threading.RLock(),_node={'process':child},
             rpc_port=12346,_process_owner=lambda:self.owner,request_stop=Mock(),stop=Mock(side_effect=pipes.NativePipeStopPending))
         resource=restore._HandoffResource(node);resource.process=child
@@ -190,7 +191,7 @@ class OwnedRestoreFrameAndProgressTests(unittest.TestCase):
     def ready(self,selected,*,schema='gg.consensus.protocol-ready.v1'):
         from backend import gg_native_resources as resources
         node=self.node();node._lock=threading.RLock();node.settings={'resources':selected.wire()}
-        process=SimpleNamespace(pid=17,stdout=None)
+        process=Mock(pid=17,stdout=None)
         value={'schema':schema,'chain_id':node.anchor['genesis']['chain_id'],'genesis_hash':node.anchor['genesis_hash'],
             'node_id':'c'*40,'pid':17,'rpc_port':23450,'p2p_host':'127.0.0.1','p2p_port':23451,
             'consensus_signing':False,'state_sync':False}
@@ -310,12 +311,12 @@ class OwnedRestoreFrameAndProgressTests(unittest.TestCase):
         for raw in (valid[:-1],b'{"pid":5,"pid":6}\n',b' '+valid,b'x'*(restore.FRAME_MAX+1)+b'\n',b'[]\n'):
             with self.subTest(length=len(raw)):
                 with self.assertRaises((ValueError,json.JSONDecodeError)):restore._read_frame(SimpleNamespace(stdout=io.BytesIO(raw)))
-        node=self.node();process=SimpleNamespace(pid=17)
+        node=self.node();process=Mock(pid=17)
         frame={'schema':'PUBLIC-unit-frame','pid':17,'genesis_hash':node.anchor['genesis_hash'],'extra':True}
         with self.assertRaisesRegex(ValueError,'FRAME'):restore._bound(frame,node,process,'PUBLIC-unit-frame',set())
 
     def test_audited_frame_requires_exact_owned_pid_pin_and_unchanged_recovery_certificate(self):
-        node=self.node();process=SimpleNamespace(pid=17);packet=structural_packet(node.anchor)
+        node=self.node();process=Mock(pid=17);packet=structural_packet(node.anchor)
         frame={'schema':'gg.native.owned-archive-audited.v1','pid':17,'genesis_hash':node.anchor['genesis_hash'],
             'archive_sha256':'a'*64,'certificate':packet,'native_node_ready':False}
         digest,certificate,tip=restore._certificate_frame(frame,node,process,frame['schema'])
@@ -327,7 +328,7 @@ class OwnedRestoreFrameAndProgressTests(unittest.TestCase):
             restore._certificate_frame(frame,node,process,frame['schema'],'c'*64,packet)
 
     def test_ack_is_exact_same_pid_pin_digest_and_phase_without_seed(self):
-        node=self.node();process=SimpleNamespace(pid=19,stdin=io.BytesIO())
+        node=self.node();process=Mock(pid=19,stdin=io.BytesIO())
         restore._ack(process,node,'a'*64,'RESTORE')
         body=json.loads(process.stdin.getvalue())
         self.assertEqual(set(body),{'schema','pid','genesis_hash','archive_sha256','phase'})
@@ -389,7 +390,7 @@ class RestoreAttemptEpochTests(unittest.TestCase):
         owner=SimpleNamespace(_lock=threading.RLock(),_closed=False,_failed=False,_db=object(),_lease=7)
         profile=SimpleNamespace(_lock=threading.RLock(),_closed=False,_failed=False,_db=object(),_lease=8,
             root=Path(temporary.name),prepare_recovery=Mock(),finish_recovery=Mock())
-        child=SimpleNamespace(pid=91,terminate=Mock(),kill=Mock(),stdin=io.BytesIO(),stdout=io.BytesIO())
+        child=Mock(pid=91,terminate=Mock(),kill=Mock(),stdin=io.BytesIO(),stdout=io.BytesIO())
         node=SimpleNamespace(owner=owner,profile=profile,anchor=public_protocol_pin(),_lock=threading.RLock(),
             _node={'process':child},rpc_port=25000,role='REPLICA',node_key='9'*64,
             _process_owner=lambda:owner,_check_start=Mock(),stop=Mock(),_native_bootstrap=Mock(return_value={'node_seed':'PUBLIC-unit-seed'}))
@@ -398,7 +399,7 @@ class RestoreAttemptEpochTests(unittest.TestCase):
         return node,resource
 
     def replace(self,node):
-        other=SimpleNamespace(pid=92,terminate=Mock(),kill=Mock(),stdin=io.BytesIO(),stdout=io.BytesIO())
+        other=Mock(pid=92,terminate=Mock(),kill=Mock(),stdin=io.BytesIO(),stdout=io.BytesIO())
         node._node={'process':other};node._restore_resource=object();node.rpc_port=25001
         node._restore_progress_record=(node._node,{'phase':'PUBLIC-B-UNCHANGED'})
         return other
@@ -463,7 +464,7 @@ class RestoreAttemptEpochTests(unittest.TestCase):
 
     def test_old_attempt_guard_kills_only_a_on_retarget_with_original_deadline(self):
         node,resource=self.attempt();other=self.replace(node)
-        cancel=SimpleNamespace(wait=lambda seconds:False);expired=threading.Event()
+        cancel=SimpleNamespace(wait=lambda seconds:False,is_set=lambda:False);expired=threading.Event()
         with patch.object(restore.termination,'process_terminal',return_value=False):
             restore._guard_attempt(resource,cancel,expired,float('inf'))
         resource.process.kill.assert_called_once_with();other.kill.assert_not_called();self.assertFalse(expired.is_set())

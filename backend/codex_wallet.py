@@ -186,6 +186,7 @@ def snapshot(
     sessions_root: Path = CODEX_SESSIONS,
     *,
     allow_latest: bool = True,
+    validate_contents: bool = False,
 ) -> dict[str, Any]:
     """Read provider records; unchanged polls do no JSONL reads.
 
@@ -193,6 +194,8 @@ def snapshot(
     lines. An unfinished final line is retried after append; replacing or
     truncating the file discards the previous session's accumulated values.
     This function belongs in the host's background telemetry lane.
+    Resume validation always checks the entire selected original and warms
+    the usage cache in the same pass.
     """
     path = session or (_latest_session(sessions_root) if allow_latest else None)
     if path is None:
@@ -201,12 +204,14 @@ def snapshot(
         try:
             stat = path.stat()
         except OSError:
+            if validate_contents:
+                raise
             return _result(None, _UsageRecord((0, 0)))
         stamp = (int(stat.st_mtime_ns), int(stat.st_size))
         identity = (int(stat.st_dev), int(stat.st_ino))
         key = str(path)
         record = _SNAPSHOT_CACHE.get(key)
-        if record is not None and record.identity == identity and record.stamp == stamp:
+        if not validate_contents and record is not None and record.identity == identity and record.stamp == stamp:
             _SNAPSHOT_CACHE.move_to_end(key)
             return dict(record.result)
         try:
@@ -214,7 +219,7 @@ def snapshot(
                 opened = os.fstat(stream.fileno())
                 opened_identity = (int(opened.st_dev), int(opened.st_ino))
                 opened_stamp = (int(opened.st_mtime_ns), int(opened.st_size))
-                append = (record is not None and record.identity == opened_identity
+                append = (not validate_contents and record is not None and record.identity == opened_identity
                           and opened_stamp[1] > record.stamp[1] and opened_stamp[1] >= record.offset)
                 if append and record.anchor:
                     stream.seek(record.offset - len(record.anchor))
@@ -224,12 +229,18 @@ def snapshot(
                 stream.seek(record.offset)
                 while True:
                     line = stream.readline()
-                    if not line or not line.endswith(b"\n"):
+                    if not line:
                         break
-                    record.offset = stream.tell()
+                    if not line.endswith(b"\n"):
+                        if validate_contents:
+                            json.loads(line)
+                        break
+                    record.offset += len(line)
                     try:
                         row = json.loads(line)
                     except (ValueError, TypeError, UnicodeError, RecursionError):
+                        if validate_contents:
+                            raise
                         continue
                     payload = row.get("payload") if isinstance(row, dict) else None
                     if isinstance(payload, dict):
@@ -238,6 +249,8 @@ def snapshot(
                 record.anchor = stream.read(min(128, record.offset))
                 record.stamp = opened_stamp
         except OSError:
+            if validate_contents:
+                raise
             return dict(record.result) if record is not None and record.result else _result(path, _UsageRecord(identity))
         record.result = _result(path, record)
         _SNAPSHOT_CACHE[key] = record

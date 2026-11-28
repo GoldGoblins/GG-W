@@ -10,6 +10,7 @@ Item {
     readonly property real contentY: 0
     property string prefix: "network"
     property var bookTitles: ["Konton", "Skicka", "Historik", "Mätning"]
+    property string measurementTitle: "Latens"
     property Item summaryPanel
     property Item measurementPanel
     property Item relationsPanel
@@ -56,7 +57,7 @@ Item {
     Item {id:mainColumn;objectName:layout.prefix+"MainColumn";anchors.fill:parent}
     Panel { property string uiColorScope: "ui.widget.NetworkWorkspaceLayout.Panel.1";id:summary;objectName:layout.prefix+"SummaryViewport";x:layout.inset;y:layout.veryShort?38:layout.inset;width:layout.innerWidth;height:visible?layout.summaryHeight:0;visible:!layout.formFocused&&!(layout.veryShort&&layout.chartPage===1)}
     Row {id:chartTabs;x:layout.inset;y:summary.visible?summary.y+summary.height+layout.gap:layout.veryShort?38:layout.inset;width:layout.innerWidth;height:24;spacing:4;visible:layout.compact&&!layout.formFocused
-        CryptoButton { property string uiColorScope: "ui.control.NetworkWorkspaceLayout.1";text:"Latens";height:24;checked:layout.chartPage===0;flat:true;font.pixelSize:10;onClicked:layout.chartPage=0}
+        CryptoButton { property string uiColorScope: "ui.control.NetworkWorkspaceLayout.1";text:layout.measurementTitle;height:24;checked:layout.chartPage===0;flat:true;font.pixelSize:10;onClicked:layout.chartPage=0}
         CryptoButton { property string uiColorScope: "ui.control.NetworkWorkspaceLayout.2";text:"Blockrelationer";height:24;checked:layout.chartPage===1;flat:true;font.pixelSize:10;onClicked:layout.chartPage=1}
     }
     Panel { property string uiColorScope: "ui.widget.NetworkWorkspaceLayout.Panel.4";id:measurement;objectName:layout.prefix+"MeasurementsViewport";x:layout.inset;y:layout.desktop?summary.y+summary.height+layout.gap:chartTabs.y+chartTabs.height+layout.gap;width:layout.innerWidth;height:visible?layout.barHeight:0;visible:!layout.formFocused&&(layout.desktop||layout.chartPage===0)}

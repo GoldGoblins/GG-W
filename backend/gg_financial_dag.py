@@ -124,7 +124,7 @@ def make_session_source(genesis,producers,allowed,network_id,started_at_ns,*,sch
             'started_at_ns':str(started_at_ns),'policy':policy(schema)},genesis)
 
 
-def verify_receipt(packet,trust,*,expected_transaction_id=None,binary=None,stamp=None):
+def verify_receipt(packet,trust,*,expected_transaction_id=None,binary=None,stamp=None,detached=False):
     """Pin an owned genesis, then invoke the actual SDK/signature verifier.
 
     binary/stamp are an internal isolated-test seam; no peer field selects them.
@@ -145,7 +145,7 @@ def verify_receipt(packet,trust,*,expected_transaction_id=None,binary=None,stamp
             expectation=request.get('expected_financial_receipt',{})
             request['expected_financial_receipt']={**expectation,'transaction_id':expected_transaction_id}
         result=native._verify_public(request,native.BINARY if binary is None else binary,
-                                     native._binary_stamp if binary is None else stamp)
+                                     native._binary_stamp if binary is None else stamp,detached=detached)
         if (result.get('financial_receipt_verified') is not True or result.get('financial_receipt')!=packet['financial_receipt']['receipt']['leaf']
                 or result.get('financial_creator')!=packet['financial_receipt']['creator']
                 or expected_transaction_id is not None and result['financial_receipt']['transaction_id']!=expected_transaction_id):raise ValueError()
@@ -173,7 +173,7 @@ def verify_producer(packet,trust,*,binary=None,stamp=None):
     except (ValueError,TypeError,KeyError,OverflowError,RecursionError):raise ValueError('GG_FINANCIAL_PRODUCER_INVALID') from None
 
 
-def verify_account(packet,trust,address,*,binary=None,stamp=None):
+def verify_account(packet,trust,address,*,binary=None,stamp=None,detached=False):
     """Certify the caller's requested account, including authenticated absence.
 
     The provider cannot choose the address through either proof/request field.
@@ -190,7 +190,7 @@ def verify_account(packet,trust,address,*,binary=None,stamp=None):
         value=deepcopy(packet);value.update(deepcopy(anchor));value['expected_financial_account']=address
         selected=native._installed_binary(native.TOOLS) if binary is None else binary
         selected_stamp=native._validate_binary_at(native.TOOLS,selected) if binary is None else stamp
-        result=native._verify_public(value,selected,selected_stamp)
+        result=native._verify_public(value,selected,selected_stamp,detached=detached)
         exists=result.get('financial_account_exists');account=result.get('financial_account')
         if (result.get('financial_account_verified') is not True or result.get('financial_account_address')!=address
                 or type(exists) is not bool or result.get('financial_account_scope')!='SDK_CERTIFIED_ACCOUNT_MEMBERSHIP_OR_ABSENCE_NOT_FULL_HISTORY_REPLAY'

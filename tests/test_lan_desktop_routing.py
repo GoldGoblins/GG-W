@@ -6,15 +6,21 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from backend import gg_parallel_dag, lan_dag_runtime
+from backend import gg_parallel_dag, lan_dag_runtime, local_node_observation
 from backend.network_telemetry import observe
 from backend.network_stop import NetworkStopRuntime, interrupt
 
 
 class LanDesktopRoutingTests(unittest.TestCase):
+    def setUp(self):
+        reader=Mock()
+        reader.view.return_value={'local_node_sources':{}}
+        reader.telemetry_revision.return_value=None
+        self.enterContext(patch.object(local_node_observation,'source_reader',return_value=reader))
+
     def test_observer_selects_owned_lan_revision_before_snapshot(self):
         order = []
-        peer = Mock()
+        peer = Mock(spec=['snapshot','telemetry_revision'])
         peer.telemetry_revision.side_effect = lambda: order.append('revision') or ('LAN', 3)
         peer.snapshot.side_effect = lambda: order.append('snapshot') or {'state': 'RUNNING', 'lan': {'state': 'READY'}}
         with patch.object(lan_dag_runtime, 'active_manager', return_value=peer), \

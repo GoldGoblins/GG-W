@@ -34,7 +34,19 @@ import (
 	"github.com/cometbft/cometbft/privval"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	"github.com/cometbft/cometbft/types"
+	levelerrors "github.com/syndtr/goleveldb/leveldb/errors"
 )
+
+func sdkNodeCreateError(cause error) error {
+	var corruption *levelerrors.ErrCorrupted
+	if errors.As(cause, &corruption) {
+		var missing *levelerrors.ErrMissingFiles
+		if errors.As(corruption.Err, &missing) {
+			return errors.New("GG_SDK_STORAGE_FILES_MISSING")
+		}
+	}
+	return errors.New("GG_NODE_CREATE")
+}
 
 type Peer struct {
 	ID   string `json:"id"`
@@ -247,6 +259,28 @@ func validateBootstrap(boot Bootstrap) error {
 	return nil
 }
 
+// Only the explicit Windows event-bound legacy launch uses this early lifetime.
+// All finite commands and the existing POSIX/absent-control path stay unchanged.
+func runLegacyPersistentNodeInput(input *os.File, parentPID int) (failure error) {
+	ctx, _, _, finish, err := ownedRecoveryLifetime(input, parentPID)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := finish(); closeErr != nil && failure == nil {
+			failure = closeErr
+		}
+	}()
+	raw, err := io.ReadAll(io.LimitReader(input, 512*1024+1))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil || len(raw) > 65536 {
+		return errors.New("GG_CONSENSUS_START_FAILED")
+	}
+	return runNodeWithOwnedLedger(raw, parentPID, nil, ctx, nil)
+}
+
 func runNode(raw []byte, parentPID int) error {
 	return runNodeWithOwnedLedger(raw, parentPID, nil, context.Background(), nil)
 }
@@ -254,15 +288,15 @@ func runNode(raw []byte, parentPID int) error {
 // prepared is an actual fully replayed, exclusively owned ledger, not a
 // checkpoint, decoded state or authority flag. Normal startup passes nil.
 func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startContext context.Context, readyHook func(*Ledger)) (failure error) {
-	if startContext == nil || startContext.Err() != nil {
-		return errOwnedRecovery
-	}
 	if prepared != nil {
 		defer func() {
 			if closeErr := prepared.Close(); closeErr != nil && failure == nil {
 				failure = errFinancialStore
 			}
 		}()
+	}
+	if startContext == nil || startContext.Err() != nil {
+		return errOwnedRecovery
 	}
 	boot, err := decodeNativeBootstrap(raw)
 	if err != nil {
@@ -488,34 +522,7 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 		configuration.Mempool.MaxTxBytes = DagMaxBatchWire
 		configuration.Mempool.MaxTxsBytes = 2 * DagMaxBatchWire
 	}
-	// Real signed empty blocks keep the public topology observable at idle.
-	// Transactions still wake consensus immediately; voting/quorum are unchanged.
-	configuration.Consensus.CreateEmptyBlocks = true
-	configuration.Consensus.CreateEmptyBlocksInterval = 2 * time.Second
-	configuration.Consensus.TimeoutPropose = 400 * time.Millisecond
-	configuration.Consensus.TimeoutProposeDelta = 100 * time.Millisecond
-	configuration.Consensus.TimeoutPrevote = 200 * time.Millisecond
-	configuration.Consensus.TimeoutPrevoteDelta = 100 * time.Millisecond
-	configuration.Consensus.TimeoutPrecommit = 200 * time.Millisecond
-	configuration.Consensus.TimeoutPrecommitDelta = 100 * time.Millisecond
-	configuration.Consensus.TimeoutCommit = nativeResourceCommitWait(boot.Resources)
-	configuration.Consensus.SkipTimeoutCommit = false
-	if hasDagExecution(boot.Genesis) {
-		// The legacy small-transfer demo's 400ms proposal window repeatedly
-		// expires while peers receive and verify a multi-megabyte signed batch.
-		// Budget actual data/verification work; quorum and signature checks stay
-		// unchanged. These are latency budgets, not throughput claims.
-		// A maximum 50000-TX batch takes several seconds of real signature
-		// work at each phase. Short vote waits caused repeated nil rounds even
-		// after the SDK's eager full-TX log allocation was removed. These are
-		// upper waiting budgets: a healthy quorum still advances immediately.
-		configuration.Consensus.TimeoutPropose = 30 * time.Second
-		configuration.Consensus.TimeoutProposeDelta = 5 * time.Second
-		configuration.Consensus.TimeoutPrevote = 15 * time.Second
-		configuration.Consensus.TimeoutPrevoteDelta = 2 * time.Second
-		configuration.Consensus.TimeoutPrecommit = 10 * time.Second
-		configuration.Consensus.TimeoutPrecommitDelta = 2 * time.Second
-	}
+	configureNativeConsensus(configuration.Consensus, hasDagExecution(boot.Genesis), boot.Resources)
 	configuration.Instrumentation.Prometheus = false
 	configuration.StateSync.Enable = false
 	configuration.Storage.DiscardABCIResponses = false
@@ -540,10 +547,16 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 			return err
 		}
 	}
+	options := []cmtnode.Option{}
+	if boot.Genesis.Protocol != nil && boot.Genesis.Protocol.Environment == "TESTNET" {
+		options = append(options, cmtnode.CustomReactors(map[string]p2p.Reactor{
+			"gg-compact-proposal": p2p.GGCompactProposalSupport(),
+		}))
+	}
 	node, err := cmtnode.NewNodeWithContext(startContext, configuration, pv, nodeKey, creator, provider, cfg.DefaultDBProvider,
-		cmtnode.DefaultMetricsProvider(configuration.Instrumentation), log.NewNopLogger())
+		cmtnode.DefaultMetricsProvider(configuration.Instrumentation), log.NewNopLogger(), options...)
 	if err != nil {
-		return errors.New("GG_NODE_CREATE")
+		return sdkNodeCreateError(err)
 	}
 	if owned := recoveryFrom(startContext); owned != nil {
 		backend, ok := app.financial.(*financialNativeApplication)
@@ -557,7 +570,9 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 	if err = recoveryRootCurrent(startContext, root); err != nil {
 		return err
 	}
-	if recoveryFrom(startContext) != nil {
+	var catchupFloor *ownedRecoveryFloor
+	var catchupFrom int64
+	if owned := recoveryFrom(startContext); owned != nil {
 		if err = inventoryOwnedNativeNamespace(startContext, root); err != nil {
 			return err
 		}
@@ -566,15 +581,29 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 		}
 		if floor, ok := startContext.Value(ownedRecoveryFloorKey{}).(ownedRecoveryFloor); ok && floor.height > 0 {
 			if err = checkOwnedRecoveryNodeFloor(startContext, boot, app, floor, node); err != nil {
-				return err
+				if !canOwnedRecoveryNodeCatchup(startContext, boot, app, floor, node.BlockStore(), pv) {
+					return err
+				}
+				saved := floor
+				catchupFloor, catchupFrom = &saved, app.state.Height
 			}
 		}
 		if signer, ok := pv.(*SafePV); ok {
 			if err = checkOwnedRecoverySigner(signer, root, boot.Genesis.ChainID, node.BlockStore().Height()+1, false); err != nil {
 				return err
 			}
+			// A validator still below its protected floor can need ordinary
+			// consensus catchup to receive the last certified block before ACK.
+			if owned.reader != nil && catchupFloor == nil {
+				// Start RPC and block sync before the owner attests the child.
+				// Consensus must wait so its first vote is not lost to the signer gate.
+				if err = node.ConsensusReactor().GGHoldConsensusStartup(); err != nil {
+					return errors.New("GG_NODE_CONSENSUS_START_GATE")
+				}
+			}
 		}
 
+		app.enableFinancialLiveInclusion(startContext, node.BlockStore())
 	}
 	if node.Start() != nil {
 		return errors.New("GG_NODE_START")
@@ -585,6 +614,25 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 		}
 		node.Wait()
 	}()
+	if catchupFloor != nil {
+		if err = waitOwnedRecoveryNodeFloor(startContext, app, *catchupFloor, node.BlockStore(), catchupFrom); err != nil {
+			return err
+		}
+		// The same strict predicate is still mandatory before PREPARED/READY.
+		// The live SDK can commit now, unlike the original pre-Start call.
+		for !app.mu.TryRLock() {
+			select {
+			case <-startContext.Done():
+				return startContext.Err()
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+		err = checkOwnedRecoveryNodeFloor(startContext, boot, app, *catchupFloor, node)
+		app.mu.RUnlock()
+		if err != nil {
+			return err
+		}
+	}
 	if startContext.Err() != nil {
 		return startContext.Err()
 	}
@@ -593,6 +641,9 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 	// it never substitutes for certificate/signature verification.
 	readyBody := map[string]any{"schema": "gg.consensus.ready.v1", "chain_id": boot.Genesis.ChainID,
 		"node_id": string(nodeKey.ID()), "pid": os.Getpid(), "rpc_port": boot.RPCPort, "p2p_port": boot.P2PPort}
+	if marker := nativeStopControlMarker(startContext); marker != "" {
+		readyBody["stop_control"] = marker
+	}
 	if boot.public != nil {
 		readyBody["schema"] = "gg.consensus.protocol-ready.v1"
 		readyBody["genesis_hash"] = boot.GenesisHash
@@ -654,6 +705,19 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 		if err = recoveryRootCurrent(startContext, root); err != nil {
 			return err
 		}
+		if owned.liveCheckpointRequested {
+			preparedBody["live_checkpoint"] = true
+		}
+		if owned.checkpointAuditRequested {
+			if financial, ok := app.financial.(*financialNativeApplication); ok {
+				if financial.store.startupAuditUsed {
+					preparedBody["startup_audit_used"] = true
+				}
+				if audit := financial.store.offerOwnedCheckpointAudit(startContext, owned.liveCheckpointRequested); audit != nil {
+					preparedBody["checkpoint_audit"] = audit
+				}
+			}
+		}
 		if err = owned.flushCompleted(startContext); err != nil {
 			return err
 		}
@@ -673,6 +737,11 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 			if err = checkOwnedRecoverySigner(signer, root, boot.Genesis.ChainID, node.BlockStore().Height()+1, true); err != nil {
 				return err
 			}
+			if catchupFloor == nil {
+				if err = node.ConsensusReactor().GGReleaseConsensusStartup(); err != nil {
+					return errors.New("GG_NODE_CONSENSUS_START_GATE")
+				}
+			}
 		}
 
 	}
@@ -680,6 +749,11 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 		if err = owned.freezeProgress(startContext); err != nil {
 			return err
 		}
+	}
+	// A normal post-READY event requests SDK Stop without cancelling an
+	// already-admitted ABCI commit. Hard/startup cancellation remains immediate.
+	if err = nativeStopControlReady(startContext); err != nil {
+		return err
 	}
 	ready := canonical(readyBody)
 	if prepared != nil || recoveryFrom(startContext) != nil {
@@ -696,6 +770,16 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 	if readyHook != nil {
 		readyHook(app)
 	}
+	if financial, ok := app.financial.(*financialNativeApplication); ok && recoveryFrom(startContext) != nil && !recoveryFrom(startContext).liveCheckpointRequested {
+		// The ACK, signer and SDK floor checks completed before READY. A
+		// failure to write this optional cache leaves the running node ready.
+		_ = financial.store.publishOwnedCheckpoint(startContext)
+	}
+	var checkpointSyncing func() bool
+	if boot.public != nil && boot.public.Role == "REPLICA" {
+		checkpointSyncing = node.ConsensusReactor().WaitSync
+	}
+	stopLiveCheckpoint := startOwnedLiveCheckpoint(startContext, node.BlockStore(), app, checkpointSyncing)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	parentLost := make(chan struct{}, 1)
@@ -720,6 +804,7 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 	var exitDeadline *time.Timer
 	select {
 	case <-startContext.Done():
+	case <-nativeStopControlRequests(startContext):
 	case <-stop:
 	case <-parentLost:
 		// The owning controller and its RAM seeds are gone. Give only this node
@@ -728,6 +813,7 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 	}
 	close(leaseStopped)
 	signal.Stop(stop)
+	stopLiveCheckpoint()
 	if node.IsRunning() {
 		_ = node.Stop()
 	}
@@ -735,10 +821,21 @@ func runNodeWithOwnedLedger(raw []byte, parentPID int, prepared *Ledger, startCo
 	if exitDeadline != nil {
 		exitDeadline.Stop()
 	}
-	return nil
+	return nativeStopControlFailure(startContext)
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "consensus-wal-review" {
+		if err := runConsensusWALReview(os.Stdin, os.Stdout); err != nil {
+			code := err.Error()
+			if !regexp.MustCompile(`^GG_WAL_REVIEW_[A-Z0-9_]{1,100}$`).MatchString(code) {
+				code = "GG_WAL_REVIEW_FAILED"
+			}
+			_, _ = fmt.Fprintln(os.Stdout, string(canonical(map[string]any{"error": code})))
+			os.Exit(1)
+		}
+		return
+	}
 	parentPID := os.Getppid()
 	if len(os.Args) == 2 && os.Args[1] == "protocol-owned-start" {
 		if err := runOwnedProtocolStart(os.Stdin, os.Stdout, parentPID); err != nil {
@@ -784,17 +881,23 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 1 && nativeStopControlRequested() {
+		if runLegacyPersistentNodeInput(os.Stdin, parentPID) != nil {
+			fmt.Fprintln(os.Stderr, "GG_CONSENSUS_START_FAILED")
+			os.Exit(1)
+		}
+		return
+	}
 	limit := int64(512*1024 + 1)
 	verify := len(os.Args) == 2 && os.Args[1] == "verify"
 	archive := len(os.Args) == 2 && (os.Args[1] == "archive-export" || os.Args[1] == "archive-verify")
 	financialArchive := len(os.Args) == 2 && (os.Args[1] == "financial-history-export" || os.Args[1] == "financial-history-verify" || os.Args[1] == "financial-history-restore")
+	financialCheckpoint := len(os.Args) == 2 && os.Args[1] == "financial-checkpoint-verify"
+	createCheckpoint := len(os.Args) == 2 && os.Args[1] == "financial-checkpoint-create"
 	observerRestore := len(os.Args) == 2 && os.Args[1] == "financial-observer-restore"
 	indexTransition := len(os.Args) == 2 && os.Args[1] == "index-transition"
 	if verify {
 		limit = 262145
-	}
-	if archive || financialArchive || indexTransition || observerRestore {
-		limit = 512*1024 + 1
 	}
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, limit))
 	if err != nil {
@@ -807,13 +910,30 @@ func main() {
 		}
 		return
 	}
-	if archive || financialArchive || indexTransition || observerRestore {
+	if len(os.Args) == 2 && os.Args[1] == "financial-history-query" {
+		result, err := runFinancialHistoryQuery(raw)
+		if err != nil {
+			code := err.Error()
+			if !regexp.MustCompile(`^GG_[A-Z0-9_]{1,100}$`).MatchString(code) {
+				code = "GG_FINANCIAL_HISTORY_QUERY_FAILED"
+			}
+			fmt.Fprintln(os.Stdout, string(canonical(map[string]any{"schema": financialHistoryQueryResultSchema, "error": code})))
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stdout, string(canonical(result)))
+		return
+	}
+	if archive || financialArchive || financialCheckpoint || createCheckpoint || indexTransition || observerRestore {
 		var result map[string]any
 		var archiveErr error
 		if observerRestore {
 			result, archiveErr = runFinancialObserverRestoreCommand(raw)
 		} else if financialArchive {
 			result, archiveErr = runFinancialArchiveCommand(os.Args[1], raw)
+		} else if financialCheckpoint {
+			result, archiveErr = runFinancialCheckpointCommand(raw)
+		} else if createCheckpoint {
+			result, archiveErr = runFinancialCheckpointCreateCommand(raw)
 		} else if indexTransition {
 			result, archiveErr = runDagIndexTransitionCommand(raw)
 		} else {

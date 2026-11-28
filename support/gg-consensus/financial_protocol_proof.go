@@ -19,6 +19,12 @@ type financialCertifiedRegistry struct {
 	StateRoot   string                `json:"state_root"`
 }
 
+type financialRegistryStateProof struct {
+	Registry financialCertifiedRegistry `json:"registry"`
+	Schema   string                     `json:"schema"`
+	State    State                      `json:"state"`
+}
+
 func protocolRegistryRootFor(state State, namespace string) (protocolRegistryLink, error) {
 	if state.Protocol == nil {
 		return protocolRegistryLink{}, errFinancialProtocol
@@ -34,6 +40,10 @@ func protocolRegistryRootFor(state State, namespace string) (protocolRegistryLin
 		return state.Protocol.RewardRoot, nil
 	case "operations":
 		return state.Protocol.OperationRoot, nil
+	case holderFeeNamespace:
+		if state.Protocol.HolderFees != nil {
+			return state.Protocol.HolderFees.Positions, nil
+		}
 	}
 	return protocolRegistryLink{}, errFinancialProtocol
 }
@@ -58,6 +68,14 @@ func checkFinancialCertifiedRegistry(ctx context.Context, proof financialCertifi
 	if err != nil || !exists {
 		return raw, exists, err
 	}
+	if err := validateFinancialRegistryLeaf(state, genesis, expected, raw); err != nil {
+		return nil, false, err
+	}
+	return raw, true, nil
+}
+
+// Proof paths and checkpoint walks authenticate the bytes before interpreting them.
+func validateFinancialRegistryLeaf(state State, genesis Genesis, expected protocolRegistrySelector, raw []byte) error {
 	switch expected.Namespace {
 	case "producers":
 		var record protocolProducerRecord
@@ -66,36 +84,40 @@ func checkFinancialCertifiedRegistry(ctx context.Context, proof financialCertifi
 			checkProtocolProducerInvite(record.Invite, genesis) != nil || !pubPattern.MatchString(record.Head) ||
 			record.Sequence > state.FinancialDAG.Blocks || record.Attempts > state.FinancialDAG.Attempts || record.Epoch > state.FinancialDAG.Epoch ||
 			record.Rank > state.FinancialDAG.LastRank || (record.Sequence == 0) != (record.Rank == 0) {
-			return nil, false, errFinancialProtocol
+			return errFinancialProtocol
 		}
 		if record.Sequence == 0 && record.Head != financialDagOrigin(*genesis.FinancialDAG, state.GenesisHash) {
-			return nil, false, errFinancialProtocol
+			return errFinancialProtocol
 		}
 	case "roles":
 		var role protocolReservedRole
 		if decodeStrict(raw, &role) != nil || !bytes.Equal(raw, canonical(role)) || role.Schema != "gg.financial.reserved-role.v1" ||
 			!financialAccountAddress(role.Owner) || (role.Role != "OWNER" && role.Role != "NODE" && role.Role != "PRODUCER" && role.Role != "VALIDATOR" && role.Role != "GOVERNANCE") {
-			return nil, false, errFinancialProtocol
+			return errFinancialProtocol
 		}
 	case "epoch_work":
 		var weight protocolEpochWeight
 		if decodeStrict(raw, &weight) != nil || !bytes.Equal(raw, canonical(weight)) || weight.Epoch != state.Protocol.Economics.NextEpoch {
-			return nil, false, errFinancialProtocol
+			return errFinancialProtocol
 		}
 		if _, ok := economicWorkWeight(weight.Weight); !ok {
-			return nil, false, errFinancialProtocol
+			return errFinancialProtocol
 		}
 	case "operations":
 		var receipt protocolOperationReceipt
-		if decodeStrict(raw, &receipt) != nil || !bytes.Equal(raw, canonical(receipt)) || !validProtocolOperationReceipt(receipt, state, expected.Key) {
-			return nil, false, errFinancialProtocol
+		if decodeStrict(raw, &receipt) != nil || !bytes.Equal(raw, canonical(receipt)) || !validProtocolOperationReceipt(receipt, state, expected.Key, genesis) {
+			return errFinancialProtocol
+		}
+	case holderFeeNamespace:
+		if _, err := holderFeePosition(raw, state.Protocol.HolderFees, 0); err != nil {
+			return err
 		}
 	case "rewards":
 		if !pubPattern.MatchString(string(raw)) {
-			return nil, false, errFinancialProtocol
+			return errFinancialProtocol
 		}
 	default:
-		return nil, false, errFinancialProtocol
+		return errFinancialProtocol
 	}
-	return raw, true, nil
+	return nil
 }

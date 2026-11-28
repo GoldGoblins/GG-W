@@ -50,7 +50,7 @@ class WindowsVisionTests(unittest.TestCase):
         return Image.new("RGB", (right - x, bottom - y), "#198d51")
 
     def test_frame_is_decodable_and_region_maps_to_screen(self):
-        result = vision.capture({"op": "frame", "region": [100, 50, 200, 120]},
+        result = vision.capture({"op": "frame", "target":"screen", "region": [100, 50, 200, 120]},
                                 grab=self.grab, screen_size=(640, 480))
         self.assertEqual(result["frame_count"], 1)
         self.assertEqual(result["source_position"], [100, 50])
@@ -62,7 +62,7 @@ class WindowsVisionTests(unittest.TestCase):
         self.assertIsNone(frame["pts_seconds"])
 
     def test_clip_has_real_ordered_timestamps_and_bounded_previews(self):
-        result = vision.capture({"op": "clip", "seconds": 0.16, "fps": 25},
+        result = vision.capture({"op": "clip", "target":"screen", "seconds": 0.16, "fps": 25},
                                 grab=self.grab, screen_size=(1920, 1080))
         self.assertGreaterEqual(result["frame_count"], 3)
         self.assertLessEqual(result["frame_count"], 5)
@@ -90,7 +90,7 @@ class WindowsVisionTests(unittest.TestCase):
     def test_capture_publishes_progress_and_honors_cancel_before_next_frame(self):
         progress = []
         with self.assertRaisesRegex(RuntimeError,"CANCELLED"):
-            vision.capture({"op":"clip","seconds":.16,"fps":25}, grab=self.grab,
+            vision.capture({"op":"clip","target":"screen","seconds":.16,"fps":25}, grab=self.grab,
                 screen_size=(640,480),on_frame=lambda **value:progress.append(value),
                 cancelled=lambda:bool(progress))
         self.assertEqual(len(progress),1)
@@ -103,7 +103,7 @@ class WindowsVisionTests(unittest.TestCase):
             original = Path.cwd()
             try:
                 os.chdir(directory)
-                vision.capture({"op": "frame"}, grab=self.grab, screen_size=(640, 480))
+                vision.capture({"op": "frame","target":"screen"}, grab=self.grab, screen_size=(640, 480))
                 self.assertEqual(list(Path(directory).iterdir()), [])
             finally:
                 os.chdir(original)
@@ -189,7 +189,7 @@ class WindowsVisionTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows subprocess integration")
     def test_helper_returns_and_exits_on_a_bounded_request(self):
         with self.isolated_channel():
-            result = vision.request("frame", region=[0, 0, 32, 32], timeout=5)
+            result = vision.request("frame", target="screen", region=[0, 0, 32, 32], timeout=5)
             self.assertEqual(vision.status()["state"], "observed")
         self.assertEqual(result["provider"], "windows-gdi")
         self.assertEqual(result["frame_count"], 1)
@@ -202,7 +202,7 @@ class WindowsVisionTests(unittest.TestCase):
             failures = []
             def observe():
                 try:
-                    vision.request("clip", seconds=6, region=[0, 0, 32, 32])
+                    vision.request("clip", target="screen", seconds=6, region=[0, 0, 32, 32])
                 except RuntimeError as exc:
                     failures.append(str(exc))
             worker = threading.Thread(target=observe)

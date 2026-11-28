@@ -65,7 +65,7 @@ class KnowledgeHost(QObject):
         self.updated.emit(self.snapshot(self._query, self._kind))
 
     def snapshot(self, query: str = "", kind: str = "ALL") -> str:
-        from backend import knowledge_atlas, knowledge_scenes
+        from backend import knowledge_atlas, knowledge_objects, knowledge_scenes
 
         with self._lock:
             if self._closed:
@@ -74,6 +74,8 @@ class KnowledgeHost(QObject):
         try:
             value = knowledge_atlas.snapshot(self._query, self._kind, root=self.root)
             value["scenes"] = knowledge_scenes.list_scenes(root=self.root)
+            if self._kind.upper() in {"ALL", "OBJECT"}:
+                value["objects"] = knowledge_objects.search(self._query, root=self.root)
             return _json(value)
         except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
             return _json({"status": "ERROR", "reason": type(exc).__name__})
@@ -90,6 +92,14 @@ class KnowledgeHost(QObject):
         from backend import knowledge_scenes
 
         return _json(knowledge_scenes.read(str(scene_id), root=self.root))
+
+    def object_detail(self, key: str) -> str:
+        from backend import knowledge_objects
+
+        try:
+            return _json(knowledge_objects.detail(key, root=self.root))
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+            return _json({"status": "ERROR", "reason": type(exc).__name__})
 
     def _body_explorer(self):
         explorer = getattr(self, "_body", None)
@@ -179,6 +189,29 @@ class KnowledgeHost(QObject):
         return self._queue(
             lambda: knowledge_atlas.page_image(str(source_id)[:160], page, root=self.root),
             self.pageReady,
+        )
+
+    def code_map(self, path: str) -> bool:
+        """Build/import selected local source on the existing bounded worker."""
+        from backend import knowledge_code_map
+
+        if not isinstance(path, str) or not path or len(path) > 4096:
+            return False
+
+        def work():
+            value = knowledge_code_map.import_map(path, root=self.root,
+                                                  cancelled=self._cancelled.is_set)
+            imported = value.get("imported")
+            if isinstance(imported, dict):
+                value = {**value, "source_import": imported,
+                         **{key: imported.get(key, [] if key == "results" else 0)
+                            for key in ("imported", "cached", "errors", "results")}}
+            return value
+
+        return self._queue(
+            work,
+            self.importFinished,
+            refresh=True,
         )
 
     def shutdown(self) -> None:

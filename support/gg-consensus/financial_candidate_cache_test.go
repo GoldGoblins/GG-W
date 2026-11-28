@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -259,5 +261,245 @@ func TestFinancialCandidateResourceAndOperationsBypassChangeCostOnly(t *testing.
 	prepared, err := app.PrepareProposal(context.Background(), &abci.RequestPrepareProposal{Height: 1, Time: when, MaxTxBytes: 48 << 20, Txs: [][]byte{opRaw}})
 	if err != nil || len(prepared.Txs) != 1 || backend.candidate.entry != nil {
 		t.Fatal("ordinary operation changed validity or entered block cache", err)
+	}
+}
+
+func TestFinancialRetainedWalkCountsSharedStringAllocationsOnce(t *testing.T) {
+	value := strings.Repeat("c", 256)
+	clone := strings.Clone(value)
+	walk := financialRetainedWalk{ctx: context.Background(), strings: map[financialRetainedString]struct{}{}}
+	for index, text := range []string{value, value, clone, clone} {
+		if !walk.dynamic(reflect.ValueOf(text)) {
+			t.Fatal("could not account for string")
+		}
+		allocations := uint64(index/2 + 1)
+		if expected := allocations * (2*uint64(len(value)) + 64); walk.bytes != expected {
+			t.Fatalf("step %d counted %d bytes, expected %d", index, walk.bytes, expected)
+		}
+	}
+}
+
+func TestFinancialCandidateReusesThreeFullProducerBlocksAndColdReplay(t *testing.T) {
+	const producersCount, paymentsPerBlock = 3, 5000
+	model, keys, producers := publicProtocolFixture(t)
+	genesis := model.genesis
+	accounts := *genesis.FinancialAccounts
+	accounts.Allocations = nil
+	const supply = 1_000_000_000_000
+	for i := 0; i < producersCount; i++ {
+		sender := publicFixtureKey("cache-funded-sender:" + strconv.Itoa(i))
+		address := publicFixtureAddress(sender)
+		keys[address] = sender
+		funds := uint64(supply / producersCount)
+		if i == 0 {
+			funds += supply % producersCount
+		}
+		accounts.Allocations = append(accounts.Allocations, financialAccountAllocation{
+			Address: address, Balance: strconv.FormatUint(funds, 10),
+		})
+	}
+	sort.Slice(accounts.Allocations, func(i, j int) bool {
+		return accounts.Allocations[i].Address < accounts.Allocations[j].Address
+	})
+	genesis.FinancialAccounts = &accounts
+
+	root := t.TempDir()
+	app, err := newDagEnabledLedger(genesis, hashHex(canonical(genesis)), root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	backend := app.financial.(*financialNativeApplication)
+	base := backend.current
+
+	packages := make([][]byte, producersCount)
+	ids := make([]string, producersCount)
+	for i := range packages {
+		sender := keys[accounts.Allocations[i].Address]
+		payments := make([]Envelope, paymentsPerBlock)
+		for j := range payments {
+			label := "cache-full-recipient:" + strconv.Itoa(i) + ":" + strconv.Itoa(j)
+			recipient := publicFixtureAddress(publicFixtureKey(label))
+			payments[j] = publicFixturePayment(base, sender, recipient, uint64(j), "7")
+		}
+		_, block, id := publicFixtureBlock(t, base, producers[i],
+			publicFixtureKey("cache-full-worker:"+strconv.Itoa(i)), payments)
+		packages[i], ids[i] = publicFixtureBatch(t, base, nil, block), id
+	}
+	when := time.Unix(0, backend.store.timeNs+1000000)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	proposal, err := app.PrepareProposal(ctx, &abci.RequestPrepareProposal{
+		Height: 1, Time: when, MaxTxBytes: 48 << 20, Txs: packages,
+	})
+	if err != nil || len(proposal.Txs) != 1 {
+		t.Fatal("prepare did not merge the valid producer packages", err)
+	}
+	work := backend.lastPrepare.Load()
+	t.Logf("15000 signed protocol payments; prepare %d ns, durable stage %d ns", work.ExecutionNS, work.DurableStageNS)
+	entry := backend.candidate.entry
+	if entry == nil || len(entry.execution.pending) != producersCount || entry.execution.applied != producersCount*paymentsPerBlock ||
+		entry.estimated > financialTransitionRetainedLimit || app.state.Height != 0 {
+		t.Fatal("three-block transition was not retained within the memory budget")
+	}
+	response, err := app.ProcessProposal(ctx, &abci.RequestProcessProposal{Height: 1, Time: when, Txs: proposal.Txs})
+	if err != nil || response.Status != abci.ResponseProcessProposal_ACCEPT ||
+		backend.candidate.entry != entry || app.state.Height != 0 {
+		t.Fatal("process did not reuse the exact private transition", err)
+	}
+	if _, err := app.FinalizeBlock(ctx, &abci.RequestFinalizeBlock{Height: 1, Time: when, Txs: proposal.Txs}); err != nil ||
+		backend.staged != entry.execution || backend.candidate.entry != nil || app.state.Height != 0 {
+		t.Fatal("finalize did not take the exact transition", err)
+	}
+	if _, err := app.Commit(ctx, &abci.RequestCommit{}); err != nil {
+		t.Fatal(err)
+	}
+	if app.state.FinancialDAG.Applied != producersCount*paymentsPerBlock || app.state.FinancialDAG.Rejected != 0 {
+		t.Fatal("the merged blocks did not apply every payment")
+	}
+	expected := canonical(app.state)
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := newDagEnabledLedger(app.genesis, app.anchor, root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if !bytes.Equal(expected, canonical(reopened.state)) {
+		t.Fatal("replay changed the committed state")
+	}
+	cold := reopened.financial.(*financialNativeApplication)
+	packet := publicFixturePacket(t, reopened, keys)
+	index := paymentsPerBlock - 1
+	for _, id := range ids {
+		receipt, err := cold.Receipt(ctx, reopened.state, financialReceiptSelector{Block: id, Index: index})
+		if err != nil || receipt.Receipt.Leaf.Outcome != "APPLIED" {
+			t.Fatal("cold receipt was not applied", err)
+		}
+		packet.FinancialReceipt = &receipt
+		packet.ExpectedFinancialReceipt = &financialReceiptExpectation{
+			Block: id, Index: &index, TransactionID: receipt.Receipt.Leaf.TransactionID,
+		}
+		if result, err := verifyInput(packet); err != nil || result["financial_receipt_verified"] != true {
+			t.Fatal("cold receipt failed certified verification", err)
+		}
+	}
+	t.Logf("retained three-block candidate: %d bytes", entry.estimated)
+}
+
+func TestFinancialProcessProposalCachesOnlyExactPaymentAuthenticationOnTransitionMiss(t *testing.T) {
+	const paymentCount = 20000
+	ctx := context.Background()
+	app, backend, keys, producers, root := publicProtocolSDKFixture(t)
+	payer := keys[app.genesis.FinancialAccounts.Allocations[0].Address]
+	activate := func(operation protocolOperation) {
+		commitFinancialSDK(t, app, publicFixtureBatch(t, backend.current, []protocolOperation{operation}))
+		for uint64(app.state.Height) < operation.Upgrade.Body.ActivationHeight {
+			commitFinancialSDK(t, app, nil)
+		}
+	}
+	activate(publicWalletUpgrade(t, backend.current, keys, payer))
+	activate(publicSuccessiveRuleUpgrade(t, backend.current, keys, payer, 3))
+	base := backend.current
+	if cursor := base.money.Protocol.state.RuleUpgrades; cursor == nil || cursor.Version != 9 || cursor.ProducerWorkReceipt != "" {
+		t.Fatal("fixture did not activate the v9 rule")
+	}
+	account, exists, err := base.money.Tree.get(ctx, publicFixtureAddress(payer))
+	if err != nil || !exists {
+		t.Fatal("fixture payer", err)
+	}
+	recipient := publicFixtureKey("process cache recipient")
+	registration := publicCurrentRuleWallet(t, base, recipient)
+	payments := make([]Envelope, paymentCount)
+	for i := range payments {
+		payments[i] = publicFixturePayment(base, payer, publicFixtureAddress(recipient), account.Nonce+uint64(i), "1")
+	}
+	_, original, core := publicFixtureBlock(t, base, producers[0], publicFixtureKey("process cache worker"), payments)
+	// The valid operation intentionally prevents retaining the full transition.
+	raw := publicFixtureBatch(t, base, []protocolOperation{registration}, original)
+	height, when := app.state.Height+1, time.Unix(0, backend.store.timeNs+1000000)
+	proposal := &abci.RequestProcessProposal{Height: height, Time: when, Txs: [][]byte{raw}}
+	if backend.paymentAuthentication.lookup(core).anchor != "" {
+		t.Fatal("fixture unexpectedly started with payment authentication")
+	}
+	response, err := app.ProcessProposal(ctx, proposal)
+	if err != nil || response.Status != abci.ResponseProcessProposal_ACCEPT || backend.candidate.entry != nil || app.state.Height != height-1 {
+		t.Fatal("Process changed acceptance, retention policy, or committed state", err)
+	}
+	work := backend.lastProcess.Load()
+	authentication := backend.paymentAuthentication.lookup(core)
+	_, decoded, err := prepareFinancialDecodedPayments(payments)
+	if err != nil || authentication.anchor != app.anchor || authentication.inputs != decoded.orderedWireDigest() {
+		t.Fatal("successful staged Process did not retain its exact detached authentication", err)
+	}
+	request := &abci.RequestFinalizeBlock{Height: height, Time: when, Txs: proposal.Txs}
+	finalize := func() (*abci.ResponseFinalizeBlock, time.Duration) {
+		started := time.Now()
+		result, err := app.FinalizeBlock(ctx, request)
+		elapsed := time.Since(started)
+		if err != nil || !bytes.Equal(backend.stagedRaw, raw) || backend.staged.applied != paymentCount || backend.staged.rejected != 0 {
+			t.Fatal("Finalize lost the exact original or payment result", err)
+		}
+		return result, elapsed
+	}
+	// Compare the same native transition with and without detached reuse.
+	backend.paymentAuthentication.mu.Lock()
+	delete(backend.paymentAuthentication.values, core)
+	backend.paymentAuthentication.mu.Unlock()
+	without, cold := finalize()
+	if err := backend.paymentAuthentication.remember(ctx, []financialPaymentAuthenticationEntry{{core, authentication}}); err != nil {
+		t.Fatal(err)
+	}
+	with, warm := finalize()
+	if !bytes.Equal(without.AppHash, with.AppHash) || !bytes.Equal(canonical(without.TxResults), canonical(with.TxResults)) {
+		t.Fatal("detached authentication changed the accepted result")
+	}
+	if _, err = app.Commit(ctx, &abci.RequestCommit{}); err != nil || app.state.FinancialDAG.Applied != paymentCount {
+		t.Fatal("Commit did not select every exact payment", err)
+	}
+	committed := canonical(app.state)
+	if err = app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := newDagEnabledLedger(app.genesis, app.anchor, root, false)
+	if err != nil {
+		t.Fatal("cold replay refused the original", err)
+	}
+	defer reopened.Close()
+	coldBackend := reopened.financial.(*financialNativeApplication)
+	if coldBackend.paymentAuthentication.lookup(core).anchor != "" || !bytes.Equal(committed, canonical(reopened.state)) {
+		t.Fatal("detached authentication persisted or replay changed state")
+	}
+	index := paymentCount - 1
+	receipt, err := coldBackend.Receipt(ctx, reopened.state, financialReceiptSelector{Block: core, Index: index})
+	if err != nil || receipt.Receipt.Leaf.Outcome != "APPLIED" {
+		t.Fatal("cold selected receipt missing", err)
+	}
+	packet := publicFixturePacket(t, reopened, keys)
+	packet.FinancialReceipt = &receipt
+	packet.ExpectedFinancialReceipt = &financialReceiptExpectation{Block: core, Index: &index, TransactionID: receipt.Receipt.Leaf.TransactionID}
+	if result, err := verifyInput(packet); err != nil || result["financial_receipt_verified"] != true {
+		t.Fatal("cold receipt failed SDK verification", err)
+	}
+	t.Logf("v9 %d payments, %d wire bytes: Process %s stage %s, Finalize without/with auth %s/%s",
+		paymentCount, len(raw), time.Duration(work.ExecutionNS), time.Duration(work.DurableStageNS), cold, warm)
+}
+
+func TestFinancialProcessProposalDoesNotCachePaymentAuthenticationOnStageFailure(t *testing.T) {
+	app, backend, keys, producers, _ := publicProtocolSDKFixture(t)
+	payer := keys[app.genesis.FinancialAccounts.Allocations[0].Address]
+	payment := publicFixturePayment(backend.current, payer, publicFixtureAddress(publicFixtureKey("failed process recipient")), 0, "1")
+	_, original, core := publicFixtureBlock(t, backend.current, producers[0], publicFixtureKey("failed process worker"), []Envelope{payment})
+	raw := publicFixtureBatch(t, backend.current, nil, original)
+	// Simulate losing the durable original behind the store's candidate index.
+	backend.store.candidates["c/"+hashHex(raw)] = len(raw)
+	response, err := app.ProcessProposal(context.Background(), &abci.RequestProcessProposal{
+		Height: 1, Time: time.Unix(0, backend.store.timeNs+1000000), Txs: [][]byte{raw},
+	})
+	if err != errFinancialStore || response != nil || backend.paymentAuthentication.lookup(core).anchor != "" ||
+		backend.candidate.entry != nil || app.state.Height != 0 {
+		t.Fatal("failed durable stage exposed detached authentication or transition", err)
 	}
 }

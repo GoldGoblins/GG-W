@@ -76,6 +76,13 @@ for limiting in names:
             assert abs(p['resources'][other]['relative']-expected)<1e-9,(limiting,other,p)
             displayed=float(text('lanResourceRelative_'+other).split(': ')[1].split(' %')[0])
             assert abs(displayed-expected)<=.050000001,(limiting,other,displayed,expected)
+put(body);js('draftBudget=null')
+field=find('lanResourceValue_network')
+field.setProperty('text','10')
+assert QMetaObject.invokeMethod(field,'editingFinished')
+app.processEvents()
+assert js('draftBudget.network')==10
+assert 'Relativt behov: 16.7 %' in text('lanResourceRelative_cpu')
 ''')
 
     def test_unsupported_gpu_and_unmeasured_resources_do_not_invent_capacity(self):

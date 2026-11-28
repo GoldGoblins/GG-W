@@ -17,6 +17,7 @@ parentPort.once("message", async input => {
     if (typeof result !== "object" || result === null || JSON.stringify(result).length > 8192) throw new Error("invalid");
     result.wasm_linear_memory_bytes = instance.instance.exports.mem.buffer.byteLength;
     result.verified_account = policy.verifiedAccount(raw, result);
+    result.verified_holder = policy.verifiedHolder(input.trust, result);
     parentPort.postMessage(result);
   } catch (error) {
     parentPort.postMessage({ verified: false, error: policy.publicError(error) });

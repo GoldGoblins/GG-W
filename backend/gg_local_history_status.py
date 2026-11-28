@@ -21,6 +21,10 @@ FIELDS = COUNTERS | {'schema', 'scope', 'genesis_hash', 'mode', 'state',
     'missing_archive_ranges', 'archive_fault', 'full_replay_required_on_cold_start', 'checkpoint_trusted'}
 VIEW_FIELDS = frozenset(('schema scope state observed_at report last_error '
     'is_sdk_certificate is_peer_contact archive_health_basis').split())
+ARCHIVE_HEALTH_BASIS = {
+    'FULL_REPLAY': 'LAST_FULL_REPLAY_AND_READ_TIME_CHECKS',
+    'CHECKPOINT_AND_SUFFIX': 'CHECKPOINT_SDK_JOURNAL_AND_READ_TIME_CHECKS',
+}
 
 
 def validate_report(value, genesis_hash):
@@ -28,12 +32,15 @@ def validate_report(value, genesis_hash):
     if (not isinstance(value, dict) or set(value) != FIELDS
             or value['schema'] != SCHEMA or value['scope'] != SCOPE
             or not isinstance(genesis_hash, str) or re.fullmatch('[0-9a-f]{64}', genesis_hash) is None
-            or value['genesis_hash'] != genesis_hash or value['mode'] != 'FULL_REPLAY'
+            or value['genesis_hash'] != genesis_hash or value['mode'] not in ('FULL_REPLAY', 'CHECKPOINT_AND_SUFFIX')
             or value['state'] not in ('READY', 'UNAVAILABLE')
             or value['missing_archive_ranges'] != []
-            or value['archive_fault'] not in (None, 'GG_FINANCIAL_HISTORY_UNAVAILABLE')
-            or value['full_replay_required_on_cold_start'] is not True
-            or value['checkpoint_trusted'] is not False):
+            or value['archive_fault'] not in (None, 'GG_FINANCIAL_HISTORY_UNAVAILABLE')):
+        raise ValueError('GG_PROTOCOL_LOCAL_HISTORY_REPORT')
+    checkpoint_loaded = value['mode'] == 'CHECKPOINT_AND_SUFFIX'
+    full_replay_required = not checkpoint_loaded
+    if (value['full_replay_required_on_cold_start'] is not full_replay_required
+            or value['checkpoint_trusted'] is not checkpoint_loaded):
         raise ValueError('GG_PROTOCOL_LOCAL_HISTORY_REPORT')
     numbers = {}
     for key in COUNTERS:
@@ -46,7 +53,8 @@ def validate_report(value, genesis_hash):
     retained = numbers['retained_through']
     active = numbers['active_original_count']
     archived = numbers['archived_original_count']
-    if (numbers['verified_through'] > retained or active + archived != retained
+    if (numbers['verified_through'] > retained or (checkpoint_loaded and not numbers['verified_through'])
+            or active + archived != retained
             or numbers['originals_first_height'] != (1 if retained else 0)
             or numbers['active_original_first_height'] != (archived + 1 if active else 0)
             or numbers['active_original_last_height'] != (retained if active else 0)
@@ -61,7 +69,7 @@ def observation(report, genesis_hash, role, *, running, observed_at=None, error=
     result = {'schema': VIEW_SCHEMA, 'scope': SCOPE, 'state': 'UNOBSERVED',
         'observed_at': None, 'report': None, 'last_error': '',
         'is_sdk_certificate': False, 'is_peer_contact': False,
-        'archive_health_basis': 'LAST_FULL_REPLAY_AND_READ_TIME_CHECKS'}
+        'archive_health_basis': ARCHIVE_HEALTH_BASIS['FULL_REPLAY']}
     if role == 'LIGHT':
         result['state'] = 'NOT_APPLICABLE'
         return result
@@ -87,6 +95,7 @@ def observation(report, genesis_hash, role, *, running, observed_at=None, error=
     result.update(report=checked, observed_at=observed_at,
         state='UNAVAILABLE' if checked['state'] == 'UNAVAILABLE' else
             'READY' if now - observed_at <= FRESH_SECONDS else 'STALE',
+        archive_health_basis=ARCHIVE_HEALTH_BASIS[checked['mode']],
         last_error=checked['archive_fault'] or '')
     return result
 
@@ -100,12 +109,12 @@ def normalize_observation(value, genesis_hash, role, *, running, now=None):
     if (not isinstance(value, dict) or set(value) != VIEW_FIELDS
             or value['schema'] != VIEW_SCHEMA or value['scope'] != SCOPE
             or value['is_sdk_certificate'] is not False or value['is_peer_contact'] is not False
-            or value['archive_health_basis'] != 'LAST_FULL_REPLAY_AND_READ_TIME_CHECKS'
             or value['state'] not in ('READY', 'STALE', 'UNAVAILABLE', 'UNOBSERVED')
             or value['last_error'] not in ('', 'GG_PROTOCOL_LOCAL_HISTORY_UNAVAILABLE', 'GG_FINANCIAL_HISTORY_UNAVAILABLE')):
         return unavailable()
     if value['report'] is None:
-        if value['state'] not in ('UNAVAILABLE', 'UNOBSERVED') or value['observed_at'] is not None:
+        if (value['state'] not in ('UNAVAILABLE', 'UNOBSERVED') or value['observed_at'] is not None
+                or value['archive_health_basis'] != ARCHIVE_HEALTH_BASIS['FULL_REPLAY']):
             return unavailable()
         return observation(None, genesis_hash, role, running=running,
             error=value['state'] == 'UNAVAILABLE' or bool(value['last_error']), now=now)
@@ -115,6 +124,8 @@ def normalize_observation(value, genesis_hash, role, *, running, now=None):
         return unavailable()
     result = observation(value['report'], genesis_hash, role, running=running,
         observed_at=value['observed_at'], now=now)
+    if value['archive_health_basis'] != result['archive_health_basis']:
+        return unavailable()
     if value['state'] == 'STALE' and result['state'] == 'READY':
         result['state'] = 'STALE'
     if value['state'] == 'UNAVAILABLE' and result['state'] in ('READY', 'STALE'):

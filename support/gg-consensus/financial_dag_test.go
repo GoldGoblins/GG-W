@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -613,5 +614,36 @@ func TestFinancialDagPythonSignedBlockAndIndependentMoneyReceiptCommitment(t *te
 		!bytes.Equal(canonical(next.money.Accounts), canonical(fixture.Accounts)) ||
 		!bytes.Equal(canonical(next.pending[firstFinancialPendingID(next)].Summary), canonical(fixture.Summary)) {
 		t.Fatal("authenticated Python block disagrees with Go money/receipt execution", err)
+	}
+}
+
+func financialPaymentRootReference(payments []Envelope) string {
+	domain := financialDomain + "DAG-PAYMENT-TREE\x00"
+	tree := dagTree(payments, domain)
+	root, _ := hex.DecodeString(tree[len(tree)-1][0])
+	var count [8]byte
+	binary.BigEndian.PutUint64(count[:], uint64(len(payments)))
+	return hashHex(append(append([]byte(financialDomain+"DAG-PAYMENT-ROOT\x00"), count[:]...), root...))
+}
+
+func TestFinancialPaymentRootMatchesExistingProofTree(t *testing.T) {
+	payments := make([]Envelope, financialMaxTransactions)
+	for index := range payments {
+		payment := &payments[index]
+		payment.Body = Body{Amount: strconv.Itoa(index + 1), Nonce: uint64(index), Version: 1}
+		if index%2 == 1 {
+			maxFee := "2"
+			payment.Body.MaxFee = &maxFee
+			payment.Body.Version = 2
+		}
+		payment.Signature = strings.Repeat("a", 124) + strconv.Itoa(index%1000)
+	}
+	for _, count := range []int{0, 1, 2, 3, 5, 7, 31, 32, 33, 5000, 5001, financialMaxTransactions} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			batch := payments[:count]
+			if got, want := financialDagPaymentRoot(batch), financialPaymentRootReference(batch); got != want {
+				t.Fatal("payment root differs from the established proof tree", got, want)
+			}
+		})
 	}
 }

@@ -8,6 +8,125 @@ Detta är källkod med uttrycklig installation av beroenden, inte en fristående
 EXE/APK. Repositoriet är `GoldGoblins/GG-CLI`; den fullständiga desktopkoden
 för det gemensamma LAN-provet finns i [GoldGoblins/GG-W](https://github.com/GoldGoblins/GG-W).
 
+## DAGoblin TESTNET
+
+För den finansiella TESTNET-kedjan används **`protocol.*`** och en gemensamt
+granskad signerad genesis. Välj en egen validator, full replika eller LIGHT-
+klient. LIGHT verifierar bevis utan rösträtt. De äldre `lan.*`-proven längre ned är
+separata testlägen. Nätverksvyn visar regelversionen från nodens verifierade
+certifikat. En senare uppgradering använder samma signerade genesis.
+
+Starta `python gg-cli.py` för den numrerade menyn och välj **Light** eller
+**Vanlig nod**. Med ett redan sparat betrott nätverk går det också att köra
+`python gg-cli.py --connect light` eller `python gg-cli.py --connect node`.
+Båda lägena anpassar Go-samtidighet och minnesgränser efter enheten och
+sparade resursinställningar vid anslutning. **Status** visar de gränser
+som har verifierats. Windows tillämpar ett CPU-tak på nodens egna
+nativeprocesser. På Linux och Termux styr CPU-inställningen den
+automatiska Go-samtidigheten. Vanlig nod är en replika; mining och
+rösträtt är separata val. Lägena behåller olika nodhistorik men samma wallet.
+Ny enhet kräver betrott nätverksunderlag och egen skyddad identitet enligt
+operatörsguiden. `--tui` visar den fullständiga terminalvyn. Desktop är en
+annan presentation av samma kärna. Se [gränssnittskontraktet](knowledge/dagoblin-interface-contract.md).
+
+Menyn har också betalning med granskning/godkännande, historik och separat
+kvittokontroll samt walletregistrering/status. Registrering har noll
+tokenavgift och ett lokalt engångsarbete efter nätverkets certifierade
+aktivering av v8 eller senare regler. Den startar ingen fortsatt mining. Ingen uppgradering eller
+ny genesis sker automatiskt. Se [registreringskontraktet](knowledge/dagoblin-wallet-registration.md).
+
+Ny enhet förbereds med menyval 14. Värden exporterar betrodda offentliga filer
+med 17 och parar eller tar bort enheten med 15 respektive 16. Menyval 18
+återansluter samma sparade nätverk och wallets utan att upprepa betalningar.
+Light har begränsade automatiska transportförsök; fullnodens historiksynkning
+har sin vanliga livscykel. Menyval 19 och 20 ger bekräftad, tidsbegränsad
+miningstart respektive stopp via samma protokollkärna som Desktop.
+Light-poolarbete startas med 21 efter val av registrerad wallet, signerade
+poolvillkor och körtid; 22 stoppar arbetet. Utbetalningar är pooloperatörens
+ansvar och bevisas med separata betalningskvitton.
+Menyval 23 hanterar egen pool, delning, inkomster och exakta skyddade
+utbetalningsoriginal. 24 registrerar en egen producent; 25 hanterar offentliga
+styrningsförslag och egna röster med nätverkets befintliga kvorumregler.
+Vanliga fullnoder kan dela signerade producentcertifierade anslutningsfiler.
+Desktop använder samma kommandon och verifieringsregler.
+
+### Ändringar i den här uppdateringen
+
+- Betalningar från skyddade konton granskas före bekräftelse. Light skickar
+  det signerade originalet via den autentiserade reläanslutningen. Inlämning
+  och verifierad inkludering visas som skilda tillstånd.
+- Producenten kan förnya arbetsbeviset när arbetsfönstret har flyttats.
+  Betalningarna, signaturerna och avgiftsgränserna bevaras. En granskad
+  manuell förnyelse använder `protocol.work_renew_review` och
+  `protocol.work_renew_confirm`.
+- Ett tidsatt miningjobb kan välja flera ägda producentplatser med
+  `protocol.mine_start`. En lokal betalningskö och en aktiv reläkö kan
+  arbeta samtidigt inom samma resursbudget. `protocol.scan_inclusion`
+  kan användas för att kontrollera verifierad inkludering.
+
+Efter Pythoninstallationen kan installation och lokal status kontrolleras:
+
+```text
+python gg-cli.py --check --json
+python gg-cli.py --json --command protocol.status
+```
+
+Kontrollen startar inga noder och laddar inte ned något. En versions- och
+källverifierad nativekärna behövs utöver Pythonberoendena. Den installerade
+kärnan hos samma användare kan återanvändas på en desktopdator. Terminalens
+UI-/wallettillstånd är separat; skyddade DAGoblin-profiler använder enhetens
+gemensamma profillager och dess ägar-/signerarlås. På en ny enhet med rätt byggförutsättningar
+görs kärnbygget uttryckligen:
+
+```text
+python support/gg-consensus/install_toolchain.py --native-only
+```
+
+Bygget kan hämta versionsbundna beroenden. Linux/Termux behöver Go med minst
+versionen i `support/gg-consensus/toolchain.json`. Android/arm64 är
+experimentellt; en käll-ZIP eller korskompilering bevisar inte att den
+aktuella versionen har körts på en fysisk telefon.
+
+Följ [operatörsceremonin](knowledge/dagoblin-protocol-operators.md) för lokala
+skyddade profiler, granskad genesis, väljares acceptanser, bootstrap och
+klient-/relaykort. En plan skapad av `protocol.start_plan` kan sedan köras
+under ett ändligt foregroundprov:
+
+```text
+python gg-cli.py --foreground --duration-seconds 60 --command "protocol.run path=ceremony/my-run/run.json"
+```
+
+Behåll noden och ge fler kommandon i samma terminalsession:
+
+```text
+python gg-cli.py --interactive --view network --command "protocol.run path=ceremony/my-run/run.json"
+```
+
+Tryck `:` för kontots öppna-/granska-/signera-kommandon. Granskningsavsikten
+lever i samma process. Separat krypterade profiler kan öppnas individuellt:
+starta med `--interactive --command "protocol.owner_open profile=MyOwner"`,
+öppna sedan validator/konto med `:protocol.validator_open` respektive
+`:protocol.account_open` med deras egna `profile=...`, och kör till sist
+`:protocol.run path=ceremony/my-run/run.json`. En färsk portabel `protocol.run`
+använder annars ett gemensamt upplåsningsflöde för planens profiler.
+Lösenord matas dolt och hör aldrig hemma i kommandon eller historik.
+
+En redan installerad kärna kan väljas med miljövariabeln `GG_CONSENSUS_TOOLS`
+(absolut verktygskatalog). Versions-, käll- och binärkontrollerna kvarstår.
+
+Kör skyddade profilkommandon i en riktig terminal utan `--json` när dold
+lösenordsinmatning eller bekräftelse behövs. Hemligheter hör inte hemma i
+argument eller överförda filer. Ctrl+C eller tidsgränsen stoppar den egna
+runtimeprocessen och bevarar profiler/historik. Ett nytt engångskommando
+styr inte en redan körande session. En lyckad kökvittens är inte ett
+betalningskvitto; kräv SDK-verifierat `APPLIED` och kontobevis.
+
+Signerade `127.0.0.1`-adresser gäller bara samma dator. Nästa dator eller
+telefon behöver en uttrycklig nätverksceremoni med riktiga adresser och egen
+skyddad identitet, inte redigerad bootstrap eller kopierade privata profiler.
+Historiska fysiska LAN-prov nedan gäller den äldre provvägen. Den aktuella
+nativeklientens verifiering per plattform beskrivs separat.
+
 ## Hämta koden
 
 Klona repositoriet eller hämta och packa upp dess käll-ZIP. Följ sedan rätt

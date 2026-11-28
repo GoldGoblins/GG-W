@@ -10,15 +10,51 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	cmted "github.com/cometbft/cometbft/crypto/ed25519"
-	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	cfg "github.com/cometbft/cometbft/config"
+	cmted "github.com/cometbft/cometbft/crypto/ed25519"
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/util"
 )
+
+func TestSDKStartupReportsMissingDatabaseTables(t *testing.T) {
+	config := cfg.DefaultConfig().SetRoot(t.TempDir())
+	config.DBBackend = "goleveldb"
+	path := filepath.Join(config.DBDir(), "blockstore.db")
+	disk, err := leveldb.OpenFile(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = disk.Put([]byte("fixture"), []byte("retained"), nil); err == nil {
+		err = disk.CompactRange(util.Range{})
+	}
+	closeErr := disk.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("prepare database: %v, close: %v", err, closeErr)
+	}
+	tables, err := filepath.Glob(filepath.Join(path, "*.ldb"))
+	if err != nil || len(tables) != 1 {
+		t.Fatalf("expected one table: got %d, err %v", len(tables), err)
+	}
+	if err = os.Remove(tables[0]); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := cfg.DefaultDBProvider(&cfg.DBContext{ID: "blockstore", Config: config})
+	if err == nil {
+		opened.Close()
+		t.Fatal("SDK unexpectedly opened a database whose manifest references a missing table")
+	}
+	if got := sdkNodeCreateError(err).Error(); got != "GG_SDK_STORAGE_FILES_MISSING" {
+		t.Fatalf("missing table diagnostic = %q, SDK error type %T", got, err)
+	}
+}
 
 func nativeRecoveryTestContext(t *testing.T, output io.Writer, phase string) (context.Context, *ownedRecovery) {
 	t.Helper()

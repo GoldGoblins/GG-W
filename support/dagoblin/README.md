@@ -38,4 +38,30 @@ De anropas med `{"operation":"namn","parameters":{...}}` via fil eller
 `--input -` på stdin. Inga hastighetsvinster eller kryptografiska skydd bevisas
 av en deklaration om lika testvillkor.
 
+`signed_inclusion_window` placerar verifierade DAG-inkluderingar per sekund.
+Ange `window_seconds` och `start_utc_ns` som två exakta UTC-tider i
+nanosekunder för det möjliga startintervallet. `start` och `end` innehåller
+`certificate_height`, `certified_blocks`, `certified_transactions` och
+`rejected_transactions` från kontrollpunkter på samma verifierade kedja.
+Det valfria `certified_time_ns` är kontrollpunktens applikationstid
+`state.protocol.time_ns`.
+
+`certified_mining_window.start_utc_ns` innehåller den lokala väggklockans
+två tidsvärden runt arbetstrådens start. Använd intervallet när den lokala
+klockan är tillförlitlig under provet. Fältet är tomt om klockan gick bakåt vid
+starten. `started_monotonic_ns` avser samma start på den monotona klockan.
+
+I `batches` används en rad per SDK-höjd med `first_position`,
+`sdk_height`, `time_ns`, `blocks`, `applied` och `rejected`. Som alternativ
+kan `pages` innehålla de verifierade JSON-svaren från `protocol.scan_inclusion`
+i positionsordning. Ange då `genesis_hash` i båda kontrollpunkterna och
+`certificate_hash` i `end`. Det senare är blockhashen i slutcertifikatets
+signerade SDK-header, normaliserad till gemener. Alla sidor ska komma från
+just det certifikatet. Analysen slår ihop rader på samma SDK-höjd över
+sidgränser och stämmer av block, utförda och avvisade mot kontrollpunkterna.
+
+Varje sekund är öppen vid början och stängd vid slutet. Om en kontrollpunkt
+saknar tid är kanten okänd. Signerad inkluderingstid och lokal observationstid
+mäts var för sig.
+
 [Forskningsunderlag](../../knowledge/research/dagoblin/README.md).

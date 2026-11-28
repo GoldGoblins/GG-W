@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	cmtjson "github.com/cometbft/cometbft/libs/json"
@@ -164,6 +165,39 @@ func verifyInput(input VerifyInput) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	var holderCredit *protocolOperationReceipt
+	if input.FinancialAccount != nil && input.ExpectedFinancialRegistry != nil &&
+		input.ExpectedFinancialRegistry.Namespace == "operations" && registryExists {
+		var receipt protocolOperationReceipt
+		if err := decodeStrict(registryValue, &receipt); err != nil {
+			return nil, err
+		}
+		if receipt.Schema == protocolHolderFeeReceiptSchema {
+			if !financialAccountExists || input.ExpectedFinancialAccount != receipt.Sender {
+				return nil, errFinancialProtocol
+			}
+			holderCredit = &receipt
+		}
+	}
+	var holderAccrual *uint64
+	if input.FinancialAccount != nil && input.ExpectedFinancialRegistry != nil &&
+		input.ExpectedFinancialRegistry.Namespace == holderFeeNamespace {
+		if input.ExpectedFinancialAccount != input.ExpectedFinancialRegistry.Key || !financialAccountExists {
+			return nil, errFinancialProtocol
+		}
+		balance, ok := economicAmount(financialAccount.Balance)
+		if !ok {
+			return nil, errFinancialProtocol
+		}
+		if !registryExists {
+			registryValue = nil
+		}
+		position, err := holderFeePosition(registryValue, input.State.Protocol.HolderFees, balance)
+		if err != nil {
+			return nil, err
+		}
+		holderAccrual = &position.Accrued
 	}
 	if (input.FinancialBlock == nil) != (input.ExpectedFinancialBlock == "") {
 		return nil, errFinancialReceipt
@@ -381,6 +415,12 @@ func verifyInput(input VerifyInput) (map[string]any, error) {
 				result["financial_registry_value"] = registryValue
 				result["financial_registry_scope"] = "SDK_CERTIFIED_SELECTED_RECORD_NOT_FULL_REGISTRY_OR_HISTORY_REPLAY"
 			}
+		}
+		if holderCredit != nil {
+			result["financial_holder_fee_credit"] = holderCredit
+		}
+		if holderAccrual != nil {
+			result["financial_holder_fee_accrued_atomic"] = strconv.FormatUint(*holderAccrual, 10)
 		}
 		result["financial_receipt_verified"] = input.FinancialReceipt != nil
 		result["financial_producer_verified"] = input.FinancialProducer != nil

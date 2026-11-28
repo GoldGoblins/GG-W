@@ -14,10 +14,12 @@ import http.client
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -31,6 +33,7 @@ from backend.gg_testnet_process import contain
 from backend.gg_native_start import native_pipe_creation_flags
 from backend import gg_native_pipe_lifecycle as native_pipes
 from backend import gg_process_termination as termination
+from backend import gg_native_stop_control as stop_control
 from backend.omni_assets import amount_atomic, format_atomic
 from backend.gg_block_graph import BlockHistory, block_hash, comet_block
 
@@ -41,7 +44,17 @@ QUORUM=3
 COUNT=4
 MAX_TRANSFERS=4096
 SOURCES=PROJECT_ROOT/'support/gg-consensus'
-TOOLS=TOOLS_ROOT/'gg-consensus'
+def _tools_directory():
+    # A CLI may isolate profile data while reusing an explicitly selected,
+    # already installed core. Normal source/receipt/binary checks still apply.
+    selected = os.environ.get('GG_CONSENSUS_TOOLS')
+    path = Path(selected).expanduser() if selected else TOOLS_ROOT/'gg-consensus'
+    if not path.is_absolute() or '..' in path.parts:
+        raise ValueError('GG_CONSENSUS_TOOLS_ABSOLUTE_REQUIRED')
+    return path
+
+
+TOOLS=_tools_directory()
 
 
 def _installed_binary(tools):
@@ -135,6 +148,26 @@ def _validate_binary():
     _binary_stamp=_validate_binary_at(TOOLS,BINARY)
 
 
+def _host_go_target():
+    machine=platform.machine().casefold()
+    goarch={'x86_64':'amd64','aarch64':'arm64','i386':'386','i686':'386',
+            'armv6l':'arm','armv7l':'arm'}.get(machine,machine)
+    goos='windows' if os.name=='nt' else sys.platform
+    if goos=='linux' and (hasattr(sys,'getandroidapilevel') or os.environ.get('TERMUX_VERSION')
+            or '/com.termux/' in os.environ.get('PREFIX','')):
+        goos='android'
+    return goos,goarch
+
+
+def _sdk_patch_receipt_matches(receipt, patches):
+    if 'dependency_patches_sha256' not in receipt:
+        return receipt.get('dependency_patches') == patches
+    if 'dependency_patches' in receipt:
+        return False
+    expected = hashlib.sha256(json.dumps(patches, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+    return receipt['dependency_patches_sha256'] == expected
+
+
 def _validate_binary_at(tools,binary):
     tools=Path(tools);binary=Path(binary)
     path=tools/'build-manifest.json'
@@ -143,13 +176,15 @@ def _validate_binary_at(tools,binary):
     if (binary.is_symlink() or binary.resolve().parent!=tools.resolve()
         or record.get('binary')!=binary.name or _installed_binary(tools)!=binary):
         raise ValueError('GG_CONSENSUS_BINARY_PATH')
+    if (record.get('goos'),record.get('goarch'))!=_host_go_target():
+        raise ValueError('GG_CONSENSUS_BINARY_WRONG_TARGET')
     files=sorted([SOURCES/'go.mod',SOURCES/'go.sum',SOURCES/'toolchain.json',SOURCES/'install_toolchain.py',SOURCES/'sdk_overlay.py',SOURCES/'sdk_patches.json',*SOURCES.glob('*.go')],key=lambda p:p.name)
     entries={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     expected=hashlib.sha256(json.dumps(entries,sort_keys=True,separators=(',',':')).encode()).hexdigest()
     if record.get('schema')!='gg.consensus.build.v1' or record.get('source_sha256')!=expected or record.get('cometbft')!='v0.40.0':
         raise ValueError('GG_CONSENSUS_REBUILD_REQUIRED')
     patches=json.loads((SOURCES/'sdk_patches.json').read_text(encoding='utf-8'))['patches']
-    if record.get('dependency_patches')!=patches:raise ValueError('GG_CONSENSUS_REBUILD_REQUIRED')
+    if not _sdk_patch_receipt_matches(record, patches):raise ValueError('GG_CONSENSUS_REBUILD_REQUIRED')
     digest=hashlib.sha256()
     with binary.open('rb') as incoming:
         for chunk in iter(lambda:incoming.read(1024*1024),b''):digest.update(chunk)
@@ -276,6 +311,10 @@ def _status(index):
     if (info['network']!=_genesis['chain_id'] or info['id'].lower()!=_nodes[index]['node_id']
             or result['validator_info']['address'].lower()!=address):
         raise ValueError('GG_CONSENSUS_NODE_IDENTITY')
+    node=_nodes[index];process=node['process'];attested=node.get('_ready')
+    if stop_control.expected_fields(process):
+        if attested is None or attested.get('process') is not process:raise ValueError('GG_CONSENSUS_READY_REQUIRED')
+        stop_control.mark_ready(process,epoch=node.get('_stop_epoch'))
     return result
 
 
@@ -300,16 +339,26 @@ def _verify(payload):
     return _verify_public(payload,BINARY,_binary_stamp)
 
 
-def _verify_public(payload,binary,stamp):
+def _pack_checked_proof(payload,binary,stamp):
     if not isinstance(payload,dict) or not isinstance(payload.get('genesis'),dict):raise ValueError('GG_CONSENSUS_CERTIFICATE_INVALID')
     if 'committee_trust_path' in payload:raise ValueError('GG_CONSENSUS_REMOTE_TRUST_PATH_FORBIDDEN')
-    public=payload['genesis'].get('schema')=='gg.native.genesis.v7'
     if stamp is not None:
         stat=binary.stat()
         if (stat.st_size,stat.st_mtime_ns)!=stamp:raise ValueError('GG_CONSENSUS_BINARY_CHANGED')
     raw=_pack(payload)
     if len(raw)>256*1024:raise ValueError('GG_CONSENSUS_PROOF_LIMIT')
-    if public:
+    return raw
+
+
+def _verify_public(payload,binary,stamp,*,detached=False):
+    raw=_pack_checked_proof(payload,binary,stamp)
+    public=payload['genesis'].get('schema')=='gg.native.genesis.v7'
+    from backend.gg_owned_public_verification import current
+    context = None if detached else current()
+    if context is not None:
+        payload = json.loads(raw)  # Snapshot before owner callbacks.
+        verified = context._verify_owned(payload, binary, stamp)
+    elif public and not detached:
         from backend.gg_committee_history import history
         owned=history({'genesis':payload['genesis'],'genesis_hash':payload['genesis_hash']},binary,stamp)
         verified=owned.verify(payload)
@@ -322,6 +371,36 @@ def _verify_public(payload,binary,stamp):
             raise ValueError('GG_CONSENSUS_VERIFY_UNAVAILABLE') from None
         if result.returncode or len(result.stdout)>8192:raise ValueError('GG_CONSENSUS_CERTIFICATE_INVALID')
         verified=json.loads(result.stdout)
+    return _checked_proof_result(payload,verified,public=public)
+
+
+def _verify_live_public(read_proof,pin,binary,stamp,*,predecessor=None):
+    """Use the protected journal before reading a time-sensitive local proof."""
+    from backend.gg_committee_history import history
+    context=history(pin,binary,stamp)
+    payload=None
+    def acquire(epoch):
+        nonlocal payload
+        payload=read_proof(epoch)
+        if payload is not None:
+            _pack_checked_proof(payload,binary,stamp)
+            if payload.get('genesis')!=pin['genesis'] or payload.get('genesis_hash')!=pin['genesis_hash']:
+                raise ValueError('GG_FINANCIAL_PROTOCOL_PROOF')
+        return payload
+    if predecessor is None:
+        verified=context.verify_after_journal_read(acquire)
+    else:
+        previous,receive=predecessor
+        _pack_checked_proof(previous,binary,stamp)
+        if previous.get('genesis')!=pin['genesis'] or previous.get('genesis_hash')!=pin['genesis_hash']:
+            raise ValueError('GG_FINANCIAL_PROTOCOL_PROOF')
+        def accept(result):receive(_checked_proof_result(previous,result,public=True))
+        verified=context.verify_after_journal_read(acquire,predecessor=(previous,accept))
+    if verified is None:return None
+    return _checked_proof_result(payload,verified,public=True)
+
+
+def _checked_proof_result(payload,verified,*,public):
     if (not isinstance(verified,dict) or verified.get('verified') is not True
         or verified.get('schema')!='gg.consensus.proof-result.v1'
         or not public and (verified.get('validator_count')!=COUNT or verified.get('quorum_required')!=QUORUM)
@@ -337,6 +416,9 @@ def _verify_public(payload,binary,stamp):
                 or verified.get('committee_trust_scope')!='PINNED_GENESIS_AND_PRECEDING_COMMITTEE_QUORUM_CERTIFICATES'):
             raise ValueError('GG_CONSENSUS_CERTIFICATE_INVALID')
     return verified
+
+
+_verify_public._owned_public_verification_v1 = True
 
 
 def _proof_payload(state,header):
@@ -470,13 +552,16 @@ def _launch(index):
                'rpc_port':node['rpc_port'],'p2p_port':node['p2p_port'],
                'peers':[{'id':other['node_id'],'port':other['p2p_port']} for i,other in enumerate(_nodes) if i!=index]}
     flags=native_pipe_creation_flags()
-    process=subprocess.Popen([str(BINARY)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
-                             cwd=node['root'],env=_environment(),creationflags=flags)
-    node['process']=process;node['_ready']=None;node['ownership_provider']='UNVERIFIED'
+    epoch=object()
+    launch=stop_control.popen if os.name=='nt' else subprocess.Popen
+    process=launch([str(BINARY)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+        cwd=node['root'],env=_environment(),creationflags=flags,**({'epoch':epoch} if os.name=='nt' else {}))
+    node['process']=process;node['_ready']=None;node['_stop_epoch']=epoch;node['ownership_provider']='UNVERIFIED'
     try:
         node['lease']=contain(process)
         expected={'schema':'gg.consensus.ready.v1','chain_id':_genesis['chain_id'],'node_id':node['node_id'],
                   'pid':process.pid,'rpc_port':node['rpc_port'],'p2p_port':node['p2p_port']}
+        expected.update(stop_control.expected_fields(process))
         threading.Thread(target=_read_ready,args=(node,process,expected),name='GG-owned-node-ready',daemon=True).start()
         raw=_pack(bootstrap)
         if len(raw)>65536:raise ValueError('GG_CONSENSUS_BOOTSTRAP_LIMIT')
@@ -498,8 +583,12 @@ def _stop_process(index):
     if process is not None:
         deadline=time.monotonic()+7
         try:
-            if not termination.process_terminal(process):process.terminate()
-            termination.wait_process_terminal(process,min(4,max(0,deadline-time.monotonic())))
+            controlled=stop_control.stop_and_wait(process,epoch=node.get('_stop_epoch'))
+            if not controlled:
+                if not termination.process_terminal(process):process.terminate()
+                termination.wait_process_terminal(process,min(4,max(0,deadline-time.monotonic())))
+        except stop_control.NativeStopControlError as error:
+            raise ValueError('GG_CONSENSUS_STOP_FAILED') from error
         except (OSError,subprocess.TimeoutExpired):
             try:
                 if not termination.process_terminal(process):process.kill()
@@ -517,7 +606,8 @@ def _stop_process(index):
             if stream is not None:
                 try:stream.close()
                 except (OSError,ValueError):errors.append('pipe')
-    node['process']=None;node['lease']=None;node['_ready']=None
+        stop_control.close_after_terminal(process,epoch=node.get('_stop_epoch'))
+    node['process']=None;node['lease']=None;node['_ready']=None;node.pop('_stop_epoch',None)
     if errors:raise ValueError('GG_CONSENSUS_STOP_CLEANUP_FAILED')
 
 

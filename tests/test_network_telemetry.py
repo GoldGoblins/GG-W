@@ -176,6 +176,30 @@ def worker_fixture(directory):
                 dag_revision_reads=revisions.call_count;dag_graph_copies=copies.call_count
             finally:runtime.close()
     finally:owned_dag.stop()
+    from types import SimpleNamespace
+    from backend import lan_dag_runtime, local_node_observation
+    owned_version=[1]
+    copied=[]
+    desktop_packets=[]
+    def protocol_snapshot():
+        copied.append(owned_version[0])
+        return {'state':'RUNNING','protocol_network':{'active':True,'connection_generation':2},
+                'certified_blocks':str(owned_version[0])}
+    desktop=SimpleNamespace(active=True,snapshot=protocol_snapshot,
+                             telemetry_revision=lambda:('DESKTOP_PROTOCOL',2,owned_version[0]))
+    reader=SimpleNamespace(view=lambda:{'local_node_sources':{}})
+    with patch.object(lan_dag_runtime,'active_manager',return_value=None), \
+         patch.object(local_node_observation,'source_reader',return_value=reader):
+        runtime=NetworkTelemetryRuntime(owned_protocol=lambda:desktop)
+        runtime.updated.connect(lambda raw:desktop_packets.append(json.loads(raw)))
+        try:
+            runtime.set_view('DAG');pump(120)
+            assert copied==[1],copied
+            assert desktop_packets[-1]['local_node_sources']['desktop_protocol'] is True
+            owned_version[0]=2;pump(100)
+            assert copied==[1,2],copied
+            assert desktop_packets[-1]['parallel_dag']['certified_blocks']=='2'
+        finally:runtime.close()
     report={'status':'PASS','source_thread_is_gui':False,'maximum_inflight':maximum,
             'queued_notifications_when_gui_blocked':1,'coalesced_actual_reads':coalesced_reads,
             'slow_source_maximum_inflight':max_active,'slow_source_reads':len(slow_calls),
@@ -350,6 +374,44 @@ ApplicationWindow {id:shell;width:1100;height:700;visible:true
         assert js('networkState.parallel_dag.state')=='STOPPED'
         patch({'network_page':'DAG','observed_monotonic':102,'parallel_dag':cli})
         assert js('networkState.parallel_dag.state')=='STOPPED','Late queued CLI data must not resurrect a closed source'
+
+        foreign=deepcopy(cli)
+        foreign['observation'].update(stale=False,source_handle='external-cli',publication_sequence=4)
+        foreign['own_financial_accounts']=[{'profile':'Foreign CLI'}]
+        catalog={'view_available':True,'selection':'AUTOMATIC','selected_handle':'external-cli',
+                 'desktop_source_observed_at':104}
+        patch({'network_page':'DAG','observed_monotonic':104,'local_node_sources':catalog,'parallel_dag':foreign})
+        history=deepcopy(foreign)
+        history.update(state='STOPPED',environment='TESTNET',mode='FINANCIAL_SDK_CERTIFIED_VIEW',
+                       certified_transactions='562838')
+        history['observation'].update(historical=True,stale=True,publication_sequence=5)
+        history_catalog={**catalog,'state':'SELECTED'}
+        patch({'network_page':'DAG','observed_monotonic':104.1,'local_node_sources':history_catalog,'parallel_dag':history})
+        assert js('networkState.parallel_dag.certified_transactions')=='562838'
+        patch({'network_page':'DAG','observed_monotonic':104.2,'local_node_sources':history_catalog,
+               'parallel_dag':{'state':'STOPPED','chain_id':'','mode':'LOCAL_PARALLEL_PROPOSAL_DAG'}})
+        assert js('networkState.parallel_dag.certified_transactions')=='562838','A lab packet cannot replace its own catalog\'s selected history'
+        desktop={'state':'RUNNING','mode':'FINANCIAL_SDK_CERTIFIED_VIEW','chain_id':foreign['chain_id'],
+                 'lan_setup':{'active':True},'protocol_network':{'active':True,'node_role':'VALIDATOR'},
+                 'own_financial_accounts':[{'profile':'Desktop owner'}]}
+        owned_catalog={**catalog,'desktop_protocol':True,'view_available':False,'desktop_source_observed_at':105,
+                       'desktop_protocol_generation':1}
+        patch({'network_page':'DAG','observed_monotonic':105,'local_node_sources':owned_catalog,'parallel_dag':desktop})
+        assert js('networkState.parallel_dag.own_financial_accounts[0].profile')=='Desktop owner'
+        assert js('networkState.parallel_dag.observation===undefined') and not dag.property('observerReadOnly')
+        assert not dag.findChild(QQuickItem,'dagStart').isVisible() and not dag.findChild(QQuickItem,'dagStop').isVisible()
+        full({**deepcopy(initial),'local_node_sources':catalog,'parallel_dag':foreign})
+        assert js('networkState.parallel_dag.own_financial_accounts[0].profile')=='Desktop owner'
+        replacement={**desktop,'own_financial_accounts':[{'profile':'Reconnected Desktop owner'}]}
+        new_owner={**owned_catalog,'desktop_source_observed_at':106,'desktop_protocol_generation':2}
+        patch({'network_page':'DAG','observed_monotonic':106,'local_node_sources':new_owner,'parallel_dag':replacement})
+        full({**deepcopy(initial),'local_node_sources':owned_catalog,'parallel_dag':desktop})
+        assert js('networkState.parallel_dag.own_financial_accounts[0].profile')=='Reconnected Desktop owner'
+        released={**catalog,'desktop_source_observed_at':107}
+        patch({'network_page':'DAG','observed_monotonic':107,'local_node_sources':released,'parallel_dag':foreign})
+        assert js('networkState.parallel_dag.own_financial_accounts[0].profile')=='Foreign CLI' and dag.property('observerReadOnly')
+        full({**deepcopy(initial),'local_node_sources':owned_catalog,'parallel_dag':desktop})
+        assert js('networkState.parallel_dag.own_financial_accounts[0].profile')=='Foreign CLI'
         hub.setProperty('page','WALLET');QTest.qWait(30)
         assert host.views[-1]==''
         assert host.calls==0
@@ -368,7 +430,8 @@ ApplicationWindow {id:shell;width:1100;height:700;visible:true
 class NetworkTelemetryTests(unittest.TestCase):
     def check_fixture(self,kind):
         with tempfile.TemporaryDirectory(prefix='gg-network-observer-fixture-') as directory:
-            env=os.environ.copy();env.update(QT_QPA_PLATFORM='offscreen',QT_QUICK_BACKEND='software',QT_QUICK_CONTROLS_STYLE='Basic',GG_DESKTOP_STATE_ROOT=str(Path(directory)/'state'),GG_DESKTOP_DATA_ROOT=str(Path(directory)/'data'))
+            env=os.environ.copy();env.update(QT_QPA_PLATFORM='offscreen',QT_QUICK_BACKEND='software',QT_QUICK_CONTROLS_STYLE='Basic',GG_DESKTOP_STATE_ROOT=str(Path(directory)/'state'),GG_DESKTOP_DATA_ROOT=str(Path(directory)/'data'),
+                XDG_DATA_HOME=str(Path(directory)/'share'),XDG_CACHE_HOME=str(Path(directory)/'cache'))
             result=subprocess.run([sys.executable,'-X','utf8','-B',str(Path(__file__).resolve()),'--'+kind,directory],cwd=ROOT,env=env,capture_output=True,text=True,encoding='utf-8',timeout=25)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             print(result.stdout.strip())

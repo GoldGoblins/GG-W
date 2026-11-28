@@ -226,6 +226,15 @@ func TestOwnedRegistryRejectsChangedParentRulesBoundsAndOrdinaryReaderForgery(t 
 	if err != nil {
 		t.Fatal(err)
 	}
+	foreignEmpty := other.root.link
+	if validProtocolRegistryLink(foreignEmpty, tree.rules, tree.rulesHash) {
+		t.Fatal("foreign namespace empty link accepted")
+	}
+	foreignRoot := tree
+	foreignRoot.root = other.root
+	if _, _, err := foreignRoot.get(ctx, decoded.Key); !errors.Is(err, errProtocolRegistry) {
+		t.Fatal("foreign namespace root answered absence", err)
+	}
 	other.root = tree.root
 	if _, _, _, err := other.load(ctx, other.root, "", ""); err == nil {
 		t.Fatal("new valid namespace accepted old checked node")

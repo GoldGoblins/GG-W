@@ -195,6 +195,8 @@ def request(op: str, *, timeout: float = 8, **parameters) -> dict:
     if os.name == "nt":
         from backend.windows_vision import request as windows_request
         return windows_request(op, timeout=timeout, **parameters)
+    if parameters.pop('target','screen')!='screen':
+        raise RuntimeError('Desktop-window capture is currently supported on Windows; select screen explicitly here.')
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(timeout)
         sock.connect(str(ram_root() / "capture.sock"))
@@ -286,7 +288,15 @@ def image_parts(observation: dict, *, sequence: bool = False, crop: list[int] | 
             meta["timeline"][0].update(width=w, height=h)
         source_size = meta.get("source_size")
         position = meta.get("source_position") or [0, 0]
-        if source_size and original_width and original_height:
+        if meta.get('target')=='desktop' and source_size and original_width and original_height:
+            mapping=meta.get('image_to_window')
+            if not isinstance(mapping,dict):raise ValueError('Missing app-local image mapping')
+            sx,sy=mapping['scale'];ox,oy=mapping['offset']
+            scale_x,scale_y=source_size[0]/original_width,source_size[1]/original_height
+            meta['image_to_window']={**mapping,'scale':[sx*scale_x,sy*scale_y],
+                'offset':[ox+crop_x*scale_x*sx,oy+crop_y*scale_y*sy]}
+            meta.pop('image_to_monitor',None)
+        elif source_size and original_width and original_height:
             scale_x, scale_y = source_size[0] / original_width, source_size[1] / original_height
             meta["image_to_monitor"] = {
                 "coordinate_space": meta.get("source_coordinate_space",
@@ -297,6 +307,10 @@ def image_parts(observation: dict, *, sequence: bool = False, crop: list[int] | 
         parts.append({"type": "image", "mimeType": "image/jpeg", "data": base64.b64encode(data).decode()})
         sensitive_ui_guard.require_capture_allowed(guard_token)
         return parts
+    if meta.get('target')=='desktop':
+        meta['source_to_window']=meta.pop('image_to_window',None)
+        meta['sequence_coordinate_space']='Contact-sheet previews; request frame for app-local pointer coordinates.'
+        parts[0]['text']=json.dumps(meta,ensure_ascii=False)
     for first in range(0, len(frames), 25):
         group = frames[first:first + 25]
         columns = min(5, len(group))

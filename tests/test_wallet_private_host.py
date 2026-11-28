@@ -1,6 +1,6 @@
 """Fresh host/QML privacy verification using public BIP39 vectors only.
 
-No real host startup, node, network, user state, pixel capture or random phrase.
+No real host startup, node, network, user state or random phrase.
 """
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('QT_QUICK_BACKEND', 'software')
-from PySide6.QtCore import QObject, QPointF, Qt, QTimer, QUrl
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QObject, QPointF, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QImage
 from PySide6.QtQml import QQmlComponent, QQmlEngine, QQmlExpression, qmlContext
-from PySide6.QtQuick import QQuickItem
+from PySide6.QtQuick import QQuickItem, QQuickWindow
 from PySide6.QtTest import QSignalSpy, QTest
 
 from backend import omni_assets as store, sensitive_ui_guard as guard
@@ -109,17 +109,23 @@ class PrivateHostTests(unittest.TestCase):
             self.assertEqual(self.host._desk_item_label(Item(Item(**props), text='public fixture descendant')), '')
 
     def test_qml_capture_fences_active_and_changed_epoch_before_save_without_pixels(self):
-        class Result:
-            def __init__(self): self.saved=0
+        class Result(QObject):
+            ready = Signal()
+
+            def __init__(self):
+                super().__init__()
+                self.saved=0
+
             def saveToFile(self, path): self.saved+=1; return True
         class Content:
             def __init__(self, before=None): self.result=Result(); self.before=before; self.calls=0
-            def grabToImage(self, callback):
+            def grabToImage(self):
                 self.calls+=1
                 def deliver():
                     if self.before: self.before()
-                    callback(self.result)
-                QTimer.singleShot(0, deliver); return True
+                    self.result.ready.emit()
+                QTimer.singleShot(0, deliver)
+                return self.result
         with patch.object(ChatSurfaceHost, '_desk_content_item', return_value=Content()) as getter:
             guard.enter('public-test')
             self.assertFalse(self.host._desk_grab_qml('unused-public-path')); getter.assert_not_called()
@@ -138,6 +144,40 @@ class PrivateHostTests(unittest.TestCase):
         self.assertEqual(content.result.saved, 1)
         self.app.processEvents()
         self.assertFalse(any(timer.isActive() for timer in self.host.findChildren(QTimer)))
+
+    def test_scene_capture_timeout_drops_the_late_frame(self):
+        class DeferredFrame(QObject):
+            ready = Signal()
+
+            def grabToImage(self):
+                return self
+
+        content = DeferredFrame()
+        path = Path(self.temp.name) / "timed-out.png"
+        with patch.object(ChatSurfaceHost, "_desk_content_item", return_value=content):
+            self.assertFalse(self.host._desk_grab_qml(str(path)))
+        with patch.object(content, "saveToFile", create=True) as save:
+            content.ready.emit()
+            save.assert_not_called()
+        self.assertFalse(path.exists())
+
+    def test_scene_capture_uses_the_real_qt_grab_result(self):
+        engine = QQmlEngine()
+        scene = QQmlComponent(engine)
+        scene.setData(b'import QtQuick\nWindow { width: 96; height: 64; visible: true; '
+                      b'Rectangle { anchors.fill: parent; color: "#287876" } }', QUrl())
+        window = scene.create()
+        self.assertIsInstance(window, QQuickWindow)
+        self.host._qml_root = window
+        path = Path(self.temp.name) / "public-scene.png"
+        try:
+            self.app.processEvents()
+            self.assertTrue(self.host._desk_grab_qml(str(path)))
+            image = QImage(str(path))
+            self.assertEqual((image.width(), image.height()), (96, 64))
+            self.assertEqual(image.pixelColor(48, 32), QColor("#287876"))
+        finally:
+            window.close()
 
     def test_real_wallet_actions_embeds_private_wizard_and_completes_public_address_handoff(self):
         vector = patch.object(mnemonic._bip39(), 'generate', return_value=PHRASE)

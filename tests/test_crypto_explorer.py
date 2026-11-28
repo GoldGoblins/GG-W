@@ -4,9 +4,17 @@ import json
 from pathlib import Path
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 from backend import crypto_explorer as market,omni_assets as assets,omni_rpc,omni_wallet,omni_lab
+from backend import gg_dagoblin_explorer as dagoblin
+from backend.gg_financial_wire import intent_id
+from backend.gg_node_store import pack
+from backend.gg_protocol_light import LightProtocolNode
+from backend.gg_protocol_node import OwnedProtocolNode
+from backend.gg_protocol_runtime import ProtocolRuntime
+from tests.test_financial_general_clients import public_key
 
 SOL=market.SOL
 
@@ -256,6 +264,117 @@ assert.deepEqual(Array.from(c.apply(rows,{sort:'price',currency:'BNB'}),r=>r.id)
         chain='bip122:000000000019d6689c085ae165831e93';account=assets.account(chain,valid[0]);data={'address':valid[0],'chain_stats':{'funded_txo_sum':150000000,'spent_txo_sum':50000000},'mempool_stats':{'funded_txo_sum':0,'spent_txo_sum':100}}
         with patch.object(omni_rpc,'_text',return_value='000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'),patch.object(omni_rpc,'_json',return_value=data):result=omni_rpc.balance(chain+'/native:BTC',account)
         self.assertEqual(result['quantity'],'1');self.assertEqual(result['pending_atomic'],'-100');self.assertEqual(result['balance_scope'],'CONFIRMED')
+
+
+class LightReceiptExplorerTests(unittest.TestCase):
+    locator_path = '/gg/financial-dag/find-receipt'
+    discovery_path = '/gg/financial-dag/recent-blocks'
+
+    def setUp(self):
+        self.pin = {'genesis_hash': 'a' * 64, 'genesis': {'protocol': {'environment': 'TESTNET'}}}
+        self.state = {'height': 49, 'state_root': 'b' * 64, 'financial_dag': {'blocks': '8'}}
+        self.core = {**self.pin, 'state': self.state}
+        self.block = 'c' * 64
+        self.summary = {'transactions': 1, 'applied': 1, 'rejected': 0}
+        self.payment = {'body': {'sender': public_key(101).pubkey().hex(),
+                                'recipient': public_key(102).pubkey().hex(), 'amount_atomic': '9'}}
+        self.transaction = intent_id(pack(self.payment))
+        self.selector = {'block': self.block, 'index': 0, 'transaction_id': self.transaction}
+        self.receipt = {'financial_receipt': {'payment': self.payment,
+            'context': {'block_hash': self.block, 'order_index': '8'}, 'summary': self.summary}}
+        self.verified_receipt = {'financial_receipt_verified': True,
+                                 'financial_receipt': {'outcome': 'APPLIED', 'fee_atomic': '515'}}
+        self.verified_block = {'financial_block_verified': True, 'financial_block': {
+            'context': {'order_index': '8'}, 'summary': self.summary, 'creator': {'key': 'd' * 64}}}
+        self.node = SimpleNamespace(anchor=self.pin, role='LIGHT', _node=object(), process_ready=lambda: True,
+            snapshot=lambda: {'connection_state': 'CONNECTED'}, certified_state=lambda: self.core,
+            selected_verification=Mock(return_value=(self.receipt, self.verified_receipt)),
+            original_core=Mock(return_value=pack({'body': {'payments': [self.payment]}})))
+        relay = OwnedProtocolNode.__new__(OwnedProtocolNode)
+        self.native_query = Mock()
+        relay._query = self.native_query
+        session = object()
+        relay_runtime = SimpleNamespace(node=relay, _relay_session=session, _check_relay_session=Mock())
+        self.node._call = Mock(side_effect=lambda request: ProtocolRuntime._relay_request(
+            relay_runtime, relay, 'e' * 64, request, session))
+        self.node._query = LightProtocolNode._query.__get__(self.node)
+        self.runtime = SimpleNamespace(node=self.node, _cancel=SimpleNamespace(is_set=lambda: False))
+
+    def lookup(self, cursor=None):
+        args = {'transaction_id': self.transaction}
+        if cursor is not None:
+            args['cursor'] = cursor
+        return dagoblin.query(self.runtime, 'transaction', args)
+
+    def locator_page(self, *, match=None, next_start=None):
+        return {'schema': 'gg.financial.history-find.v1', 'height': 49, 'state_root': self.state['state_root'],
+                'match': match, 'next_start': next_start}
+
+    def test_light_locator_hit_still_requires_exact_sdk_receipt(self):
+        self.native_query.return_value = self.locator_page(match={'block': self.block, 'index': 0})
+        result = self.lookup()
+
+        self.native_query.assert_called_once_with(self.locator_path, 49,
+            pack({'start': '8', 'transaction_id': self.transaction}))
+        self.node.selected_verification.assert_called_once_with('receipt', self.selector, packet=self.core)
+        self.node.original_core.assert_not_called()
+        self.assertEqual(result['certificate_height'], 50)
+        self.assertEqual(result['transaction']['transaction_id'], self.transaction)
+        self.assertEqual(result['transaction']['verification'], 'SDK_VERIFIED_RECEIPT')
+        self.assertEqual(result['transaction']['fee_atomic'], '515')
+
+        self.node.selected_verification.return_value = (self.receipt, {'financial_receipt_verified': False})
+        with self.assertRaisesRegex(ValueError, 'GG_SCAN_RECEIPT_INVALID'):
+            self.lookup()
+        self.node.original_core.assert_not_called()
+
+    def test_light_locator_miss_or_old_relay_scans_newest_certified_positions(self):
+        discover = {'schema': 'gg.financial.recent-blocks.v1', 'height': 49, 'state_root': self.state['state_root'],
+                    'blocks': [{'index': str(n), 'block': self.block if n == 8 else f'{n:064x}'}
+                               for n in range(5, 9)]}
+        for first in (self.locator_page(), ValueError('GG_PROTOCOL_RELAY_QUERY')):
+            with self.subTest(locator_response=first):
+                self.native_query.reset_mock(side_effect=True)
+                self.node.selected_verification.reset_mock(side_effect=True)
+                self.node.original_core.reset_mock()
+                self.native_query.side_effect = [first, discover]
+                self.node.selected_verification.side_effect = [({}, self.verified_block),
+                                                               (self.receipt, self.verified_receipt)]
+
+                result = self.lookup('r:2')
+
+                self.assertEqual(self.native_query.call_args_list, [
+                    call(self.locator_path, 49, pack({'start': '2', 'transaction_id': self.transaction})),
+                    call(self.discovery_path, 49, pack({'start': '5', 'limit': 4})),
+                ])
+                self.assertEqual(self.node.selected_verification.call_args_list, [
+                    call('block', self.block, packet=self.core), call('receipt', self.selector, packet=self.core),
+                ])
+                self.assertEqual(self.node.original_core.call_args.args, (self.block,))
+                self.assertEqual(result['transaction']['verification'], 'SDK_VERIFIED_RECEIPT')
+
+    def test_light_locator_cursor_stays_inside_the_certified_range(self):
+        self.native_query.return_value = self.locator_page(next_start='5')
+        result = self.lookup()
+        self.assertEqual((result['state'], result['next_cursor']), ('PARTIAL', 'r:5'))
+
+        self.native_query.return_value = self.locator_page(next_start='2')
+        result = self.lookup(result['next_cursor'])
+        self.assertEqual((result['state'], result['next_cursor']), ('PARTIAL', 'r:2'))
+        self.native_query.assert_called_with(self.locator_path, 49,
+            pack({'start': '5', 'transaction_id': self.transaction}))
+
+        for start in ('2', '9', '18446744073709551615'):
+            with self.subTest(next_start=start):
+                self.native_query.return_value = self.locator_page(next_start=start)
+                with self.assertRaisesRegex(ValueError, 'GG_SCAN_RECEIPT_SEARCH_INVALID'):
+                    self.lookup(result['next_cursor'])
+        self.native_query.reset_mock()
+        with self.assertRaisesRegex(ValueError, 'GG_SCAN_CURSOR'):
+            self.lookup('r:9')
+        self.native_query.assert_not_called()
+        self.node.selected_verification.assert_not_called()
+        self.node.original_core.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

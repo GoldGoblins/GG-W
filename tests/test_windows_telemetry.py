@@ -12,6 +12,13 @@ from backend import windows_telemetry as metrics
 
 
 class WindowsTelemetryTests(unittest.TestCase):
+    def setUp(self):
+        gpu = patch.object(metrics.windows_gpu_telemetry, "snapshot", return_value={
+            "gpu_busy": None, "gpus": [], "gpu_processes": [],
+            "gpu_sample": {"sampled_at": None, "status": "UNAVAILABLE", "error": None}})
+        gpu.start()
+        self.addCleanup(gpu.stop)
+
     def test_io_rate_is_held_between_counter_reads_and_handles_reset(self):
         clock = [10.0]
         with patch.multiple(metrics, _previous_io=None, _last_pulse_at=None, _probe_cache={},

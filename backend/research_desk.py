@@ -271,6 +271,17 @@ def _db(root: Path | None = None) -> Iterator[sqlite3.Connection]:
             valid_until TEXT NOT NULL, observed_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS wb_source_history ON wb_source_events(source_id,id);
+        CREATE TABLE IF NOT EXISTS method_lessons (
+            method_id TEXT PRIMARY KEY REFERENCES methods(id) ON DELETE CASCADE,
+            context_identity TEXT UNIQUE NOT NULL, before_text TEXT NOT NULL,
+            after_text TEXT NOT NULL, limitations TEXT NOT NULL, regression_case TEXT NOT NULL,
+            source_id TEXT NOT NULL, source_version TEXT NOT NULL, method_binding TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS method_retirements (
+            method_id TEXT PRIMARY KEY REFERENCES methods(id) ON DELETE CASCADE,
+            reason TEXT NOT NULL, retired_at TEXT NOT NULL
+        );
         """
     )
     _TRANSACTION.connection = connection
@@ -433,6 +444,8 @@ def snapshot() -> dict[str, Any]:
             if method['status'] == 'VERIFIED' and not tested:
                 method['status'] = 'PROPOSED'
             method['verification_level'] = 'FIXTURE_TESTED' if tested else 'INDEPENDENT_TEST_REQUIRED'
+            from backend import research_lessons
+            research_lessons.enrich(method, connection)
         for skill in skills:
             if skill['status'] == 'VERIFIED':
                 skill['status'] = 'STRUCTURE_CHECKED'
@@ -578,7 +591,7 @@ def ingest_source(payload: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"schema": SCHEMA, "status": "SOURCE_INGESTED", "source_id": source_id, "sha256": source_sha, "memory_id": memory_id}
 
 
-def add_method(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+def add_method(payload: dict[str, Any] | None = None, *, context_identity: str = '') -> dict[str, Any]:
     data = payload if isinstance(payload, dict) else {}
     name = _scrub(data.get("name") or "Unnamed method", 120)
     trigger = _scrub(data.get("trigger") or data.get("trigger_text") or "", 300)
@@ -589,10 +602,18 @@ def add_method(payload: dict[str, Any] | None = None) -> dict[str, Any]:
     status = str(data.get("status") or "PROPOSED").upper()
     if status not in {"PROPOSED", "RETIRED"}:
         status = "PROPOSED"
-    method_id = _id("method", name + "\n" + trigger + "\n" + _json(steps))
+    identity = name + "\n" + trigger + "\n" + _json(steps)
+    if context_identity:
+        if not re.fullmatch('[0-9a-f]{64}', context_identity):
+            raise ValueError('METHOD_CONTEXT_IDENTITY_INVALID')
+        identity += '\nlesson:' + context_identity
+    method_id = _id("method", identity)
     with _LOCK, _db() as connection:
         connection.execute(
-            "INSERT OR REPLACE INTO methods VALUES(?,?,?,?,?,?,?,?,?)",
+            """INSERT INTO methods VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+               name=excluded.name,trigger_text=excluded.trigger_text,steps_json=excluded.steps_json,
+               proof=excluded.proof,source_id=excluded.source_id,status=excluded.status,
+               uses=excluded.uses,created_at=excluded.created_at""",
             (method_id, name, trigger, _json(steps), proof, source_id, status, 0, _now()),
         )
         connection.execute('DELETE FROM method_tests WHERE method_id=?', (method_id,))
@@ -603,6 +624,9 @@ def match_methods(query: str, limit: int = 6) -> list[dict[str, Any]]:
     wanted = _tokens(query)
     with _LOCK, _db() as connection:
         rows = _rows(connection, "methods", 96)
+        from backend import research_lessons
+        for row in rows:
+            research_lessons.enrich(row, connection)
     ranked: list[tuple[int, dict[str, Any]]] = []
     for row in rows:
         if row.get("status") == "RETIRED":

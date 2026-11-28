@@ -43,6 +43,7 @@ källkodsgranskning. Det är inte en fullständig formell revision av alla syste
 
 | Underlag | Innehåll |
 |---|---|
+| [Kaspa, Solana, Sui och Bitchat](network-and-offline-comparison-2026-11-15.md) | Aktuella referenser, rollkostnad, offline/GSM/radio och jämförbara mätkrav; inga påhittade prestandavinster. |
 | [Kaspa, GHOSTDAG och DAGKnight](kaspa-ghostdag-dagknight.md) | Versionsbunden algoritm-, kod- och antagandegranskning; öppna luckor. |
 | [Verktyg och kodgranskning](tooling-code-audit.md) | Faktisk Ghidra-/LLVM-/disassemblyanvändning, omfattning och kostnad. |
 | [Grannar, Merklebevis och säkerhet](security-neighbor-merkle.md) | Hotmodell, motexempel, sampling, nätkostnad och riktiga mikromätningar. |

@@ -12,8 +12,12 @@ SOURCE = Path(__file__).resolve().parent
 
 def default_home():
     if os.name == 'nt':
-        return Path(os.environ.get('LOCALAPPDATA', Path.home()/'AppData/Local'))/'GoldGoblins/gg-terminal'
-    return Path(os.environ.get('XDG_DATA_HOME', Path.home()/'.local/share'))/'goldgoblins/gg-terminal'
+        fallback = Path.home()/'AppData/Local'
+        base = Path(os.environ.get('LOCALAPPDATA') or fallback).expanduser()
+        return (base if base.is_absolute() else fallback)/'GoldGoblins/gg-terminal'
+    fallback = Path.home()/'.local/share'
+    base = Path(os.environ.get('XDG_DATA_HOME') or fallback).expanduser()
+    return (base if base.is_absolute() else fallback)/'goldgoblins/gg-terminal'
 
 
 def install(target, wallet_signing=False):

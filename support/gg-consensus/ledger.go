@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	abci "github.com/cometbft/cometbft/abci/types"
 )
@@ -193,9 +194,17 @@ func (walk *jsonNameWalk) value(depth int) error {
 				return errors.New("GG_JSON_OBJECT_LIMIT")
 			}
 			first, last := walk.quoted()
+			key := walk.raw[first+1 : last-1]
 			var name string
-			if json.Unmarshal(walk.raw[first:last], &name) != nil {
-				return errors.New("GG_JSON_KEY")
+			if bytes.IndexByte(key, '\\') < 0 && utf8.Valid(key) {
+				name = string(key)
+			} else {
+				// Escapes and invalid UTF-8 can alias another decoded key.
+				var decoded string
+				if json.Unmarshal(walk.raw[first:last], &decoded) != nil {
+					return errors.New("GG_JSON_KEY")
+				}
+				name = decoded
 			}
 			if seen[name] {
 				return errors.New("GG_JSON_DUPLICATE_KEY")
@@ -562,7 +571,7 @@ func validateState(state State, genesis Genesis, anchor string) error {
 		if publicFinancialProtocol(genesis) {
 			schema = "gg.native.state.v6"
 		}
-		if state.FinancialDAG == nil || state.Height < 0 || validateFinancialCommitment(*state.FinancialDAG, genesis, anchor) != nil ||
+		if state.FinancialDAG == nil || state.Height < 0 || validateFinancialCommitment(*state.FinancialDAG, genesis, anchor, stateSupplyRules(state.Protocol)) != nil ||
 			state.FinancialDAG.Checkpoint > uint64(state.Height) || state.FinancialDAG.AccountRoot != state.AccountRoot {
 			return errors.New("GG_STATE_FINANCIAL_DAG")
 		}
@@ -572,7 +581,7 @@ func validateState(state State, genesis Genesis, anchor string) error {
 	accountShape := len(state.Accounts) == 4 && state.AccountTree == nil
 	if generalFinancialAccounts(genesis) {
 		accountShape = state.Accounts == nil && state.FinancialDAG != nil && state.FinancialDAG.AccountTree != nil &&
-			validateFinancialAccountRoot(state.AccountTree, genesis, anchor, state.FinancialDAG.Applied) == nil &&
+			validateFinancialAccountRoot(state.AccountTree, genesis, anchor, state.FinancialDAG.Applied, stateSupplyRules(state.Protocol)) == nil &&
 			*state.AccountTree == *state.FinancialDAG.AccountTree && state.AccountRoot == state.AccountTree.Hash
 	}
 	supplyShape := state.SupplyAtomic == genesis.SupplyAtomic
@@ -695,19 +704,20 @@ type persisted struct {
 
 type Ledger struct {
 	abci.BaseApplication
-	mu           sync.RWMutex
-	genesis      Genesis
-	anchor       string
-	state        State
-	staged       *State
-	history      []State
-	file         string
-	dag          *DagExecution
-	stagedDag    *DagExecution
-	store        dagPersistence
-	segmented    dagSegmentedApplication
-	financial    financialApplication
-	payloadSlots chan struct{}
+	mu                     sync.RWMutex
+	genesis                Genesis
+	anchor                 string
+	state                  State
+	staged                 *State
+	history                []State
+	file                   string
+	dag                    *DagExecution
+	stagedDag              *DagExecution
+	store                  dagPersistence
+	segmented              dagSegmentedApplication
+	financial              financialApplication
+	payloadSlots           chan struct{}
+	liveFinancialInclusion func(context.Context, *abci.RequestQuery, State) *abci.ResponseQuery
 }
 
 func newLedger(genesis Genesis, anchor, root string) (*Ledger, error) {
@@ -1076,6 +1086,43 @@ func (app *Ledger) stateAt(height int64) (State, error) {
 }
 
 func (app *Ledger) Query(ctx context.Context, request *abci.RequestQuery) (*abci.ResponseQuery, error) {
+	if request.Path == "/gg/financial-dag/payment-volume" {
+		var selector financialVolumeSelector
+		if request.Height <= 0 || len(request.Data) > 176 || decodeStrict(request.Data, &selector) != nil || !bytes.Equal(request.Data, canonical(selector)) {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_HISTORY_QUERY"}, nil
+		}
+		if ctx.Err() != nil || !app.mu.TryRLock() {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_LIVE_HISTORY_UNAVAILABLE"}, nil
+		}
+		reader, ok := app.financial.(interface {
+			PaymentVolume(context.Context, State, financialVolumeSelector) (financialVolumePage, error)
+		})
+		state, stateErr := app.stateAt(request.Height)
+		app.mu.RUnlock()
+		if !ok || stateErr != nil {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_LIVE_HISTORY_UNAVAILABLE"}, nil
+		}
+		page, err := reader.PaymentVolume(ctx, state, selector)
+		if err != nil {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_VOLUME_UNAVAILABLE", Height: state.Height}, nil
+		}
+		return &abci.ResponseQuery{Value: canonical(page), Height: state.Height}, nil
+	}
+	if request.Path == "/gg/financial-dag/inclusion" {
+		if ctx.Err() != nil || !app.mu.TryRLock() {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_LIVE_HISTORY_UNAVAILABLE"}, nil
+		}
+		query := app.liveFinancialInclusion
+		var state State
+		if query != nil && request.Height > 0 {
+			state, _ = app.stateAt(request.Height)
+		}
+		app.mu.RUnlock()
+		if query == nil {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_LIVE_HISTORY_UNAVAILABLE"}, nil
+		}
+		return query(ctx, request, state), nil
+	}
 	if request.Path == "/gg/protocol/local-history-status" {
 		if ctx.Err() != nil || request.Height != 0 || len(request.Data) != 0 || !app.mu.TryRLock() {
 			return &abci.ResponseQuery{Code: 3, Log: "GG_LOCAL_HISTORY_STATUS_UNAVAILABLE"}, nil
@@ -1145,15 +1192,47 @@ func (app *Ledger) Query(ctx context.Context, request *abci.RequestQuery) (*abci
 			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_RECEIPT_SELECTOR", Height: state.Height}, nil
 		}
 		payload, err = app.financial.Receipt(ctx, state, selector)
+		if errors.Is(err, errDagCandidateCredit) {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_RECEIPT_BUSY", Height: state.Height}, nil
+		}
 		if err != nil {
 			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_RECEIPT_UNAVAILABLE", Height: state.Height}, nil
 		}
+	case "/gg/financial-dag/find-receipt":
+		var selector struct {
+			Start         uint64 `json:"start,string"`
+			TransactionID string `json:"transaction_id"`
+		}
+		finder, ok := app.financial.(interface {
+			FindReceipt(context.Context, State, string, uint64) (string, int, uint64, error)
+		})
+		if !ok || request.Height <= 0 || !publicFinancialProtocol(genesis) || state.FinancialDAG == nil || len(request.Data) > 128 ||
+			decodeStrict(request.Data, &selector) != nil || !bytes.Equal(request.Data, canonical(selector)) ||
+			!pubPattern.MatchString(selector.TransactionID) || selector.Start == 0 || selector.Start > state.FinancialDAG.Blocks {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_RECEIPT_SEARCH_SELECTOR", Height: state.Height}, nil
+		}
+		block, index, next, err := finder.FindReceipt(ctx, state, selector.TransactionID, selector.Start)
+		if err != nil {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_RECEIPT_SEARCH_UNAVAILABLE", Height: state.Height}, nil
+		}
+		page := map[string]any{"schema": "gg.financial.history-find.v1", "height": state.Height,
+			"state_root": state.StateRoot, "match": nil, "next_start": nil}
+		if block != "" {
+			page["match"] = map[string]any{"block": block, "index": index}
+		}
+		if next > 0 {
+			page["next_start"] = strconv.FormatUint(next, 10)
+		}
+		payload = page
 	case "/gg/financial-dag/account-proof":
 		var address string
 		if app.financial == nil || !generalFinancialAccounts(genesis) || len(request.Data) > 66 || decodeStrict(request.Data, &address) != nil || !bytes.Equal(request.Data, canonical(address)) || !financialAccountAddress(address) {
 			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_ACCOUNT_SELECTOR", Height: state.Height}, nil
 		}
 		payload, err = app.financial.Account(ctx, state, address)
+		if errors.Is(err, errDagCandidateCredit) {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_ACCOUNT_BUSY", Height: state.Height}, nil
+		}
 		if err != nil {
 			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_ACCOUNT_UNAVAILABLE", Height: state.Height}, nil
 		}
@@ -1163,6 +1242,9 @@ func (app *Ledger) Query(ctx context.Context, request *abci.RequestQuery) (*abci
 			return &abci.ResponseQuery{Code: 3, Log: "GG_ORIGINAL_CORE_SELECTOR", Height: state.Height}, nil
 		}
 		payload, err = app.financial.OriginalCore(ctx, selector)
+		if errors.Is(err, errDagCandidateCredit) {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_ORIGINAL_CORE_BUSY", Height: state.Height}, nil
+		}
 		if err != nil {
 			return &abci.ResponseQuery{Code: 3, Log: "GG_ORIGINAL_CORE_UNAVAILABLE", Height: state.Height}, nil
 		}
@@ -1186,6 +1268,9 @@ func (app *Ledger) Query(ctx context.Context, request *abci.RequestQuery) (*abci
 			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_BLOCK_SELECTOR", Height: state.Height}, nil
 		}
 		payload, err = app.financial.Block(ctx, state, block)
+		if errors.Is(err, errDagCandidateCredit) {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_BLOCK_BUSY", Height: state.Height}, nil
+		}
 		if err != nil {
 			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_BLOCK_UNAVAILABLE", Height: state.Height}, nil
 		}
@@ -1207,14 +1292,29 @@ func (app *Ledger) Query(ctx context.Context, request *abci.RequestQuery) (*abci
 		if err != nil {
 			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_REWARD_UNAVAILABLE", Height: state.Height}, nil
 		}
-	case "/gg/financial-dag/registry-proof":
+	case "/gg/financial-dag/registry-proof", "/gg/financial-dag/registry-state-proof":
 		var selector protocolRegistrySelector
 		if app.financial == nil || !publicFinancialProtocol(genesis) || len(request.Data) > 160 || decodeStrict(request.Data, &selector) != nil || !bytes.Equal(request.Data, canonical(selector)) {
 			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_REGISTRY_SELECTOR", Height: state.Height}, nil
 		}
-		payload, err = app.financial.Registry(ctx, state, selector)
-		if err != nil {
+		registry, proofErr := app.financial.Registry(ctx, state, selector)
+		if errors.Is(proofErr, errDagCandidateCredit) {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_REGISTRY_BUSY", Height: state.Height}, nil
+		}
+		if proofErr != nil {
 			return &abci.ResponseQuery{Code: 3, Log: "GG_FINANCIAL_REGISTRY_UNAVAILABLE", Height: state.Height}, nil
+		}
+		payload = registry
+		if request.Path == "/gg/financial-dag/registry-state-proof" {
+			payload = financialRegistryStateProof{Registry: registry, Schema: "gg.financial.registry-state-proof.v1", State: state}
+		}
+	case "/gg/financial-dag/wallet-policy":
+		if len(request.Data) != 0 {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_WALLET_POLICY_SELECTOR", Height: state.Height}, nil
+		}
+		payload, err = walletPolicyView(state, genesis)
+		if err != nil {
+			return &abci.ResponseQuery{Code: 3, Log: "GG_WALLET_POLICY_UNAVAILABLE", Height: state.Height}, nil
 		}
 	case "/gg/financial-dag/source":
 		if genesis.FinancialDAG == nil {

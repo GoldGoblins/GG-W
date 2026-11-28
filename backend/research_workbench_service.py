@@ -19,7 +19,8 @@ def submit(operation, payload):
     if len(json.dumps(payload, ensure_ascii=True)) > 1024 * 1024:
         return {'status': 'ERROR', 'reason': 'REQUEST_SIZE_LIMIT'}
     # The UI cannot claim work, submit arbitrary receipts, or execute tests.
-    if operation not in {'snapshot', 'create_batch', 'control_batch', 'retry_source', 'observation', 'source_event'}:
+    if operation not in {'snapshot', 'create_batch', 'control_batch', 'retry_source', 'observation', 'source_event',
+                         'create_claim', 'cite_claim', 'claims', 'delivery_summary', 'evaluate_files'}:
         return {'status': 'ERROR', 'reason': 'UI_OPERATION_NOT_AVAILABLE'}
     with _LOCK:
         if len(_PENDING) >= MAX_PENDING:

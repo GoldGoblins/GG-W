@@ -13,9 +13,9 @@ _WINDOWS_ROOT = Path(os.environ.get("GG_DATA_HOME") or
 STATE_HOME = Path(os.environ.get("XDG_STATE_HOME", _WINDOWS_ROOT.parent if os.name == "nt" else HOME / ".local/state"))
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME", _WINDOWS_ROOT / "share" if os.name == "nt" else HOME / ".local/share"))
 CACHE_HOME = Path(os.environ.get("XDG_CACHE_HOME", _WINDOWS_ROOT / "cache" if os.name == "nt" else HOME / ".cache"))
-_DEFAULT_STATE = (_WINDOWS_ROOT / "gg-ai-desktop" if os.name == "nt" and "XDG_STATE_HOME" not in os.environ
-                  else STATE_HOME / "goldgoblins/gg-ai-desktop")
-STATE_ROOT = Path(os.environ.get("GG_DESKTOP_STATE_ROOT", _DEFAULT_STATE))
+DEFAULT_DESKTOP_STATE_ROOT = (_WINDOWS_ROOT / "gg-ai-desktop" if os.name == "nt" and "XDG_STATE_HOME" not in os.environ
+                              else STATE_HOME / "goldgoblins/gg-ai-desktop")
+STATE_ROOT = Path(os.environ.get("GG_DESKTOP_STATE_ROOT", DEFAULT_DESKTOP_STATE_ROOT))
 DATA_ROOT = Path(os.environ.get("GG_DESKTOP_DATA_ROOT", DATA_HOME / "goldgoblins/gg-ai-desktop"))
 TOOLS_ROOT = DATA_HOME / "goldgoblins/tools"
 SUPPORT_ROOT = PROJECT_ROOT / "support"

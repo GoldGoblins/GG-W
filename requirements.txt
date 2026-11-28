@@ -16,4 +16,5 @@ mnemonic==0.21
 
 # Windows desktop terminal and telemetry.
 psutil>=7.0,<8
-pywinpty>=2.0,<4; sys_platform == "win32"
+# 3.1.2 fixes ConPTY EOF after child exit (upstream issue 565).
+pywinpty==3.1.2; sys_platform == "win32"

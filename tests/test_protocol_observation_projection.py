@@ -4,6 +4,7 @@ The packet shapes below are presentation fixtures, never cryptographic evidence.
 Native verification is the caller's prerequisite to _remember_block. These tests
 exercise projection, process-owned observation I/O and the actual QML component.
 """
+from contextlib import nullcontext
 from copy import deepcopy
 import hashlib
 import json
@@ -12,6 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import RLock
 import time
 from types import SimpleNamespace
 import unittest
@@ -39,6 +41,7 @@ def projection_fixture():
         profile=SimpleNamespace(name='LinuxReplica'),role='REPLICA',settings={'peers':[]},_alive=lambda:True)
     runtime._view={'mode':'FINANCIAL_SDK_CERTIFIED_VIEW','state':'RUNNING','environment':'TESTNET','chain_id':'presentation-chain',
         'certificate_height':42,'state_root':digest('presentation-state'),'network_contact_at':time.time(),'connection_state':'CONNECTED',
+        'certified_rule_version':'9',
         'peers':[{'node_id':digest('peer'),'label':'Windows'}],
         'certified_blocks':'9007199254740993','certified_transactions':'5000','rejected_transactions':'1','producer_count':6,
         'account_tree':{'count':'5001'},'economic_state':{'next_epoch':'7','issued_atomic':'18446744073709551615'},
@@ -58,11 +61,125 @@ def projection_fixture():
     newest=packet('child','9007199254740993','9007199254740993',[digest('parent')])
     older=packet('parent','9007199254740992','9007199254740992',[digest('unfetched-origin')],sequence='22')
     runtime._remember_block(newest);runtime._remember_block(older)
-    runtime._observations.extend([(100.,100,10000),(102.,110,20000)])
+    now=time.monotonic()
+    runtime._observations.extend([(now-2,100,10000),(now,110,20000)])
     return runtime,packet
 
 
+def certified_sample(runtime):
+    runtime.node._node=object()
+    runtime.node.process_ready=lambda:True
+    runtime._verified_node=runtime.node
+    runtime._verified_epoch=runtime.node._node
+    runtime._view['node_ready']=True
+    captured=time.monotonic_ns()
+    runtime._view['_certified_observed_monotonic_ns']=captured
+    return captured
+
+
 class ProtocolObservationProjection(unittest.TestCase):
+    def test_mining_summary_is_retained_only_for_the_same_native_epoch(self):
+        controller,_=projection_fixture()
+        certified_sample(controller)
+        started=time.monotonic_ns()
+        clock=[started]
+
+        def mine(*args):
+            window=controller._certified_mining_window
+            self.assertIs(window.node,controller.node)
+            self.assertIs(window.epoch,controller.node._node)
+            clock[0]+=1_000_000_000
+            window.observe(clock[0],12,34)
+            clock[0]+=1_000_000_000
+            window.observe(clock[0],15,244)
+            self.assertEqual(controller.snapshot()['protocol_network']['certified_mining_window']['state'],'RUNNING')
+
+        with patch('backend.gg_protocol_runtime.monotonic_ns',side_effect=lambda:clock[0]), \
+                patch.object(controller,'_mine_loop',side_effect=mine):
+            controller._mine('owned-creator',120)
+            view=controller.snapshot()['protocol_network']['certified_mining_window']
+            self.assertEqual((view['state'],view['certified_blocks'],view['applied_payments']),('FINISHED','3','210'))
+            controller.node._node=object()
+            self.assertNotIn('certified_mining_window',controller.snapshot()['protocol_network'])
+
+    def test_node_polls_capture_the_sample_before_optional_status_work(self):
+        from backend.gg_protocol_node import OwnedProtocolNode
+        from backend.gg_protocol_light import LightProtocolNode
+
+        cases=((OwnedProtocolNode,'VALIDATOR',True),(OwnedProtocolNode,'REPLICA',False),
+               (OwnedProtocolNode,'REPLICA',True),(LightProtocolNode,'LIGHT',True))
+        for node_type,role,synced in cases:
+            with self.subTest(role=role,synced=synced):
+                steps=[]
+                node=SimpleNamespace(
+                    _lock=RLock(),
+                    role=role,
+                    sync_ready=lambda:synced,
+                    verification=nullcontext,
+                    certified_state=lambda:steps.append('certificate') or {},
+                    _rpc=lambda _:steps.append('transport') or {'peers':[]},
+                    _poll_producer_records=lambda *_:steps.append('producer_records'),
+                    _refresh_local_history=lambda:steps.append('history'),
+                    endpoint={'server_key':digest('test-relay'),'host':'127.0.0.1'},
+                    snapshot=lambda:{},
+                )
+                with patch.object(time,'monotonic_ns',side_effect=lambda:steps.append('sample') or 123) as clock:
+                    result=node_type.poll(node)
+                self.assertEqual(steps[:2],['certificate','sample'])
+                self.assertEqual('producer_records' in steps[2:],synced)
+                clock.assert_called_once()
+                self.assertEqual(result['_certified_observed_monotonic_ns'],123)
+
+    def test_certified_sample_keeps_its_identity_across_status_reads_and_is_scoped_to_native_epoch(self):
+        from backend.terminal_cli import foreground_summary
+
+        runtime,_=projection_fixture()
+        captured=certified_sample(runtime)
+        for _ in range(2):
+            body=runtime.snapshot()
+            result=foreground_summary('protocol.run',body)
+            self.assertEqual(result['certified_observed_monotonic_ns'],str(captured))
+            self.assertEqual(result['genesis_hash'],body['genesis_hash'])
+            self.assertEqual(result['state_root'],body['state_root'])
+            self.assertEqual(result['certified_blocks'],'9007199254740993')
+            self.assertEqual(result['certificate_height'],42)
+        with patch('backend.gg_protocol_runtime.monotonic_ns',return_value=captured+5_000_000_000):
+            self.assertNotIn('certified_observed_monotonic_ns',runtime.snapshot()['protocol_network'])
+        runtime.node._node=object()
+        self.assertNotIn('certified_observed_monotonic_ns',runtime.snapshot()['protocol_network'])
+
+    def test_new_publication_cannot_make_a_cached_certified_sample_fresh_again(self):
+        runtime,_=projection_fixture()
+        captured=certified_sample(runtime)
+        body=runtime.snapshot()
+        name='certified_observed_monotonic_ns'
+        with tempfile.TemporaryDirectory() as temporary:
+            publisher=observation.Publisher(Path(temporary)/'observations')
+            reader=observation.Reader(publisher.root)
+            try:
+                for age in (1,2):
+                    with patch.object(time,'monotonic',return_value=captured/1_000_000_000+age):
+                        publisher.publish(body)
+                        sample=reader.snapshot()
+                    self.assertEqual(sample['protocol_network'][name],str(captured))
+                    self.assertEqual(sample['observation']['publication_sequence'],age)
+                with patch.object(time,'monotonic',return_value=captured/1_000_000_000+6):
+                    publisher.publish(body)
+                    cached=reader.snapshot()
+                self.assertFalse(cached['observation']['stale'])
+                self.assertNotIn(name,cached['protocol_network'])
+                self.assertEqual(cached['certified_transactions'],body['certified_transactions'])
+            finally:
+                publisher.close()
+
+    def test_process_ready_does_not_bypass_completed_current_sdk_observation(self):
+        runtime,_=projection_fixture();runtime.node.process_ready=lambda:True
+        runtime._view['node_ready']=True
+        self.assertTrue(runtime.snapshot()['node_ready'])
+        runtime._reset_observation()
+        self.assertFalse(runtime.snapshot()['node_ready'])
+        self.assertEqual(runtime.snapshot()['own_financial_accounts'],[])
+
     def test_all_foreground_protocol_roles_keep_exact_accounts_and_economics(self):
         from backend.terminal_cli import foreground_summary
         runtime,_=projection_fixture();body=runtime.snapshot()
@@ -71,6 +188,7 @@ class ProtocolObservationProjection(unittest.TestCase):
             with self.subTest(command=command):
                 result=foreground_summary(command,body)
                 self.assertEqual(result['engine'],'DAGOBLIN_NATIVE_PROTOCOL')
+                self.assertEqual(result['certified_rule_version'],'9')
                 self.assertEqual(result['certified_blocks'],'9007199254740993')
                 self.assertEqual(result['own_accounts'],body['own_financial_accounts'])
                 self.assertEqual(result['economy'],body['economic_state'])
@@ -116,9 +234,27 @@ class ProtocolObservationProjection(unittest.TestCase):
         self.assertEqual(view['lan']['connection_state'],'UNOBSERVED')
         self.assertEqual(view['lan']['authenticated_peers'],[])
         self.assertTrue(view['block_graph']['stale'])
+        self.assertIsNone(view['block_graph']['metrics']['bps'])
+        self.assertIsNone(view['block_graph']['metrics']['tps'])
         self.assertTrue(view['dag_proofs']['canonical_finality'])
         self.assertFalse(view['dag_proofs']['history_replayed'])
         self.assertEqual(view['dag_consensus']['certificate_height'],42)
+
+    def test_idle_rate_requires_recent_certified_samples_even_with_fresh_contact(self):
+        runtime,_=projection_fixture()
+        runtime._observations.clear()
+        with patch.object(time,'monotonic',return_value=110):
+            runtime._observations.extend([(108,100,500),(110,100,500)])
+            view=runtime.snapshot()
+        metrics=view['block_graph']['metrics']
+        self.assertEqual((metrics['bps'],metrics['tps'],metrics['valid_until_monotonic']),(0,0,115))
+        with patch.object(time,'monotonic',return_value=115):
+            view=runtime.snapshot()
+        self.assertFalse(view['block_graph']['stale'])
+        self.assertIsNone(view['block_graph']['metrics']['bps'])
+        self.assertIsNone(view['block_graph']['metrics']['tps'])
+        self.assertEqual(view['dag_proofs']['certificate_height'],42)
+        self.assertEqual(len(view['block_graph']['blocks']),2)
 
     def test_missing_root_or_height_never_claims_certificate(self):
         for field in ('state_root','certificate_height'):
@@ -128,6 +264,18 @@ class ProtocolObservationProjection(unittest.TestCase):
             self.assertEqual(view['dag_proofs']['proven_blocks'],[])
             self.assertEqual(view['block_graph']['blocks'],[])
             self.assertIsNone(view['dag_consensus']['certificate_height'])
+            self.assertIsNone(view['protocol_network']['certified_rule_version'])
+
+    def test_terminal_shows_only_the_certified_rule_version_of_its_source(self):
+        from backend.terminal_cli import TerminalModel
+        runtime,_=projection_fixture()
+        for version in ('9','10'):
+            runtime._view['certified_rule_version']=version
+            terminal=TerminalModel(state={'lan_dag':runtime.snapshot()},view=2)
+            self.assertIn('DAGoblin v'+version,'\n'.join(terminal.frame(100,24)))
+        runtime._reset_observation()
+        terminal=TerminalModel(state={'lan_dag':runtime.snapshot()},view=2)
+        self.assertNotIn('DAGoblin v','\n'.join(terminal.frame(100,24)))
 
     def test_new_source_reset_clears_observations_but_preserves_open_profiles(self):
         runtime,_=projection_fixture();runtime._account_views=[{'profile':'old-network','balance_atomic':'10'}]
@@ -293,6 +441,7 @@ GGParallelDagDashboard {anchors.fill:parent;state:JSON.parse(projectionJSON)}}
         assert js('producerKeyName('+json.dumps(digest('single-creator'))+')')==literal+' · egen'
         assert find('dagCanonicalFinality').property('value')=='SDK-certifierat tillstånd'
         assert find('dagConsensusCertificate').property('value')=='Höjd 42'
+        assert find('dagRuleVersion').property('value')=='DAGoblin v9'
         assert find('dagLocalHistoryStatus').property('value')==js('localHistoryLabel()')
         assert find('dagLocalHistoryAudit').property('value')=='9007199254740993 / 9007199254740995'
         assert find('dagLocalHistoryActive').property('value')=='9007199254740997 byte'
@@ -356,6 +505,13 @@ GGParallelDagDashboard {anchors.fill:parent;state:JSON.parse(projectionJSON)}}
         startup['node_ready']=True;show_restore()
         assert find('dagArchiveStartupStatus').property('value')=='Nodstart bekr\u00e4ftad'
         assert js('archiveStartup.network_contact_asserted') is False
+        startup.update(schema='gg.owned.recovery-observation.v1',requested_role='VALIDATOR',
+                       full_original_audit_completed=False,consensus_signing=True)
+        show_restore()
+        assert find('dagArchiveStartupStatus').property('value')=='Nodstart bekr\u00e4ftad \u00b7 sparad verifiering'
+        assert find('dagArchiveStartupProgress').property('value')=='9007199254740995 / 9007199254740993'
+        startup.update(schema='gg.owned.archive-start-observation.v1',full_original_audit_completed=True,consensus_signing=False)
+        startup.pop('requested_role')
         startup.update(phase='STOPPED',node_ready=False);show_restore()
         assert find('dagArchiveStartupStatus').property('value')=='Noden stoppad'
         startup.update(phase='UNAVAILABLE',processed_height=None,verified_through=None,
@@ -384,7 +540,7 @@ GGParallelDagDashboard {anchors.fill:parent;state:JSON.parse(projectionJSON)}}
         js('state='+json.dumps({'parallel_dag':light,'ui_operation':{}}));QTest.qWait(20)
         assert not find('dagLocalHistoryAudit').property('visible')
         assert find('dagLocalHistoryStatus').property('value')=='L\u00e4ttklient \u00b7 ingen lokal replay'
-        js('state='+json.dumps({'local_node_sources':{'sources':[],'selection':'EXPLICIT','view_available':True},'ui_operation':{}}));QTest.qWait(20)
+        js('state='+json.dumps({'local_node_sources':{'state':'UNAVAILABLE','sources':[],'selection':'EXPLICIT','view_available':True},'ui_operation':{}}));QTest.qWait(20)
         assert js('sourceUnavailable') is True
         assert js('hasLocalHistoryReport') is False
         assert js('localHistoryLabel()')=='Ingen vald CLI-k\u00e4lla'

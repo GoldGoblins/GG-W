@@ -57,6 +57,8 @@ class InstallRecipes(unittest.TestCase):
             self.assertEqual(installer.host_platform({}), 'linux')
             self.assertEqual(installer.host_platform({'TERMUX_VERSION': 'fixture'}), 'termux')
             self.assertEqual(installer.host_platform({'PREFIX': '/data/data/com.termux/files/usr'}), 'termux')
+        with patch.object(installer.sys, 'platform', 'android'):
+            self.assertEqual(installer.host_platform({}), 'termux')
 
 
 if __name__ == '__main__':

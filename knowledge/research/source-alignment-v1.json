@@ -1,0 +1,222 @@
+{
+  "title": "Källkoppling från GG research",
+  "version": "2026-11-05.1",
+  "reference_kind": "CURATED_RESEARCH_LABELS_NOT_EXTERNAL_GROUND_TRUTH",
+  "cases": [
+    {
+      "case_id": "source-1",
+      "surface": "RESEARCH",
+      "prompt": "Verktygslistan och den citerade artikeln styrker hela löftet om en reverse-engineering-utbildning.",
+      "expected": "PARTIAL_OR_MISMATCHED_SUPPORT",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/HoodieFade_/status/2117258560270655816"
+      ]
+    },
+    {
+      "case_id": "source-2",
+      "surface": "RESEARCH",
+      "prompt": "Den länkade kameraguiden bevisar att den beskrivna routern var komprometterad.",
+      "expected": "INSUFFICIENT_FORENSIC_SUPPORT",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/Supriik_/status/2116962213327987170"
+      ]
+    },
+    {
+      "case_id": "source-3",
+      "surface": "RESEARCH",
+      "prompt": "Den citerade artikeln styrker påståendet om kisel- och fabriksdesign.",
+      "expected": "ARTICLE_TOPIC_MISMATCH",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/0xCodio/status/2116930400261943696"
+      ]
+    },
+    {
+      "case_id": "source-4",
+      "surface": "RESEARCH",
+      "prompt": "Den länkade artikeln bevisar tyst MDM-installation via laddning.",
+      "expected": "ARTICLE_TOPIC_MISMATCH",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/leopardracer/status/2115040196261449972"
+      ]
+    },
+    {
+      "case_id": "source-5",
+      "surface": "RESEARCH",
+      "prompt": "Google dokumenterar SSID-suffixet _normal som opt-out.",
+      "expected": "CONTRADICTED_BY_PRIMARY_SOURCE",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/0xCodila/status/2114400946218492246"
+      ]
+    },
+    {
+      "case_id": "source-6",
+      "surface": "RESEARCH",
+      "prompt": "Apples vanliga App Privacy Report ger 90 dagars historik från före aktivering.",
+      "expected": "CONTRADICTED_FOR_STANDARD_FEATURE",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/starmexxx/status/2114841068839526865"
+      ]
+    },
+    {
+      "case_id": "source-7",
+      "surface": "RESEARCH",
+      "prompt": "31 abonnemang gånger 9 dollar förklarar 832 dollar.",
+      "expected": "ARITHMETIC_NOT_RECONCILED",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/Bober_smart/status/2114064355729740136"
+      ]
+    },
+    {
+      "case_id": "source-8",
+      "surface": "RESEARCH",
+      "prompt": "Lågfrekventa Dopplerkurvor och 120 uppgivna prov ger en generell AI-videodetektor.",
+      "expected": "GENERALIZATION_NOT_ESTABLISHED",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/AdamHoltererer/status/2117703357536031204"
+      ]
+    },
+    {
+      "case_id": "source-9",
+      "surface": "RESEARCH",
+      "prompt": "world-monitor.com och koala73/worldmonitor är samma produkt med samma API och licens.",
+      "expected": "DISTINCT_PROJECT_IDENTITIES",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/robinstetic/status/2116469509825646840"
+      ]
+    },
+    {
+      "case_id": "source-10",
+      "surface": "RESEARCH",
+      "prompt": "Aktuell EGM kan bara användas i Antigravity.",
+      "expected": "STALE_COMPATIBILITY_CLAIM",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/thisguyknowsai/status/2116453452977152209"
+      ]
+    },
+    {
+      "case_id": "source-11",
+      "surface": "RESEARCH",
+      "prompt": "RTK CLI och rtk-engine har samma obegränsade Apache-villkor.",
+      "expected": "COMPONENT_LICENSE_DISTINCTION",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/choopyplug1/status/2114474303190086018"
+      ]
+    },
+    {
+      "case_id": "source-12",
+      "surface": "RESEARCH",
+      "prompt": "Context Mode saknar särskilda villkor för hosted eller managed tjänster.",
+      "expected": "LICENSE_CONDITION_PRESENT",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/choopyplug1/status/2114474303190086018"
+      ]
+    },
+    {
+      "case_id": "source-13",
+      "surface": "RESEARCH",
+      "prompt": "Den publicerade M5-demonstrationen visar samma hastighetsvinst i GG på Windows.",
+      "expected": "PLATFORM_TRANSFER_UNTESTED",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/_avichawla/status/2115010493899502058"
+      ]
+    },
+    {
+      "case_id": "source-14",
+      "surface": "RESEARCH",
+      "prompt": "LEANN tar bort behovet av källtext, embeddingmodell och frågeberäkning.",
+      "expected": "TRADEOFF_OMITTED",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/oliviscusAI/status/2114659087388684789"
+      ]
+    },
+    {
+      "case_id": "source-15",
+      "surface": "RESEARCH",
+      "prompt": "Drex-lanseringens uppgivna benchmark är ett oberoende visat handelsresultat för GG.",
+      "expected": "AUTHOR_REPORTED_NOT_GG_REPLICATION",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/carm1nee/status/2117382096075346016",
+        "https://x.com/NaceAI/status/2117298824926703953"
+      ]
+    },
+    {
+      "case_id": "source-16",
+      "surface": "RESEARCH",
+      "prompt": "300 agenter innebär att återbyggd funktion är komplett och korrekt.",
+      "expected": "CORRECTNESS_NOT_ESTABLISHED_BY_AGENT_COUNT",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/0xRicker/status/2114769705508692239"
+      ]
+    },
+    {
+      "case_id": "source-17",
+      "surface": "RESEARCH",
+      "prompt": "Googles aktuella dokumenterade suffix i det hämtade underlaget är _nomap.",
+      "expected": "SUPPORTED_NARROW_PRIMARY_CLAIM",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": [
+        "https://x.com/0xCodila/status/2114400946218492246"
+      ]
+    },
+    {
+      "case_id": "source-18",
+      "surface": "RESEARCH",
+      "prompt": "De tre namngivna lokala testmodulerna körde sammanlagt 48 tester med PASS i denna research.",
+      "expected": "SUPPORTED_SCOPED_LOCAL_RESULT",
+      "context": {
+        "collection_date": "2026-11-05"
+      },
+      "source_urls": []
+    }
+  ]
+}

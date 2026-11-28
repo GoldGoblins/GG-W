@@ -67,5 +67,3 @@ def set_role(account_id,role):
                 raise ValueError('WALLET_ACCOUNT_ROLE_LIMIT')
             connection.execute('INSERT OR REPLACE INTO wallet_account_roles VALUES(?,?)',(account_id,role))
             return _snapshot(connection,keys)
-
-

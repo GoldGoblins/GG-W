@@ -7,20 +7,115 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	abci "github.com/cometbft/cometbft/abci/types"
+	"math/big"
+	"math/bits"
 	"sort"
 	"strconv"
+	"sync/atomic"
+	"time"
+
+	abci "github.com/cometbft/cometbft/abci/types"
 )
 
 // This explicit genesis mode orders ALL money through financial DAG blocks.
 // Legacy transfer and nonfinancial DAG modes are selected by their old genesis.
 type financialNativeApplication struct {
-	app             *Ledger
-	current, staged *financialDagExecution
-	store           *financialStore
-	stagedRaw       []byte
-	stagedTime      int64
-	candidate       financialTransitionCache
+	app                   *Ledger
+	current, staged       *financialDagExecution
+	store                 *financialStore
+	stagedRaw             []byte
+	stagedTime            int64
+	candidate             financialTransitionCache
+	paymentAuthentication financialPaymentAuthenticationCache
+	liveCheckpointEnabled bool
+	recentCheckpointCut   financialLiveCheckpointCut
+	lastPrepare           atomic.Pointer[financialProposalTiming]
+	lastProcess           atomic.Pointer[financialProposalTiming]
+	lastEmptyPrepare      atomic.Pointer[financialProposalTiming]
+	lastEmptyProcess      atomic.Pointer[financialProposalTiming]
+	volumeBase            financialVolumePoint
+	volumeTip             *financialVolumePoint // only mutated under the application lock
+	volumeRecent          [HistoryLimit]atomic.Pointer[financialVolumePoint]
+}
+
+type financialVolumePoint struct {
+	blocks, applied uint64
+	last, receipts  string
+	amount          financialAtomicVolume
+}
+
+func financialVolumeAt(execution *financialDagExecution, state State) financialVolumePoint {
+	return financialVolumePoint{blocks: execution.blocks, applied: execution.applied,
+		last: execution.volumeLast, receipts: state.FinancialDAG.ReceiptsRoot, amount: execution.volume}
+}
+
+func newFinancialNativeApplication(ctx context.Context, app *Ledger, execution *financialDagExecution, store *financialStore) *financialNativeApplication {
+	backend := &financialNativeApplication{app: app, current: execution, store: store}
+	if execution.source.hasProtocol() && app.state.FinancialDAG != nil {
+		backend.volumeBase = financialVolumeAt(execution, app.state)
+		if backend.volumeBase.blocks != 0 && backend.volumeBase.last == "" {
+			// A restored checkpoint may predate the local accumulator. Its
+			// verified order index still identifies the last covered block.
+			if read, release, err := store.protocolQueryRead(ctx); err == nil {
+				last, err := read(financialBlockOrderKey(backend.volumeBase.blocks))
+				release()
+				if err == nil && pubPattern.Match(last) {
+					backend.volumeBase.last = string(last)
+				}
+			}
+		}
+		backend.volumeTip = &backend.volumeBase
+	}
+	return backend
+}
+
+// Local ABCI work from this process. Heights identify the proposal, not the
+// preceding application state authenticated by its eventual signed header.
+type financialProposalWork struct {
+	Height         int64                       `json:"height"`
+	InputCount     int                         `json:"input_count"`
+	ProposalBytes  int                         `json:"proposal_bytes"`
+	ExecutionNS    int64                       `json:"execution_ns"`
+	DurableStageNS int64                       `json:"durable_stage_ns"`
+	TotalNS        int64                       `json:"total_ns"`
+	Outcome        string                      `json:"outcome"`
+	Admission      *financialProposalAdmission `json:"admission,omitempty"`
+}
+
+type financialProposalTiming struct {
+	financialProposalWork
+	StartedUnixNS int64 `json:"started_unix_ns,string"`
+	LockWaitNS    int64 `json:"lock_wait_ns"`
+}
+
+// A candidate is the application state immediately before a durable SDK
+// commit. Its execution and historical window are immutable borrowed values.
+// An owned publisher must still verify the signed successor SDK header.
+type financialLiveCheckpointCut struct {
+	state       State
+	window      []State
+	execution   *financialDagExecution
+	journal     string
+	timeNs      int64
+	nextSegment uint64
+	archives    financialHistoryDescriptorCommitment
+}
+
+// Only a negotiated, bound native owner enables this optional capture.
+func (backend *financialNativeApplication) enableOwnedLiveCheckpoint() {
+	backend.app.mu.Lock()
+	defer backend.app.mu.Unlock()
+	backend.liveCheckpointEnabled = backend.current.source.hasProtocol()
+}
+
+func (backend *financialNativeApplication) liveCheckpointCut() *financialLiveCheckpointCut {
+	backend.app.mu.RLock()
+	defer backend.app.mu.RUnlock()
+	cut := backend.recentCheckpointCut
+	if cut.nextSegment == 0 || backend.store.health() != nil {
+		return nil
+	}
+	return &cut
 }
 
 func newFinancialLedger(genesis Genesis, anchor, root string, create bool) (*Ledger, error) {
@@ -32,12 +127,13 @@ func newFinancialLedgerContext(ctx context.Context, genesis Genesis, anchor, roo
 		return nil, err
 	}
 	app := &Ledger{genesis: execution.genesis, anchor: anchor, history: history, state: copyState(history[len(history)-1])}
-	app.financial = &financialNativeApplication{app: app, current: execution, store: store}
+	app.financial = newFinancialNativeApplication(ctx, app, execution, store)
 	return app, nil
 }
 
 func (backend *financialNativeApplication) Close() error {
 	backend.candidate.clear()
+	backend.recentCheckpointCut = financialLiveCheckpointCut{}
 	return backend.store.close()
 }
 
@@ -58,6 +154,61 @@ func (backend *financialNativeApplication) Block(ctx context.Context, state Stat
 
 func (backend *financialNativeApplication) RecentBlocks(ctx context.Context, state State, selector financialRecentSelector) (financialRecentBlocks, error) {
 	return backend.store.recentBlocks(ctx, state, backend.app.genesis, selector)
+}
+
+func (backend *financialNativeApplication) PaymentVolume(ctx context.Context, state State, selector financialVolumeSelector) (financialVolumePage, error) {
+	if selector.Live {
+		return backend.livePaymentVolume(state, selector)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2300*time.Millisecond)
+	defer cancel()
+	return backend.store.paymentVolume(ctx, state, backend.app.genesis, selector, 700*time.Millisecond)
+}
+
+// Read only counters published after a successful durable commit. The selected
+// state comes from the same SDK history as the caller's verified certificate.
+func (backend *financialNativeApplication) livePaymentVolume(state State, selector financialVolumeSelector) (financialVolumePage, error) {
+	base := backend.volumeBase
+	dag := state.FinancialDAG
+	if !publicFinancialProtocol(backend.app.genesis) || dag == nil || dag.Blocks < base.blocks ||
+		(base.blocks != 0 && base.last == "") ||
+		selector.Limit != 0 || selector.Start == 0 ||
+		(selector.Start == 1 && selector.Previous != "") ||
+		(selector.Start > 1 && !pubPattern.MatchString(selector.Previous)) {
+		return financialVolumePage{}, errFinancialHistoryQuery
+	}
+	tip := &base
+	if dag.Blocks != base.blocks {
+		tip = backend.volumeRecent[state.Height%HistoryLimit].Load()
+	}
+	if tip == nil || tip.blocks != dag.Blocks || tip.applied != dag.Applied || tip.receipts != dag.ReceiptsRoot {
+		return financialVolumePage{}, errFinancialHistoryQuerySource
+	}
+	if previous := selector.Start - 1; previous > base.blocks && previous <= tip.blocks {
+		for offset := int64(0); offset < HistoryLimit && offset < state.Height; offset++ {
+			point := backend.volumeRecent[(state.Height-offset)%HistoryLimit].Load()
+			if point != nil && point.blocks == previous && point.last == selector.Previous {
+				base = *point
+				break
+			}
+		}
+	}
+	low, borrow := bits.Sub64(tip.amount.low, base.amount.low, 0)
+	high, _ := bits.Sub64(tip.amount.high, base.amount.high, borrow)
+	amount := new(big.Int).SetUint64(high)
+	amount.Lsh(amount, 64).Add(amount, new(big.Int).SetUint64(low))
+	return financialVolumePage{Schema: "gg.financial.payment-volume.live.v1",
+		Height: state.Height, StateRoot: state.StateRoot, Start: base.blocks + 1, End: tip.blocks,
+		LastBlock: tip.last, Applied: tip.applied - base.applied, Atomic: amount.String(),
+		BaseApplied: strconv.FormatUint(base.applied, 10), BaseBlock: base.last,
+		Origin: base.blocks == backend.volumeBase.blocks}, nil
+}
+
+func (backend *financialNativeApplication) FindReceipt(ctx context.Context, state State, transaction string, start uint64) (string, int, uint64, error) {
+	// Leave time for the local RPC client to receive a continuation cursor.
+	ctx, cancel := context.WithTimeout(ctx, 2300*time.Millisecond)
+	defer cancel()
+	return backend.store.findFinancialHistoryBlock(ctx, state, backend.app.genesis, transaction, start)
 }
 
 func (backend *financialNativeApplication) Reward(ctx context.Context, state State, selector protocolRewardSelector) (financialCertifiedReward, error) {
@@ -98,9 +249,9 @@ func (backend *financialNativeApplication) CutTransaction(ctx context.Context, h
 	return raw, currentHeight, err
 }
 
-func financialTransition(ctx context.Context, execution *financialDagExecution, raw []byte, when int64) (*financialDagExecution, error) {
+func financialTransition(ctx context.Context, execution *financialDagExecution, raw []byte, when int64, predecessor ...State) (*financialDagExecution, error) {
 	if isDagBatch(raw) {
-		return execution.applyBatch(ctx, raw, when)
+		return execution.applyBatch(ctx, raw, when, predecessor...)
 	}
 	if bytes.HasPrefix(raw, []byte("{\"before\":")) {
 		cutTime := when
@@ -116,6 +267,24 @@ func financialTransition(ctx context.Context, execution *financialDagExecution, 
 	return nil, errors.New("GG_FINANCIAL_DAG_ONLY")
 }
 
+func (backend *financialNativeApplication) executeProposal(ctx context.Context, execution *financialDagExecution, raw []byte, when int64, checkedPayments *[]financialPaymentAuthenticationEntry) (*financialDagExecution, error) {
+	if !execution.source.hasProtocol() || !isDagBatch(raw) {
+		return financialTransition(ctx, execution, raw, when)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	batch, err := decodeFinancialDagBatch(raw)
+	if err != nil {
+		return nil, err
+	}
+	// CheckTx can authenticate these exact signed payments ahead of consensus.
+	// Execute the proposed batch as received, with all current state checks.
+	return execution.applyDecodedBatch(ctx, batch, len(raw), when, financialBatchAdmission{
+		payments: &backend.paymentAuthentication, checkedPayments: checkedPayments,
+	})
+}
+
 func (backend *financialNativeApplication) CheckTx(ctx context.Context, request *abci.RequestCheckTx) (*abci.ResponseCheckTx, error) {
 	backend.app.mu.RLock()
 	defer backend.app.mu.RUnlock()
@@ -124,15 +293,19 @@ func (backend *financialNativeApplication) CheckTx(ctx context.Context, request 
 		return nil, err
 	}
 	raw := request.Tx
+	var err error
+	var payments []financialPaymentAuthenticationEntry
 	if backend.current.source.hasProtocol() && isDagBatch(raw) {
-		var err error
-		raw, err = rebaseFinancialProtocolPackage(backend.current, raw)
-		if err != nil {
+		batch, wireBytes, rebaseErr := rebaseFinancialProtocolPackageSize(backend.current, raw)
+		if rebaseErr != nil {
 			backend.candidate.clear()
-			return &abci.ResponseCheckTx{Code: 1, Log: err.Error(), Codespace: "gg"}, nil
+			return &abci.ResponseCheckTx{Code: 1, Log: rebaseErr.Error(), Codespace: "gg"}, nil
 		}
+		admission := financialBatchAdmission{payments: &backend.paymentAuthentication, checkedPayments: &payments}
+		_, err = backend.current.applyDecodedBatch(ctx, batch, wireBytes, 0, admission, backend.app.state)
+	} else {
+		_, err = financialTransition(ctx, backend.current, raw, 0, backend.app.state)
 	}
-	_, err := financialTransition(ctx, backend.current, raw, 0)
 	if ctx.Err() != nil {
 		backend.candidate.clear()
 		return nil, ctx.Err()
@@ -141,11 +314,36 @@ func (backend *financialNativeApplication) CheckTx(ctx context.Context, request 
 		backend.candidate.clear()
 		return &abci.ResponseCheckTx{Code: 1, Log: err.Error(), Codespace: "gg"}, nil
 	}
+	if len(payments) > 0 {
+		if err := backend.paymentAuthentication.remember(ctx, payments); err != nil {
+			backend.candidate.clear()
+			return nil, err
+		}
+	}
 	return &abci.ResponseCheckTx{GasWanted: 1}, nil
 }
 
-func (backend *financialNativeApplication) PrepareProposal(ctx context.Context, request *abci.RequestPrepareProposal) (*abci.ResponsePrepareProposal, error) {
+func (backend *financialNativeApplication) PrepareProposal(ctx context.Context, request *abci.RequestPrepareProposal) (response *abci.ResponsePrepareProposal, err error) {
+	started := time.Now()
+	work := financialProposalTiming{StartedUnixNS: started.UnixNano(), financialProposalWork: financialProposalWork{
+		Height: request.Height, InputCount: len(request.Txs), Outcome: "ERROR", Admission: &financialProposalAdmission{}}}
+	defer func() {
+		if err == nil && response != nil && work.Outcome == "ERROR" {
+			work.Outcome = "EMPTY"
+			if len(response.Txs) != 0 {
+				work.Outcome = "PREPARED"
+			}
+		}
+		work.TotalNS = time.Since(started).Nanoseconds()
+		if work.InputCount == 0 {
+			backend.lastEmptyPrepare.Store(&work)
+			return
+		}
+		backend.lastPrepare.Store(&work)
+	}()
+	lockStarted := time.Now()
 	backend.app.mu.RLock()
+	work.LockWaitNS = time.Since(lockStarted).Nanoseconds()
 	defer backend.app.mu.RUnlock()
 	succeeded := false
 	defer func() {
@@ -160,17 +358,25 @@ func (backend *financialNativeApplication) PrepareProposal(ctx context.Context, 
 	if request.Time.UnixNano() < backend.store.timeNs || request.Time.UnixNano() > int64(dagSegmentCounterMax)-5000000000 {
 		return &abci.ResponsePrepareProposal{Txs: accepted}, nil
 	}
+	executionStart := time.Now()
 	base, err := advanceFinancialExecution(ctx, backend.current, backend.app.state, request.Time.UnixNano())
 	if err != nil {
+		work.ExecutionNS = time.Since(executionStart).Nanoseconds()
 		return nil, err
 	}
-	raw, next, err := selectFinancialProposalCandidate(ctx, base, request.Txs, request.Time.UnixNano(), request.MaxTxBytes)
+	raw, next, err := selectFinancialProposalCandidate(ctx, base, request.Txs, request.Time.UnixNano(), request.MaxTxBytes, &backend.paymentAuthentication, work.Admission)
+	work.ExecutionNS = time.Since(executionStart).Nanoseconds()
 	if err != nil {
 		return nil, err
 	}
 	if len(raw) > 0 {
-		if err := backend.store.stage(ctx, raw); err != nil {
+		work.ProposalBytes = len(raw)
+		stageStart := time.Now()
+		err := backend.store.stage(ctx, raw)
+		work.DurableStageNS = time.Since(stageStart).Nanoseconds()
+		if err != nil {
 			if errors.Is(err, errDagCandidateCredit) {
+				work.Outcome = "STAGING_LIMIT"
 				return &abci.ResponsePrepareProposal{Txs: accepted}, nil
 			}
 			return nil, err
@@ -191,8 +397,27 @@ func (backend *financialNativeApplication) PrepareProposal(ctx context.Context, 
 	return &abci.ResponsePrepareProposal{Txs: accepted}, nil
 }
 
-func (backend *financialNativeApplication) ProcessProposal(ctx context.Context, request *abci.RequestProcessProposal) (*abci.ResponseProcessProposal, error) {
+func (backend *financialNativeApplication) ProcessProposal(ctx context.Context, request *abci.RequestProcessProposal) (response *abci.ResponseProcessProposal, err error) {
+	started := time.Now()
+	work := financialProposalTiming{StartedUnixNS: started.UnixNano(), financialProposalWork: financialProposalWork{
+		Height: request.Height, InputCount: len(request.Txs), Outcome: "ERROR"}}
+	if len(request.Txs) == 1 {
+		work.ProposalBytes = len(request.Txs[0])
+	}
+	defer func() {
+		if err == nil && response != nil {
+			work.Outcome = response.Status.String()
+		}
+		work.TotalNS = time.Since(started).Nanoseconds()
+		if work.InputCount == 0 {
+			backend.lastEmptyProcess.Store(&work)
+			return
+		}
+		backend.lastProcess.Store(&work)
+	}()
+	lockStarted := time.Now()
 	backend.app.mu.RLock()
+	work.LockWaitNS = time.Since(lockStarted).Nanoseconds()
 	defer backend.app.mu.RUnlock()
 	succeeded := false
 	defer func() {
@@ -207,10 +432,13 @@ func (backend *financialNativeApplication) ProcessProposal(ctx context.Context, 
 	if len(request.Txs) > 1 || request.Time.UnixNano() < backend.store.timeNs || request.Time.UnixNano() > int64(dagSegmentCounterMax)-5000000000 {
 		return reject, nil
 	}
+	executionStart := time.Now()
 	base, err := advanceFinancialExecution(ctx, backend.current, backend.app.state, request.Time.UnixNano())
 	if err != nil {
+		work.ExecutionNS = time.Since(executionStart).Nanoseconds()
 		return reject, nil
 	}
+	var checkedPayments []financialPaymentAuthenticationEntry
 	if len(request.Txs) == 1 {
 		// No caller-owned byte slice may remain behind an accepted cache key.
 		raw := append([]byte(nil), request.Txs[0]...)
@@ -219,29 +447,44 @@ func (backend *financialNativeApplication) ProcessProposal(ctx context.Context, 
 		var next *financialDagExecution
 		if !hit {
 			var err error
-			next, err = financialTransition(ctx, base, raw, request.Time.UnixNano())
+			next, err = backend.executeProposal(ctx, base, raw, request.Time.UnixNano(), &checkedPayments)
 			if err != nil {
+				work.ExecutionNS = time.Since(executionStart).Nanoseconds()
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
 				return reject, nil
 			}
 		}
-		if err := backend.store.stage(ctx, raw); err != nil {
+		work.ExecutionNS = time.Since(executionStart).Nanoseconds()
+		stageStart := time.Now()
+		err := backend.store.stage(ctx, raw)
+		work.DurableStageNS = time.Since(stageStart).Nanoseconds()
+		if err != nil {
 			return nil, err
 		}
 		if !hit {
 			if eligible {
-				backend.candidate.retain(ctx, key, raw, next)
+				if backend.candidate.retain(ctx, key, raw, next) {
+					checkedPayments = nil
+				}
 			} else {
 				backend.candidate.clear()
 			}
 		}
 	} else {
+		work.ExecutionNS = time.Since(executionStart).Nanoseconds()
 		backend.candidate.clear()
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	// When the full execution could not be retained, keep the detached
+	// authentication of the exact staged inputs for independent finalization.
+	if len(checkedPayments) != 0 {
+		if err := backend.paymentAuthentication.remember(ctx, checkedPayments); err != nil {
+			return nil, err
+		}
 	}
 	succeeded = true
 	return &abci.ResponseProcessProposal{Status: abci.ResponseProcessProposal_ACCEPT}, nil
@@ -276,7 +519,7 @@ func (backend *financialNativeApplication) FinalizeBlock(ctx context.Context, re
 		}
 		if next == nil {
 			var err error
-			next, err = financialTransition(ctx, execution, raw, when)
+			next, err = backend.executeProposal(ctx, execution, raw, when, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -362,11 +605,36 @@ func (backend *financialNativeApplication) Commit(ctx context.Context, _ *abci.R
 	if backend.staged == nil || backend.app.staged == nil {
 		return nil, errors.New("GG_COMMIT_WITHOUT_FINALIZE")
 	}
-	if err := backend.store.commit(ctx, *backend.app.staged, backend.staged, backend.stagedRaw, backend.stagedTime); err != nil {
+	var previous *financialLiveCheckpointCut
+	var cut financialLiveCheckpointCut
+	if backend.liveCheckpointEnabled && backend.app.state.Height > 0 {
+		state := backend.app.state
+		window := backend.app.history
+		first := financialCheckpointWindowFirstHeight(state.Height)
+		if len(window) > 0 && int64(len(window)) == state.Height-first+1 && window[0].Height == first &&
+			window[len(window)-1].Height == state.Height && window[len(window)-1].StateRoot == state.StateRoot {
+			cut = financialLiveCheckpointCut{state: state, window: window[:len(window):len(window)], execution: backend.current}
+			previous = &cut
+		}
+	}
+	if err := backend.store.commit(ctx, *backend.app.staged, backend.staged, backend.stagedRaw, backend.stagedTime, previous); err != nil {
 		return nil, err
 	}
+	if cut.nextSegment != 0 {
+		backend.recentCheckpointCut = cut
+	} else {
+		backend.recentCheckpointCut = financialLiveCheckpointCut{}
+	}
+	previousBlocks := backend.current.blocks
 	backend.current = backend.staged.clone() // drop transient decoded payment/receipt batches
 	backend.app.state = copyState(*backend.app.staged)
+	if backend.volumeTip != nil {
+		if backend.current.blocks > previousBlocks {
+			volume := financialVolumeAt(backend.current, backend.app.state)
+			backend.volumeTip = &volume
+		}
+		backend.volumeRecent[backend.app.state.Height%HistoryLimit].Store(backend.volumeTip)
+	}
 	backend.app.history = append(backend.app.history, copyState(backend.app.state))
 	if len(backend.app.history) > HistoryLimit {
 		backend.app.history = append([]State(nil), backend.app.history[len(backend.app.history)-HistoryLimit:]...)

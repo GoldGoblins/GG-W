@@ -18,6 +18,7 @@ class SharedVerifierBuildTests(unittest.TestCase):
         installer=importlib.util.module_from_spec(spec);spec.loader.exec_module(installer)
         sources=installer.light_source_files()
         self.assertIn(ROOT/'support/gg-consensus/signature_profile.go',sources)
+        self.assertIn(ROOT/'support/gg-consensus/financial_protocol_wallets.go',sources)
         self.assertIn(ROOT/'support/gg-consensus/dag_execution.go',sources)
         self.assertIn(ROOT/'support/gg-consensus/dag_execution_policy.go',sources)
         self.assertIn(ROOT/'support/gg-consensus/dag_tx_verify.go',sources)
@@ -66,14 +67,32 @@ class SharedVerifierBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'MATCH_COUNT'):module.transform(raw,{**record,'count':3})
         with self.assertRaisesRegex(RuntimeError,'RESULT_MISMATCH'):module.transform(raw,{**record,'patched_sha256':'0'*64})
 
-    def test_sdk_patch_manifest_has_narrow_resource_scope_and_keeps_sdk_version(self):
-        patches=self.overlay().patch_records();self.assertEqual(len(patches),6)
+    def test_sdk_patch_manifest_has_exact_lifecycle_and_scheduling_scope_and_keeps_sdk_version(self):
+        module=self.overlay();patches=module.patch_records();self.assertEqual(len(patches),14)
         record=patches[0]
         self.assertEqual((record['module'],record['version'],record['file']),('github.com/cometbft/cometbft','v0.40.0','mempool/reactor.go'))
         self.assertEqual((record['old'],record['new'],record['count']),('ntx.String()','ntx.Hash()',2))
         self.assertEqual(patches[1]['file'],'p2p/conn/connection.go')
         self.assertIn('cap(ch.recving) > 256*1024',patches[1]['new'])
         self.assertEqual(patches[0]['patched_h1'],patches[1]['patched_h1'])
+        reconnecting=patches[5:7]
+        self.assertEqual([(patch['file'],patch['old'],patch['new']) for patch in reconnecting], [
+            ('p2p/switch.go',module.RECONNECT_OLD,module.RECONNECT_NEW),
+            ('p2p/switch.go',module.CONFIGURED_DIAL_OLD,module.CONFIGURED_DIAL_NEW),
+        ])
+        scheduling=patches[7]
+        self.assertEqual((scheduling['file'],scheduling['old'],scheduling['new'],scheduling['count']),
+                         ('consensus/state.go',module.IDLE_PROOF_OLD,module.IDLE_PROOF_NEW,1))
+        self.assertEqual([(patch['file'],patch['old'],patch['new'],patch['count']) for patch in patches[8:10]], [
+            ('consensus/reactor.go',module.CONSENSUS_START_OLD,module.CONSENSUS_START_NEW,1),
+            ('blocksync/reactor.go',module.BLOCKSYNC_START_OLD,module.BLOCKSYNC_START_NEW,1),
+        ])
+        self.assertEqual([(patch['file'],patch['count']) for patch in patches[10:]], [
+            ('p2p/conn/connection.go',1), ('p2p/gg_compact_proposal.go',0),
+            ('p2p/peer.go',1), ('proto/tendermint/consensus/message.go',1),
+        ])
+        self.assertTrue(all(patch['version']=='v0.40.0' and patch['patched_h1']==record['patched_h1']
+                            for patch in patches))
 
     def test_sdk_scope_rejects_duplicate_files_and_inconsistent_integrity(self):
         module=self.overlay();patches=module.patch_records();module.validate_scope(patches)

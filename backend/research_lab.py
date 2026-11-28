@@ -131,6 +131,8 @@ def tool_inventory() -> dict:
             "engines": [
                 {"name": "Static inspection", "state": "READY", "detail": "Local file headers, strings with offsets and WASM structure."},
                 {"name": "PHP source review", "state": "READY", "detail": "Bounded lexical PHP inventory and call references; no target execution or PHP runtime required."},
+                {"name": "Repository audit", "state": "READY",
+                 "detail": "Bounded cross-language source read set, file-scoped license hints, dependency manifests and explicit omissions; not semantic review. CLI: gg-research repository PATH."},
                 {"name": "REA", "state": rea_state, "path": rea or "",
                  "detail": "JavaScript/Electron graphs; native queries use an analysis provider."},
                 {"name": "Ghidra", "state": ghidra_state, "path": ghidra,

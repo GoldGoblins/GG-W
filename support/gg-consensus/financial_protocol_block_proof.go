@@ -4,6 +4,27 @@ type financialRecentSelector struct {
 	Limit int    `json:"limit"`
 	Start uint64 `json:"start,string"`
 }
+
+type financialVolumeSelector struct {
+	Start    uint64 `json:"start,string"`
+	Limit    int    `json:"limit"`
+	Previous string `json:"previous,omitempty"`
+	Live     bool   `json:"live,omitempty"`
+}
+
+type financialVolumePage struct {
+	Schema      string `json:"schema"`
+	Height      int64  `json:"height"`
+	StateRoot   string `json:"state_root"`
+	Start       uint64 `json:"start,string"`
+	End         uint64 `json:"end,string"`
+	LastBlock   string `json:"last_block"`
+	Applied     uint64 `json:"applied"`
+	Atomic      string `json:"amount_atomic"`
+	BaseApplied string `json:"base_applied,omitempty"`
+	BaseBlock   string `json:"base_block,omitempty"`
+	Origin      bool   `json:"origin,omitempty"`
+}
 type financialRecentBlock struct {
 	Block string `json:"block"`
 	Index uint64 `json:"index,string"`

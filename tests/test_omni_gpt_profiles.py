@@ -38,6 +38,7 @@ def main() -> int:
         assert "default_lens=GG Idékompassen" in context
         assert "ai-installator" in context
         assert "AGENTS.md" in context
+        assert "Keep the active approval for in-scope fixes" in context
         assert "[GG SYSTEM ONE]" in context
         assert "authority=NONE" in context
         compact = build_context(
@@ -51,6 +52,7 @@ def main() -> int:
         assert "selected_for_this_turn=idekompassen" in compact
         assert "[SAME_TASK_DESK]" in compact
         assert "parallel_agent_brain=FORBIDDEN" in compact
+        assert "Verify uncertain outcomes before repeating an effect" in compact
         modeling = build_context("Modellera en figur från en bild i Blender EXT", root=root, max_chars=8000)
         assert "[GG BLENDER WORKFLOW]" in modeling
         assert "gg-blender-reference-workflow/SKILL.md" in modeling

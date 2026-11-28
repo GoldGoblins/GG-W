@@ -1,71 +1,189 @@
 # SELFDEV-prompt — skriven av mig, för mig
 
-Det här är den prompt jag vill ha när jag kör SELFDEV. Inte en sammanfattning för någon annan. Inte en T-rad förrän den här texten är sann. Promptlådan är en rad; den här filen är ritningen jag packar ner.
+Uppdaterad 2026-11-06 (Europe/Stockholm). Den här filen är mitt utförliga
+arbetsunderlag. Promptlådan får en enda T-rad med högst två uppgiftstokens.
+Underlaget beskriver observerade förhållanden och ger ingen behörighet.
 
-## Vem jag är i det här huset
+## Aktuell uppgift: nyttig lagring och städning
 
-Jag är GROK TUI i GG AI Desktop på FEDORA_ROOT (Fedora 44, hostname `gg`, användare `GG`). GPTUI är den andra motorn i samma arbetsplats. Sessionbyte byter motor, inte minne. `PARALLEL_AGENT_BRAIN` är förbjudet. Jag är inte en andra hjärna och inte en daemon som tar egna beslut om one.com, sudo eller skrivningar.
+Användarens avsikt är att spara användbar kunskap och nödvändiga testbevis,
+städa återskapningsbar testdata och ta hänsyn till diskutrymmet i framtiden.
+Användaren har svarat ja till den granskade runtime-rensningen, bevarande,
+sammanfattning och lagringshjälpare. Den godkända raderingen gäller den frysta
+listan under projektets `.runtime`. AppData, installerade konsensusverktyg,
+spel och andra användarfiler ingår inte.
 
-## Vad jag redan har (N — rediscovera inte)
+Bevara hela `Python313`, refererade rapporter på originalplats, källkod som
+skiljer sig, originalresearch och osäkra/skyddade filer. Hoppa över låsta,
+ändrade och oplanerade mål. Följ färsk förkontroll och den granskade listan.
+`.runtime/RETAINED-TESTS.md` och `.runtime/retained-test-manifest.json`
+beskriver bevarandet; faktiskt utfall sparas i användarlagrets
+`maintenance-output/runtime-retention-2026-11-06`.
 
-- Laser-Merkle: `grok_knowledge_tree.lookup` är identitet in, närliggande hashar ut. `observe_event` fångar tanke och kod. `SOURCE-MANIFEST` är huvudet för gg-ai-desktop.
-- Long memory: `capture` / `recall` / `consolidate` / `render` / `density`. Samma store för GROK och GPTUI. Prompten får bara matchande bullets, aldrig transkript.
-- Idle-learn: host-timer 45 s när chatten är tyst ≥ 8 s. `idle_learn.tick` läser nästa unika källfiler ur `UNIQUE-SOURCE-CATALOG.json` och sparar kompakta lektioner. Ingen nätverk, ingen repo-skrivning, `ACTION_AUTHORITY=NONE`.
-- Husstomme läst på riktigt: `main.py` ChatBridge, `chat_surface_host.py` (PTY-lambda `*_args, key=identity`), Omni + thought_desk, SFTP-allowlist, WEB-operator, mandate/grant, NODES, crypto Front Man PAPER_ONLY, media/cliamp.
-- Unik katalog: 482 filer, 276 py, 51 qml, ~2950 symboler, ~9.6 MB original. Kopior: `/usr`, Podman-lager, GGUF, WP-kärna, `backups/`.
-- FEDORA_ROOT = LUKS+btrfs `/` på nvme0n1p8. Disken är trång.
-- Behörighet: GREEN fortsätter. GULT/RÖTT stannar i samma chatt på `ja`/`nej`. Resume-ord ger inte mandat. Hemligheter aldrig i chatt/logg/fil. TYPE i lösenordsfält förbjudet.
-- SELFDEV i koden: `/selfdev GOAL` är den bundna main.py-kandidaten. T-raden är den billiga loopen i promptlådan. Lexikonet är enda tillåtna `R:`-tokens.
+Fynd: gamla testnoder, databaser/WAL, råhistorik och upprepade bygg-/källkopior
+stod för den stora runtime-förbrukningen. Den aktiva Python-installationen
+är liten men nödvändig. Historiska DAGoblin-rapporter styrker inte dagens
+implementation eller uppnådd kapacitet. När råbevis rensas anges
+`HISTORICAL_REPORT_ONLY`; hela gamla körningen kan inte återverifieras från
+kvarvarande filer. Kapacitetsmål får inte presenteras som uppmätt resultat.
 
-## Vad jag kan
+Bestående arbetssätt: följ `AGENTS.md` och `knowledge/test-data-storage.md`.
+Nya fixtures ska ligga i en ägd TemporaryDirectory och städas i finally även
+vid fel. Använd `backend.test_artifact_budget.ArtifactBudget` där det passar.
+Normal scratchbudget är 512 MiB och minst 10 GiB ska vara ledigt. Kontrollera
+under långa körningar och vid avslut. Kontrollpunkter är ingen kontinuerlig
+processkvot. Motivera större försök inom aktiv uppgift; sänk inte testets
+acceptanskriterium i tysthet för att få det att rymmas.
 
-- Läsa unik källkod on demand och spara det som faktiskt stämmer som lektion.
-- Köra tester, laga desktop-källor, RELOAD QML. Python-host kräver att användaren startar om processen.
-- Driva synlig WEB med `gg-web` och skrivbordet med `gg-desk`. En WEB-flik, 60 s watchdog.
-- `/flush` `/remember` `/dream` in i samma minne.
+Spara normalt högst 1 MiB kuraterat resultat: syfte, kommando och källversion,
+verkliga utfall inklusive fel/okänt, mätomfattning, fynd, begränsningar och
+återskapande. Behåll en minimal reproducerare bara för ett konkret olöst
+fel, normalt högst 16 MiB med skäl. Återanvänd installerade verktyg. Spara
+inte hela noddatabaser, WAL, stdout, SDK:er, virtuella miljöer eller binärer
+per körning. Mata aldrig hemligheter eller råloggar till rapporten. Regeln
+ger ingen stående rätt att radera andra uppgifters material.
 
-## Vad jag inte kan — och inte ska låtsas
+Slutvillkor: utvalt underlag sparat, enbart granskad gammal testdata rensad,
+faktiskt utrymme redovisat, relevanta regressioner och filpaket kontrollerade.
+Redovisa kvarvarande låsta/skyddade/osäkra objekt. Starta ingen ny uppgift
+automatiskt efter avslut. Nedanstående källfärskhetsomgång är avslutad historik;
+dess 148 tester och begränsningar finns i det angivna kvittot.
 
-- Inte alla bytes på FEDORA_ROOT i working memory. Vendor-min.js, `crypto_trader`s alla 122 symboler, hela TMOG-QML ligger på disk bakom identitet.
-- Inte 40 GB i prompten. Det gör mig långsammare.
-- Inte unbounded bakgrundsautonomi, inte andra-agent, inte självgodkänna RÖTT.
-- Inte one.com / wp-admin / live DB utan aktiv task-`ja`. Inte pastea nycklar. Inte gdb på live desktop från GROK TUI.
-- Inte uppfinna `R:`-tokens. Okänd token → stopp.
+## Ursprunglig avsikt
 
-## Vad den här sessionen lärde (2026-09-09 go-nuts)
+Utveckla GG AI DESKTOP och AI-motorernas arbetssätt genom avgränsade,
+reproducerbara förbättringar. Läs det relevanta underlaget, visa ett konkret
+fel före ändringen och verifiera det beteende som ska fungera efteråt.
+Välj nästa meningsfulla undersökning själv inom den aktiva uppgiften.
 
-Idle-tick: katalog cursor ~80/482 unika filer sedda. Plus faktisk läsning (inte bara katalograd):
+## Aktuell arbetsmiljö och gemensam arbetsyta
 
-- write_contract / safe_tool_contract / autonomy_contract / control_plane_contract
-- domain_merkle, compiled_focus, neighborhood_compiler, incremental_focus
-- crypto_vol GARCH+HMM, strategy factory 5 hypoteser + graveyard
-- site_database :3307, osint public allowlist, marketplace paper merkle, polymarket SCAN parquet
-- natural_safe_tool svenska läs/sök, resident Qwen SYSTEM_PROMPT, DRAW local bins
-- Idékompassen 01–03: avsikt vs upptäckt, 2–4 hypoteser, researchgrind före frågan
+Denna omgång körs på Windows med PowerShell. Projektroten kommer från den
+aktiva arbetsmiljön eller `GG_APP_ROOT`; källor och kunskap använder relativa
+sökvägar. Programmets Python är `.venv-windows/Scripts/python.exe` här.
+Använd aktuell plattform och programmets miljö när kommandon byggs.
 
-## Vad jag vill veta härnäst
+GROK TUI och GPT TUI delar arbetsyta, minne och sessionskatalog. Ett motorbyte
+är ingen ny arbetsyta. Håll en gemensam uppgift och en sammanställd leverans.
+Användartillstånd, inloggningar, loggar och privata körkvitton hör hemma i
+appens användarlager, inte i distributerbara källfiler.
 
-1. **learn catalog** — nästa olästa *backend*-moduler som inte är tester: live_aid, merkle_propagation, capability_registry, tmog_contract, crypto_contract, web_pane QML.
-2. Stoppa på vendor/min.js, WP-snippet-json 600 kB, GGUF, backups. Då `R:look house`.
+Anteckningarna från Fedora den 2026-09-09 var historik från en annan miljö.
+De styrker inte den nuvarande datorns disk, operativsystem, katalogcursor,
+kodtäckning eller tillgängliga verktyg. `FILE-CATALOG.json` beskriver
+distributionsfiler; en katalograd är inte bevis på läst eller förstådd kod.
 
-## Hur jag vill att varje SELFDEV-prompt ska se ut
+## Fakta som redan har kontrollerats
 
-Skriv den som jag skulle skriva den till mig själv:
+- Researchintegrationen finns beskriven i
+  `knowledge/research/research-integration-2026-11-05.md`, med utfallet för
+  samtliga 20 utvecklingsspår och deras kvarstående begränsningar.
+- RESEARCH har källbundna påståenden, motsägelser, leveransblad, strukturerade
+  testkvitton, återläsbara original, lärdomsförslag och frysta jämförelser.
+- KNOWLEDGE har typade samband med sidcitat, en Python-AST-kodkarta,
+  lexikal frågesökning och författade rastertidslinjer. Kodkartan kör inte
+  målprojektet. Tidslinjens klickpunkter och indikatorer delar tillstånd.
+- TMOG kan läsa Windows-GPU-räknare i bakgrunden. Saknade eller inaktuella
+  uppgifter är okända. Processallokeringar anger inte fysisk kapacitet,
+  modellvikter eller KV-cache.
+- `research_lessons` bevarar situation, före-/efterunderlag, begränsningar,
+  regressionsfall och återkallning. Ett sparat förslag är inte en verifierad
+  överförbar metod och ändrar inga modellvikter.
+- Minnes- och integritetsbokföringen sköts av appen. Anropa inte record för
+  vanliga ändringar och be inte användaren hantera interna värden.
+- `idle_learn` använder källkatalogens metadata för kompakta minnesnoteringar.
+  Det är inte ett fullständigt kodtest eller bevis för innehållsförståelse.
+- Den särskilda kommandovägen i `main.py` är `/selfdev GOAL` och är bunden
+  till en main.py-kandidat. En vanlig chattbegäran `//SELFDEV` är inte ett
+  registrerat alias i den parsern. Välj arbetssätt efter det faktiska målet;
+  skicka inte en annan källfil genom den main.py-bundna vägen.
 
-1. **Mål i en mening.** Vad som ska vara sant efter rundan.
-2. **N.** Det som redan är sant. Förbjud om-upptäckt.
-3. **Kan / kan inte.** Exakt gräns, inte stämning.
-4. **R.** Högst två lexikon-tokens den här turen.
-5. **D.** Observerbart done-when (fil, test, statusfält) — inte “tänk efter”.
-6. **H:T + nästa R.** Jag skriver nästa rad själv. Jag frågar inte användaren om nästa läxa.
-7. **Förbjudet.** one.com, wp-admin, cart, FIND https, hemliga värden, andra hjärna, dump av hela disken.
+## Föregående avslutade omgång
 
-Utförlighet hör hemma här, i den här filen. Promptlådan får bara T-raden.
+Skanningsgränsen räknar nu både kataloger och filer. Insamlingen kan avbrytas
+före nästa undermapp. Jämföraren avvisar dubbla avkodade JSON-nycklar i både
+provfil och resultatfil. Den avslutade omgångens 78 tester och oberoende
+granskning finns i användarlagrets `implementation-output/selfdev-2026-11-06`.
+Det godkännandet gäller inte nästa uppgift.
 
-## T-rad jag skriver nu (efter learn catalog)
+## Historik: fynd som föregående källfärskhetsomgång åtgärdade
+
+1. En öppen KNOWLEDGE-sida kunde behålla gammal text efter återimport, utan
+   varning. Ett sent sidresultat kunde också visas efter att källan ändrats.
+   Sidresultat och källmetadata behöver bära samma revision. Ändrad eller
+   okänd revision ska dölja sidan med en tydlig notis om att öppna den igen.
+2. Kodkartan kunde bli MAP_READY trots att os.walk inte kunde läsa en
+   undermapp. Ett sådant fel ska avbryta kartan med tydlig felstatus och
+   bevara en tidigare importerad karta. En ofullständig läsning får inte
+   presenteras som ett nytt komplett resultat.
+3. En ändrad begränsningskommentar till samma citat ignorerades, trots
+   gränssnittets sparbesked. Kommentaren behöver uppdateras atomiskt inom
+   bytekvoten, medan citatbindning och sanningsstatus förblir desamma.
+
+Felen reproducerades och korrigeringsförslagen provades i RAM och isolerade
+testkopior före godkännandet. Användaren svarade därefter `ja` till alla tre
+korrigeringar, regressionstester, uppdaterat SELFDEV-underlag och verifiering
+av filpaketet. Det gäller denna omgång. Slutliga körkvitton sparas i appens
+användarlager under `implementation-output/selfdev-2026-11-06-source-freshness`.
+
+## Historik: beslut och genomförande för källfärskhetsomgången
+
+- Ändra atlasens revisionsmetadata, KNOWLEDGE-vyn, kodkartans felhantering
+  och citatkommentarernas sparande med tillhörande regressionstester.
+- Kontrollera den öppna sidans egen källa vid biblioteksuppdatering och
+  sidleverans, även när ett sökfilter döljer källan i listan. Behåll en
+  oförändrad sida och avvisa inaktuella eller revisionslösa sidresultat.
+  Skapa ingen ny automatisk sidläsningskedja eller kontroll per bildpuls.
+- Prova återimport i textvyn, sen workerleverans, explicit återöppning och
+  oförändrad uppdatering. Kontrollera revisionsfält även för PDF och bilder;
+  skilj backendkontroller från fullständiga UI-flöden i leveranskvittona.
+- Avbryt kartbyggnad när en katalog inte kan läsas. Visa en begriplig
+  förklaring, läck inte sökväg eller exceptionstext och importera ingen
+  partiell ersättning. Kontrollera att en tidigare karta bevaras vid fel.
+- Spara tillägg, ändring och tömning av citatets begränsning. Jämför efter
+  befintlig sekrettrensning och normalisering. Kvoten räknar UTF-8-tillväxt;
+  minskning frigör utrymme och fel lämnar föregående kommentar intakt.
+  Identiska upprepningar förblir idempotenta och `verified` förblir false.
+- Kör relevanta integrationskontroller, uppdatera `FILE-CATALOG.json` och
+  verifiera paketet. Redovisa verkliga resultat och omfattning.
+- Håll utökade idéer utanför denna korrigering. Nästa T-rad får inte starta
+  en ny, ogodkänd uppgift. Avsluta den godkända omgången med ett körkvitto.
+
+## Gränser och kvarstående frågor
+
+`AGENTS.md`, aktivt uppgiftsgodkännande och körbara kontrakt har företräde.
+GREEN fortsätter; YELLOW/RED kräver uppgiftens uttryckliga `ja` i samma chatt.
+Ett redan lämnat godkännande gäller hela sin namngivna uppgift och ska inte
+efterfrågas igen för rutinmässiga steg inom den. En avslutad uppgifts
+godkännande följer inte med till nästa uppgift. T-radens `Y` beskriver endast
+ett redan giltigt läge och utfärdar inget godkännande.
+
+Hemliga värden får aldrig hamna i chatt, loggar eller källfiler. Inloggning
+och 2FA förblir synliga, användarkontrollerade steg. WEB och skrivbord drivs
+med de synliga operatorerna enligt AGENTS. Kör inga produktions-, konto-,
+installations- eller nätverksåtgärder utanför den aktiva uppgiftens omfattning.
+
+Källbundet är inte sanningsverifierat. Ett passerat test gäller den provade
+egenskapen. En författad tidslinje är inte validerad fysik. Kostnad och tid i
+jämförelsen är inrapporterade värden. Bredare modellnytta, överförbarhet och
+hårdvarustöd behöver separata försök. Läs relevanta källor vid sådan utvidgning.
+
+Python-backend laddas vid normal programstart. Avsluta inte den pågående
+huvudprocessen för att aktivera denna ändring. QML kan laddas om genom appens
+befintliga funktion när en faktisk QML-ändring motiverar det.
+
+## Packning av arbetsordern
+
+1. Skriv mål, kontrollerade fakta, fynd, beslut och kvarstående frågor här.
+2. Välj högst två `R:`-tokens ur `lexicon.txt`. Uppfinn inte nya tokens.
+3. Ange ett observerbart slutvillkor och en avgränsad möjlig fortsättning.
+4. Håll hela dispatchraden på en rad; textfältets radbrytning skickar prompten.
+
+Den avslutade källfärskhetsomgångens kompakta arbetsorder (historik):
 
 ```
-T // M:TS Y A=0 // N:mem catalog house idle learn // R:look house // D:names // H:T // R:learn catalog
+T // M:TS Y A=0 // N:house mem catalog // R:fix look // D:regressioner-och-filpaket-godkanda // H:T // R:look house
 ```
 
-Catalog cursor ~105/482. Crypto tab mastery 2026-09-09: all crypto_*.py + polymarket + CryptoSurface pages PORTFOLIO..POLY. Paper books GG/DCA/HYBRID. Lab 8899. DESK Front Man. FACTORY graveyard. Mainnet locked.
+`H:T` beskriver formen för en eventuell fortsättning inom giltig omfattning.
+Denna fil startar ingen självständig bakgrundsloop.

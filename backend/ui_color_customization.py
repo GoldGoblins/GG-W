@@ -327,6 +327,14 @@ class UiColorController(QObject):
     def revision(self):
         return self._revision
 
+    @Property(str, notify=stylesChanged)
+    def presentationStylesJson(self):
+        return json.dumps({key: {
+            'color': entry.get('color', ''),
+            'scale': entry.get('scale', ''),
+            'hasRanges': bool(entry.get('ranges')),
+        } for key, entry in self.registry.entries.items()}, separators=(',', ':'))
+
     @Property(str, notify=errorChanged)
     def error(self):
         return self._error

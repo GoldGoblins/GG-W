@@ -21,7 +21,16 @@ class DagServiceTests(unittest.TestCase):
             self.assertEqual((start.call_count,wave.call_count,stop.call_count),prior)
     def test_idle_public_snapshot_does_not_start_producers(self):
         from backend import gg_parallel_dag as dag
-        with patch.object(dag,'start') as start,patch.object(dag,'build_wave') as wave,patch.object(dag,'snapshot',return_value={'state':'STOPPED','canonical_finalized':0}) as snapshot:
+        from backend import local_node_observation
+        with (
+            patch.object(local_node_observation, 'source_reader') as reader,
+            patch.object(dag, 'start') as start,
+            patch.object(dag, 'build_wave') as wave,
+            patch.object(dag, 'snapshot', return_value={'state': 'STOPPED', 'canonical_finalized': 0}) as snapshot,
+        ):
+            reader.return_value.view.return_value = {
+                'local_node_sources': {'sources': [], 'selection': 'AUTO'},
+            }
             first=service.snapshot();second=service.snapshot()
         self.assertEqual(first['parallel_dag'],second['parallel_dag'])
         self.assertEqual(snapshot.call_count,2);start.assert_not_called();wave.assert_not_called()

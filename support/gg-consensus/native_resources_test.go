@@ -238,6 +238,31 @@ func TestNativeResourcesSDKRatesKeepLowAndApplyFiniteServerBeforeValidation(t *t
 	}
 }
 
+func TestNativeResourcesSDKProposalTimingLeavesRoomForObservedDAGDelivery(t *testing.T) {
+	configuration := cfg.DefaultConfig()
+	configureNativeConsensus(configuration.Consensus, true, nil)
+	if err := configuration.ValidateBasic(); err != nil {
+		t.Fatal(err)
+	}
+	consensus := configuration.Consensus
+	// In the five-node report a validator voted for the 52-part proposal
+	// about 5.18 seconds after entering the first proposal step.
+	observedFirstRound := 5181 * time.Millisecond
+	if consensus.Propose(0) <= observedFirstRound || consensus.Propose(1) != 18*time.Second ||
+		consensus.Prevote(0) != 15*time.Second || consensus.Precommit(0) != 2*time.Second {
+		t.Fatal("DAG proposal deadline or fallback changed", consensus)
+	}
+	if consensus.CreateEmptyBlocks || consensus.CreateEmptyBlocksInterval != time.Second ||
+		consensus.SkipTimeoutCommit || consensus.TimeoutCommit != 100*time.Millisecond {
+		t.Fatal("DAG heartbeat or commit pacing changed", consensus)
+	}
+	configureNativeConsensus(consensus, false, nil)
+	if consensus.Propose(0) != 400*time.Millisecond || consensus.Propose(1) != 500*time.Millisecond ||
+		consensus.Prevote(0) != 200*time.Millisecond || consensus.Precommit(0) != 200*time.Millisecond {
+		t.Fatal("non-DAG scheduling changed", consensus)
+	}
+}
+
 func TestNativeResourcesSDKReadyMaximumWireFitsOriginal1024ByteFrame(t *testing.T) {
 	profile := serverResourceFixture()
 	profile.GoMaxProcs, profile.VerifyWorkers = 256, 256

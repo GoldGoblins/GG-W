@@ -1,7 +1,9 @@
 """Adversarial local checks for canonical assets, admission and signed lab state."""
 import copy
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 import subprocess
 import shutil
@@ -17,6 +19,23 @@ class OmniTests(unittest.TestCase):
         assets.bootstrap(); lab._keys.clear(); lab._participating=False; lab._receiver=None
 
     def tearDown(self): self.root.stop(); self.tmp.cleanup()
+
+    def test_bootstrap_retries_wal_setup_when_another_connection_has_a_read_lock(self):
+        path=Path(self.tmp.name)/'shared'
+        path.mkdir()
+        with closing(sqlite3.connect(path/'omni.sqlite3')) as reader:
+            reader.execute('CREATE TABLE existing(value TEXT)')
+            reader.execute('INSERT INTO existing VALUES(?)',('retained',))
+            reader.commit()
+            reader.execute('BEGIN')
+            self.assertEqual(reader.execute('SELECT value FROM existing').fetchone(),('retained',))
+            with patch.object(assets,'ROOT',path),patch.object(assets.time,'sleep',side_effect=lambda _:reader.rollback()) as retry:
+                assets.bootstrap()
+                retry.assert_called_once()
+                self.assertEqual(assets.network('eip155:1')['id'],'eip155:1')
+                with closing(sqlite3.connect(path/'omni.sqlite3')) as reopened:
+                    self.assertEqual(reopened.execute('PRAGMA journal_mode').fetchone(),('wal',))
+                    self.assertEqual(reopened.execute('SELECT value FROM existing').fetchone(),('retained',))
 
     def test_identity_is_network_and_address_not_ticker(self):
         a=assets.register_asset('eip155:1','erc20','0x'+'1'*40,'SAME','A',18)

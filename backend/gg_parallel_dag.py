@@ -79,8 +79,9 @@ def _integer(value,low,high,code):
 def _hash(value):return isinstance(value,str) and _HASH.fullmatch(value) is not None
 
 
-def _tree(leaves,domain):
-    level=[digest(leaf,domain+b'L\0') for leaf in leaves]
+def _tree(leaves,domain,*,encode=pack):
+    leaf_domain=domain+b'L\0'
+    level=[hashlib.sha256(leaf_domain+encode(leaf)).hexdigest() for leaf in leaves]
     if not level:level=[hashlib.sha256(domain+b'EMPTY\0').hexdigest()]
     levels=[level]
     while len(level)>1:

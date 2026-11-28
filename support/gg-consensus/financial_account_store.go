@@ -228,7 +228,7 @@ func (store *financialStore) accountProof(ctx context.Context, state State, gene
 	default:
 		return financialCertifiedAccount{}, errDagCandidateCredit
 	}
-	rules, err := financialAccountRulesFor(genesis, state.GenesisHash)
+	rules, err := financialAccountRulesFor(genesis, state.GenesisHash, stateSupplyRules(state.Protocol))
 	if err != nil {
 		return financialCertifiedAccount{}, err
 	}

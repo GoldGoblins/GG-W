@@ -44,10 +44,14 @@ func (backend *financialNativeApplication) LocalHistoryStatus(ctx context.Contex
 	}
 	d := func(value int64) string { return strconv.FormatInt(value, 10) }
 	u := func(value uint64) string { return strconv.FormatUint(value, 10) }
+	mode := "FULL_REPLAY"
+	if store.checkpointUsed {
+		mode = "CHECKPOINT_AND_SUFFIX"
+	}
 	return map[string]any{
 		"schema":       "gg.financial.local-history-status.v1",
 		"scope":        "LOCAL_NATIVE_RUNTIME_REPORT_NOT_SDK_CERTIFICATE_OR_CONTACT",
-		"genesis_hash": store.head.Anchor, "mode": "FULL_REPLAY", "state": state,
+		"genesis_hash": store.head.Anchor, "mode": mode, "state": state,
 		"verified_through": d(store.verifiedThrough), "retained_through": d(through),
 		"originals_first_height": d(first), "active_original_first_height": d(activeFirst),
 		"active_original_last_height": d(activeLast), "active_original_count": d(through - h.archivedOriginals),
@@ -55,7 +59,7 @@ func (backend *financialNativeApplication) LocalHistoryStatus(ctx context.Contex
 		"archive_bytes": u(h.archivedBytes), "archived_original_count": d(h.archivedOriginals),
 		"missing_archive_ranges": []any{}, "archive_fault": fault,
 		"disk_reserve_bytes":                 u(financialHistoryDiskReserve),
-		"full_replay_required_on_cold_start": true, "checkpoint_trusted": false,
+		"full_replay_required_on_cold_start": !store.checkpointUsed, "checkpoint_trusted": store.checkpointUsed,
 	}, through, nil
 }
 

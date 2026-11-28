@@ -5,11 +5,12 @@ import math
 import sys
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QObject
 from backend.crypto_ui_runtime import CryptoUiRuntime
 from backend import crypto_host as host
 
@@ -31,6 +32,70 @@ class UiRuntimeTests(unittest.TestCase):
             time.sleep(.002)
         self.app.processEvents()
         self.assertTrue(condition(), "Offline worker did not finish")
+
+    def test_explicit_queue_admission_rejects_competing_or_closed_callbacks(self):
+        entered,release=threading.Event(),threading.Event();calls=[]
+        runtime=CryptoUiRuntime(snapshot=payload,ttl=60)
+        self.addCleanup(runtime.close)
+        def work():
+            entered.set();release.wait(2);calls.append('first')
+        try:
+            accepted,_=runtime.try_submit('first',work)
+            self.assertTrue(accepted);self.assertTrue(entered.wait(1))
+            accepted,_=runtime.try_submit('second',lambda:calls.append('second'))
+            self.assertFalse(accepted)
+        finally:release.set()
+        self.wait(lambda:not runtime._running)
+        runtime.close()
+        self.assertFalse(runtime.try_submit('closed',lambda:calls.append('closed'))[0])
+        self.assertEqual(calls,['first'])
+
+    def test_worker_start_failure_rejects_without_executing_callback(self):
+        runtime=CryptoUiRuntime(snapshot=payload,ttl=60);self.addCleanup(runtime.close)
+        calls=[]
+        with patch('backend.crypto_ui_runtime.threading.Thread.start',side_effect=RuntimeError('fixture')):
+            accepted,raw=runtime.try_submit('payment',lambda:calls.append('payment'))
+        self.assertFalse(accepted)
+        self.assertEqual(json.loads(raw)['ui_operation']['error'],'CRYPTO_WORKER_START')
+        self.assertEqual(calls,[])
+
+    def test_priority_stop_replaces_a_queued_start_before_it_can_execute(self):
+        entered,release=threading.Event(),threading.Event()
+        calls=[]
+        def snapshot():
+            entered.set()
+            release.wait(2)
+            return payload()
+        runtime=CryptoUiRuntime(snapshot=snapshot,ttl=60)
+        self.addCleanup(runtime.close)
+        try:
+            runtime.snapshot()
+            self.assertTrue(entered.wait(1))
+            runtime.submit('protocol.connect',lambda:calls.append('connect'))
+            runtime.interrupt('protocol.node_stop',lambda:calls.append('stop'))
+        finally:release.set()
+        self.wait(lambda:not runtime._running)
+        self.assertEqual(calls,['stop'])
+        self.assertEqual(json.loads(runtime.snapshot())['ui_operation']['name'],'protocol.node_stop')
+
+    def test_priority_stop_runs_after_active_start_and_keeps_busy_state(self):
+        entered,release=threading.Event(),threading.Event()
+        calls=[]
+        def start():
+            calls.append('connect')
+            entered.set()
+            release.wait(2)
+        runtime=CryptoUiRuntime(snapshot=payload,ttl=60)
+        self.addCleanup(runtime.close)
+        try:
+            runtime.submit('protocol.connect',start)
+            self.assertTrue(entered.wait(1))
+            raw=runtime.interrupt('protocol.node_stop',lambda:calls.append('stop'))
+            self.assertEqual(json.loads(raw)['ui_operation']['state'],'running')
+        finally:release.set()
+        self.wait(lambda:not runtime._running)
+        self.assertEqual(calls,['connect','stop'])
+        with self.assertRaises(ValueError):runtime.interrupt('wallet.send',lambda:self.fail('No priority send'))
 
     def test_snapshot_and_serialization_never_own_ui_lock(self):
         entered, release = threading.Event(), threading.Event()
@@ -145,6 +210,151 @@ class UiRuntimeTests(unittest.TestCase):
             self.assertEqual(json.loads(raw)["ui_operation"]["name"], "import_wallet")
             self.wait(lambda: not runtime._running)
         self.assertEqual(seen, ["C:/synthetic fixture/keypair.json"])
+
+    def payment_host(self, dispatch):
+        from backend.chat_surface_host import ChatSurfaceHost
+        surface = ChatSurfaceHost.__new__(ChatSurfaceHost)
+        QObject.__init__(surface)
+        protocol = SimpleNamespace(owner=None, node=SimpleNamespace(_node=object()))
+        surface._network_cli_service = SimpleNamespace(dispatch=dispatch, _protocol=lambda: protocol)
+        runtime = surface._network_payment_ui_runtime()
+        runtime._ttl = 60
+        self.addCleanup(runtime.close)
+        return surface, runtime, protocol
+
+    def test_payment_slot_publishes_result_before_slow_status_refresh(self):
+        status_started, release_status = threading.Event(), threading.Event()
+        calls, updates = [], []
+        def dispatch(command, args):
+            calls.append(command)
+            if command == 'protocol.status':
+                sample = calls.count(command)
+                if sample > 1:
+                    status_started.set()
+                    release_status.wait(2)
+                return {'node_ready':True,'sample':sample}
+            if command == 'protocol.wallet_prepare':
+                return {'state':'REVIEW'}
+            return {'state':'SENDING','transaction_id':'a'*64}
+
+        surface, runtime, _ = self.payment_host(dispatch)
+        surface.networkPaymentUpdated.connect(lambda value: updates.append(json.loads(value)))
+        surface.networkPaymentStatus()
+        self.wait(lambda: not runtime._running)
+        first_fetch = runtime._last_completed
+        try:
+            acceptance = json.loads(surface.networkPaymentRequest('confirm', '{"review_id":"fixture"}'))
+            self.assertTrue(acceptance['request_accepted'])
+            self.wait(lambda: updates and updates[-1]['ui_operation'].get('state') == 'done')
+            published = updates[-1]
+            self.assertEqual(published['result']['state'], 'SENDING')
+            self.assertEqual(published['result_revision'], 1)
+            self.assertEqual(published['snapshot']['sample'], 1)
+            self.assertEqual(runtime._last_completed, first_fetch)
+            self.assertFalse(status_started.is_set())
+            self.assertEqual(calls, ['protocol.status','protocol.payment_confirm'])
+
+            runtime._last_completed = 0
+            self.assertEqual(json.loads(surface.networkPaymentStatus())['result_revision'], 1)
+            self.assertTrue(status_started.wait(1))
+        finally:
+            release_status.set()
+        self.wait(lambda: not runtime._running)
+        latest = json.loads(surface.networkPaymentStatus())
+        self.assertEqual(latest['snapshot']['sample'], 2)
+        self.assertEqual(latest['result_revision'], 1)
+
+        surface.networkPaymentRequest('wallet_prepare', '{}')
+        self.wait(lambda: not runtime._running)
+        latest = json.loads(surface.networkPaymentStatus())
+        self.assertEqual(latest['snapshot']['sample'], 3)
+        self.assertEqual(latest['last_action'], 'wallet_prepare')
+
+    def test_queued_payment_accepts_a_local_file_path_from_the_desktop_form(self):
+        from pathlib import Path
+
+        dispatched = []
+
+        def dispatch(command, args):
+            dispatched.append((command, args))
+            return {'state': 'REVIEW'}
+
+        surface, runtime, _ = self.payment_host(dispatch)
+        path = str(Path('fixture wallet payments.json').resolve())
+        request = {'profile': 'Payer', 'payments_path': path, 'queue_for_mining': True}
+        self.assertTrue(json.loads(surface.networkPaymentRequest('prepare', json.dumps(request)))['request_accepted'])
+        self.wait(lambda: not runtime._running)
+        self.assertIn(('protocol.payment_prepare', request), dispatched)
+
+        for invalid in ('https://example.com/payments.json', 'relative.json'):
+            with self.subTest(path=invalid), self.assertRaisesRegex(ValueError, 'GG_PROTOCOL_PUBLIC_FILE'):
+                surface.networkPaymentRequest('prepare', json.dumps({**request, 'payments_path': invalid}))
+
+    def test_payment_slot_drops_results_after_native_epoch_changes(self):
+        started, release = threading.Event(), threading.Event()
+        dispatched = []
+        def dispatch(command, args):
+            dispatched.append(command)
+            if command == 'protocol.payment_prepare':
+                return {'state':'REVIEW','review_id':'old-review'}
+            started.set()
+            release.wait(2)
+            return {'state':'SENDING','transaction_id':'a'*64}
+
+        surface, runtime, protocol = self.payment_host(dispatch)
+        surface.networkPaymentRequest('prepare', '{}')
+        self.wait(lambda: not runtime._running)
+        self.assertEqual(json.loads(runtime._full)['result']['review_id'], 'old-review')
+        try:
+            self.assertTrue(json.loads(surface.networkPaymentRequest('confirm', '{}'))['request_accepted'])
+            self.assertTrue(started.wait(1))
+            protocol.node._node = object()
+        finally:
+            release.set()
+        self.wait(lambda: not runtime._running)
+        result = json.loads(runtime._full)
+        self.assertIsNone(result['result'])
+        self.assertEqual(result['ui_operation']['error'], 'GG_PAYMENT_SOURCE_CHANGED')
+        self.assertEqual(dispatched, ['protocol.payment_prepare','protocol.payment_confirm'])
+
+    def test_payment_slot_keeps_journal_status_when_transfer_stops(self):
+        def dispatch(command,args):
+            if command=='protocol.status':return {'node_ready':True}
+            return {'state':'SIGNED_UNSENT','transaction_id':'a'*64,'signed_original_unsubmitted':True,
+                'error':'GG_PROTOCOL_RELAY_TRANSFER_STOPPED'}
+
+        surface,runtime,_=self.payment_host(dispatch)
+        for action in ('confirm','status'):
+            with self.subTest(action=action):
+                self.assertTrue(json.loads(surface.networkPaymentRequest(action,'{}'))['request_accepted'])
+                self.wait(lambda:not runtime._running)
+                result=json.loads(runtime._full)
+                self.assertEqual(result['ui_operation']['state'],'done')
+                self.assertEqual(result['result']['state'],'SIGNED_UNSENT')
+                self.assertEqual(result['result']['transaction_id'],'a'*64)
+                self.assertEqual(result['result']['observation_error'],'GG_PROTOCOL_RELAY_TRANSFER_STOPPED')
+
+    def test_payment_slot_routes_explicit_nonce_cancellation_actions(self):
+        calls = []
+
+        def dispatch(command, args):
+            calls.append((command, args))
+            return {'state': 'PUBLIC_RESULT'}
+
+        surface, runtime, _ = self.payment_host(dispatch)
+        requests = [
+            ('nonce_cancel_review', {'profile': 'Payer', 'transaction_id': 'a' * 64, 'nonce': '4'}),
+            ('nonce_cancel_cancel', {'review_id': 'public-discarded-review'}),
+            ('nonce_cancel_confirm', {'review_id': 'public-reviewed-original'}),
+        ]
+        for revision, (action, args) in enumerate(requests, 1):
+            self.assertTrue(json.loads(surface.networkPaymentRequest(action, json.dumps(args)))['request_accepted'])
+            self.wait(lambda: not runtime._running)
+            result = json.loads(runtime._full)
+            self.assertEqual(result['last_action'], action)
+            self.assertEqual(result['result_revision'], revision)
+            self.assertEqual(result['result']['state'], 'PUBLIC_RESULT')
+        self.assertEqual(calls, [('protocol.payment_' + action, args) for action, args in requests])
 
     def test_running_reset_never_reenters_nonreentrant_job_lock(self):
         for reset, lock_name, job_name, read in (

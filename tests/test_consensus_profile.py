@@ -1,5 +1,7 @@
 """Actual encrypted validator ownership, binding and uncertain-write recovery."""
 from copy import deepcopy
+from hashlib import sha256
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -34,6 +36,164 @@ class ValidatorProfileTests(unittest.TestCase):
 
     def reopen(self,profile):
         name=profile.name;profile.close();opened=store.ValidatorProfile.open(name);self.profiles.append(opened);return opened
+
+    def startup_audit_fixture(self):
+        from backend.gg_financial_dag import source_hash
+        from tests.test_protocol_integrated_profiles import public_protocol_pin
+
+        profile=self.profile()
+        pin=public_protocol_pin({**profile.public_invite()['body'],'power':'1'})
+        profile.bind_protocol(pin)
+        profile.claim_native_start()
+        native=profile.root/'native'
+        native.mkdir(mode=0o700)
+        store.set_private_mode(native,0o700)
+        # The profile gate is structural. This fixture does not assert SDK verification.
+        certificate={'schema':'gg.consensus.proof.v1','genesis':pin['genesis'],
+            'genesis_hash':pin['genesis_hash'],'state':{'height':8,'state_root':'a'*64},
+            'signed_header':{'header':{'height':'9'},'commit':{'block_id':{'hash':'b'*64}}}}
+        profile.remember_certificate(certificate)
+        receipt={'schema':store.STARTUP_AUDIT_SCHEMA,'genesis_hash':pin['genesis_hash'],
+            'source':source_hash(pin['genesis']['financial_dag']),'certificate_height':9,
+            'certificate_block':'b'*64,'state_root':'a'*64,'journal':'c'*64,'time_ns':'1234567890',
+            'next_segment':2,'cache_sha256':'d'*64,'archives':{'segments':2,'digest':'e'*64}}
+        return profile,certificate,receipt
+
+    def test_startup_audit_persists_separately_and_respects_exact_or_later_floor(self):
+        profile,certificate,receipt=self.startup_audit_fixture()
+        self.assertIsNone(profile.public_startup_audit())
+        before=profile._db.execute('SELECT record FROM state WHERE id=1').fetchone()
+        self.assertEqual(profile.validate_startup_audit(receipt,exact_floor=True),receipt)
+        self.assertTrue(profile.remember_startup_audit(receipt))
+        self.assertEqual(profile._db.execute('SELECT record FROM state WHERE id=1').fetchone(),before)
+        profile=self.reopen(profile)
+        self.assertEqual(profile.public_startup_audit(),receipt)
+        profile.public_startup_audit()['archives']['segments']=1
+        self.assertEqual(profile.public_startup_audit(),receipt)
+        certificate['state']={'height':9,'state_root':'f'*64}
+        certificate['signed_header']={'header':{'height':'10'},'commit':{'block_id':{'hash':'1'*64}}}
+        profile.remember_certificate(certificate)
+        self.assertEqual(profile.public_startup_audit(),receipt)
+        with self.assertRaisesRegex(ValueError,'AUDIT_INVALID'):
+            profile.validate_startup_audit(receipt,exact_floor=True)
+        profile.close()
+        self.assertIsNone(profile.public_startup_audit())
+
+    def test_startup_audit_rejects_malformed_mismatched_and_rebound_receipts(self):
+        profile,_,receipt=self.startup_audit_fixture()
+        for changes in ({'extra':'value'},{'certificate_height':10},{'certificate_height':True},
+                {'certificate_block':'f'*64},{'state_root':'f'*64},{'source':'f'*64},{'journal':'A'*64},
+                {'time_ns':'001'},{'next_segment':4},{'archives':{'segments':True,'digest':'e'*64}}):
+            with self.subTest(fields=tuple(changes)):
+                bad={**receipt,**changes}
+                with self.assertRaisesRegex(ValueError,'AUDIT_INVALID'):
+                    profile.validate_startup_audit(bad)
+                self.assertFalse(profile.remember_startup_audit(bad))
+        self.assertTrue(profile.remember_startup_audit(receipt))
+        path=profile.root/store.STARTUP_AUDIT_FILE
+        original=path.read_bytes()
+        envelope=store.unpack(original)
+        envelope['receipt']['journal']='f'*64
+        path.write_bytes(store.pack(envelope))
+        self.assertIsNone(profile.public_startup_audit())
+        path.write_bytes(original+b'\n')
+        self.assertIsNone(profile.public_startup_audit())
+        path.write_bytes(original)
+        native=profile.root/'native'
+        native.rename(profile.root/'previous-native')
+        native.mkdir(mode=0o700)
+        store.set_private_mode(native,0o700)
+        self.assertIsNone(profile.public_startup_audit())
+
+    def test_startup_audit_optional_write_failure_preserves_previous_receipt_and_profile(self):
+        profile,_,receipt=self.startup_audit_fixture()
+        self.assertTrue(profile.remember_startup_audit(receipt))
+        with patch('backend.gg_consensus_wal_archive._rename',side_effect=OSError('fixture replaces nothing')):
+            self.assertFalse(profile.remember_startup_audit({**receipt,'journal':'f'*64}))
+        self.assertEqual(profile.snapshot()['state'],'BOUND')
+        self.assertEqual(profile.public_startup_audit(),receipt)
+        self.assertEqual(list(profile.root.glob('.startup-audit-*.tmp')),[])
+
+    def test_startup_audit_candidate_preserves_current_slot_until_signed_receipt_is_durable(self):
+        from backend.gg_consensus_wal_archive import _rename
+
+        profile,certificate,receipt=self.startup_audit_fixture()
+        stage=profile.root/store.STARTUP_AUDIT_CANDIDATE
+        slot_a,slot_b=(profile.root/name for name in store.STARTUP_AUDIT_CACHE_SLOTS)
+        legacy=profile.root/store.STARTUP_AUDIT_LEGACY_CACHE
+        old_raw=b'legacy audited cache fixture'
+        legacy.write_bytes(old_raw)
+        store.set_private_mode(legacy,0o600)
+        old={**receipt,'cache_sha256':sha256(old_raw).hexdigest()}
+        self.assertTrue(profile.remember_startup_audit(old,candidate=True))
+        self.assertEqual(profile.public_startup_audit(),old)
+        self.assertFalse(slot_a.exists())
+        self.assertFalse(slot_b.exists())
+
+        def staged(raw,record):
+            # Match the native writer's owner mode and inherited Windows ACL.
+            with os.fdopen(os.open(stage,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'wb') as stream:
+                stream.write(raw)
+            return {**record,'cache_sha256':sha256(raw).hexdigest()}
+
+        first_raw=b'first staged checkpoint fixture'
+        first=staged(first_raw,receipt)
+        self.assertTrue(profile.remember_startup_audit(first,candidate=True))
+        self.assertEqual(slot_a.read_bytes(),first_raw)
+        self.assertEqual(profile.public_startup_audit(),first)
+
+        certificate['state']={'height':9,'state_root':'f'*64}
+        certificate['signed_header']={'header':{'height':'10'},'commit':{'block_id':{'hash':'1'*64}}}
+        profile.remember_certificate(certificate)
+        second_raw=b'next staged checkpoint fixture'
+        second=staged(second_raw,{**receipt,'certificate_height':10,'certificate_block':'1'*64,'state_root':'f'*64})
+
+        def fail_receipt_rename(source,destination,*,replace=False):
+            if destination.name==store.STARTUP_AUDIT_FILE:
+                raise OSError('fixture loses receipt publication after the cache was moved')
+            return _rename(source,destination,replace=replace)
+
+        with patch('backend.gg_consensus_wal_archive._rename',side_effect=fail_receipt_rename):
+            self.assertFalse(profile.remember_startup_audit(second,candidate=True))
+        self.assertEqual(profile.public_startup_audit(),first)
+        self.assertEqual(slot_a.read_bytes(),first_raw)
+        self.assertEqual(slot_b.read_bytes(),second_raw)
+        self.assertFalse(stage.exists())
+        profile=self.reopen(profile)
+        self.assertEqual(profile.public_startup_audit(),first)
+        self.assertTrue(profile.remember_startup_audit(second,candidate=True))
+        self.assertFalse(profile.remember_startup_audit(first,candidate=True))
+        self.assertEqual(profile.public_startup_audit(),second)
+
+        third_raw=b'third staged checkpoint fixture'
+        third=staged(third_raw,second)
+        self.assertTrue(profile.remember_startup_audit(third,candidate=True))
+        self.assertEqual(profile.public_startup_audit(),third)
+        self.assertEqual(slot_a.read_bytes(),third_raw)
+        self.assertEqual(slot_b.read_bytes(),second_raw)
+        self.assertEqual(legacy.read_bytes(),old_raw)
+        self.assertEqual(list(profile.root.glob('.startup-audit-*.tmp')),[])
+
+    def test_startup_audit_candidate_requires_exact_private_unlinked_payload(self):
+        profile,_,receipt=self.startup_audit_fixture()
+        self.assertTrue(profile.remember_startup_audit(receipt))
+        stage=profile.root/store.STARTUP_AUDIT_CANDIDATE
+        raw=b'invalid candidate fixture'
+        stage.write_bytes(raw)
+        store.set_private_mode(stage,0o600)
+        expected={**receipt,'cache_sha256':sha256(raw).hexdigest()}
+        for record in (receipt,{**expected,'state_root':'c'*64}):
+            self.assertFalse(profile.remember_startup_audit(record,candidate=True))
+        hardlink=profile.root/'fixture-linked-candidate'
+        os.link(stage,hardlink)
+        self.assertFalse(profile.remember_startup_audit(expected,candidate=True))
+        self.assertEqual(hardlink.read_bytes(),raw)
+        hardlink.unlink()
+        with stage.open('r+b') as stream:
+            stream.truncate(store.STARTUP_AUDIT_CACHE_MAX+1)
+        self.assertFalse(profile.remember_startup_audit(expected,candidate=True))
+        self.assertEqual(profile.public_startup_audit(),receipt)
+        self.assertTrue(all(not (profile.root/name).exists() for name in store.STARTUP_AUDIT_CACHE_SLOTS))
 
     def test_exact_owned_identity_and_immutable_anchor_survive_full_profile_close(self):
         profiles,bundle=self.network();profile=profiles[0];invite=profile.public_invite()

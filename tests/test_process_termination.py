@@ -140,7 +140,7 @@ sys.stdout.buffer.flush()
 
 class ReleaseOwnershipTests(unittest.TestCase):
     def process_double(self):
-        return SimpleNamespace(returncode=73,poll=Mock(return_value=73),terminate=Mock(),kill=Mock(),
+        return Mock(returncode=73,poll=Mock(return_value=73),terminate=Mock(),kill=Mock(),
             stdin=SimpleNamespace(close=Mock()),stdout=SimpleNamespace(close=Mock()))
 
     def controller(self,child):

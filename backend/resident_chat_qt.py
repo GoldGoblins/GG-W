@@ -175,13 +175,6 @@ class ResidentChatTransport(QObject):
         _workspace_context: dict[str, object],
     ) -> bool:
         target = self._engine_target()
-        if target == ENGINE_FLOW_TUI:
-            prompt = str(request.get("prompt") or "")
-            host = self._surface_host
-            if host is None or not callable(getattr(host, "flowTuiSubmit", None)):
-                raise ResidentChatQtError("FLOW_TUI_HOST_MISSING")
-            host.flowTuiSubmit(prompt)
-            return True
         if target == ENGINE_GROK_TUI:
             prompt = str(request.get("prompt") or "")
             host = self._surface_host
@@ -194,7 +187,7 @@ class ResidentChatTransport(QObject):
             ):
                 raise ResidentChatQtError("GROK_TUI_STDIN_FAILED")
             return True
-        if target == ENGINE_GPT_TUI:
+        if target in {ENGINE_GPT_TUI, ENGINE_FLOW_TUI}:
             prompt = str(request.get("prompt") or "")
             host = self._surface_host
             if host is None:

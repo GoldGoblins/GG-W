@@ -1,0 +1,15 @@
+#!/usr/bin/python3
+"""Use FLOW as a tool from the existing GG conversation."""
+import sys
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parent
+if str(PROJECT) not in sys.path:
+    sys.path.insert(0, str(PROJECT))
+
+from backend.platform_support import configure_stdio
+from backend.flow_operator import main
+
+configure_stdio()
+if __name__ == '__main__':
+    raise SystemExit(main())

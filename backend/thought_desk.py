@@ -149,7 +149,8 @@ def _research(text: str) -> dict[str, Any]:
         methods.append({"id": str(row.get("id") or ""), "name": str(row.get("name") or ""),
             "status": str(row.get("status") or "PROPOSED"),
             "steps": [str(step)[:220] for step in steps[:6]] if isinstance(steps, list) else [],
-            "proof": str(row.get("proof") or "")[:800], "score": int(row.get("match_score") or 0)})
+            "proof": str(row.get("proof") or "")[:800], "score": int(row.get("match_score") or 0),
+            **({"lesson": row["lesson"]} if isinstance(row.get("lesson"), dict) else {})})
     return {
         "id": "RESEARCH",
         "method_matches": methods,
@@ -170,14 +171,33 @@ def render_research_context(research: dict[str, Any], budget: int = 1200) -> str
         item = {"name": str(row.get("name") or "")[:100], "status": row.get("status") or "PROPOSED",
                 "steps": [str(step)[:110] for step in (row.get("steps") or [])[:4]],
                 "proof": str(row.get("proof") or "")[:180]}
+        lesson = row.get("lesson")
+        if isinstance(lesson, dict):
+            # Applicability constraints must not silently disappear when the
+            # context budget is small. Omit executable-looking steps instead.
+            item["lesson"] = {"before": str(lesson.get("before") or "")[:120],
+                "after": str(lesson.get("after") or "")[:120],
+                "limitations": str(lesson.get("limitations") or ""),
+                "regression_case": str(lesson.get("regression_case") or ""),
+                "source_freshness": str(lesson.get("source_freshness") or "UNREVIEWED"),
+                "review_required": bool(lesson.get("review_required", True)), "reusable": False}
         candidate = {"methods": payload["methods"] + [item]}
         if len(prefix + json.dumps(candidate, ensure_ascii=False) + suffix) <= budget:
             payload = candidate
+        elif isinstance(lesson, dict):
+            item = {"name": item["name"], "status": item["status"],
+                    "lesson_context_omitted": True, "use_status": "REVIEW_REQUIRED"}
+            candidate = {"methods": payload["methods"] + [item]}
+            if len(prefix + json.dumps(candidate, ensure_ascii=False) + suffix) <= budget:
+                payload = candidate
     if not payload["methods"]:
         row = rows[0]
+        if isinstance(row.get("lesson"), dict):
+            return ""
         payload["methods"] = [{"name": str(row.get("name") or "")[:70], "status": row.get("status") or "PROPOSED",
                                "steps": [str(step)[:80] for step in (row.get("steps") or [])[:2]]}]
-    return prefix + json.dumps(payload, ensure_ascii=False) + suffix
+    rendered = prefix + json.dumps(payload, ensure_ascii=False) + suffix
+    return rendered if len(rendered) <= budget else ""
 
 
 def _critic(text: str, builder: dict[str, Any] | None = None) -> dict[str, Any]:
