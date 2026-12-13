@@ -14,6 +14,13 @@ from backend.chat_surface_host import ChatSurfaceHost
 from backend.desktop_settings import normalize_settings
 assert normalize_settings({"engineTarget":"GPT_TUI"})["engineTarget"] == "GPT_TUI"
 app=QGuiApplication([])
+
+def wait_until(predicate, timeout=3):
+ deadline=time.monotonic()+timeout
+ while not predicate() and time.monotonic()<deadline:
+  app.processEvents();time.sleep(.001)
+ assert predicate(), 'Timed out waiting for queued GPTUI capture'
+
 engine=QQmlEngine()
 for name in ['Main.qml','components/ContextComposer.qml','components/SettingsChatModule.qml','components/TelemetryRail.qml']:
  c=QQmlComponent(engine,QUrl.fromLocalFile(str(Path(__file__).resolve().parents[1] / 'qml' / name)))
@@ -115,10 +122,12 @@ with tempfile.TemporaryDirectory() as d:
     capture_host._gpt_capture_before = {existing}
     with patch.object(capture_host, '_adopt_gpt_session') as adopt:
         capture_host._capture_gpt_session()
+        wait_until(lambda: adopt.called)
         adopt.assert_called_once_with(
             '00000000-0000-0000-0000-000000000002', sessions_root=shared_root
         )
     capture_host._close('ws.tui.gpt')
+    capture_host.shutdown()
 print('GPT new-session capture across Codex roots PASS')
 
 # Adoption must publish the shared catalog immediately so the QML CHATS rail
@@ -168,9 +177,11 @@ with tempfile.TemporaryDirectory() as d:
  delayed_host._gpt_capture_deadline=time.monotonic()+5
  with patch.object(delayed_host._gpt_capture_timer,'start') as start:
   delayed_host._capture_gpt_session()
+  wait_until(lambda: start.called)
   start.assert_called_once_with(500)
  delayed_host._gpt_capture_timer.stop()
  delayed_host._sessions.pop('ws.tui.gpt', None)
+ delayed_host.shutdown()
 print('GPT delayed rollout capture keeps watching PASS')
 
 from backend import gpt_memory_commands

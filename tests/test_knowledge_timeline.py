@@ -241,7 +241,8 @@ class PublishedTimelineTests(unittest.TestCase):
     def test_oversized_scene_is_rejected_before_an_orphan_raster_is_written(self):
         self.source.write_text("x" * 4000, encoding="utf-8")
         atlas.import_paths([self.source], root=self.root)
-        citation = {"source_id": self.source_id, "page": 1, "quote": "x" * 4000}
+        citation = {"source_id": self.source_id, "page": 1, "quote": "x" * 4000,
+                    "revision": atlas.source_page(self.source_id, root=self.root)["revision"]}
         del self.payload["timeline"]
         self.payload["hotspots"] = [{"id": "part" + str(i), "label": "Part", "x": .2, "y": .4,
             "summary": "Bounded source text.", "citations": [citation] * 8} for i in range(64)]

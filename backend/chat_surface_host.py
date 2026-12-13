@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from backend.qml_root_reference import MainRootReference
+
 from backend.application_paths import STATE_ROOT, prepare_codex_skills
 from backend.platform_files import secure_open, NOFOLLOW, CLOEXEC, NONBLOCK, sync_directory
 
 from backend.platform_support import file_locks as fcntl
+import codecs
 import json
 import math
 import os
@@ -88,6 +91,7 @@ _PTY_READ_BUDGET = 48 * 1024
 _PTY_MAX_UNAPPLIED_BYTES = 4 * _PTY_READ_BUDGET
 _PTY_DRAIN_MS = 32
 _PTY_BACKUP_MS = 500
+_CHAT_TERMINAL_FRAME_MS = 50
 _PTY_WRITE_CHUNK = 16 * 1024
 _GPT_CAPTURE_WINDOW_S = 30.0
 _STARTUP_CHAT_QUIET_S = 0.7
@@ -203,9 +207,349 @@ class _EmuWorker(QThread):
                 time.sleep(0.001)
 
 
+class _GptSessionCaptureReader(QObject):
+    """One filesystem reader with one replaceable request; never adopts a session."""
+
+    prepared = Signal(int, object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._condition = threading.Condition()
+        self._generation = 0
+        self._pending = None
+        self._worker = None
+        self._closed = False
+
+    def request(self, started_at, roots, before):
+        with self._condition:
+            if self._closed:
+                return
+            self._generation += 1
+            self._pending = (self._generation, started_at, tuple(roots), frozenset(before))
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._run, name="gg-gpt-session-capture", daemon=True)
+                try:
+                    self._worker.start()
+                except Exception:
+                    self._worker = None
+                    self._pending = None
+                    raise
+            self._condition.notify_all()
+
+    def current(self, generation):
+        with self._condition:
+            return not self._closed and generation == self._generation
+
+    def invalidate(self):
+        with self._condition:
+            self._generation += 1
+            self._pending = None
+
+    def close(self):
+        with self._condition:
+            self._closed = True
+            self._generation += 1
+            self._pending = None
+            self._condition.notify_all()
+
+    def _scan(self, generation, started_at, roots, before):
+        newest, newest_root, newest_path = "", None, None
+        newest_mtime = started_at - 1
+        for root in roots:
+            for path in root.rglob("*.jsonl"):
+                if not self.current(generation):
+                    return None
+                if path in before:
+                    continue
+                try:
+                    mtime = path.stat().st_mtime
+                except OSError:
+                    continue
+                if mtime < started_at - 2 or mtime < newest_mtime:
+                    continue
+                sid = session_id_from_file(path)
+                if sid:
+                    newest, newest_mtime = sid, mtime
+                    newest_root, newest_path = root, path
+        return newest, newest_root, newest_path
+
+    def _run(self):
+        while True:
+            with self._condition:
+                while self._pending is None and not self._closed:
+                    self._condition.wait()
+                if self._closed:
+                    return
+                request = self._pending
+                self._pending = None
+            try:
+                result = self._scan(*request)
+            except Exception:
+                # A failed local read must not kill future capture requests.
+                result = None
+            if self.current(request[0]):
+                try:
+                    self.prepared.emit(request[0], result)
+                except RuntimeError:
+                    # Qt may have deleted the desktop after the final check.
+                    return
+
+
+class _ToolAdapterCatalogReader(QObject):
+    """One passive source reader and one replaceable request; no startup work."""
+
+    prepared = Signal(int, str)
+
+    def __init__(self, parent=None, prepare=None):
+        super().__init__(parent)
+        self._condition = threading.Condition()
+        self._generation = 0
+        self._pending = None
+        self._pending_payload = None
+        self._prepare = prepare
+        self._worker = None
+        self._closed = False
+
+    def request(self, payload=None):
+        with self._condition:
+            if self._closed:
+                return None
+            self._generation += 1
+            self._pending = self._generation
+            self._pending_payload = payload
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._run, name="gg-tool-catalog", daemon=True)
+                try:
+                    self._worker.start()
+                except Exception:
+                    self._worker = None
+                    self._pending = None
+                    raise
+            self._condition.notify_all()
+            return self._generation
+
+    def current(self, generation):
+        with self._condition:
+            return not self._closed and generation == self._generation
+
+    def close(self):
+        with self._condition:
+            self._closed = True
+            self._generation += 1
+            self._pending = None
+            self._pending_payload = None
+            self._condition.notify_all()
+
+    def _run(self):
+        from backend import workbench_registry
+        while True:
+            with self._condition:
+                while self._pending is None and not self._closed:
+                    self._condition.wait()
+                if self._closed:
+                    return
+                generation = self._pending
+                request_payload = self._pending_payload
+                self._pending = None
+                self._pending_payload = None
+            payload = {"schema": "gg.workbench.tool-catalog-publication.v1",
+                       "generation": generation}
+            try:
+                value = (workbench_registry.tool_adapter_catalog() if self._prepare is None
+                         else self._prepare(request_payload))
+                payload.update(state="READY", catalog=value)
+                blob = json.dumps(payload, ensure_ascii=False)
+            except Exception:
+                blob = json.dumps({**payload, "state": "FAILED",
+                                   "catalog": None, "error": "TOOL_CATALOG_UNAVAILABLE"},
+                                  ensure_ascii=False)
+            if self.current(generation):
+                try:
+                    self.prepared.emit(generation, blob)
+                except RuntimeError:
+                    return
+
+
+
+def _prepare_settings_permission_status(snapshot):
+    """Existing single-reader worker calls this without any Qt object access."""
+    if snapshot is None:
+        return None
+    from backend.task_scoped_action_grant import runtime_permission_status
+    from backend.runtime_environment import read_bounded as runtime_snapshot
+    return {**snapshot, "native_binding": runtime_permission_status(),
+            "runtime_environment": runtime_snapshot(loaded_app_patch=snapshot.get('loaded_app_patch'),
+                selection=snapshot.get('runtime_selection')),
+            "observed_at": time.time()}
+
+
+def _workbench_package_context(snapshot):
+    """Expand only the active runtime's known package levels on a worker."""
+    from backend.workbench_registry import _PackageReader, _package_path_syntax
+    context = {key: snapshot[key] for key in ('project_root', 'engine', 'provider')}
+    context.update(include_bundled=True, sources=[], evidence=['Host-selected runtime; no loaded/working evidence'])
+    omissions = []; counts = {'directories': 0, 'entries': 0}
+    def omitted(code, source):
+        if len(omissions) < 128: omissions.append({'code': code, 'source': source})
+    def directories(path, allow_system=False):
+        try:
+            _package_path_syntax(path)
+            counts['directories'] += 1
+            if counts['directories'] > 128: raise ValueError('PACKAGE_DIRECTORY_BUDGET')
+            reader = _PackageReader(path)
+            names = reader.children()
+        except FileNotFoundError:
+            omitted('PACKAGE_ROOT_NOT_PRESENT', str(path)); return []
+        except (OSError, ValueError, TypeError):
+            omitted('PACKAGE_ROOT_UNAVAILABLE', str(path)); return []
+        found = []
+        for name in names:
+            counts['entries'] += 1
+            if counts['entries'] > 512:
+                omitted('PACKAGE_ENUMERATION_BUDGET', str(path)); break
+            if name == '.system' and allow_system:
+                try:
+                    system = _PackageReader(path / name)
+                    found.append((path / name, True))
+                except (OSError, ValueError): omitted('PACKAGE_NATIVE_ALIAS_OR_ROOT_OMITTED', str(path / name))
+                continue
+            if name.startswith('.'): continue
+            item = reader.resource(name)
+            if item['status'] == 'PRESENT' and item['kind'] == 'DIRECTORY':
+                found.append((path / name, False))
+            elif item['status'] == 'BLOCKED':
+                omitted('PACKAGE_NATIVE_ALIAS_OR_ROOT_OMITTED', str(path / name))
+        return found
+    def add(path, format_name, provider, management):
+        if len(context['sources']) >= 48:
+            omitted('PACKAGE_SOURCE_BUDGET', str(path)); return
+        try:
+            reader = _PackageReader(path)
+            entry = 'SKILL.md' if format_name == 'skill' else '.codex-plugin/plugin.json'
+            if reader.resource(entry)['status'] != 'PRESENT':
+                omitted('PACKAGE_MANIFEST_MISSING_OR_BLOCKED', str(path)); return
+        except (OSError, ValueError):
+            omitted('PACKAGE_ROOT_UNAVAILABLE', str(path)); return
+        context['sources'].append({'path': str(path), 'format': format_name,
+                                   'provider': provider, 'management': management})
+    # User-mounted originals are shared static sources, independent of motor.
+    mounted = snapshot.get('package_folders', [])
+    if snapshot.get('package_folder_count', len(mounted)) > 16:
+        omitted('PACKAGE_MOUNT_LIMIT', 'user-mounted folders')
+    for mounted_path in mounted[:16]:
+        try:
+            reader = _PackageReader(mounted_path)
+            if reader.resource('GG-PACKAGE.json')['status'] == 'PRESENT':
+                from backend.package_transfer import source_from_bundle
+                descriptor = source_from_bundle(mounted_path, verify_files=False)
+            else:
+                descriptor = None
+                for entry, format_name in (('SKILL.md', 'skill'),
+                        ('.codex-plugin/plugin.json', 'codex-plugin'), ('MANIFEST.json', 'gg-profile')):
+                    if reader.resource(entry)['status'] == 'PRESENT':
+                        descriptor = {'path': str(reader.root), 'format': format_name,
+                                      'provider': 'local', 'management': 'LOCAL_EDITABLE'}
+                        break
+            if descriptor is None:
+                continue
+            if len(context['sources']) >= 48:
+                omitted('PACKAGE_SOURCE_BUDGET', str(mounted_path)); break
+            context['sources'].append(descriptor)
+        except (OSError, ValueError, TypeError):
+            omitted('PACKAGE_MOUNT_UNAVAILABLE', str(mounted_path))
+    if snapshot['engine'] != 'GPTUI':
+        omitted('PACKAGE_RUNTIME_ROOT_NOT_BOUND', snapshot['engine'])
+        return context, omissions
+    try:
+        home = _package_path_syntax(snapshot['runtime_home'])
+        _PackageReader(home)
+    except (OSError, ValueError, TypeError):
+        omitted('PACKAGE_RUNTIME_ROOT_UNAVAILABLE', 'selected runtime')
+        return context, omissions
+    for path, system in directories(home / 'skills', allow_system=True):
+        if system:
+            for child, _ in directories(path): add(child, 'skill', 'codex', 'UPSTREAM_MANAGED')
+        else:
+            add(path, 'skill', 'codex', 'UNKNOWN')
+    for provider, _ in directories(home / 'plugins/cache'):
+        for package, _ in directories(provider):
+            for version, _ in directories(package):
+                add(version, 'codex-plugin', provider.name, 'UPSTREAM_MANAGED')
+    return context, omissions
+
+
+def _prepare_workbench_package_job(request):
+    """Trusted host operations only; payloads never choose a callback or root."""
+    from backend import workbench_registry
+    context, omissions = _workbench_package_context(request['snapshot'])
+    operation = request['operation']; reference = request.get('reference')
+    try:
+        if operation == 'list':
+            data = workbench_registry.package_catalog(context)
+            data['omissions'].extend(omissions)
+            if omissions: data['status'] = 'INCOMPLETE'
+            saved = workbench_registry.package_baselines()
+            from backend.package_catalog_terms import attach_terms_history
+            attach_terms_history(data['packages'], saved['baselines'])
+            data['baselines'] = saved['baselines']
+            data['baseline_omissions'] = saved.get('omissions', [])
+        elif operation == 'preflight':
+            from backend.research_workbench import package_preflight
+            data = package_preflight(reference, context)
+        elif operation == 'snapshot':
+            data = workbench_registry.package_baseline_snapshot(reference, context)
+        elif operation == 'compare':
+            data = workbench_registry.package_baseline_compare(request['baseline_id'], reference, context)
+        elif operation == 'export':
+            from backend.package_transfer import export_package
+            data = export_package(reference, request['destination'], context)
+        elif operation == 'import-review':
+            from backend.package_transfer import inspect_package_import
+            data = inspect_package_import(request['bundle_root'])
+        elif operation == 'import':
+            from backend.package_transfer import import_package
+            from backend.data_vault import _protected_path, _visible, roots, select_folder
+            # Main automatically mounts successful imports in Datavalv. Admit
+            # the future root before any transfer staging or publication, on
+            # this existing worker rather than the GUI thread. Generic local
+            # transfer callers retain their separate non-mounting contract.
+            try:
+                target = Path(request['destination'])
+                parent = Path(select_folder(str(target.parent)))
+                if not _visible(target.name) or _protected_path(roots([]), '', parent / target.name):
+                    raise ValueError('DATAVAULT_DESTINATION_INVALID')
+            except (OSError, ValueError, TypeError) as error:
+                raise ValueError('PACKAGE_TRANSFER_DATAVAULT_DESTINATION_INVALID') from error
+            data = import_package(request['bundle_root'], request['destination'],
+                                  request['review_revision'], context)
+        elif operation == 'preview':
+            from backend.package_transfer import preview_package_import
+            data = preview_package_import(request['bundle_root'], request['review_revision'],
+                                          request['preview_path'], request['preview_sha256'])
+        elif operation == 'cli':
+            if str(request['command']).partition(' ')[0] not in {'/skills', '/plugins'}:
+                raise ValueError('PACKAGE_OPERATION_INVALID')
+            data = gpt_memory_commands.run(request['command'], package_context=context)
+        else:
+            raise ValueError('PACKAGE_OPERATION_INVALID')
+    except ValueError as error:
+        code = str(error)
+        data = {'error': code if re.fullmatch('PACKAGE_[A-Z_]+', code) else 'PACKAGE_OPERATION_UNAVAILABLE'}
+    if isinstance(data, dict):
+        data['result_kind'] = operation
+        data['source_omissions'] = omissions
+        if reference is not None: data.setdefault('reference', reference)
+    return {'operation': operation, 'data': data}
+
+
+
 class ChatSurfaceHost(QObject):
+    _qml_root = MainRootReference()
+
     _gptResumeChecked = Signal(str, object)
     chatTerminalOutput = Signal(str, str)
+    # Additive full-screen contract. chatTerminalOutput remains text deltas.
+    chatTerminalFrame = Signal(str, str)
     chatTerminalExit = Signal(str, int)
     chatTerminalNotice = Signal(str, str)
     chatClipboardNotice = Signal(str, str)
@@ -217,8 +561,11 @@ class ChatSurfaceHost(QObject):
     webOperatorCancelled = Signal(str, str)
     chatSessionsChanged = Signal(str)
     qmlLiveReload = Signal()
+    gameEngineCloudCausalFinished = Signal(str, str)
+    gameEngineCloudCheckpointReady = Signal(str)
     workspaceFileChanged = Signal(str, str, str)
     siteImportProgress = Signal(str, int, int, str)
+    siteFilesReady = Signal(str)
     mediaFrameSeqChanged = Signal()
     mediaStateChanged = Signal()
     mediaLibraryChunkReady = Signal(int, str)
@@ -232,6 +579,12 @@ class ChatSurfaceHost(QObject):
     knowledgeUpdated = Signal(str)
     knowledgeImportFinished = Signal(str)
     knowledgePageReady = Signal(str)
+    knowledgeFieldReady = Signal(str)
+    knowledgeComparisonReady = Signal(str)
+    knowledgeGraphReady = Signal(str)
+    codeNavigationReady = Signal(str)
+    knowledgeTextReady = Signal(str)
+    knowledgeWebReceiptReady = Signal(str)
     # Shared visual commands are emitted as a small JSON envelope.  QML owns
     # the presentation action; GPTUI, GrokTUI and the normal composer all use
     # this same ingress.
@@ -240,6 +593,10 @@ class ChatSurfaceHost(QObject):
     # visual registry. The signal lets another QML surface refresh after a
     # registry change without making the surface host a plugin loader.
     workbenchExtensionsChanged = Signal(str)
+    workbenchPackagesChanged = Signal(str)
+    workbenchPackageResultChanged = Signal(str)
+    toolAdapterCatalogChanged = Signal(str)
+    settingsPermissionChanged = Signal()
     flowTuiChanged = Signal(str)
     localTestnetUpdated = Signal(str)
     networkConnectionUpdated = Signal(str)
@@ -263,6 +620,7 @@ class ChatSurfaceHost(QObject):
         super().__init__(parent)
         self._sessions: dict[str, dict[str, Any]] = {}
         self._preview: QProcess | None = None
+        self._game_logic_lab = None
         self._preview_origin = ""
         self._site_preview_fingerprint = ''
         self._qml_root: QObject | None = None
@@ -315,6 +673,9 @@ class ChatSurfaceHost(QObject):
         self._gpt_capture_timer = QTimer(self)
         self._gpt_capture_timer.setSingleShot(True)
         self._gpt_capture_timer.timeout.connect(self._capture_gpt_session)
+        self._gpt_capture_reader = _GptSessionCaptureReader(self)
+        self._gpt_capture_reader.prepared.connect(
+            self._finish_gpt_session_capture, Qt.ConnectionType.QueuedConnection)
         self._gpt_codex_home = CODEX_SESSIONS.parent
         self._gpt_sessions_root = CODEX_SESSIONS
         self._gpt_storage_guard: subprocess.Popen | None = None
@@ -810,6 +1171,7 @@ class ChatSurfaceHost(QObject):
                 "",
                 max_chars=_GPTUI_DEVELOPER_INSTRUCTIONS_MAX_CHARS - len(memory_context) - len(flow_context),
                 include_registry=True,
+                engine_target="GPT_TUI", context_kind="SESSION_DEVELOPER",
             )
         except Exception:
             context = (
@@ -835,7 +1197,7 @@ class ChatSurfaceHost(QObject):
     ) -> tuple[tuple[Path, Path] | None, Path | None, bool]:
         location = self._gpt_session_location(session_id)
         if location is None:
-            return None, None, True
+            return None, None, False
         try:
             path = codex_session_path(session_id, sessions_root=location[1])
             if path is not None:
@@ -927,17 +1289,13 @@ class ChatSurfaceHost(QObject):
         resume_path = None
         if resume_id:
             location, resume_path, history_ready = resume_check or self._check_gpt_resume(resume_id)
-            if not history_ready:
+            if not history_ready or location is None or resume_path is None:
                 if grid is not None:
                     grid.feed_bytes(
                         "\r\nChatten är upptagen eller kunde inte öppnas säkert. "
                         "Försök igen.\r\n".encode())
                 return False
-            if location is None:
-                resume_id = ""
-                self._gpt_session_id = ""
-            else:
-                self._gpt_codex_home, self._gpt_sessions_root = location
+            self._gpt_codex_home, self._gpt_sessions_root = location
         if not resume_id:
             # Keep newly-created GPTUI sessions away from the parent Codex
             # motor.  Fall back to the canonical home only if the isolated
@@ -984,6 +1342,9 @@ class ChatSurfaceHost(QObject):
             self._gpt_capture_before.update(self._session_files(root))
         # Use standard processing. The selected model and reasoning effort
         # come from GPTUI's Codex configuration.
+        instructions = self._gptui_developer_instructions()
+        from backend.omni_gpt_profiles import PROFILE_SPECS
+        launch_profiles = [s.label for s in PROFILE_SPECS if "[PROFILE " + s.slug + " · " in instructions]
         argv = [
             binary,
             "-c",
@@ -991,7 +1352,7 @@ class ChatSurfaceHost(QObject):
             "-c",
             "developer_instructions="
             + json.dumps(
-                self._gptui_developer_instructions(),
+                instructions,
                 ensure_ascii=True,
             ),
             "--no-alt-screen",
@@ -1029,6 +1390,15 @@ class ChatSurfaceHost(QObject):
         finally:
             _close_pty_handle(slave)
         self._watch_pty("ws.tui.gpt", proc, master)
+        self._sessions["ws.tui.gpt"]["settings_launch_guidance"] = dict(
+            proc=proc, session=self._gpt_session_id, profiles=tuple(launch_profiles))
+        if self._gpt_session_id:
+            try:
+                self._emit_chat_sessions()
+            except OSError:
+                # The PTY is already running. The wallet timer retries its
+                # catalog publication after a transient local IO failure.
+                pass
         # Do not scan both Codex session trees merely because the terminal
         # started.  A rollout is captured when GPTUI actually submits input;
         # keeping a timer alive while the terminal is idle caused needless
@@ -1050,29 +1420,16 @@ class ChatSurfaceHost(QObject):
             return
         if self._gpt_capture_root is None or not self._gpt_capture_roots:
             return
-        newest = ""
-        newest_root: Path | None = None
-        newest_path: Path | None = None
-        newest_mtime = self._gpt_started_at - 1
-        try:
-            for root in self._gpt_capture_roots:
-                for path in root.rglob("*.jsonl"):
-                    if path in self._gpt_capture_before:
-                        continue
-                    try:
-                        mtime = path.stat().st_mtime
-                    except OSError:
-                        continue
-                    if mtime < self._gpt_started_at - 2 or mtime < newest_mtime:
-                        continue
-                    sid = session_id_from_file(path)
-                    if sid:
-                        newest = sid
-                        newest_mtime = mtime
-                        newest_root = root
-                        newest_path = path
-        except OSError:
+        self._gpt_capture_reader.request(
+            self._gpt_started_at, self._gpt_capture_roots, self._gpt_capture_before)
+
+    @Slot(int, object)
+    def _finish_gpt_session_capture(self, generation: int, result: object) -> None:
+        if ("ws.tui.gpt" not in self._sessions
+                or not self._gpt_capture_reader.current(generation)
+                or result is None):
             return
+        newest, newest_root, newest_path = result
         if newest:
             self._adopt_gpt_session(newest, sessions_root=newest_root)
             if newest_path is not None:
@@ -1107,6 +1464,9 @@ class ChatSurfaceHost(QObject):
             return
         if self._gpt_capture_root is None or not self._gpt_capture_roots:
             return
+        # A result for the previous Enter must not stop this newer capture
+        # timer or adopt a session before the new native handoff completes.
+        self._gpt_capture_reader.invalidate()
         self._gpt_capture_attempts = 0
         self._gpt_capture_deadline = (
             time.monotonic() + _GPT_CAPTURE_WINDOW_S
@@ -1173,6 +1533,7 @@ class ChatSurfaceHost(QObject):
         sid = str(session_id or "").strip()
         if not sid:
             return
+        self._gpt_capture_reader.invalidate()
         if sessions_root is not None:
             self._gpt_sessions_root = sessions_root
             self._gpt_codex_home = (
@@ -1184,6 +1545,12 @@ class ChatSurfaceHost(QObject):
             sid,
             DESKTOP_CODEX_SESSION_STATE,
         ) or sid
+        session = self._sessions.get("ws.tui.gpt")
+        evidence = session.get("settings_launch_guidance") if session else None
+        if evidence and evidence["proc"] is session.get("proc"):
+            evidence["session"] = self._gpt_session_id
+        self._settings_permission_cached = None
+        self.settingsPermissionChanged.emit()
         sync_owned([sid], engine="GPT_TUI")
         self._emit_wallet()
 
@@ -1327,6 +1694,11 @@ class ChatSurfaceHost(QObject):
             for item in _GPT_SHARED_COMMANDS
         ):
             return False
+        if command.partition(' ')[0] in {'/skills', '/plugins'}:
+            receipt = json.loads(self._queueWorkbenchPackage('cli', command=command))
+            if receipt.get('error'):
+                self._workbenchPackageCliResult('[GPT packages] package inventory unavailable')
+            return True
         grid = getattr(self, "_gpt_grid", None)
         result = gpt_memory_commands.run(command)
         if grid is not None:
@@ -1609,6 +1981,10 @@ class ChatSurfaceHost(QObject):
     def osintViewportSnapshot(self, view_json: str = "{}") -> str:
         return self._osint.viewportSnapshot(str(view_json or "{}"))
 
+    @Slot(str, result=str)
+    def osintCommand(self, raw: str = "{}") -> str:
+        return self._osint.command(raw)
+
     @Slot(str, str, result=str)
     def osintRecordEvidence(self, kind: str, event_id: str) -> str:
         return self._osint.recordEvidence(str(kind or ""), str(event_id or ""))
@@ -1622,6 +1998,12 @@ class ChatSurfaceHost(QObject):
             host.updated.connect(self.knowledgeUpdated)
             host.importFinished.connect(self.knowledgeImportFinished)
             host.pageReady.connect(self.knowledgePageReady)
+            host.fieldReady.connect(self.knowledgeFieldReady)
+            host.comparisonReady.connect(self.knowledgeComparisonReady)
+            host.graphReady.connect(self.knowledgeGraphReady)
+            host.navigationReady.connect(self.codeNavigationReady)
+            host.pageTextReady.connect(self.knowledgeTextReady)
+            host.webReceiptReady.connect(self.knowledgeWebReceiptReady)
             self._knowledge = host
         return host
 
@@ -1653,6 +2035,34 @@ class ChatSurfaceHost(QObject):
     def knowledgeImport(self, paths_json: str) -> bool:
         return self._knowledge_host().import_paths(paths_json)
 
+    @Slot(str, result=str)
+    def knowledgeReader(self, request: str) -> str:
+        return self._knowledge_host().reader(request)
+
+    @Slot(str, result=bool)
+    def knowledgeReaderAction(self, request: str) -> bool:
+        return self._knowledge_host().reader_action(request)
+
+    @Slot(str, result=bool)
+    def knowledgeReaderPage(self, request: str) -> bool:
+        return self._knowledge_host().reader_page(request)
+
+    @Slot(str, result=bool)
+    def knowledgeWebDownload(self, receipt: str) -> bool:
+        return self._knowledge_host().web_download(receipt,directory=self.webDownloadDirectory())
+
+    @Slot(str, result=str)
+    def knowledgeWebDownloadReceipt(self, receipt: str) -> str:
+        return self._knowledge_host().register_web_download(receipt,directory=self.webDownloadDirectory())
+
+    @Slot(str, result=bool)
+    def knowledgeOcr(self,request: str) -> bool:
+        return self._knowledge_host().ocr(request)
+
+    @Slot(result=bool)
+    def knowledgeOcrCancel(self) -> bool:
+        return self._knowledge_host().cancel_ocr()
+
     @Slot(str, result=bool)
     def knowledgeCodeMap(self, path: str) -> bool:
         return self._knowledge_host().code_map(path)
@@ -1660,6 +2070,48 @@ class ChatSurfaceHost(QObject):
     @Slot(str, int, result=bool)
     def knowledgePage(self, source_id: str, page: int = 1) -> bool:
         return self._knowledge_host().page(source_id, page)
+
+    @Slot(str, int, str, result=bool)
+    def knowledgePageRevision(self, source_id: str, page: int, revision: str) -> bool:
+        return self._knowledge_host().page(source_id, page, revision=revision)
+
+    @Slot(str, result=bool)
+    def knowledgeCompare(self, raw_json: str) -> bool:
+        return self._knowledge_host().compare(raw_json)
+
+    @Slot(str, result=str)
+    def knowledgeFields(self, raw_json: str) -> str:
+        return self._knowledge_host().field_read(raw_json)
+
+    @Slot(str, result=bool)
+    def knowledgeFieldAction(self, raw_json: str) -> bool:
+        return self._knowledge_host().field_command(raw_json)
+
+    @Slot(result=bool)
+    def knowledgeFieldCancel(self) -> bool:
+        return self._knowledge_host().field_cancel()
+
+    @Slot(str, result=str)
+    def knowledgeDerivation(self, raw_json: str) -> str:
+        return self._knowledge_host().derivation_command(raw_json)
+
+    @Slot(str, result=bool)
+    def codeNavigation(self, raw_json: str) -> bool:
+        return self._knowledge_host().code_navigation(raw_json)
+
+    @Slot(str, result=str)
+    def knowledgeGraph(self, raw_json: str) -> str:
+        return self._knowledge_host().graph_command(raw_json)
+
+    @Slot(result=bool)
+    def knowledgeGraphRebuild(self) -> bool:
+        return self._knowledge_host().graph_rebuild()
+
+    @Slot(str, result=str)
+    def panelCommand(self, raw_json: str = "{}") -> str:
+        """Finite pure panel data API; no file, provider or tool operation."""
+        from backend.declarative_panel import json_command
+        return json_command(raw_json)
 
     @Slot(str, result=str)
     def researchCommand(self, raw_json: str = "{}") -> str:
@@ -3048,6 +3500,18 @@ class ChatSurfaceHost(QObject):
         return json.dumps(qip_lab.start(path, input_text), separators=(',', ':'))
 
     @Slot(str, result=str)
+    def qipStartRecipe(self, path: str) -> str:
+        return json.dumps(qip_lab.start_recipe(path), separators=(',', ':'))
+
+    @Slot(str, str, bool, result=str)
+    def qipPrepareBrowser(self, path: str, input_text: str, recipe: bool) -> str:
+        return json.dumps(qip_lab.prepare_browser(path, input_text, recipe=recipe), separators=(',', ':'))
+
+    @Slot(result=str)
+    def qipBrowserDocument(self) -> str:
+        return qip_lab.browser_document()
+
+    @Slot(str, result=str)
     def qipStatus(self, job_id: str) -> str:
         return json.dumps(qip_lab.job_status(job_id), separators=(',', ':'))
 
@@ -3155,6 +3619,93 @@ class ChatSurfaceHost(QObject):
     @Slot(result=str)
     def gameEngineStatus(self) -> str:
         return self._game_engine_json(game_engine_host.status_payload())
+
+    @Slot(result=str)
+    def gameEngineLogicLabStatus(self) -> str:
+        value = self._game_logic_lab.status() if self._game_logic_lab else {'status': 'IDLE'}
+        return json.dumps(value, separators=(',', ':'))
+
+    @Slot(result=str)
+    def gameEngineLogicLabStart(self) -> str:
+        if getattr(self, '_shutdown_in_progress', False):
+            return json.dumps({'status': 'ERROR', 'error': 'Application is closing'})
+        if self._game_logic_lab is None:
+            from backend.game_engine_logic_lab import LogicLabSession
+            self._game_logic_lab = LogicLabSession()
+        return json.dumps(self._game_logic_lab.start(), separators=(',', ':'))
+
+    @Slot(result=str)
+    def gameEngineLogicLabCancel(self) -> str:
+        value = self._game_logic_lab.cancel() if self._game_logic_lab else {'status': 'IDLE'}
+        return json.dumps(value, separators=(',', ':'))
+
+    @Slot(result=str)
+    def gameEngineRelationsLabStart(self) -> str:
+        if getattr(self, '_shutdown_in_progress', False):
+            return json.dumps({'status': 'ERROR', 'error': 'Application is closing'})
+        if self._game_logic_lab is None:
+            from backend.game_engine_logic_lab import LogicLabSession
+            self._game_logic_lab = LogicLabSession()
+        return json.dumps(self._game_logic_lab.start('relations'), separators=(',', ':'))
+
+    @Slot(str, str, result=str)
+    def gameEngineCloudStorage(self, action: str, payload: str) -> str:
+        if getattr(self, '_shutdown_in_progress', False):
+            return json.dumps({'status': 'ERROR', 'error': 'APPLICATION_CLOSING'})
+        if getattr(self, '_game_cloud_store', None) is None:
+            from backend.game_engine_cloud_store import CloudStore
+            self._game_cloud_store = CloudStore(checkpoint_ready=self.gameEngineCloudCheckpointReady.emit)
+        return json.dumps(self._game_cloud_store.request(action, payload), separators=(',', ':'))
+
+    @Slot(str, str, result=str)
+    def gameEngineCloudGpu(self, action: str, payload: str) -> str:
+        if getattr(self, '_shutdown_in_progress', False):
+            return json.dumps({'status': 'ERROR', 'error': 'APPLICATION_CLOSING'})
+        session = getattr(self, '_game_cloud_gpu', None)
+        if session is None:
+            if action in ('status', 'cancel', 'resident', 'release') and payload == '':
+                if action in ('resident', 'release'):
+                    return json.dumps({'status': 'IDLE', 'resident': False,
+                                       'gpuStateBytes': 0, 'leaseRemainingMs': 0})
+                return json.dumps({'status': 'IDLE'})
+            if action != 'start':
+                return json.dumps({'status': 'ERROR', 'error': 'GPU_ACTION_INVALID'})
+            from backend.game_engine_cloud_gpu import CloudGpuSession
+            session = CloudGpuSession()
+            self._game_cloud_gpu = session
+        return json.dumps(session.request(action, payload), separators=(',', ':'))
+
+    @Slot(str, str, result=str)
+    def gameEngineCloudCausal(self, action: str, payload: str) -> str:
+        if getattr(self, '_shutdown_in_progress', False):
+            return json.dumps({'status': 'ERROR', 'error': 'APPLICATION_CLOSING'})
+        session = getattr(self, '_game_cloud_causal', None)
+        if action == 'open' and payload == '':
+            self._game_cloud_causal_allowed = True
+            return json.dumps({'status': 'PASS'})
+        if action == 'close' and payload == '':
+            self._game_cloud_causal_allowed = False
+            if session is not None:
+                session.close()
+                self._game_cloud_causal = None
+            return json.dumps({'status': 'PASS'})
+        if session is None:
+            if action == 'cancel':
+                return json.dumps({'status': 'PASS'})
+            if action != 'submit':
+                return json.dumps({'status': 'ERROR', 'error': 'CAUSAL_NATIVE_ACTION_INVALID'})
+            from backend.game_engine_cloud_causal import CloudCausalSession
+            if not getattr(self, '_game_cloud_causal_allowed', False):
+                return json.dumps({'status': 'UNAVAILABLE', 'error': 'CAUSAL_NATIVE_HOST_INACTIVE'})
+            try:
+                submitted, _ = CloudCausalSession.parse_submission(payload)
+                if submitted.get('op') == 'release':
+                    return json.dumps({'status':'PASS','result':{'released':True}})
+            except (ValueError,TypeError,RecursionError,UnicodeError):
+                return json.dumps({'status':'ERROR','error':'CAUSAL_NATIVE_REQUEST_INVALID'})
+            session = CloudCausalSession(self.gameEngineCloudCausalFinished.emit)
+            self._game_cloud_causal = session
+        return json.dumps(session.request(action, payload), separators=(',', ':'))
 
     @Slot(result=str)
     def gameEnginePhysicsStatus(self) -> str:
@@ -4221,12 +4772,26 @@ class ChatSurfaceHost(QObject):
             })
 
     @Slot(result=str)
+    def nodeFlowBeginEdit(self) -> str:
+        try:
+            return self._node_flow_json(node_flow.begin_edit())
+        except Exception as error:
+            return self._node_flow_json({"schema": node_flow.SCHEMA, "error": str(error)})
+
+    @Slot(result=str)
+    def nodeFlowFinishEdit(self) -> str:
+        try:
+            return self._node_flow_json(node_flow.finish_edit())
+        except Exception as error:
+            return self._node_flow_json({"schema": node_flow.SCHEMA, "error": str(error)})
+
+    @Slot(result=str)
     def nodeFlowStatus(self) -> str:
         return self._node_flow_json(node_flow.snapshot())
 
     @Slot(result=str)
     def nodeFlowReset(self) -> str:
-        node_flow.reset()
+        node_flow.reset(persist=True)
         return self._node_flow_json(node_flow.snapshot())
 
     @Slot(str, str, str, str, result=str)
@@ -5784,6 +6349,18 @@ class ChatSurfaceHost(QObject):
         if operator is None:
             raise ValueError('FLOW_ENDPOINT_UNAVAILABLE')
         bridge = self._flow_ui_bridge()
+        if action == 'recover':
+            from backend.flow_operator import FlowOperatorError
+            from backend.flow_read_recovery import PUBLIC_READ_ERRORS
+            if expected is not None:
+                raise FlowOperatorError('FLOW_READ_EFFECT_BINDING_NOT_ACCEPTED')
+            try:
+                value = bridge.recover_read(payload, operator.client_id)
+            except (ValueError, RuntimeError) as error:
+                code = str(error)
+                raise FlowOperatorError(code if code in PUBLIC_READ_ERRORS else 'FLOW_READ_FAILED') from None
+            value.setdefault('status', 'OK')
+            return value
         service = bridge._runtime()
         value = service.assistant_command(action, payload, expected, client_id=operator.client_id)
         # Return exact requested-run data to the assistant. Board selection
@@ -5798,6 +6375,9 @@ class ChatSurfaceHost(QObject):
         return bridge.public_status(value)
 
     def _close_flow_operator(self):
+        bridge = getattr(self, '_flow_ui', None)
+        if bridge is not None:
+            bridge._read_recovery = None
         watcher = getattr(self, '_flow_operator_watch', None)
         if watcher is not None:
             paths = watcher.directories() + watcher.files()
@@ -5818,6 +6398,7 @@ class ChatSurfaceHost(QObject):
                 self, self._flow_ui_changed,
                 approval_handler=getattr(self, "_flow_action_approval_handler", None),
                 approval_input_available=lambda: callable(getattr(self, "_tui_chat_line_handler", None)),
+                read_context=getattr(self, "_flow_read_context_handler", None),
             )
         return bridge
 
@@ -5826,6 +6407,12 @@ class ChatSurfaceHost(QObject):
         bridge = getattr(self, "_flow_ui", None)
         if bridge is not None:
             bridge.approval_handler = handler
+
+    def set_flow_read_context_handler(self, callback) -> None:
+        self._flow_read_context_handler = callback
+        bridge = getattr(self, '_flow_ui', None)
+        if bridge is not None:
+            bridge.set_read_context(callback)
 
     def resume_flow_operation(self, run_id: str) -> str:
         return self._flow_ui_bridge().start_bound(run_id)
@@ -5839,6 +6426,8 @@ class ChatSurfaceHost(QObject):
         # FlowUiBridge publishes only on the host's Qt thread.
         from backend.flow_ui_bridge import FlowUiBridge
         self._flow_task_active = FlowUiBridge._active(json.loads(raw))
+        self._settings_permission_cached = None
+        self.settingsPermissionChanged.emit()
         self.flowTuiChanged.emit(raw)
 
     @Slot(result=str)
@@ -5882,8 +6471,28 @@ class ChatSurfaceHost(QObject):
         return self._flow_ui_bridge().request_json("import_plan", raw, dict)
 
     @Slot(str, result=str)
+    def flowTuiRecordOutcome(self, raw: str) -> str:
+        return self._flow_ui_bridge().request_json("record_outcome", raw, dict)
+
+    @Slot(str, result=str)
+    def flowTuiOutcomeRecord(self, raw: str) -> str:
+        return self._flow_ui_bridge().request_json("outcome_record", raw, dict)
+
+    @Slot(str, result=str)
+    def flowTuiRevisePlan(self, raw: str) -> str:
+        return self._flow_ui_bridge().request_json("revise_plan", raw, dict)
+
+    @Slot(str, result=str)
     def flowTuiAddJobs(self, raw: str) -> str:
         return self._flow_ui_bridge().request_json("add_jobs", raw, list)
+
+    @Slot(result=str)
+    def flowTuiForkCheckpoint(self) -> str:
+        return self._flow_ui_bridge().request("fork_checkpoint")
+
+    @Slot(str, str, result=str)
+    def flowTuiForkRun(self, source_run: str, checkpoint: str) -> str:
+        return self._flow_ui_bridge().request("fork_run", source_run, checkpoint)
 
     @Slot(result=str)
     def flowTuiStart(self) -> str:
@@ -5907,11 +6516,21 @@ class ChatSurfaceHost(QObject):
 
     @Slot(str, result=str)
     def flowTuiJobDetail(self, job_id: str) -> str:
-        return self._flow_ui_bridge().request("detail", job_id)
+        raw = self._flow_ui_bridge().request("detail", job_id)
+        self._record_settings_flow_detail(job_id, raw)
+        return raw
+
+    @Slot(str, str, int, result=str)
+    def flowTuiEvents(self, job_id: str, after: str, limit: int) -> str:
+        return self._flow_ui_bridge().request("events", job_id, after=after or 0, limit=limit)
+
+    @Slot(str, str, int, bool, result=str)
+    def flowTuiDependencies(self, job_id: str, after: str, limit: int, blocking: bool) -> str:
+        return self._flow_ui_bridge().request("dependencies", job_id, after=after or 0, limit=limit, blocking=blocking)
 
     @Slot(str, result=str)
     def flowTuiSelectRun(self, run_id: str) -> str:
-        return self._flow_ui_bridge().request("select_run", run_id)
+        return self._flow_ui_bridge().select_for_read(run_id, self._ensure_flow_operator().client_id)
 
     def _flow_tui_poll(self) -> None:
         # Compatibility entry point. The bridge owns its active-only timer.
@@ -5988,10 +6607,612 @@ class ChatSurfaceHost(QObject):
     def marketplaceRebirth(self, raw: str) -> str:
         return self._marketplace_async('market_rebirth', marketplace_host.rebirth_item, raw)
 
+
+
+    def _workbenchPackageSnapshot(self):
+        """GUI-only context capture: no stat, enumeration or private config read."""
+        from backend.application_paths import PROJECT_ROOT
+        root = self._qml_root
+        target = str(root.property('engineTarget') or '') if root is not None else ''
+        engine = 'GPTUI' if target in {'GPT_TUI', 'FLOW_TUI'} else 'GROK' if target == 'GROK_TUI' else 'UNKNOWN'
+        mounted = root.property('dataVaultFolders') if root is not None else []
+        convert = getattr(mounted, 'toVariant', None)
+        if callable(convert): mounted = convert()
+        mounted = mounted if isinstance(mounted, (list, tuple)) else []
+        folders = [value for value in mounted[:16] if isinstance(value, str) and 0 < len(value) <= 1024]
+        return {'package_folders': folders, 'package_folder_count': len(mounted),
+                'project_root': str(PROJECT_ROOT), 'engine': engine,
+                'provider': 'codex' if engine == 'GPTUI' else 'grok' if engine == 'GROK' else '',
+                'runtime_home': str(getattr(self, '_gpt_codex_home', '')) if engine == 'GPTUI' else '',
+                'session': str(getattr(self, '_gpt_session_id', '')) if engine == 'GPTUI' else ''}
+
+    def _queueWorkbenchPackage(self, operation, reference=None, baseline_id=None, command=None,
+                               *, destination=None, bundle_root=None, review_revision=None,
+                               preview_path=None, preview_sha256=None):
+        if getattr(self, '_workbench_package_closed', False) or getattr(self, '_shutdown_in_progress', False):
+            return json.dumps({'error': 'PACKAGE_HOST_CLOSED'})
+        if operation not in {'list', 'preflight', 'snapshot', 'compare', 'cli', 'export', 'import-review', 'import', 'preview'}:
+            return json.dumps({'error': 'PACKAGE_OPERATION_INVALID'})
+        mutation = operation in {'snapshot', 'export', 'import'}
+        if (getattr(self, '_workbench_package_mutation_pending', False)
+                or getattr(self, '_workbench_package_preview_pending', False)
+                or (mutation or operation == 'preview') and getattr(self, '_workbench_package_pending', None) is not None):
+            return json.dumps({'error': 'PACKAGE_OPERATION_BUSY'})
+        snapshot = self._workbenchPackageSnapshot()
+        reader = getattr(self, '_workbench_package_reader', None)
+        if reader is None:
+            reader = _ToolAdapterCatalogReader(self, prepare=_prepare_workbench_package_job)
+            reader.prepared.connect(self._workbenchPackagePrepared, Qt.ConnectionType.QueuedConnection)
+            self._workbench_package_reader = reader
+        request = {'operation': operation, 'snapshot': snapshot, 'reference': reference,
+                   'baseline_id': baseline_id, 'command': command,
+                   'destination': destination, 'bundle_root': bundle_root, 'review_revision': review_revision,
+                   'preview_path': preview_path, 'preview_sha256': preview_sha256}
+        try:
+            generation = reader.request(request)
+        except Exception:
+            return json.dumps({'error': 'PACKAGE_REQUEST_UNAVAILABLE'})
+        if generation is None: return json.dumps({'error': 'PACKAGE_HOST_CLOSED'})
+        self._workbench_package_pending = (generation, request)
+        self._workbench_package_mutation_pending = mutation
+        self._workbench_package_preview_pending = operation == 'preview'
+        return json.dumps({'schema': 'gg.workbench.package-request.v1', 'state': 'PENDING',
+                           'generation': generation, 'operation': operation, 'reference': reference,
+                           'destination': destination, 'bundle_root': bundle_root,
+                           'review_revision': review_revision, 'preview_path': preview_path,
+                           'preview_sha256': preview_sha256})
+
+    def _workbenchPackageReference(self, raw):
+        if not isinstance(raw, str) or len(raw) > 512: raise ValueError('PACKAGE_REFERENCE_INVALID')
+        reference = json.loads(raw)
+        if (not isinstance(reference, dict) or set(reference) != {'id', 'source_revision'}
+                or not isinstance(reference['id'], str) or not re.fullmatch('package-[a-f0-9]{24}', reference['id'])
+                or not isinstance(reference['source_revision'], str) or not re.fullmatch('[a-f0-9]{64}', reference['source_revision'])):
+            raise ValueError('PACKAGE_REFERENCE_INVALID')
+        return reference
+
+    @Slot(result=str)
+    def loadWorkbenchPackages(self):
+        return self._queueWorkbenchPackage('list')
+
+    @Slot(str, result=str)
+    def preflightWorkbenchPackage(self, raw):
+        try: reference = self._workbenchPackageReference(raw)
+        except (ValueError, TypeError): return json.dumps({'error': 'PACKAGE_REFERENCE_INVALID'})
+        return self._queueWorkbenchPackage('preflight', reference)
+
+    @Slot(str, result=str)
+    def snapshotWorkbenchPackage(self, raw):
+        try: reference = self._workbenchPackageReference(raw)
+        except (ValueError, TypeError): return json.dumps({'error': 'PACKAGE_REFERENCE_INVALID'})
+        return self._queueWorkbenchPackage('snapshot', reference)
+
+    @Slot(str, str, result=str)
+    def compareWorkbenchPackage(self, baseline_id, raw):
+        try:
+            reference = self._workbenchPackageReference(raw)
+            if not isinstance(baseline_id, str) or not re.fullmatch('[a-f0-9]{64}', baseline_id):
+                raise ValueError('PACKAGE_BASELINE_INVALID')
+        except (ValueError, TypeError): return json.dumps({'error': 'PACKAGE_REFERENCE_OR_BASELINE_INVALID'})
+        return self._queueWorkbenchPackage('compare', reference, baseline_id)
+
+    def _workbenchPackageLocation(self, raw):
+        # QUrl decoding and lexical validation only; all filesystem IO is worker-side.
+        from PySide6.QtCore import QUrl
+        from backend.workbench_registry import _package_path_syntax
+        if not isinstance(raw, str) or len(raw) > 2048:
+            raise ValueError('PACKAGE_TRANSFER_PATH_INVALID')
+        if raw.startswith('file:'):
+            url = QUrl(raw)
+            if not url.isLocalFile() or url.authority().lower() not in {'', 'localhost'}:
+                raise ValueError('PACKAGE_TRANSFER_PATH_INVALID')
+            raw = url.toLocalFile()
+        if not raw or len(raw) > 1024:
+            raise ValueError('PACKAGE_TRANSFER_PATH_INVALID')
+        return str(_package_path_syntax(raw))
+
+    @Slot(str, str, result=str)
+    def exportWorkbenchPackage(self, raw, destination):
+        try:
+            reference = self._workbenchPackageReference(raw)
+            destination = self._workbenchPackageLocation(destination)
+        except (ValueError, TypeError):
+            return json.dumps({'error': 'PACKAGE_TRANSFER_SELECTION_INVALID'})
+        return self._queueWorkbenchPackage('export', reference, destination=destination)
+
+    @Slot(str, result=str)
+    def inspectWorkbenchPackageImport(self, bundle_root):
+        try: bundle_root = self._workbenchPackageLocation(bundle_root)
+        except (ValueError, TypeError):
+            return json.dumps({'error': 'PACKAGE_TRANSFER_SELECTION_INVALID'})
+        return self._queueWorkbenchPackage('import-review', bundle_root=bundle_root)
+
+    @Slot(str, str, str, result=str)
+    def importWorkbenchPackage(self, bundle_root, destination, review_revision):
+        try:
+            bundle_root = self._workbenchPackageLocation(bundle_root)
+            destination = self._workbenchPackageLocation(destination)
+            if not isinstance(review_revision, str) or not re.fullmatch('[a-f0-9]{64}', review_revision):
+                raise ValueError('PACKAGE_TRANSFER_REVIEW_INVALID')
+        except (ValueError, TypeError):
+            return json.dumps({'error': 'PACKAGE_TRANSFER_SELECTION_INVALID'})
+        return self._queueWorkbenchPackage('import', destination=destination,
+                                           bundle_root=bundle_root, review_revision=review_revision)
+
+    @Slot(str, str, str, str, result=str)
+    def previewWorkbenchPackageImport(self, bundle_root, review_revision, relative, source_sha256):
+        try:
+            bundle_root = self._workbenchPackageLocation(bundle_root)
+            if (not isinstance(review_revision, str) or not re.fullmatch('[a-f0-9]{64}', review_revision)
+                    or not isinstance(source_sha256, str) or not re.fullmatch('[a-f0-9]{64}', source_sha256)
+                    or not isinstance(relative, str) or not 0 < len(relative) <= 500):
+                raise ValueError('PACKAGE_PREVIEW_REFERENCE_INVALID')
+            from backend.package_transfer import _relative
+            _relative(relative)
+        except (ValueError, TypeError):
+            return json.dumps({'error': 'PACKAGE_PREVIEW_REFERENCE_INVALID'})
+        return self._queueWorkbenchPackage('preview', bundle_root=bundle_root,
+            review_revision=review_revision, preview_path=relative, preview_sha256=source_sha256)
+
+    def _workbenchPackageCliResult(self, result):
+        grid = getattr(self, '_gpt_grid', None)
+        if grid is not None: grid.feed_bytes(('\r\n' + result + '\r\n').encode('utf-8'))
+        else: self.chatTerminalOutput.emit('ws.tui.gpt', result + '\n')
+
+    @Slot(int, str)
+    def _workbenchPackagePrepared(self, generation, blob):
+        reader = getattr(self, '_workbench_package_reader', None)
+        pending = getattr(self, '_workbench_package_pending', None)
+        if reader is None or not reader.current(generation) or pending is None or pending[0] != generation:
+            return
+        request = pending[1]
+        # The exact accepted operation is terminal even if its view scope changed.
+        self._workbench_package_pending = None
+        self._workbench_package_mutation_pending = False
+        self._workbench_package_preview_pending = False
+        if request['snapshot'] != self._workbenchPackageSnapshot(): return
+        try:
+            publication = json.loads(blob)
+            data = publication['catalog']['data'] if publication.get('state') == 'READY' else {
+                'error': 'PACKAGE_OPERATION_UNAVAILABLE', 'reference': request.get('reference'),
+                'result_kind': request['operation']}
+        except (ValueError, TypeError, KeyError):
+            data = {'error': 'PACKAGE_OPERATION_UNAVAILABLE', 'reference': request.get('reference'),
+                    'result_kind': request['operation']}
+        if isinstance(data, dict) and request['operation'] in {'export', 'import-review', 'import', 'preview'}:
+            data['request_generation'] = generation
+        if request['operation'] == 'cli':
+            result = data if isinstance(data, str) else '[GPT packages] package inventory unavailable'
+            self._workbenchPackageCliResult(result)
+        elif request['operation'] == 'list':
+            self.workbenchPackagesChanged.emit(json.dumps(data, ensure_ascii=False))
+        else:
+            self.workbenchPackageResultChanged.emit(json.dumps(data, ensure_ascii=False))
+
+
+    @Slot(result=str)
+    def toolAdapterCatalog(self) -> str:
+        if getattr(self, "_tool_adapter_catalog_closed", False):
+            return json.dumps({"error": "TOOL_CATALOG_CLOSED"})
+        reader = getattr(self, "_tool_adapter_catalog_reader", None)
+        if reader is None:
+            reader = _ToolAdapterCatalogReader(self)
+            reader.prepared.connect(self._toolAdapterCatalogPrepared, Qt.ConnectionType.QueuedConnection)
+            self._tool_adapter_catalog_reader = reader
+        try:
+            generation = reader.request()
+        except Exception:
+            return json.dumps({"error": "TOOL_CATALOG_UNAVAILABLE"})
+        if generation is None:
+            return json.dumps({"error": "TOOL_CATALOG_CLOSED"})
+        return json.dumps({"schema": "gg.workbench.tool-catalog-request.v1",
+                           "state": "PENDING", "generation": generation})
+
+    @Slot(int, str)
+    def _toolAdapterCatalogPrepared(self, generation: int, blob: str) -> None:
+        reader = getattr(self, "_tool_adapter_catalog_reader", None)
+        if reader is not None and reader.current(generation):
+            self.toolAdapterCatalogChanged.emit(blob)
+
+
+
+    def _settings_native_context(self):
+        root = getattr(self, "_qml_root", None)
+        if root is None or getattr(self, "_shutdown_in_progress", False):
+            return None
+        try:
+            workspace = root.property("workspace")
+            return (root, str(root.property("engineTarget") or ""),
+                str(root.property("activeChatSession") or ""), workspace,
+                str(workspace.property("currentContextReference") or "") if workspace else "",
+                str(workspace.property("currentObjectId") or "") if workspace else "",
+                str(root.property("activeTaskId") or ""))
+        except (RuntimeError, AttributeError, TypeError):
+            return None
+
+    def _settings_action_binding(self, owner, pending):
+        # Private identity only. None of these values enters a public snapshot.
+        if (getattr(owner, "_root", None) is not getattr(self, "_qml_root", None)
+                or getattr(owner, "_pending_mandates", {}).get(pending.get("pending_id")) is not pending
+                or pending.get("session_id") != getattr(owner, "_mandate_session_id", None)):
+            return None
+        intent = pending.get("action_intent") or {}
+        fields = tuple(pending.get(k) for k in ("pending_id", "session_id", "request_capture_sha256",
+            "approval_scope_revision", "context_reference", "workspace_object_id"))
+        target = tuple(intent.get(k) for k in ("task_id", "binding_sha256", "target_object_id", "target_source_revision"))
+        return (owner, pending, fields, target) if all(isinstance(v, str) and v for v in fields + target) else None
+
+    def _begin_settings_native_action(self, owner, pending):
+        binding = self._settings_action_binding(owner, pending)
+        context = self._settings_native_context()
+        if binding is None or context is None:
+            return None
+        token = object()
+        self._settings_native_action = dict(token=token, binding=binding, context=context, public=None, expected_task=None)
+        self._settings_permission_cached = None
+        self.settingsPermissionChanged.emit()
+        return token
+
+    def _settings_action_context_matches(self, current):
+        context = self._settings_native_context()
+        if current["context"] == context:
+            return True
+        expected = current.get("expected_task")
+        pending = current["binding"][1]
+        failed_clear = (context is not None and context[-1] == ""
+            and current.get("failed_start_task") == current["context"][-1]
+            and pending.get("execution_state") == "CONSUMED_START_FAILED")
+        if (context is not None and expected is not None and current["context"][:-1] == context[:-1]
+                and context[-1] == expected):
+            current["context"] = context
+            current["expected_task"] = None  # One exact native transition, never a standing exception.
+            return True
+        if failed_clear and current["context"][:-1] == context[:-1]:
+            current["context"] = context
+            current["failed_start_task"] = None
+            return True
+        return False
+
+    def _expect_settings_native_task(self, owner, pending, token, task_id, *, failed_start_clear=False):
+        current = getattr(self, "_settings_native_action", None)
+        if (not current or token is not current["token"] or not isinstance(task_id, str) or len(task_id) > 128
+                or current["binding"] != self._settings_action_binding(owner, pending)
+                or not self._settings_action_context_matches(current)):
+            return
+        current["expected_task"] = task_id
+        current["failed_start_task"] = task_id if failed_start_clear is True else None
+
+    def _observe_settings_native_action(self, owner, pending, token, phase, assessment=None):
+        current = getattr(self, "_settings_native_action", None)
+        if not current or token is not current["token"]:
+            return
+        if (current["binding"] != self._settings_action_binding(owner, pending)
+                or not self._settings_action_context_matches(current)):
+            self._settings_native_action = None
+            self._settings_permission_cached = None
+            self.settingsPermissionChanged.emit()
+            return
+        try:
+            from backend.workbench_registry import settings_native_action_observation
+            public = settings_native_action_observation(pending, phase, assessment)
+            if (phase == "DENIED" and current.get("public")
+                    and current["public"]["phase"] == "ASSESSED" and current["public"]["decision"] == "DENIED"):
+                public = current["public"]  # Keep the native rejection's specific reason.
+        except (ValueError, TypeError, KeyError):
+            public = None
+        current["public"] = public
+        if phase == "DISPATCHED" and pending.get("execution_state") == "CONSUMED_START_FAILED":
+            current["expected_task"] = None
+            current["failed_start_task"] = None
+        self._settings_permission_cached = None
+        if getattr(self, "_settings_permission_open", False):
+            self.requestSettingsPermissionStatus(getattr(self, "_settings_permission_engine", "UNKNOWN"))
+        self.settingsPermissionChanged.emit()
+
+    def _settings_current_native_action(self):
+        current = getattr(self, "_settings_native_action", None)
+        if not current:
+            return None
+        owner, pending = current["binding"][:2]
+        if (not self._settings_action_context_matches(current)
+                or current["binding"] != self._settings_action_binding(owner, pending)):
+            self._settings_native_action = None
+            self._settings_permission_cached = None
+            return None
+        return dict(current["public"]) if current["public"] else None
+
+    def _settings_native_invalidated(self):
+        # Called at real terminal/host close, never from a timer or provider.
+        self._settings_native_action = None
+        self._settings_native_flow = None
+        self._settings_permission_cached = None
+        self.settingsPermissionChanged.emit()
+
+    def _record_settings_flow_detail(self, job_id, raw):
+        self._settings_native_flow = None
+        try:
+            detail = json.loads(raw)
+            bridge = getattr(self, "_flow_ui", None)
+            summary = json.loads(getattr(bridge, "_last_raw", "") or "{}")
+            run = summary.get("run") or {}
+            conditions = detail.get("conditions") or {}
+            saved = conditions.get("historical_execution") or {}
+            import re
+            if (bridge is None or bridge._closed or detail.get("id") != job_id
+                    or detail.get("state") != "RUNNING"
+                    or conditions.get("schema") != "gg.flow-conditions.v1"
+                    or conditions.get("matches_current_attempt") is not True
+                    or saved.get("observation") != "HISTORICAL_NATIVE_DISPATCH_CONDITIONS"
+                    or saved.get("provider") != "codex" or saved.get("run_id") != run.get("id")
+                    or saved.get("job_id") != job_id or saved.get("attempt") != detail.get("attempts")
+                    or saved.get("role") not in {"planner", "worker", "reviewer", "integrator"}
+                    or not isinstance(saved.get("model"), str)
+                    or not re.fullmatch(r"[A-Za-z0-9._/-]{0,128}", saved["model"])):
+                return
+            self._settings_native_flow = dict(context=self._settings_native_context(),
+                run=run.get("id"), generation=run.get("generation"), job=job_id, attempt=saved["attempt"],
+                public=dict(provider="codex", requested_model=saved["model"] or "UNKNOWN", role=saved["role"],
+                    provenance="NATIVE_DISPATCH_REQUEST", actual_model="UNKNOWN", action_authority="NONE"))
+        except (ValueError, TypeError, AttributeError):
+            pass
+        finally:
+            self._settings_permission_cached = None
+            self.settingsPermissionChanged.emit()
+
+    def _settings_current_flow_model(self):
+        cached = getattr(self, "_settings_native_flow", None)
+        bridge = getattr(self, "_flow_ui", None)
+        if not cached:
+            return None
+        if bridge is None or bridge._closed:
+            self._settings_native_flow = None
+            self._settings_permission_cached = None
+            return None
+        try:
+            summary = json.loads(bridge._last_raw or "{}")
+            run = summary.get("run") or {}
+            job = next((j for j in summary.get("jobs", []) if j.get("id") == cached["job"]), {})
+            if (cached["context"] != self._settings_native_context()
+                    or cached["run"] != run.get("id") or cached["generation"] != run.get("generation")
+                    or run.get("state") not in {"RUNNING", "PAUSED"}
+                    or job.get("state") != "RUNNING" or job.get("attempts") != cached["attempt"]):
+                self._settings_native_flow = None
+                self._settings_permission_cached = None
+                return None
+            return dict(cached["public"])
+        except (ValueError, TypeError, AttributeError):
+            self._settings_native_flow = None
+            self._settings_permission_cached = None
+            return None
+
+    def _settings_launch_guidance(self):
+        session = getattr(self, "_sessions", {}).get("ws.tui.gpt")
+        if not isinstance(session, dict) or session.get("closing"):
+            return None
+        evidence = session.get("settings_launch_guidance")
+        if (not evidence or evidence["session"] != getattr(self, "_gpt_session_id", "")
+                or not evidence["session"] or evidence["proc"] is not session.get("proc")):
+            return None
+        try:
+            if session["proc"].poll() is not None:
+                return None
+        except (OSError, AttributeError):
+            return None
+        return dict(status="SUPPLIED_AT_SESSION_LAUNCH", profiles=list(evidence["profiles"]),
+            active_turn_profile="UNKNOWN", action_authority="NONE")
+
+    def _record_settings_permission_result(self, adapter: str, operation: str, native_result: Any) -> None:
+        # Called at existing native completion boundaries, never QML input.
+        try:
+            from backend.workbench_registry import settings_permission_result
+            self._settings_permission_history = settings_permission_result(adapter, operation, native_result)
+            if getattr(self, "_settings_permission_open", False):
+                self.requestSettingsPermissionStatus(getattr(self, "_settings_permission_engine", "UNKNOWN"))
+            self.settingsPermissionChanged.emit()
+        except Exception:
+            pass  # Presentation failure cannot change the completed effect.
+
+    def _settings_permission_base(self, engine_target: str) -> dict:
+        """Capture process-local metadata only; no filesystem or providers."""
+        from backend.omni_gpt_profiles import context_observation
+        from backend.app_patch import LOADED_PATCH
+        selected = engine_target if engine_target in {"GPT_TUI", "GROK_TUI", "FLOW_TUI", "LOCAL_QWEN", "GROK_WORKER"} else "UNKNOWN"
+        transport = {"GPT_TUI": "GPT_TUI", "FLOW_TUI": "GPT_TUI", "GROK_TUI": "GROK_TUI"}.get(selected, "UNKNOWN")
+        terminal = {"GPT_TUI": "ws.tui.gpt", "GROK_TUI": GROK_TUI_TERMINAL_ID}.get(transport)
+        state = "UNKNOWN"
+        if terminal:
+            session = getattr(self, "_sessions", {}).get(terminal)
+            process = session.get("proc") if isinstance(session, dict) else None
+            if process is not None:
+                try: state = "RUNNING" if process.poll() is None else "STOPPED"
+                except (OSError, AttributeError): pass
+            else: state = "NOT_OBSERVED"
+        permission = {
+            "binding_status": "HOST_CLOSED" if getattr(self, "_shutdown_in_progress", False) else "UNKNOWN", "lifecycle": "UNKNOWN", "scope": "NATIVE_RUNTIME_BINDING",
+            "current_request": "UNKNOWN", "effect_evaluation": "NOT_EVALUATED", "action_authority": "NONE"}
+        flow = getattr(self, "_flow_ui", None)
+        flow_status = "UNKNOWN"
+        if flow is not None:
+            if getattr(flow, "_closed", False): flow_status = "CLOSED"
+            else:
+                try:
+                    native = json.loads(getattr(flow, "_last_raw", "") or "{}")
+                    status = native.get("status")
+                    if status in {"BUDGET_EXPIRED", "APPROVAL_ROUTE_UNAVAILABLE", "APPROVAL_ROUTE_PENDING", "APPROVAL_ROUTE_CAPTURE_FAILED"}:
+                        flow_status = status
+                except (ValueError, TypeError): pass
+        return {"schema": "gg.settings-permission-status.v1", "action_authority": "NONE",
+            "loaded_app_patch": LOADED_PATCH.number,
+            "runtime_selection": getattr(self,'_runtime_status_selection',None),
+            "runtime_guest_catalog": getattr(self,'_runtime_guest_catalog',None),
+            "observed_at": None, "native_binding": permission,
+            "engine": {"selected": selected, "transport": transport, "process": state,
+                       "model": "UNKNOWN", "provider": "UNKNOWN", "active_turn_profile": "UNKNOWN",
+                       "guidance": context_observation(selected),
+                       "launch_guidance": self._settings_launch_guidance() if selected == "GPT_TUI" else None,
+                       "flow_dispatch": self._settings_current_flow_model() if selected == "FLOW_TUI" else None},
+            "flow_last_native_status": flow_status,
+            "current_action": self._settings_current_native_action(),
+            "historical": getattr(self, "_settings_permission_history", None)}
+
+    @Slot(str, result=str)
+    def settingsPermissionStatus(self, engine_target: str) -> str:
+        """Cached/unknown data only: safe to read on the GUI thread."""
+        self._settings_current_native_action()
+        self._settings_current_flow_model()
+        if getattr(self, "_settings_permission_requested_context", None) != self._settings_native_context():
+            self._settings_permission_cached = None
+        cached = getattr(self, "_settings_permission_cached", None)
+        if cached and engine_target == "GPT_TUI":
+            try:
+                if json.loads(cached).get("engine", {}).get("launch_guidance") != self._settings_launch_guidance():
+                    self._settings_permission_cached = None
+            except (ValueError, TypeError): self._settings_permission_cached = None
+        if not getattr(self, "_shutdown_in_progress", False) and getattr(self, "_settings_permission_engine", None) == engine_target:
+            cached = getattr(self, "_settings_permission_cached", None)
+            if cached is not None:
+                return cached
+        return json.dumps(self._settings_permission_base(engine_target), ensure_ascii=False)
+
+    @Slot(str)
+    def requestSettingsPermissionStatus(self, engine_target: str) -> None:
+        if getattr(self, "_shutdown_in_progress", False):
+            return
+        self._settings_permission_open = True
+        self._settings_permission_engine = engine_target
+        self._settings_permission_requested_context = self._settings_native_context()
+        base = self._settings_permission_base(engine_target)
+        self._settings_permission_cached = json.dumps(base, ensure_ascii=False)
+        reader = getattr(self, "_settings_permission_reader", None)
+        if reader is None:
+            reader = self._settings_permission_reader = _ToolAdapterCatalogReader(self, prepare=_prepare_settings_permission_status)
+            reader.prepared.connect(self._settingsPermissionPrepared, Qt.ConnectionType.QueuedConnection)
+        reader.request(base)
+
+    @Slot(str, str, result=str)
+    def selectSettingsRuntimeObservation(self, raw: str, engine_target: str) -> str:
+        """Explicit passive selection; never URI/process/argv/provider authority."""
+        try:
+            from backend.runtime_environment import validate_selection
+            from backend.workbench_registry import _package_json
+            selected=validate_selection(_package_json(raw))
+            if selected['guest_mode']=='READ':
+                catalog=getattr(self,'_runtime_guest_catalog',None) or {}
+                if (catalog.get('state')!='OBSERVED' or not isinstance(catalog.get('observed_at'),(int,float))
+                        or not 0<=time.time()-catalog['observed_at']<=30
+                        or selected['guest_id'] not in {c['id'] for c in catalog.get('choices',[])}):
+                    raise ValueError('RUNTIME_GUEST_RESELECT_REQUIRED')
+            self._runtime_status_selection=selected
+            sampler=getattr(self,'_tmog_sampler',None)
+            if sampler is not None:sampler.set_runtime_selection(dict(selected,guest_mode='NONE') if selected['guest_mode']=='LIST' else selected)
+            self.requestSettingsPermissionStatus(engine_target)
+            return json.dumps(dict(state='QUEUED',action_authority='NONE'))
+        except (ValueError,TypeError,KeyError,RecursionError):
+            return json.dumps(dict(state='REJECTED',error='RUNTIME_SELECTION_UNAVAILABLE',action_authority='NONE'))
+
+    @Slot()
+    def cancelSettingsPermissionStatus(self) -> None:
+        self._settings_permission_open = False
+        self._settings_permission_cached = None
+        self._settings_permission_engine = None
+        reader = getattr(self, "_settings_permission_reader", None)
+        if reader is not None:
+            reader.request(None)  # Fence an in-flight result; no replacement I/O.
+
+    @Slot(int, str)
+    def _settingsPermissionPrepared(self, generation: int, raw: str) -> None:
+        reader = getattr(self, "_settings_permission_reader", None)
+        if (reader is None or not reader.current(generation)
+                or not getattr(self, "_settings_permission_open", False)
+                or getattr(self, "_shutdown_in_progress", False)
+                or getattr(self, "_settings_permission_requested_context", None) != self._settings_native_context()):
+            return
+        try:
+            envelope = json.loads(raw)
+            value = envelope.get("catalog")
+            if (envelope.get("state") == "READY" and isinstance(value, dict)
+                    and value.get("schema") == "gg.settings-permission-status.v1"):
+                runtime=value.get('runtime_environment') or {}
+                if isinstance(runtime.get('guest_catalog'),dict):
+                    self._runtime_guest_catalog=runtime['guest_catalog']
+                selected=getattr(self,'_runtime_status_selection',None)
+                if isinstance(selected,dict) and selected.get('guest_mode')=='LIST':
+                    self._runtime_status_selection=dict(selected,guest_mode='NONE')
+                # Only native observations/their time belong to the worker.
+                # Same-scene producer changes may occur while that read is queued.
+                value = {**self._settings_permission_base(getattr(self, "_settings_permission_engine", "UNKNOWN")),
+                    "native_binding": value.get("native_binding"), "observed_at": value.get("observed_at"),
+                    "runtime_environment": value.get("runtime_environment")}
+                self._settings_permission_cached = json.dumps(value, ensure_ascii=False)
+                self.settingsPermissionChanged.emit()
+        except (ValueError, TypeError):
+            pass
+
+    @Slot(str, str, result=str)
+    def toolCommandReference(self, adapter: str, operation: str) -> str:
+        from copy import deepcopy
+        import re
+        from backend import data_vault, workbench_registry
+        def failure(code):
+            return json.dumps({"error": code}, ensure_ascii=False)
+        try:
+            # Only the current code-owned registry chooses a path. UI rows and
+            # native operation results are never accepted as a document target.
+            reference = workbench_registry.tool_command_reference(adapter, operation)
+            if (not isinstance(reference, dict)
+                    or reference.get("schema") != "gg.workbench.command-reference.v1"
+                    or reference.get("adapter") != adapter
+                    or reference.get("operation") != operation
+                    or reference.get("read_only") is not True
+                    or reference.get("action_authority") != "NONE"
+                    or not isinstance(reference.get("path"), str)
+                    or not workbench_registry.tool_source_path_allowed(reference["path"])
+                    or type(reference.get("line")) is not int or reference["line"] <= 0
+                    or not isinstance(reference.get("symbol"), str)
+                    or not isinstance(reference.get("source_sha256"), str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", reference["source_sha256"])):
+                return failure("TOOL_REFERENCE_INVALID")
+            entries = data_vault.roots(self._dataVaultFolders())
+            document = data_vault.read_file(entries, "gg", reference["path"])
+            # A parent definition can drop an imported operation while the
+            # leaf source remains byte-identical. Re-resolve after the read.
+            current = workbench_registry.tool_command_reference(adapter, operation)
+            if current != reference:
+                return failure("TOOL_REFERENCE_CHANGED")
+            if (not isinstance(document, dict)
+                    or not isinstance(document.get("text"), str)
+                    or not isinstance(document.get("revision"), str)
+                    or not isinstance(document.get("source"), str)
+                    or not isinstance(document.get("label"), str)):
+                return failure("TOOL_REFERENCE_TEXT_UNAVAILABLE")
+            # Datavalv hashes the original bytes, including CRLF/BOM. Comparing
+            # decoded text here would accept a different source revision.
+            if document["revision"] != reference["source_sha256"]:
+                return failure("TOOL_REFERENCE_CHANGED")
+            sealed = deepcopy(document)
+            sealed["editable"] = False
+            sealed["commandReference"] = deepcopy(reference)
+            return json.dumps({
+                "schema": "gg.workbench.command-reference-document.v1",
+                "reference": deepcopy(reference), "document": sealed,
+                "read_only": True, "action_authority": "NONE",
+            }, ensure_ascii=False)
+        except ValueError as error:
+            return failure("TOOL_COMMAND_UNREGISTERED" if str(error) == "TOOL_COMMAND_UNREGISTERED"
+                           else "TOOL_REFERENCE_UNAVAILABLE")
+        except (OSError, KeyError, TypeError, RuntimeError):
+            return failure("TOOL_REFERENCE_UNAVAILABLE")
+
     def _dataVaultFolders(self):
         from backend.desktop_settings import load_settings
 
         return load_settings()["dataVaultFolders"]
+
+    @Slot(str, result=str)
+    def desktopBackgroundSource(self, raw):
+        from backend.desktop_settings import background_image_source
+        source = background_image_source(raw)
+        return json.dumps({'source': source, 'ok': not raw.strip() or bool(source)}, ensure_ascii=False)
 
     def _dataVaultFileAction(self, action, *args):
         from backend import data_vault
@@ -6020,6 +7241,19 @@ class ChatSurfaceHost(QObject):
         from backend.data_vault import list_folder
 
         return self._dataVaultFileAction(list_folder, key, path)
+
+
+    @Slot(str, result=str)
+    def dataVaultContext(self, raw: str) -> str:
+        from backend import data_vault, data_vault_context
+        try:
+            if not isinstance(raw,str) or len(raw)>768*1024:raise ValueError('VAULT_REQUEST_INVALID')
+            request=json.loads(raw)
+            if not isinstance(request,dict):raise ValueError('VAULT_REQUEST_INVALID')
+            return json.dumps(data_vault_context.command(data_vault.roots(self._dataVaultFolders()),request.get('op'),request.get('payload',{})),ensure_ascii=False,allow_nan=False)
+        except (ValueError,TypeError,KeyError,OSError) as exc:
+            reason=str(exc) if isinstance(exc,ValueError) else 'VAULT_SOURCE_UNAVAILABLE'
+            return json.dumps({'schema':'gg.vault-context.v1','status':'ERROR','reason':reason,'action_authority':'NONE'})
 
     @Slot(str, str, result=str)
     def dataVaultRead(self, key: str, path: str) -> str:
@@ -6055,7 +7289,19 @@ class ChatSurfaceHost(QObject):
 
     @Slot(result=str)
     def listSiteFiles(self) -> str:
-        return web_surface.list_site_files()
+        return self._site_file_listing().snapshot()
+
+    def _site_file_listing(self):
+        from backend.site_jobs import SiteFileListing
+
+        listing = getattr(self, '_site_listing', None)
+        if listing is None:
+            listing = self._site_listing = SiteFileListing(self.siteFilesReady.emit)
+        return listing
+
+    @Slot(result=int)
+    def requestSiteFileList(self) -> int:
+        return self._site_file_listing().request()
 
     @Slot(result=str)
     def preferredSiteFile(self) -> str:
@@ -6273,6 +7519,22 @@ class ChatSurfaceHost(QObject):
         except json.JSONDecodeError:
             return ""
         return save_settings(payload)
+
+    @Slot(str, result=str)
+    def saveDesktopSettingsWithStatus(self, blob: str) -> str:
+        from backend.desktop_settings import save_settings_with_receipt
+
+        try:
+            payload = json.loads(blob)
+        except (json.JSONDecodeError, TypeError):
+            payload = None
+        return json.dumps(save_settings_with_receipt(self._qml_root, payload), ensure_ascii=False)
+
+    @Slot(result=str)
+    def desktopSettingsStatus(self) -> str:
+        from backend.desktop_settings import refresh_settings_receipt
+
+        return json.dumps(refresh_settings_receipt(self._qml_root), ensure_ascii=False)
 
     @Slot(result=str)
     def loadWorkbenchExtensions(self) -> str:
@@ -6708,6 +7970,13 @@ class ChatSurfaceHost(QObject):
         drain.setInterval(_PTY_DRAIN_MS)
         backup = QTimer(self)
         backup.setInterval(_PTY_BACKUP_MS)
+        ordinary = identity not in (GROK_TUI_TERMINAL_ID, "ws.tui.gpt")
+        if ordinary and screen is None:
+            screen = MiniVt(36, 72)
+        frame = QTimer(self) if ordinary else None
+        if frame is not None:
+            frame.setSingleShot(True)
+            frame.setInterval(_CHAT_TERMINAL_FRAME_MS)
         session = {
             "proc": proc,
             "master": master,
@@ -6717,7 +7986,15 @@ class ChatSurfaceHost(QObject):
             "drain": drain,
             "timer": backup,
             "screen": screen,
+            "decoder": codecs.getincrementaldecoder("utf-8")("replace") if ordinary else None,
+            "frame_timer": frame,
+            "frame_dirty": False,
+            "last_frame": "",
         }
+        if frame is not None:
+            frame.timeout.connect(
+                lambda key=identity, owner=session: self._emit_chat_terminal_frame(key, owner)
+            )
         # Qt6 activated(QSocketDescriptor, Type) is 2-arg. A default
         # `key=identity` after `_fd` is overwritten by Type.Read, the
         # session lookup misses, and the notifier never disables — 80% GUI.
@@ -6730,8 +8007,56 @@ class ChatSurfaceHost(QObject):
         drain.timeout.connect(lambda key=identity: self._drain_pty(key))
         backup.timeout.connect(lambda key=identity: self._pty_readable(key))
         self._sessions[identity] = session
+        if identity == "ws.tui.gpt":
+            self._gpt_capture_reader.invalidate()
         backup.start()
         drain.start()
+
+    @Slot(str, result=str)
+    def chatTerminalSnapshot(self, terminal_id: str) -> str:
+        """Return bounded plain scrollback and screen when a CMD view reattaches."""
+        session = self._sessions.get(str(terminal_id or ""))
+        screen = session.get("screen") if session is not None else None
+        return screen.plain_text() if isinstance(screen, MiniVt) else ""
+
+    def _feed_chat_terminal(self, terminal_id: str, session: dict, raw: bytes,
+                            *, final: bool = False) -> None:
+        if (self._sessions.get(terminal_id) is not session
+                or (session.get("closing") and not final)):
+            return
+        decoder = session.get("decoder")
+        if decoder is None:
+            decoder = session["decoder"] = codecs.getincrementaldecoder("utf-8")("replace")
+        text = decoder.decode(raw, final=final)
+        if not text:
+            return
+        screen = session.get("screen")
+        if isinstance(screen, MiniVt):
+            screen.feed(text)
+            # This adapter displays CMD output; device replies are not a new
+            # input channel. Do not retain MiniVt's otherwise unused replies.
+            screen.out.clear()
+            session["frame_dirty"] = True
+            timer = session.get("frame_timer")
+            # A single pending timer always reads the newest screen. Repeated
+            # cursor redraws cannot queue a full document per PTY chunk.
+            if timer is not None and not timer.isActive():
+                timer.start()
+        delta = _strip_ansi(text)
+        if delta:
+            self.chatTerminalOutput.emit(terminal_id, delta)
+
+    def _emit_chat_terminal_frame(self, terminal_id: str, owner: dict) -> None:
+        if self._sessions.get(terminal_id) is not owner or not owner.get("frame_dirty"):
+            return
+        screen = owner.get("screen")
+        if not isinstance(screen, MiniVt):
+            return
+        owner["frame_dirty"] = False
+        text = screen.plain_text()
+        if text != owner.get("last_frame"):
+            owner["last_frame"] = text
+            self.chatTerminalFrame.emit(terminal_id, text)
 
     def _flush_pty_write(self, terminal_id: str) -> bool:
         """Flush queued terminal input without losing partial nonblocking writes."""
@@ -6837,6 +8162,14 @@ class ChatSurfaceHost(QObject):
         target = (SCRATCH_ROOT / name).resolve()
         if target.parent != SCRATCH_ROOT.resolve():
             return ""
+        # Watcher-driven reopen must not rewrite identical scratch bytes.
+        try:
+            read_fd = secure_open(target, os.O_RDONLY | NOFOLLOW | CLOEXEC | NONBLOCK)
+            with os.fdopen(read_fd, "rb") as handle:
+                if handle.read(len(data) + 1) == data:
+                    return str(target)
+        except OSError:
+            pass  # Missing/unreadable content keeps the existing write path.
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | NOFOLLOW
         fd = secure_open(target, flags, 0o600)
         try:
@@ -7136,6 +8469,24 @@ class ChatSurfaceHost(QObject):
         from backend.web_surface import ensure_web_profile_root
 
         return str(ensure_web_profile_root())
+
+    @Slot(result=str)
+    def webSessionRead(self) -> str:
+        from backend.web_session import WebSessionStore
+
+        return json.dumps(WebSessionStore().read(), ensure_ascii=True)
+
+    @Slot(str, result=str)
+    def webSessionSave(self, payload: str) -> str:
+        from backend.web_session import WebSessionStore
+
+        return json.dumps(WebSessionStore().save(payload), ensure_ascii=True)
+
+    @Slot(str, result=bool)
+    def webSessionUrlAllowed(self, url: str) -> bool:
+        from backend.web_session import url_allowed
+
+        return url_allowed(url)
 
     @Property(bool, constant=True)
     def nativeWebViewReady(self) -> bool:
@@ -7439,6 +8790,16 @@ class ChatSurfaceHost(QObject):
             json.dumps(command, ensure_ascii=False, separators=(",", ":"))
         )
 
+    @Slot(result=bool)
+    def desktopAgentInputActive(self) -> bool:
+        """Report current local agent input without changing focus or authority."""
+        from backend.desktop_agent_input import input_pending
+
+        job = getattr(self, "_desk_job", None)
+        command = job.get("cmd") if isinstance(job, dict) else None
+        action = command.get("action") if isinstance(command, dict) else None
+        return input_pending(self) or (type(action) is str and action in {"CLICK", "TYPE", "KEY"})
+
     def _arm_desktop_operator(self) -> None:
         from backend import desktop_operator
         from PySide6.QtCore import QTimer
@@ -7476,20 +8837,698 @@ class ChatSurfaceHost(QObject):
         command = None
         self._desk_dispatching = True
         try:
-            command = desktop_operator.take_command()
+            pending = getattr(self, "_desk_pending_result", None)
+            if pending is not None:
+                try:
+                    desktop_operator.publish_completed_result(*pending)
+                except (OSError, desktop_operator.DesktopOperatorError):
+                    return  # Retry only publication; the input already happened.
+                self._desk_pending_result = None
+                self._record_settings_permission_result("desktop", str(pending[0].get("action") or ""), pending[1])
+                return
+            command = desktop_operator.take_command(allow_window_target=True, allow_dialog_navigation=True)
             if command is not None:
                 self._desk_start(command)
-        except Exception:
+        except Exception as error:
             # A disappearing QML item must finish this claim, never replay it
             # or leave every later operator command blocked behind it.
             if command is not None:
                 self._desk_finish(command, ok=False,
-                                  reason_code="DESKTOP_COMMAND_FAILED",
-                                  text="", names=[], image="")
+                                  **self._desk_failure_fields(error, "COMMAND_START"),
+                                  names=[], image="")
         finally:
             self._desk_dispatching = False
 
+    def _desk_binding_category(self) -> str:
+        """Inspect the bound scene only; never adopt another window or root."""
+        from PySide6.QtCore import QCoreApplication
+        from PySide6.QtQuick import QQuickItem, QQuickWindow
+        from shiboken6 import isValid
+
+        try:
+            root = self._qml_root
+            if root is None:
+                return "ROOT_MISSING"
+            if not isinstance(root, (QQuickItem, QQuickWindow)):
+                return "ROOT_TYPE"
+            if not isValid(root):
+                from backend.qml_root_reference import main_root_failure_status
+
+                status = main_root_failure_status(root)
+                return "ROOT_DELETED" + (":" + status if status else "")
+            window = root if isinstance(root, QQuickWindow) else root.window()
+            if window is None:
+                return "WINDOW_MISSING"
+            if not isValid(window):
+                return "WINDOW_DELETED"
+            app = QCoreApplication.instance()
+            engine = getattr(app, "_gg_qml_engine", None) if app is not None else None
+            if engine is not None:
+                if not isValid(engine):
+                    return "ENGINE_DELETED"
+                # Startup owns this engine. Its roots are evidence about the
+                # existing binding, never candidates for automatic rebinding.
+                if not any(candidate is root or candidate is window
+                           for candidate in engine.rootObjects()):
+                    return "ENGINE_ROOT_MISMATCH"
+            content = window.contentItem()
+            if content is None:
+                return "SCENE_MISSING"
+            if not isValid(content):
+                return "SCENE_DELETED"
+            if content.window() is not window:
+                return "SCENE_MISMATCH"
+            return ""
+        except Exception:
+            return "OBSERVATION_UNAVAILABLE"
+
+    def _desk_check_binding(self) -> None:
+        bound = self._desk_popup_bound_scope()
+        if bound is not None:
+            from shiboken6 import isValid
+            if (any(not isValid(value) for value in bound.values())
+                    or self._qml_root is not bound["root"]
+                    or self._desk_main_for_dialog() is not bound["main"]
+                    or bound["main"].contentItem() is not bound["scene"]):
+                raise RuntimeError("DESKTOP_WINDOW_CHANGED")
+        category = self._desk_binding_category()
+        if category:
+            raise RuntimeError("DESKTOP_BINDING_INVALID", category)
+        if getattr(self, "_desk_window_title", ""):
+            self._desk_dialog_window(self._desk_window_title, self._desk_dialog_target)
+
+    def _desk_engine_health(self) -> str:
+        """Describe existing engine lifetime even when the bound root is gone."""
+        from PySide6.QtCore import QCoreApplication
+        from shiboken6 import isValid
+
+        try:
+            app = QCoreApplication.instance()
+            engine = getattr(app, "_gg_qml_engine", None) if app is not None else None
+            if engine is None:
+                return "ENGINE_MISSING"
+            if not isValid(engine):
+                return "ENGINE_DELETED"
+            roots = engine.rootObjects()
+            if not roots:
+                return "ENGINE_ROOTS_EMPTY"
+            return ("ENGINE_ROOTS_VALID" if all(isValid(root) for root in roots)
+                    else "ENGINE_ROOTS_UNAVAILABLE")
+        except Exception:
+            return "ENGINE_ROOTS_UNAVAILABLE"
+
+    def _desk_failure_fields(self, error: Exception, stage: str) -> dict:
+        """Only fixed categories leave this boundary, never exception values."""
+        if isinstance(error, RuntimeError) and error.args == ("DESKTOP_OBSERVATION_LIMIT",):
+            return dict(reason_code="DESKTOP_OBSERVATION_LIMIT", text="")
+        if (isinstance(error, RuntimeError) and error.args in {
+                ("DESKTOP_WINDOW_UNAVAILABLE",), ("DESKTOP_WINDOW_AMBIGUOUS",),
+                ("DESKTOP_WINDOW_CHANGED",), ("DESKTOP_WINDOW_UNSUPPORTED",),
+                ("DESKTOP_INPUT_TARGET_INVALID",),
+                ("SENSITIVE_UI_ACTIVE",),
+                ("DESKTOP_DIALOG_CURSOR_UNAVAILABLE",),
+                ("DESKTOP_DIALOG_CONTEXT_MENU_UNSAFE",),
+                ("DESKTOP_DIALOG_TARGET_INVALID",)}):
+            return dict(reason_code=error.args[0], text="")
+        category = self._desk_binding_category()
+        if category:
+            return dict(reason_code="DESKTOP_BINDING_INVALID",
+                        text=self._desk_rejection_text("BINDING", category)
+                        + ":" + self._desk_engine_health())
+        category = {RuntimeError: "RUNTIME_ERROR", AttributeError: "ATTRIBUTE_ERROR",
+                    TypeError: "TYPE_ERROR", ValueError: "VALUE_ERROR",
+                    OSError: "OS_ERROR"}.get(type(error), "OTHER_ERROR")
+        return dict(reason_code="DESKTOP_COMMAND_FAILED",
+                    text=self._desk_rejection_text(stage, category))
+
+
+    def _desk_inherits(self, item, name):
+        meta = item.metaObject()
+        for _ in range(24):
+            if meta is None:
+                return False
+            if meta.className() == name:
+                return True
+            meta = meta.superClass()
+        return False
+    
+    def _desk_qip_popup_owner(self, title, main):
+        """Resolve the fixed QIP/RESEARCH dialog owners; no arbitrary popup."""
+        from PySide6.QtCore import QObject, QUrl
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtQml import qmlContext
+        from PySide6.QtQuick import QQuickItem
+        from shiboken6 import getCppPointer, isValid
+        from backend.application_paths import PROJECT_ROOT
+        display = QGuiApplication.applicationDisplayName()
+        allowed = {
+            'RUN LOCAL QIP RECIPE': ('QipSurface.qml','workspaceQipPane','QipSurface_QMLTYPE_','qipRecipeDialog','QQuickFileDialog'),
+            'OPEN LOCAL QIP / WASM COMPONENT': ('QipSurface.qml','workspaceQipPane','QipSurface_QMLTYPE_','qipWasmDialog','QQuickFileDialog'),
+            'SELECT LOCAL ARTIFACT': ('ResearchReverseSurface.qml','workspaceReversePane','ResearchReverseSurface_QMLTYPE_','researchArtifactDialog','QQuickFileDialog'),
+            'IMPORT LOCAL ANALYSIS REPORT': ('ResearchReverseSurface.qml','workspaceReversePane','ResearchReverseSurface_QMLTYPE_','researchReportDialog','QQuickFileDialog'),
+            'SELECT SOURCE PROJECT': ('ResearchReverseSurface.qml','workspaceReversePane','ResearchReverseSurface_QMLTYPE_','researchProjectDialog','QQuickFolderDialog'),
+            'Välj en befintlig mapp eller ett Obsidian-valv': ('DataVault.qml','dataVault','DataVault_QMLTYPE_','dataVaultFolderPicker','QQuickFolderDialog')}
+        expected = [spec for raw, spec in allowed.items() if title == raw
+                    or bool(display and title == raw + ' - ' + display)]
+        if not expected:
+            return None
+        scene = main.contentItem()
+        pending, seen, matches = [scene], {}, []
+        deadline = time.monotonic() + 0.2
+        filename,controller_name,class_prefix,owner_name,owner_kind = expected[0]
+        source = QUrl.fromLocalFile(str(PROJECT_ROOT / 'qml/components' / filename))
+        while pending:
+            if len(seen) >= 2048 or time.monotonic() > deadline:
+                raise RuntimeError('DESKTOP_OBSERVATION_LIMIT')
+            item = pending.pop()
+            if not isinstance(item, QQuickItem) or not isValid(item):
+                continue
+            identity = getCppPointer(item)[0]
+            if identity in seen:
+                continue
+            seen[identity] = item
+            if not item.isVisible() or item.window() is not main:
+                continue
+            if ((self._desk_class_name(item) == 'QQuickOverlay' and filename != 'DataVault.qml')
+                    or self._desk_is_heavy_surface(item)):
+                continue
+            if item.objectName() == controller_name:
+                if not self._desk_class_name(item).startswith(class_prefix):
+                    raise RuntimeError('DESKTOP_WINDOW_UNSUPPORTED')
+                children = item.children()
+                if len(children) > 2048:
+                    raise RuntimeError('DESKTOP_OBSERVATION_LIMIT')
+                owners = [child for child in children if isinstance(child, QObject) and isValid(child)
+                          and child.objectName() == owner_name]
+                if len(owners) != 1:
+                    raise RuntimeError('DESKTOP_WINDOW_UNSUPPORTED')
+                owner = owners[0]
+                context = qmlContext(owner)
+                if (owner.parent() is not item or context is None or context.baseUrl() != source
+                        or not self._desk_inherits(owner, owner_kind)
+                        or owner.property('parentWindow') is not main):
+                    raise RuntimeError('DESKTOP_WINDOW_UNSUPPORTED')
+                if owner.property('visible') is True:
+                    for retained in (item, owner, context):
+                        self._desk_retain_dialog(retained)
+                    current, chain = item, {}
+                    while current is not None:
+                        if id(current) in chain or len(chain) >= 64:
+                            raise RuntimeError('DESKTOP_DIALOG_TARGET_INVALID')
+                        chain[id(current)] = current
+                        self._desk_local_ordinary(current, main)
+                        if current.opacity() <= 0:
+                            raise RuntimeError('DESKTOP_DIALOG_TARGET_INVALID')
+                        if current is scene:
+                            break
+                        current = current.parentItem()
+                    if current is not scene:
+                        raise RuntimeError('DESKTOP_DIALOG_TARGET_INVALID')
+                    matches.append((item, owner))
+                continue
+            pending.extend(self._desk_child_items(item))
+        if len(matches) != 1:
+            raise RuntimeError('DESKTOP_WINDOW_AMBIGUOUS' if matches else 'DESKTOP_WINDOW_UNSUPPORTED')
+        self._desk_qip_owner_scan_refs = tuple(seen.values()) + tuple(children)
+        return matches[0]
+
+    def _desk_knowledge_popup_target(self, title, main, candidates):
+        """One fixed local material picker; no arbitrary QML popup admission."""
+        from PySide6.QtCore import QObject, QUrl
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtQml import QQmlExpression, qmlContext
+        from PySide6.QtQuick import QQuickItem, QQuickWindow
+        from shiboken6 import getCppPointer, isValid
+        from backend.application_paths import PROJECT_ROOT
+        raw = 'Välj kunskapsmaterial eller föremålsbilder'
+        display = QGuiApplication.applicationDisplayName()
+        if title != raw and not (display and title == raw + ' - ' + display):
+            return None
+        if not candidates:
+            return None
+        if len(candidates) != 1:
+            raise RuntimeError('DESKTOP_WINDOW_AMBIGUOUS')
+        overlay, popup, owner = candidates[0]
+        scene = main.contentItem()
+        for retained in (main, scene, overlay, popup, owner):
+            self._desk_retain_dialog(retained)
+        pending, seen, controllers = [scene], {}, []
+        deadline = time.monotonic() + .2
+        while pending:
+            item = pending.pop()
+            if len(seen) >= 2048 or time.monotonic() > deadline:
+                raise RuntimeError('DESKTOP_OBSERVATION_LIMIT')
+            if not isinstance(item, QQuickItem) or not isValid(item):
+                continue
+            identity = getCppPointer(item)[0]
+            if identity in seen:
+                continue
+            seen[identity] = item
+            if not item.isVisible() or item.window() is not main:
+                continue
+            if item.objectName() == 'workspaceKnowledgePane':
+                controllers.append(item)
+                continue
+            if self._desk_class_name(item) != 'QQuickOverlay' and not self._desk_is_heavy_surface(item):
+                pending.extend(self._desk_child_items(item))
+        self._desk_knowledge_scan_refs = tuple(seen.values())
+        if len(controllers) != 1:
+            raise RuntimeError('DESKTOP_WINDOW_UNSUPPORTED')
+        controller = controllers[0]
+        root_context, owner_context = qmlContext(controller), qmlContext(owner)
+        for retained in (controller, root_context, owner_context):
+            if retained is not None:
+                self._desk_retain_dialog(retained)
+        root_url = QUrl.fromLocalFile(str(PROJECT_ROOT / 'qml/components/KnowledgeSurface.qml'))
+        owner_url = QUrl.fromLocalFile(str(PROJECT_ROOT / 'qml/components/KnowledgeMaterialPicker.qml'))
+        host = controller.property('surfaceHost')
+        location = owner.property('locationField')
+        location_context = qmlContext(location) if isinstance(location, QObject) and isValid(location) else None
+        visual_parent = main.property('contentItem')
+        if (not self._desk_class_name(controller).startswith('KnowledgeSurface_QMLTYPE_')
+                or root_context is None or owner_context is None or owner_context.baseUrl() != root_url
+                or location_context is None or location_context.baseUrl() != owner_url
+                or not self._desk_class_name(owner).startswith('KnowledgeMaterialPicker_QMLTYPE_')
+                or not self._desk_inherits(owner, 'QQuickDialog')
+                or owner.objectName() != 'knowledgeMaterialDialog' or owner.parent() is not controller
+                or owner.property('parentWindow') is not main or owner.property('parent') is not visual_parent
+                or not isinstance(host, QObject) or not isValid(host)
+                or getCppPointer(host)[0] != getCppPointer(self)[0]
+                or owner.property('title') != raw or owner.property('visible') is not True
+                or owner.property('maxFiles') != 32
+                or popup.parent() is not owner or popup.parentItem() is not overlay
+                or overlay.parentItem() is not scene or popup.window() is not main
+                or not main.isVisible() or main.visibility() == QQuickWindow.Visibility.Minimized
+                or not popup.isEnabled() or popup.width() <= 0 or popup.height() <= 0):
+            raise RuntimeError('DESKTOP_WINDOW_UNSUPPORTED')
+        mode = QQmlExpression(owner_context, owner, 'popupType === 0 && modal === false && dim === false')
+        valid = mode.evaluate(); valid = valid[0] if isinstance(valid, tuple) else valid
+        if mode.hasError() or valid is not True:
+            raise RuntimeError('DESKTOP_WINDOW_UNSUPPORTED')
+        for item in (controller, owner):
+            if item.property('privateSensitive') is True or item.property('sensitiveInput') is True or not self._desk_plain_echo(item):
+                raise RuntimeError('SENSITIVE_UI_ACTIVE')
+        current, chain = popup, {}
+        while current is not None:
+            if id(current) in chain or len(chain) >= 64:
+                raise RuntimeError('DESKTOP_DIALOG_TARGET_INVALID')
+            chain[id(current)] = current
+            self._desk_local_ordinary(current, main)
+            if current.opacity() <= 0:
+                raise RuntimeError('DESKTOP_DIALOG_TARGET_INVALID')
+            if current is scene:
+                break
+            current = current.parentItem()
+        if current is not scene:
+            raise RuntimeError('DESKTOP_DIALOG_TARGET_INVALID')
+        scope = dict(root=self._qml_root, main=main, scene=scene, controller=controller,
+                     owner=owner, control=owner, helper=owner, popup=popup, overlay=overlay)
+        for retained in scope.values():
+            self._desk_retain_dialog(retained)
+        return scope
+
+    def _desk_knowledge_folder_parts(self, scope):
+        from PySide6.QtCore import QObject, QUrl
+        from PySide6.QtQml import qmlContext
+        from shiboken6 import isValid
+        from backend.application_paths import PROJECT_ROOT
+        owner, window = scope['owner'], scope['main']
+        field = owner.property('locationField')
+        if not isinstance(field, QObject) or not isValid(field):
+            raise RuntimeError('DESKTOP_DIALOG_TARGET_INVALID')
+        self._desk_retain_dialog(field)
+        context = qmlContext(field)
+        folder = owner.property('currentFolder')
+        if (field.objectName() != 'knowledgePickerLocation' or not self._desk_inherits(field, 'QQuickTextField')
+                or context is None or context.baseUrl() != QUrl.fromLocalFile(str(PROJECT_ROOT / 'qml/components/KnowledgeMaterialPicker.qml'))
+                or field.window() is not window or not self._desk_popup_contains_item(field)
+                or not field.isVisible() or not field.isEnabled() or field.property('readOnly')
+                or not isinstance(folder, QUrl) or not folder.isLocalFile() or folder.host()):
+            raise RuntimeError('DESKTOP_DIALOG_TARGET_INVALID')
+        self._desk_local_ordinary(field, window)
+        return field.parentItem(), field, field, folder.toLocalFile()
+
+    def _desk_popup_target(self, title, main):
+        """Resolve the exact package folder or either exact QIP file picker."""
+        from PySide6.QtCore import QObject
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtQml import QQmlExpression, qmlContext
+        from PySide6.QtQuick import QQuickItem, QQuickWindow
+        from shiboken6 import getCppPointer, isValid
+    
+        scene = main.contentItem()
+        # Qt-created Python wrappers must outlive a command's temporary scope;
+        # releasing a wrapper must never destroy the original scene/popup.
+        self._desk_retain_dialog(scene)
+        display = QGuiApplication.applicationDisplayName()
+        def title_matches(raw):
+            return (title == raw or bool(display and not raw.endswith(" - " + display)
+                    and title == raw + " - " + display))
+        overlays = [child for child in self._desk_child_items(scene)
+                    if self._desk_class_name(child) == "QQuickOverlay"]
+        candidates = []
+        for overlay in overlays:
+            for popup in self._desk_child_items(overlay):
+                if (not isValid(popup) or not popup.isVisible()
+                        or not self._desk_inherits(popup, "QQuickPopupItem")):
+                    continue
+                control = popup.parent()
+                if (control is not None and isValid(control)
+                        and title_matches(str(control.property("title") or ""))):
+                    candidates.append((overlay, popup, control))
+        knowledge = self._desk_knowledge_popup_target(title, main, candidates)
+        if knowledge is not None:
+            return knowledge
+        if not candidates:
+            return None
+        if len(candidates) != 1:
+            raise RuntimeError("DESKTOP_WINDOW_AMBIGUOUS")
+        overlay, popup, control = candidates[0]
+        qip = self._desk_qip_popup_owner(title, main)
+        if qip is None:
+            controllers = [child for child in list(main.children())[:2049]
+                           if isinstance(child, QQuickItem) and isValid(child)
+                           and child.objectName() == "packageTransferController"]
+            if len(main.children()) > 2048:
+                raise RuntimeError("DESKTOP_OBSERVATION_LIMIT")
+            if len(controllers) != 1:
+                raise RuntimeError("DESKTOP_WINDOW_UNSUPPORTED")
+            controller = controllers[0]
+            owner = controller.property("backgroundDialog")
+        else:
+            controller, owner = qip
+        owner_name = owner.objectName() if qip is not None else 'packageTransferBackgroundFolderPicker'
+        file_picker = qip is not None and self._desk_inherits(owner, 'QQuickFileDialog')
+        owner_kind = 'QQuickFileDialog' if file_picker else 'QQuickFolderDialog'
+        control_kind = 'QQuickFileDialogImpl' if file_picker else 'QQuickFolderDialogImpl'
+        helper_kind = 'QQuickPlatformFileDialog' if file_picker else 'QQuickPlatformFolderDialog'
+        host = controller.property("host" if owner_name == "dataVaultFolderPicker" else "surfaceHost")
+        if (not isinstance(host, QObject) or not isValid(host)
+                or getCppPointer(host)[0] != getCppPointer(self)[0]
+                or (qip is None and controller.parent() is not main)
+                or not isinstance(owner, QObject) or not isValid(owner)
+                or owner.parent() is not controller
+                or owner.objectName() != owner_name
+                or not self._desk_inherits(owner, owner_kind)
+                or not self._desk_inherits(control, control_kind)
+                or control.parent() is not main or control.property("visible") is not True
+                or owner.property("visible") is not True
+                or (qip is not None and owner.property("parentWindow") is not main)
+                or not title_matches(str(owner.property("title") or ""))
+                or owner.property("currentFolder") != control.property("currentFolder")
+                or popup.parentItem() is not overlay or overlay.parentItem() is not scene
+                or popup.window() is not main or not main.isVisible()
+                or main.visibility() == QQuickWindow.Visibility.Minimized
+                or not popup.isEnabled() or popup.width() <= 0 or popup.height() <= 0):
+            raise RuntimeError("DESKTOP_WINDOW_UNSUPPORTED")
+        helpers = [child for child in owner.children()
+                   if self._desk_inherits(child, helper_kind)]
+        if len(helpers) != 1 or not isValid(helpers[0]) or helpers[0].parent() is not owner:
+            raise RuntimeError("DESKTOP_WINDOW_UNSUPPORTED")
+        for obj in (controller, owner, control):
+            if (obj.property("privateSensitive") is True or obj.property("sensitiveInput") is True
+                    or not self._desk_plain_echo(obj)):
+                raise RuntimeError("SENSITIVE_UI_ACTIVE")
+        # Fixed enums: QQuickPopup::Item == 0; DontUseNativeDialog == 8.
+        for obj, expression in ((owner, "popupType === 0 && (options & 8) === 8"
+                                + (" && fileMode === 0 && modality === 0" if file_picker else " && modality === 0" if qip is not None else "")),
+                                (control, "popupType === 0")):
+            value = QQmlExpression(qmlContext(obj), obj, expression)
+            result = value.evaluate()
+            if isinstance(result, tuple):
+                result = result[0]
+            if value.hasError() or result is not True:
+                raise RuntimeError("DESKTOP_WINDOW_UNSUPPORTED")
+        current, seen = popup, {}
+        while current is not None:
+            if id(current) in seen or len(seen) >= 64:
+                raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+            seen[id(current)] = current
+            self._desk_local_ordinary(current, main)
+            if current.opacity() <= 0:
+                raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+            if current is scene:
+                break
+            current = current.parentItem()
+        if current is not scene:
+            raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+        scope = dict(root=self._qml_root, main=main, scene=scene, controller=controller,
+                     owner=owner, helper=helpers[0], control=control, popup=popup, overlay=overlay)
+        for obj in scope.values():
+            self._desk_retain_dialog(obj)
+        return scope
+    
+    def _desk_popup_bound_scope(self):
+        return getattr(self, "_desk_bound_popup", None) if getattr(self, "_desk_window_title", "") else None
+    
+    def _desk_coordinate_item(self):
+        scope = self._desk_popup_bound_scope()
+        return scope["scene"] if scope else self._desk_content_item()
+    
+    def _desk_popup_contains_item(self, item):
+        scope = self._desk_popup_bound_scope()
+        if scope is None:
+            return True
+        current, seen = item, {}
+        for _ in range(64):
+            if current is None or id(current) in seen:
+                break
+            seen[id(current)] = current
+            if current is scope["popup"]:
+                return True
+            current = current.parentItem()
+        return False
+    
+    def _desk_dialog_point_allowed(self, x, y):
+        from PySide6.QtCore import QPointF
+        from shiboken6 import getCppPointer, isValid
+        window = self._desk_window()
+        if not (0 <= x < window.width() and 0 <= y < window.height()):
+            return False
+        scope = self._desk_popup_bound_scope()
+        if scope is None:
+            return True
+        popup, scene = scope["popup"], scope["scene"]
+        point = QPointF(float(x), float(y))
+        if not popup.contains(popup.mapFromItem(scene, point)):
+            return False
+        # A popup-sized rectangle alone cannot authorize an occluding sibling,
+        # private field or opaque embedded surface at those coordinates.
+        current, seen = scene, {}
+        retained = getattr(self, "_desk_popup_hit_refs", None)
+        if retained is None:
+            retained = self._desk_popup_hit_refs = {}
+            self.destroyed.connect(lambda *_: retained.clear())
+        for identity, item in list(retained.items()):
+            if not isValid(item):
+                retained.pop(identity, None)
+        deadline = time.monotonic() + .2
+        while current is not None:
+            if id(current) in seen or len(seen) >= 64 or time.monotonic() > deadline:
+                raise RuntimeError("DESKTOP_OBSERVATION_LIMIT")
+            seen[id(current)] = current
+            self._desk_local_ordinary(current, window)
+            children = self._desk_child_items(current)
+            for child in children:
+                retained[getCppPointer(child)[0]] = child
+            if len(retained) > 2048:
+                raise RuntimeError("DESKTOP_OBSERVATION_LIMIT")
+            children.sort(key=lambda child: float(child.z()))
+            hit = None
+            for child in reversed(children):
+                if (self._desk_item_name(child) == "deskAgentCursor" or not child.isVisible()
+                        or not child.isEnabled() or child.opacity() <= 0):
+                    continue
+                if child.contains(child.mapFromItem(scene, point)):
+                    hit = child
+                    break
+            if hit is None:
+                return self._desk_popup_contains_item(current)
+            current = hit
+        return False
+    
+    def _desk_popup_receipt(self):
+        from PySide6.QtCore import QPointF
+        from shiboken6 import isValid
+        scope = self._desk_popup_bound_scope()
+        if scope is None or not isValid(scope["popup"]) or not isValid(scope["scene"]):
+            return {}
+        popup = scope["popup"]
+        rectangle = popup.mapRectToItem(scope["scene"], popup.boundingRect())
+        return dict(coordinate_space="main-window", window_role="dialog-popup",
+                    popup_bounds=dict(x=rectangle.x(), y=rectangle.y(),
+                                      width=rectangle.width(), height=rectangle.height()))
+    
+    def _desk_prepare_popup_context_menu(self):
+        """Keep the known breadcrumb editor's attached menu in the same scene."""
+        from PySide6.QtQml import QQmlExpression, qmlContext
+        scope = self._desk_popup_bound_scope()
+        if scope is None:
+            return
+        _bar, field, _content, _folder = self._desk_folder_parts(scope["main"])
+        context = qmlContext(field) if self._desk_class_name(scope["owner"]).startswith("KnowledgeMaterialPicker_QMLTYPE_") else qmlContext(
+            scope["owner"] if self._desk_inherits(scope["owner"], "QQuickFileDialog") else scope["controller"])
+        if context is None:
+            raise RuntimeError("DESKTOP_DIALOG_CONTEXT_MENU_UNSAFE")
+        # The controller imports the public Controls API under PickerControls.
+        # Accessing the attached menu creates no window. Never change a visible
+        # Window/Native menu's backend; Item menus already have the safe backend.
+        expression = QQmlExpression(context, field, """
+            (function() {
+                var menu = PickerControls.ContextMenu.menu;
+                if (!menu) return false;
+                if (menu.popupType === PickerControls.Popup.Item) return true;
+                if (menu.visible) return false;
+                menu.popupType = PickerControls.Popup.Item;
+                return menu.popupType === PickerControls.Popup.Item && !menu.visible;
+            })()
+        """)
+        result = expression.evaluate()
+        if isinstance(result, tuple):
+            result = result[0]
+        if expression.hasError() or result is not True:
+            raise RuntimeError("DESKTOP_DIALOG_CONTEXT_MENU_UNSAFE")
+
+    def _desk_dialog_window(self, title, previous=None):
+        """Exact unique dialog of the original root; never adopt another scene."""
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtQuick import QQuickItem, QQuickWindow
+        from shiboken6 import isValid
+
+        if self._desk_binding_category():
+            raise RuntimeError("DESKTOP_WINDOW_UNAVAILABLE")
+        root = self._qml_root
+        main = root if isinstance(root, QQuickWindow) else root.window()
+        windows = QGuiApplication.topLevelWindows()
+        if len(windows) > 128:
+            raise RuntimeError("DESKTOP_WINDOW_UNAVAILABLE")
+        matches, unsupported = [], False
+        display = QGuiApplication.applicationDisplayName()
+        for window in windows:
+            if (not isValid(window) or window is main or not window.isVisible()
+                    or window.visibility() == QQuickWindow.Visibility.Minimized
+                    or window.flags() & Qt.WindowType.WindowType_Mask != Qt.WindowType.Dialog):
+                continue
+            raw = window.title()
+            titles = {raw}
+            if display and not raw.endswith(" - " + display):
+                titles.add(raw + " - " + display)
+            if title not in titles:
+                continue
+            owner, seen = window.transientParent(), set()
+            while owner is not None and owner is not main:
+                if not isValid(owner) or id(owner) in seen or len(seen) >= 16:
+                    owner = None; break
+                seen.add(id(owner)); owner = owner.transientParent()
+            if owner is not main:
+                continue
+            if not isinstance(window, QQuickWindow):
+                unsupported = True
+                continue
+            content = window.contentItem()
+            if (owner is main and isinstance(content, QQuickItem) and isValid(content)
+                    and content.window() is window):
+                matches.append(window)
+        popup_scope = self._desk_popup_target(title, main)
+        if popup_scope is not None:
+            matches.append(main)
+        if len(matches) != 1 or unsupported:
+            raise RuntimeError("DESKTOP_WINDOW_AMBIGUOUS" if len(matches) > 1 or (matches and unsupported) else
+                               "DESKTOP_WINDOW_UNSUPPORTED" if unsupported else "DESKTOP_WINDOW_UNAVAILABLE")
+        if previous is not None and matches[0] is not previous:
+            raise RuntimeError("DESKTOP_WINDOW_CHANGED")
+        bound = getattr(self, "_desk_bound_popup", None)
+        if previous is not None and bound is not None:
+            if (popup_scope is None or any(popup_scope[key] is not bound[key] for key in bound)):
+                raise RuntimeError("DESKTOP_WINDOW_CHANGED")
+        elif previous is not None and popup_scope is not None:
+            raise RuntimeError("DESKTOP_WINDOW_CHANGED")
+        self._desk_resolved_popup = popup_scope
+        if popup_scope is not None:
+            self._desk_retain_dialog(popup_scope["popup"])
+        return self._desk_retain_dialog(matches[0])
+
+    def _desk_retain_dialog(self, window):
+        """Keep verified Qt-created wrappers until their original C++ lifetime ends."""
+        import weakref
+        from PySide6.QtCore import Qt
+        from shiboken6 import getCppPointer, isValid
+
+        retained = getattr(self, "_desk_dialog_lifetimes", None)
+        if retained is None:
+            retained = self._desk_dialog_lifetimes = {}
+            self.destroyed.connect(lambda *_: retained.clear(), Qt.ConnectionType.DirectConnection)
+        for identity, candidate in list(retained.items()):
+            if not isValid(candidate):
+                retained.pop(identity, None)
+        identity = getCppPointer(window)[0]
+        if retained.get(identity) is window:
+            return window
+        if len(retained) >= 128:
+            raise RuntimeError("DESKTOP_WINDOW_UNAVAILABLE")
+        retained[identity] = window
+        host = weakref.ref(self)
+        def ended():
+            current = host()
+            if current is not None:
+                getattr(current, "_desk_dialog_lifetimes", {}).pop(identity, None)
+                cache = getattr(current, "_desk_local_scene_cache", {})
+                if cache.get("owner") == identity:
+                    cache.clear()
+        window.destroyed.connect(ended, Qt.ConnectionType.DirectConnection)
+        return window
+
+    def _desk_bind_dialog(self, cmd):
+        title = cmd.get("window_title", "")
+        if not title:
+            return
+        window = self._desk_dialog_window(title)
+        self._desk_window_title, self._desk_dialog_target = title, window
+        self._desk_bound_popup = self._desk_resolved_popup
+        self._desk_dialog_cursor_state = None
+        if cmd.get("action") in {"MOVE", "HOVER", "CLICK", "TYPE", "KEY"}:
+            from PySide6.QtQuick import QQuickItem
+            main = self._qml_root
+            cursor = main.findChild(QQuickItem, "deskAgentCursor")
+            if cursor is None or cursor.window() is not self._desk_main_for_dialog():
+                raise RuntimeError("DESKTOP_DIALOG_CURSOR_UNAVAILABLE")
+            self._desk_dialog_cursor_state = (cursor, cursor.parentItem(),
+                main.property("deskX"), main.property("deskY"), main.property("deskShape"))
+            cursor.setParentItem(window.contentItem())
+            self._desk_dialog_cursor_z = cursor.z()
+            scope = self._desk_popup_bound_scope()
+            if scope is not None:
+                cursor.setZ(max(cursor.z(), scope["overlay"].z() + 1))
+                rectangle = scope["popup"].mapRectToItem(scope["scene"], scope["popup"].boundingRect())
+                self._desk_set_cursor(round(rectangle.center().x()), round(rectangle.center().y()), "default")
+            else:
+                self._desk_set_cursor(window.width() // 2, window.height() // 2, "default")
+
+    def _desk_main_for_dialog(self):
+        from PySide6.QtQuick import QQuickWindow
+        root = self._qml_root
+        return root if isinstance(root, QQuickWindow) else root.window()
+
+    def _desk_release_dialog(self):
+        from shiboken6 import isValid
+        state = getattr(self, "_desk_dialog_cursor_state", None)
+        self._desk_window_title, self._desk_dialog_target = "", None
+        self._desk_bound_popup = self._desk_resolved_popup = None
+        self._desk_dialog_cursor_state = None
+        if state is not None:
+            cursor, parent, x, y, shape = state
+            if isValid(cursor) and isValid(parent):
+                cursor.setParentItem(parent)
+                cursor.setZ(getattr(self, "_desk_dialog_cursor_z", cursor.z()))
+            root = self._qml_root
+            if root is not None and isValid(root):
+                root.setProperty("deskX", x); root.setProperty("deskY", y)
+                root.setProperty("deskShape", shape)
+
     def _desk_window(self):
+        if getattr(self, "_desk_window_title", ""):
+            return self._desk_dialog_window(self._desk_window_title, self._desk_dialog_target)
         from PySide6.QtCore import Qt
         from PySide6.QtQuick import QQuickWindow
 
@@ -7577,6 +9616,12 @@ class ChatSurfaceHost(QObject):
         }:
             return True
         cls = self._desk_class_name(item)
+        # FLOW is ordinary Qt controls; the actual terminal/WebEngine cutoffs
+        # above and below stay opaque under the same observation budgets.
+        if name == "flowTuiHost" and (
+            cls == "FlowTuiHole" or cls.startswith("FlowTuiHole_QMLTYPE_")
+        ):
+            return False
         return any(
             token in cls for token in ("TerminalGrid", "TuiHole", "VtHost")
         )
@@ -7632,10 +9677,26 @@ class ChatSurfaceHost(QObject):
         return loaded
 
     def _desk_walk_visible(self, item, depth: int, acc: list, walk=None) -> bool | None:
-        if item is None or depth > 32 or len(acc) >= 200:
+        if item is None or depth > 32:
             return
         if walk is None:
             walk = {"seen": {}, "deadline": time.monotonic() + .2}
+        if getattr(self, "_desk_window_title", ""):
+            from PySide6.QtQuick import QQuickItem
+            # One synchronous bounded walk keeps the exact validated window.
+            # Commands/ticks still revalidate all owner/context/private guards.
+            if "window" not in walk:
+                self._desk_check_binding()
+                walk["window"] = self._desk_dialog_target
+            if not isinstance(item, QQuickItem) or item.window() is not walk["window"]:
+                return
+            if not self._desk_popup_contains_item(item):
+                return
+        stop_name = walk.get("stop_name")
+        stop_predicate = walk.get("stop_predicate")
+        targeted = bool(stop_name) or stop_predicate is not None
+        if not targeted and len(acc) >= 200:
+            return
         seen = walk["seen"]
         if id(item) in seen:
             return
@@ -7646,14 +9707,21 @@ class ChatSurfaceHost(QObject):
             if item.property("visible") is False:
                 return
             name = self._desk_item_name(item)
-            if name or self._desk_item_label(item):
-                acc.append(item)
-                if name == walk.get("stop_name"):
+            if stop_predicate is not None:
+                if stop_predicate(item):
+                    acc.append(item)
+                    return True
+            elif name or (not stop_name and self._desk_item_label(item)):
+                # Snapshot output limits must not truncate target searches.
+                # Both searches retain the same all-node/time budgets.
+                if not stop_name or name == stop_name:
+                    acc.append(item)
+                if name == stop_name:
                     return True
             if self._desk_is_heavy_surface(item):
                 if self._desk_item_name(item) == "grokTuiHost":
                     for child in self._desk_child_items(item):
-                        if len(acc) >= 200:
+                        if not targeted and len(acc) >= 200:
                             break
                         if id(child) in seen:
                             continue
@@ -7662,9 +9730,14 @@ class ChatSurfaceHost(QObject):
                         seen[id(child)] = child
                         child_name = self._desk_item_name(child)
                         child_label = self._desk_item_label(child)
-                        if child_name or child_label:
-                            acc.append(child)
-                            if child_name == walk.get("stop_name"):
+                        if stop_predicate is not None:
+                            if stop_predicate(child):
+                                acc.append(child)
+                                return True
+                        elif child_name or child_label:
+                            if not stop_name or child_name == stop_name:
+                                acc.append(child)
+                            if child_name == stop_name:
                                 return True
                 return
             children = self._desk_child_items(item)
@@ -7679,24 +9752,35 @@ class ChatSurfaceHost(QObject):
         def background_child(child):
             try:
                 name = self._desk_item_name(child)
-                if (name in {"protocolConnectionPopup", "localTestnetPaymentPopup", "protocolPaymentPopup"}
-                        or self._desk_class_name(child) == "QQuickOverlay"):
-                    return 0
+                cls = self._desk_class_name(child)
+                if (name in {"protocolConnectionPopup", "localTestnetPaymentPopup", "protocolPaymentPopup",
+                             "commandPalette", "settingsPopup", "walletPopup"}
+                        or cls == "QQuickOverlay"):
+                    return (0, -float(child.property("z") or 0))
+                # The docked rail contains ordinary controls outside the dense
+                # workspace. Targeted searches must reach this existing scene
+                # branch before a busy workspace spends the shared walk budget.
+                # No cached item, alternate root or larger budget is admitted.
+                if (targeted or walk.get("prioritize_rail")) and cls.startswith("TelemetryRail_QMLTYPE_"):
+                    return (1, 0)
                 loaded = self._desk_loader_item(child)
                 if name in {"dagToolbar", "dagMainViewport", "dagTransferViewport", "dagFacts"} or (loaded is not None
                         and self._desk_item_name(loaded) == "dagFacts"):
-                    return 1
-                return 2
-            except (AttributeError, RuntimeError, TypeError):
-                return 2
+                    return (1, 0)
+                return (2, 0)
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                return (2, 0)
         children.sort(key=background_child)
         for child in children:
             if self._desk_walk_visible(child, depth + 1, acc, walk):
                 return True
 
     def _desk_content_item(self):
+        scope = self._desk_popup_bound_scope()
+        if scope is not None:
+            return scope["popup"]
         win = self._desk_window()
-        for source in (win, self._qml_root):
+        for source in ((win,) if getattr(self, "_desk_window_title", "") else (win, self._qml_root)):
             if source is None:
                 continue
             attr = getattr(source, "contentItem", None)
@@ -7717,9 +9801,15 @@ class ChatSurfaceHost(QObject):
                 return content
         return None
 
-    def _desk_visible_items(self, *, stop_name: str | None = None) -> list:
+    def _desk_visible_items(self, *, stop_name: str | None = None, stop_predicate=None,
+                            prioritize_rail: bool = False) -> list:
+        self._desk_check_binding()
         acc: list = []
-        walk = {"seen": {}, "deadline": time.monotonic() + .2, "stop_name": stop_name}
+        walk = {"seen": {}, "deadline": time.monotonic() + .2,
+                "stop_name": stop_name, "stop_predicate": stop_predicate,
+                "prioritize_rail": prioritize_rail}
+        if getattr(self, "_desk_window_title", ""):
+            walk["window"] = self._desk_dialog_target
         root = self._qml_root
         workspace = None
         if root is not None:
@@ -7728,9 +9818,15 @@ class ChatSurfaceHost(QObject):
             except Exception:
                 workspace = None
         content = self._desk_content_item()
-        for item in (content, workspace, root):
-            if self._desk_walk_visible(item, 0, acc, walk):
-                break
+        try:
+            for item in ((content,) if getattr(self, "_desk_window_title", "") else (content, workspace, root)):
+                if self._desk_walk_visible(item, 0, acc, walk):
+                    break
+        finally:
+            if getattr(self, "_desk_window_title", ""):
+                # Qt-created unnamed wrappers outlive label/coordinate reads,
+                # including a rejected bounded walk. No target uses this tuple.
+                self._desk_visible_walk_refs = tuple(walk["seen"].values())
         return acc
 
     def _desk_item_shown(self, item) -> bool:
@@ -7784,7 +9880,10 @@ class ChatSurfaceHost(QObject):
         needle = query.lower()
         names: list[str] = []
         seen: set[str] = set()
-        for item in self._desk_visible_items():
+        # A queried public FIND needs the same ordinary docked controls that
+        # named input can reach. Keep the original result/node/time limits;
+        # an unfiltered snapshot retains its existing presentation order.
+        for item in self._desk_visible_items(prioritize_rail=bool(needle)):
             try:
                 if not self._desk_item_shown(item):
                     continue
@@ -7819,21 +9918,24 @@ class ChatSurfaceHost(QObject):
         if not query:
             return None
         needle = query.strip().lower()
-        exact = None
         partial = None
-        for item in self._desk_visible_items():
+
+        def exact_match(item):
+            nonlocal partial
             if not self._desk_item_shown(item):
-                continue
+                return False
             label = self._desk_item_label(item)
             if not label:
-                continue
+                return False
             low = label.strip().lower()
             if low == needle:
-                exact = item
-                break
+                return True
             if partial is None and needle in low and len(label) < 80:
                 partial = item
-        return exact or partial
+            return False
+
+        exact = self._desk_visible_items(stop_predicate=exact_match)
+        return exact[0] if exact else partial
 
     def _desk_point(self, item) -> tuple[int, int]:
         from PySide6.QtCore import QPoint, QPointF
@@ -7845,7 +9947,7 @@ class ChatSurfaceHost(QObject):
         if height <= 0:
             height = 1.0
         local = QPointF(width / 2.0, height / 2.0)
-        content = self._desk_content_item()
+        content = self._desk_coordinate_item()
         if content is not None and hasattr(item, "mapToItem"):
             try:
                 point = item.mapToItem(content, local)
@@ -7865,6 +9967,76 @@ class ChatSurfaceHost(QObject):
                 return int(loc.x()), int(loc.y())
         raise RuntimeError("MAP_FAIL")
 
+    def _desk_target_point(self, item) -> tuple[int, int]:
+        """Choose a point inside this scene's item and every clipping ancestor."""
+        import math
+        from PySide6.QtCore import QPointF, QRectF
+        from PySide6.QtGui import QPainterPath, QPolygonF
+        from PySide6.QtQuick import QQuickItem, QQuickWindow
+
+        # Use only the original binding, without _desk_window's fallback search.
+        root = self._qml_root
+        window = (self._desk_window() if getattr(self, "_desk_window_title", "") else
+                  root if isinstance(root, QQuickWindow) else
+                  root.window() if isinstance(root, QQuickItem) else None)
+        if window is None or not window.isVisible() or item.window() is not window:
+            raise RuntimeError("DESKTOP_TARGET_GEOMETRY")
+        content = window.contentItem()
+        if content is None or content is not self._desk_coordinate_item() or not self._desk_popup_contains_item(item):
+            raise RuntimeError("DESKTOP_TARGET_GEOMETRY")
+        visible = QPainterPath()
+        visible.addRect(QRectF(0, 0, window.width(), window.height()))
+        constraints, seen, current = [], {}, item
+        while current is not None:
+            if id(current) in seen or len(seen) >= 64:
+                raise RuntimeError("DESKTOP_TARGET_GEOMETRY")
+            seen[id(current)] = current
+            if (current.window() is not window or not current.isVisible()
+                    or not current.isEnabled()):
+                raise RuntimeError("DESKTOP_TARGET_GEOMETRY")
+            if current is item or current.clip():
+                rectangle = current.clipRect() if current.clip() else QRectF(0, 0, current.width(), current.height())
+                # Map each corner, rather than an axis-aligned bounding box:
+                # rotated/scaled ancestors must retain their actual clip shape.
+                corners = [current.mapToItem(content, point) for point in (
+                    rectangle.topLeft(), rectangle.topRight(),
+                    rectangle.bottomRight(), rectangle.bottomLeft())]
+                if not all(math.isfinite(p.x()) and math.isfinite(p.y()) for p in corners):
+                    raise RuntimeError("DESKTOP_TARGET_GEOMETRY")
+                shape = QPainterPath()
+                shape.addPolygon(QPolygonF(corners))
+                shape.closeSubpath()
+                visible = visible.intersected(shape)
+                constraints.append(current)
+            if current is content:
+                break
+            current = current.parentItem()
+        if current is not content or visible.isEmpty():
+            raise RuntimeError("DESKTOP_TARGET_GEOMETRY")
+
+        # Intersections of affine rectangles are convex. Their vertex mean is
+        # interior even when their bounding-box center falls outside the clip.
+        polygon = list(visible.toFillPolygon())
+        if polygon and polygon[0] == polygon[-1]:
+            polygon.pop()
+        if not polygon:
+            raise RuntimeError("DESKTOP_TARGET_GEOMETRY")
+        center_x = round(sum(p.x() for p in polygon) / len(polygon))
+        center_y = round(sum(p.y() for p in polygon) / len(polygon))
+        candidates = [self._desk_point(item)] + [
+            (center_x + dx, center_y + dy)
+            for dx, dy in ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1),
+                           (-1, -1), (-1, 1), (1, -1), (1, 1))]
+        for x, y in candidates:
+            point = QPointF(x, y)
+            if (0 <= x < window.width() and 0 <= y < window.height()
+                    and visible.contains(point)
+                    and (not self._desk_popup_bound_scope() or self._desk_dialog_point_allowed(x, y))
+                    and all(node.contains(node.mapFromItem(content, point))
+                            for node in constraints)):
+                return x, y
+        raise RuntimeError("DESKTOP_TARGET_GEOMETRY")
+
     def _desk_set_cursor(self, x: int, y: int, shape: str) -> None:
         root = self._qml_root
         if root is None:
@@ -7875,7 +10047,8 @@ class ChatSurfaceHost(QObject):
             root.setProperty("deskShape", shape)
         root.setProperty("deskFromChrome", False)
         embed = self._external_embed
-        if os.name == "nt" and embed is not None and hasattr(embed, "move_pointer"):
+        if (not getattr(self, "_desk_window_title", "") and os.name == "nt"
+                and embed is not None and hasattr(embed, "move_pointer")):
             embed.move_pointer(x, y, shape)
 
     def _desk_current_cursor(self) -> tuple[int, int]:
@@ -7900,6 +10073,26 @@ class ChatSurfaceHost(QObject):
             return False
         return "working" in text and "interrupt" in text
 
+    def _desk_progress(self, cmd: dict[str, Any], phase: str) -> None:
+        """One fixed, bounded receipt; never text, credentials, or authority."""
+        if (cmd.get("action") != "KEY" or not cmd.get("window_title")
+                or cmd.get("text") not in {"Ctrl+L", "Ctrl+A"}
+                or phase not in {"DIALOG_BIND_BEGIN", "DIALOG_BOUND",
+                    "KEY_DISPATCH_BEGIN", "KEY_DISPATCH_RETURNED",
+                    "CURSOR_RESTORE_BEGIN", "CURSOR_RESTORED"}):
+            return
+        from backend import desktop_operator
+        try:
+            path = desktop_operator.ROOT / "dialog-progress.json"
+            if path.exists() or path.is_symlink():
+                path.unlink()
+            desktop_operator._write_exclusive(path, desktop_operator._canonical({
+                "schema": "gg.desktop-dialog-progress.v1",
+                "process": os.getpid(), "recorded_ns": time.time_ns(), "phase": phase,
+            }))
+        except Exception:
+            pass  # Diagnostics cannot change the original command's outcome.
+
     def _desk_finish(self, cmd: dict[str, Any], **fields: Any) -> None:
         from backend import desktop_operator
 
@@ -7908,6 +10101,11 @@ class ChatSurfaceHost(QObject):
             return  # A stale callback cannot stop a newer in-memory job.
         self._desk_job = None
         self._desk_timer.stop()
+        popup_receipt = self._desk_popup_receipt()
+        if getattr(self, "_desk_window_title", ""):
+            self._desk_progress(cmd, "CURSOR_RESTORE_BEGIN")
+            self._desk_release_dialog()
+            self._desk_progress(cmd, "CURSOR_RESTORED")
         active = desktop_operator.ROOT / desktop_operator.ACTIVE_NAME
         try:
             if (active.is_symlink() or desktop_operator.validate_command(
@@ -7920,7 +10118,39 @@ class ChatSurfaceHost(QObject):
             "stable_frames",
             2 if cmd.get("action") in {"CLICK", "TYPE", "KEY"} else 0,
         )
-        desktop_operator.write_result(desktop_operator.make_result(cmd, **fields))
+        pending = getattr(self, "_desk_pending_result", None)
+        if pending is not None and pending[0] != cmd:
+            return
+        if pending is None:
+            # Only this exact host admission may mint a historical snapshot.
+            # A late rejection can follow cursor motion or partial TYPE.
+            fields.pop("permission", None)
+            context = getattr(self, "_desk_permission_context", None)
+            if (isinstance(context, dict) and context.get("fingerprint")
+                    == desktop_operator._command_fingerprint(cmd)):
+                admitted = context.get("phase") == "ADMITTED"
+                action = cmd.get("action")
+                effect = ("RUNTIME_CAPTURE" if action == "SNAPSHOT" and cmd.get("visual") else
+                          "OBSERVATION" if action in {"FIND", "SNAPSHOT"} else
+                          "APPROVAL_REQUEST" if action == "REQUEST_TESTNET_APPROVAL" else
+                          "POINTER_EFFECT" if action in {"MOVE", "HOVER"} else "INPUT_EFFECT")
+                fields["permission"] = {
+                    "restriction": "HISTORICAL_NOT_REVALIDATED", "effect_class": effect,
+                    "decision": ("COMPLETED" if fields.get("ok") is True else
+                                 "REJECTED_AFTER_ADMISSION" if admitted else "REJECTED_BEFORE_ADMISSION"),
+                    "task_authorization": ("VERIFIED_AT_ADMISSION" if admitted and
+                        context.get("payment_verified") is True else "NOT_EVALUATED"),
+                    "action_authority": "NONE",
+                }
+            self._desk_permission_context = None
+            pending = (cmd, dict(desktop_operator.make_result(cmd, **fields), **popup_receipt))
+            self._desk_pending_result = pending
+        try:
+            desktop_operator.publish_completed_result(*pending)
+        except (OSError, desktop_operator.DesktopOperatorError):
+            return  # Preserve the original completed receipt without replaying.
+        self._desk_pending_result = None
+        self._record_settings_permission_result("desktop", str(cmd.get("action") or ""), pending[1])
 
     def _desk_plain_echo(self, item) -> bool:
         try:
@@ -7941,12 +10171,16 @@ class ChatSurfaceHost(QObject):
 
     def _desk_rejection_text(self, stage: str, category=None) -> str:
         """Expose only fixed guard categories, never Qt or authority values."""
-        stages = {"PAYMENT_ADMISSION", "PAYMENT_TARGET", "ITEM_RECHECK", "FOCUS_RECHECK"}
+        stages = {"PAYMENT_ADMISSION", "PAYMENT_TARGET", "ITEM_RECHECK", "FOCUS_RECHECK",
+                  "BINDING", "COMMAND_START", "COMMAND_TICK"}
         categories = {"COMMAND_SCOPE", "AUTH_LIFECYCLE", "SENSITIVE", "MISSING",
                       "HIDDEN", "DISABLED", "ANCESTOR_MISMATCH", "OWNER_MISMATCH",
                       "SCENE_MISMATCH", "BOUNDS", "CLIPPED", "OCCLUDED", "TIME_BUDGET",
                       "IDENTITY_MISMATCH", "AUTH_MISMATCH", "FOCUS_DRIFT",
-                      "OBSERVATION_UNAVAILABLE"}
+                      "OBSERVATION_UNAVAILABLE", "ROOT_MISSING", "ROOT_TYPE", "ROOT_DELETED",
+                      "ENGINE_DELETED", "ENGINE_ROOT_MISMATCH", "WINDOW_MISSING", "WINDOW_DELETED",
+                      "SCENE_MISSING", "SCENE_DELETED", "RUNTIME_ERROR", "ATTRIBUTE_ERROR",
+                      "TYPE_ERROR", "VALUE_ERROR", "OS_ERROR", "OTHER_ERROR"}
         if category is None:
             category = getattr(self, "_desk_payment_rejection_category", None)
         if (not isinstance(stage, str) or stage not in stages
@@ -8115,6 +10349,11 @@ class ChatSurfaceHost(QObject):
     def _desk_start(self, cmd: dict[str, Any]) -> None:
         from backend import desktop_operator
 
+        # Private exact-command evidence, not a grant or caller risk label.
+        permission_context = self._desk_permission_context = {
+            "fingerprint": desktop_operator._command_fingerprint(cmd),
+            "phase": "BEFORE_ADMISSION", "payment_verified": False,
+        }
         self._desk_payment_rejection_category = "OBSERVATION_UNAVAILABLE"
         if self.walletCaptureToken() < 0:
             self._desk_finish(cmd, ok=False, reason_code="SENSITIVE_UI_ACTIVE", names=[], image="", text="")
@@ -8130,6 +10369,7 @@ class ChatSurfaceHost(QObject):
                 self._desk_finish(cmd, ok=False, reason_code='TESTNET_CHAT_GATE_UNAVAILABLE', text='', names=[], image='')
                 return
             try:
+                permission_context["phase"] = "ADMITTED"
                 result = handler(str(cmd.get('plan_path') or ''))
                 status = result.get('status') if isinstance(result, dict) else None
                 if status not in {'APPROVAL_REQUIRED', 'APPROVED_VALID'}:
@@ -8143,18 +10383,26 @@ class ChatSurfaceHost(QObject):
                     reason = 'TESTNET_PLAN_PROPOSAL_BLOCKED'
                 self._desk_finish(cmd, ok=False, reason_code=reason, text='', names=[], image='')
             return
+        self._desk_check_binding()
+        if cmd.get("window_title"):
+            self._desk_progress(cmd, "DIALOG_BIND_BEGIN")
+            self._desk_bind_dialog(cmd)
+            self._desk_progress(cmd, "DIALOG_BOUND")
         if action == "FIND":
+            permission_context["phase"] = "ADMITTED"
             query = str(cmd.get("text") or cmd.get("name") or "")
             names = self._desk_list_names(query)
             self._desk_finish(
                 cmd,
                 ok=True,
-                reason_code="FOUND",
+                # This is a bounded visible-QML observation, not exhaustive absence.
+                reason_code="FOUND" if names else "NO_MATCH",
                 text=query,
                 names=names,
             )
             return
         if action == "SNAPSHOT":
+            permission_context["phase"] = "ADMITTED"
             path = str(desktop_operator.ROOT / desktop_operator.VIEW_NAME)
             visual = bool(cmd.get("visual"))
             ok = False
@@ -8178,7 +10426,7 @@ class ChatSurfaceHost(QObject):
             )
             return
         busy = self._gpt_tui_busy()
-        payment_target = self._desk_payment_target(cmd)
+        payment_target = None if cmd.get("window_title") else self._desk_payment_target(cmd)
         cancel_key = action == "KEY" and str(cmd.get("text") or "").lower() in {
             "esc",
             "escape",
@@ -8194,7 +10442,9 @@ class ChatSurfaceHost(QObject):
                 y=y,
             )
             return
-        if action == "KEY" and not cmd.get("name"):
+        permission_context["phase"] = "ADMITTED"
+        permission_context["payment_verified"] = payment_target is not None
+        if action == "KEY" and not cmd.get("name") and not cmd.get("window_title"):
             self._desk_send_key(str(cmd.get("text") or ""))
             x, y = self._desk_current_cursor()
             self._desk_finish(
@@ -8207,7 +10457,7 @@ class ChatSurfaceHost(QObject):
             )
             return
         name = str(cmd.get("name") or "")
-        label = str(cmd.get("text") or "") if action != "TYPE" else ""
+        label = str(cmd.get("text") or "") if action not in {"TYPE", "KEY"} else ""
         x = int(cmd.get("x") or 0)
         y = int(cmd.get("y") or 0)
         item = None
@@ -8226,7 +10476,8 @@ class ChatSurfaceHost(QObject):
                 )
                 return
             try:
-                x, y = self._desk_point(item)
+                x, y = (self._desk_point(item) if payment_target is not None
+                        else self._desk_target_point(item))
             except Exception:
                 self._desk_finish(
                     cmd,
@@ -8237,13 +10488,19 @@ class ChatSurfaceHost(QObject):
                 return
         if action == "TYPE" and not name and not label and x == 0 and y == 0:
             x, y = self._desk_current_cursor()
+        if self._desk_popup_bound_scope() and action == "KEY" and not name:
+            x, y = self._desk_current_cursor()
+        if cmd.get("window_title") and action != "KEY":
+            window = self._desk_window()
+            if not self._desk_dialog_point_allowed(x, y):
+                raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
         start = self._desk_current_cursor()
         shape = "text" if action == "TYPE" else "pointer"
         if action == "MOVE":
             shape = "default"
         self._desk_job = {
             "cmd": cmd,
-            "target_item": item if action in {"CLICK", "HOVER", "TYPE"} else None,
+            "target_item": item if action in {"CLICK", "HOVER", "TYPE", "KEY"} else None,
             "payment_target": payment_target,
             "sx": float(start[0]),
             "sy": float(start[1]),
@@ -8263,17 +10520,21 @@ class ChatSurfaceHost(QObject):
         job = self._desk_job
         try:
             self._desk_tick_unchecked()
-        except Exception:
+        except Exception as error:
             if job is not None:
                 self._desk_finish(job["cmd"], ok=False,
-                                  reason_code="DESKTOP_COMMAND_FAILED",
-                                  text="", names=[], image="")
+                                  **self._desk_failure_fields(error, "COMMAND_TICK"),
+                                  names=[], image="")
 
     def _desk_tick_unchecked(self) -> None:
         self._desk_observation_seq += 1
         job = self._desk_job
         if job is None:
             self._desk_timer.stop()
+            return
+        self._desk_check_binding()
+        if job["cmd"].get("window_title") and self.walletCaptureToken() < 0:
+            self._desk_finish(job["cmd"], ok=False, reason_code="SENSITIVE_UI_ACTIVE", text="")
             return
         if job.get("typing"):
             text = str(job.get("type_text") or "")
@@ -8307,6 +10568,8 @@ class ChatSurfaceHost(QObject):
                 self._desk_finish(job["cmd"], ok=False, reason_code="BUSY", text="")
                 return
             else:
+                if job["cmd"].get("window_title") and self._desk_input_focus(self._desk_window()) is not job.get("type_focus"):
+                    raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
                 self._desk_send_char(text[index])
             job["type_index"] = index + 1
             return
@@ -8316,6 +10579,10 @@ class ChatSurfaceHost(QObject):
         ease = t * t * (3.0 - 2.0 * t)
         x = int(job["sx"] + (job["tx"] - job["sx"]) * ease)
         y = int(job["sy"] + (job["ty"] - job["sy"]) * ease)
+        if job["cmd"].get("window_title"):
+            window = self._desk_window()
+            if not self._desk_dialog_point_allowed(x, y):
+                raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
         self._desk_set_cursor(x, y, str(job["shape"]))
         if t < 1.0:
             return
@@ -8354,7 +10621,8 @@ class ChatSurfaceHost(QObject):
                 self._desk_finish(cmd, ok=False, reason_code="TARGET_CHANGED",
                                   text=self._desk_rejection_text("ITEM_RECHECK", category))
                 return
-            x, y = self._desk_point(target)
+            x, y = (self._desk_point(target) if payment_target is not None
+                    else self._desk_target_point(target))
             self._desk_set_cursor(x, y, str(job["shape"]))
         if action == "CLICK":
             if payment_target is not None:
@@ -8386,6 +10654,11 @@ class ChatSurfaceHost(QObject):
                 self._desk_send_click(x, y, "left", bound_window=payment_target["window"])
             else:
                 self._desk_send_click(x, y, "left")
+            if cmd.get("window_title"):
+                window = self._desk_window()
+                focus = self._desk_input_focus(window)
+                if focus is None or focus.window() is not window:
+                    raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
             self._desk_job = {
                 "cmd": cmd,
                 "typing": True,
@@ -8394,6 +10667,7 @@ class ChatSurfaceHost(QObject):
                 "shape": "text",
                 "target_item": target,
                 "payment_target": payment_target,
+                "type_focus": self._desk_input_focus(self._desk_window()) if cmd.get("window_title") else None,
             }
             self._desk_set_cursor(x, y, "text")
             self._desk_timer.setInterval(28)
@@ -8402,7 +10676,9 @@ class ChatSurfaceHost(QObject):
         if action == "KEY":
             if cmd.get("name"):
                 self._desk_send_click(x, y, "left")
+            self._desk_progress(cmd, "KEY_DISPATCH_BEGIN")
             self._desk_send_key(str(cmd.get("text") or ""))
+            self._desk_progress(cmd, "KEY_DISPATCH_RETURNED")
             self._desk_finish(
                 cmd,
                 ok=True,
@@ -8422,6 +10698,8 @@ class ChatSurfaceHost(QObject):
         )
 
     def _desk_grab_screen(self, path: str) -> bool:
+        if self._desk_popup_bound_scope():
+            return False  # A failed popup grab must not capture the wider main/native screen.
         capture_token = self.walletCaptureToken()
         if capture_token < 0: return False
         from PySide6.QtGui import QGuiApplication
@@ -8441,6 +10719,8 @@ class ChatSurfaceHost(QObject):
             wid = int(win.winId()) if win is not None else 0
             pix = screen.grabWindow(wid)
             if pix is None or pix.isNull() or pix.width() < 2:
+                if getattr(self, "_desk_window_title", ""):
+                    return False
                 pix = screen.grabWindow(0)
             if not self.walletCaptureAllowed(capture_token): return False
             return bool(pix.save(path, "PNG")) and Path(path).stat().st_size > 200
@@ -8483,8 +10763,10 @@ class ChatSurfaceHost(QObject):
         return saved and self.walletCaptureAllowed(capture_token)
 
     def _desk_send_move(self, x: int, y: int) -> None:
+        if self._desk_popup_bound_scope() and not self._desk_dialog_point_allowed(x, y):
+            raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
         embed = self._external_embed
-        if os.name == "nt" and embed is not None and embed.move_pointer(x, y):
+        if not getattr(self, "_desk_window_title", "") and os.name == "nt" and embed is not None and embed.move_pointer(x, y):
             return
         from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
         from PySide6.QtGui import QMouseEvent
@@ -8493,12 +10775,14 @@ class ChatSurfaceHost(QObject):
         if win is None:
             return
         point = QPointF(float(x), float(y))
-        QCoreApplication.postEvent(
+        global_point = win.mapToGlobal(point)
+        dispatch = QCoreApplication.sendEvent if self._desk_popup_bound_scope() else QCoreApplication.postEvent
+        dispatch(
             win,
             QMouseEvent(
                 QEvent.Type.MouseMove,
                 point,
-                point,
+                global_point,
                 Qt.MouseButton.NoButton,
                 Qt.MouseButton.NoButton,
                 Qt.KeyboardModifier.NoModifier,
@@ -8506,7 +10790,14 @@ class ChatSurfaceHost(QObject):
         )
 
     def _desk_send_click(self, x: int, y: int, button: str, *, bound_window=None) -> None:
+        if self._desk_popup_bound_scope() and (bound_window not in (None, self._desk_main_for_dialog())
+                or not self._desk_dialog_point_allowed(x, y)):
+            raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+        if self._desk_popup_bound_scope() and button == "right":
+            self._desk_prepare_popup_context_menu()
         embed = self._external_embed
+        if bound_window is None and getattr(self, "_desk_window_title", ""):
+            bound_window = self._desk_window()
         if bound_window is None and os.name == "nt" and embed is not None and embed.click(x, y, button):
             return
         from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
@@ -8522,6 +10813,7 @@ class ChatSurfaceHost(QObject):
         }
         qt_button = mapping.get(button, Qt.MouseButton.LeftButton)
         point = QPointF(float(x), float(y))
+        global_point = win.mapToGlobal(point)
         modifiers = Qt.KeyboardModifier.NoModifier
         # ScrollView/Flickable uses event timestamps when deciding whether a
         # press/release is a click. Default-zero synthetic timestamps can make
@@ -8532,18 +10824,301 @@ class ChatSurfaceHost(QObject):
             (QEvent.Type.MouseButtonPress, qt_button),
             (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton),
         )):
-            event = QMouseEvent(event_type, point, point, qt_button,
+            scope = self._desk_popup_bound_scope()
+            if scope is not None:
+                from shiboken6 import isValid
+                if event_type == QEvent.Type.MouseButtonRelease and (
+                        not isValid(scope["popup"]) or not scope["popup"].isVisible()):
+                    return
+                self._desk_check_binding()
+                if not self._desk_dialog_point_allowed(x, y):
+                    raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+            event = QMouseEvent(event_type, point, global_point, qt_button,
                                 pressed_buttons, modifiers)
             event.setTimestamp(timestamp + index)
-            if bound_window is not None:
-                QCoreApplication.sendEvent(win, event)
-            else:
-                QCoreApplication.postEvent(win, event)
+            from backend.desktop_agent_input import dispatch_input_event
+            dispatch_input_event(self, win, event, posted=bound_window is None)
         self._desk_last_input_timestamp = timestamp + 1
 
+    def _desk_local_ordinary(self, item, window):
+        from shiboken6 import isValid
+
+        if (not isValid(item) or item.window() is not window or not item.isVisible()
+                or not item.isEnabled() or self._desk_is_web_surface(item)
+                or self._desk_is_heavy_surface(item)):
+            raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+        if (item.property("privateSensitive") is True or item.property("sensitiveInput") is True
+                or not self._desk_plain_echo(item)):
+            raise RuntimeError("SENSITIVE_UI_ACTIVE")
+
+    def _desk_scoped_local_chain(self, window, *, validated=False):
+        from shiboken6 import getCppPointer, isValid
+
+        # A caller may reuse its immediately preceding synchronous validation.
+        # Every actual sendEvent is followed by a fresh validation before input.
+        if not validated:
+            self._desk_check_binding()
+        if getattr(self, "_desk_window_title", "") and window is not self._desk_dialog_target:
+            raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+        deadline = time.monotonic() + 0.2
+        root = self._desk_content_item() if self._desk_popup_bound_scope() else window.contentItem()
+        if self._desk_popup_bound_scope() and not root.hasFocus():
+            raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+        current = root
+        retained = {}
+        for _ in range(64):
+            if time.monotonic() > deadline:
+                raise RuntimeError("DESKTOP_OBSERVATION_LIMIT")
+            self._desk_local_ordinary(current, window)
+            identity = getCppPointer(current)[0]
+            if identity in retained:
+                raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+            retained[identity] = current
+            child = current.scopedFocusItem()
+            if child is None:
+                break
+            current = child
+        else:
+            raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+        if current is root or not current.hasFocus():
+            raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+        chain = []
+        seen = set()
+        while current is not None and len(chain) < 64:
+            if time.monotonic() > deadline or len(retained) + len(chain) >= 128:
+                raise RuntimeError("DESKTOP_OBSERVATION_LIMIT")
+            self._desk_local_ordinary(current, window)
+            identity = getCppPointer(current)[0]
+            if identity in seen:
+                raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+            seen.add(identity)
+            chain.append(current)
+            if current is root:
+                self._desk_scoped_local_refs = tuple(retained.values()) + tuple(chain)
+                return tuple(chain)
+            current = current.parentItem()
+        raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+
+    def _desk_scoped_local_key(self, window, qt_key, modifiers, text):
+        from PySide6.QtCore import QCoreApplication, QEvent
+        from PySide6.QtGui import QKeyEvent
+        from shiboken6 import isValid
+
+        token = self.walletCaptureToken()
+        if token < 0:
+            raise RuntimeError("SENSITIVE_UI_ACTIVE")
+        self._desk_check_binding()
+        if window is not (self._desk_dialog_target if getattr(self, "_desk_window_title", "") else self._desk_window()):
+            raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+        chain = self._desk_scoped_local_chain(window, validated=True)
+        popup_scope = self._desk_popup_bound_scope()
+        qip_scope = popup_scope is not None and (self._desk_inherits(popup_scope["owner"], "QQuickFileDialog")
+            or self._desk_class_name(popup_scope["owner"]).startswith("KnowledgeMaterialPicker_QMLTYPE_"))
+        deadline = time.monotonic() + 0.2
+        delivered = False
+        for event_type in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+            # A handled press may close its panel. Never send its release to a
+            # newly focused sibling or an unrelated/native application.
+            if event_type == QEvent.Type.KeyRelease and (
+                    not isValid(window) or not window.isVisible()
+                    or not isValid(chain[0]) or not chain[0].isVisible()):
+                return
+            event = QKeyEvent(event_type, qt_key, modifiers, text)
+            for index, item in enumerate(chain):
+                if (delivered and qip_scope
+                        and (not isValid(popup_scope["owner"])
+                             or popup_scope["owner"].property("visible") is not True)):
+                    return  # The delivered key closed its exact owner; never release into main.
+                self._desk_check_binding()
+                if window is not (self._desk_dialog_target if getattr(self, "_desk_window_title", "") else self._desk_window()):
+                    raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+                if time.monotonic() > deadline:
+                    if delivered:
+                        return
+                    raise RuntimeError("DESKTOP_OBSERVATION_LIMIT")
+                if not self.walletCaptureAllowed(token):
+                    if delivered:
+                        return
+                    raise RuntimeError("SENSITIVE_UI_ACTIVE")
+                if not isValid(item):
+                    if delivered:
+                        return
+                    raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+                try:
+                    self._desk_local_ordinary(item, window)
+                except RuntimeError:
+                    if delivered:
+                        return
+                    raise
+                if index + 1 < len(chain) and item.parentItem() is not chain[index + 1]:
+                    if delivered:
+                        return
+                    raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+                try:
+                    current = self._desk_scoped_local_chain(window, validated=True)[0]
+                except RuntimeError as error:
+                    if delivered and error.args in {("DESKTOP_INPUT_TARGET_INVALID",), ("SENSITIVE_UI_ACTIVE",)}:
+                        return
+                    raise
+                if current is not chain[0]:
+                    if delivered:
+                        return
+                    raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+                event.setAccepted(True)
+                QCoreApplication.sendEvent(item, event)
+                delivered = True
+                if event.isAccepted():
+                    break
+
+    def _desk_folder_parts(self, window):
+        from PySide6.QtCore import QObject, QUrl
+        from PySide6.QtQml import QQmlExpression, qmlContext
+        from shiboken6 import getCppPointer, isValid
+
+        def inherits(item, name):
+            meta = item.metaObject()
+            for _ in range(24):
+                if meta is None:
+                    return False
+                if meta.className() == name:
+                    return True
+                meta = meta.superClass()
+            return False
+        scope = self._desk_popup_bound_scope()
+        if scope is not None and self._desk_class_name(scope["owner"]).startswith("KnowledgeMaterialPicker_QMLTYPE_"):
+            return self._desk_knowledge_folder_parts(scope)
+        pending = [self._desk_content_item() if scope else window.contentItem()]
+        bars = []
+        seen = {}
+        deadline = time.monotonic() + 0.2
+        while pending:
+            item = pending.pop()
+            if time.monotonic() > deadline:
+                raise RuntimeError("DESKTOP_OBSERVATION_LIMIT")
+            if not isValid(item) or len(seen) >= 2048:
+                raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+            identity = getCppPointer(item)[0]
+            if identity in seen:
+                raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+            seen[identity] = item
+            if self._desk_popup_bound_scope():
+                if not item.isVisible():
+                    continue
+                if (scope is not None and self._desk_inherits(scope["owner"], "QQuickFileDialog")
+                        and not item.isEnabled()):
+                    if (item.property("privateSensitive") is True or item.property("sensitiveInput") is True
+                            or not self._desk_plain_echo(item)):
+                        raise RuntimeError("SENSITIVE_UI_ACTIVE")
+                    continue
+                self._desk_local_ordinary(item, window)
+                if not self._desk_popup_contains_item(item):
+                    raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+            if inherits(item, "QQuickFolderBreadcrumbBar"):
+                bars.append(item)
+            pending.extend(item.childItems())
+        if len(bars) != 1:
+            raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+        bar = bars[0]
+        if bar.window() is not window or not bar.isVisible() or not bar.isEnabled():
+            raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+        children = bar.childItems()
+        fields = [child for child in children if inherits(child, "QQuickTextField")]
+        if len(fields) != 1:
+            raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+        field = fields[0]
+        context = qmlContext(bar)
+        def evaluate(expression):
+            value = QQmlExpression(context, bar, expression)
+            result = value.evaluate()
+            if isinstance(result, tuple):
+                result = result[0]
+            if value.hasError():
+                raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+            return result
+        index = children.index(field)
+        if evaluate("textField === children[" + str(index) + "] && dialog && dialog.visible") is not True:
+            raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+        folder = evaluate("dialog.currentFolder")
+        control = evaluate("dialog")
+        content = bar.property("contentItem")
+        scope = self._desk_popup_bound_scope()
+        if (not isValid(window) or not isValid(bar) or not isValid(field) or not isValid(content)
+                or not isinstance(control, QObject) or not isValid(control)
+                or not (inherits(control, "QQuickFolderDialogImpl") or (
+                    scope is not None and control is scope["control"]
+                    and self._desk_inherits(scope["owner"], "QQuickFileDialog")
+                    and inherits(control, "QQuickFileDialogImpl")))
+                or field.window() is not window or not field.isEnabled() or field.property("readOnly")
+                or not self._desk_plain_echo(field) or content is None
+                or content.window() is not window or not isinstance(folder, QUrl) or not folder.isLocalFile()):
+            raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+        scope = self._desk_popup_bound_scope()
+        if scope is not None and control is not scope["control"]:
+            raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+        cache = getattr(self, "_desk_local_scene_cache", None)
+        if cache is None:
+            from PySide6.QtCore import Qt
+            cache = self._desk_local_scene_cache = {}
+            self.destroyed.connect(lambda *_: cache.clear(), Qt.ConnectionType.DirectConnection)
+        cache["owner"] = getCppPointer(window)[0]
+        cache["items"] = tuple(seen.values()) + (control,)
+        return bar, field, content, folder.toLocalFile()
+
+    def _desk_input_focus(self, window):
+        from shiboken6 import isValid
+        if not isValid(window):
+            raise RuntimeError("DESKTOP_WINDOW_UNAVAILABLE")
+        if self._desk_popup_bound_scope():
+            try:
+                return self._desk_scoped_local_chain(window)[0]
+            except RuntimeError as error:
+                if error.args == ("DESKTOP_INPUT_TARGET_INVALID",):
+                    raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID") from None
+                raise
+        active = window.activeFocusItem()
+        if active is not None or window.isActive():
+            return active
+        try:
+            return self._desk_scoped_local_chain(window)[0]
+        except RuntimeError as error:
+            if (getattr(self, "_desk_window_title", "")
+                    and error.args == ("DESKTOP_INPUT_TARGET_INVALID",)):
+                raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID") from None
+            raise
+
+    def _desk_background_location(self, window):
+        from PySide6.QtCore import QMetaObject, Qt
+        from shiboken6 import isValid
+        _bar, field, content, folder = self._desk_folder_parts(window)
+        scope = self._desk_popup_bound_scope()
+        if scope is not None and self._desk_class_name(scope["owner"]).startswith("KnowledgeMaterialPicker_QMLTYPE_"):
+            field.forceActiveFocus(Qt.FocusReason.ShortcutFocusReason)
+            if not QMetaObject.invokeMethod(field, "selectAll") or self._desk_input_focus(window) is not field:
+                raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+            return
+        if field.isVisible():
+            return
+        field.setProperty("text", folder)
+        if not isValid(field) or not isValid(window):
+            raise RuntimeError("DESKTOP_WINDOW_UNAVAILABLE")
+        field.setVisible(True)
+        if not isValid(field) or not isValid(window):
+            raise RuntimeError("DESKTOP_WINDOW_UNAVAILABLE")
+        field.forceActiveFocus(Qt.FocusReason.ShortcutFocusReason)
+        if not QMetaObject.invokeMethod(field, "selectAll"):
+            raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+        if not isValid(field) or not isValid(content) or not isValid(window):
+            raise RuntimeError("DESKTOP_WINDOW_UNAVAILABLE")
+        content.setVisible(False)
+        if self._desk_input_focus(window) is not field:
+            raise RuntimeError("DESKTOP_DIALOG_TARGET_INVALID")
+
     def _desk_send_key(self, key: str) -> None:
+        from backend.desktop_operator import MATERIAL_SELECTION_KEYS
+        if key in ({"Ctrl+L", "Ctrl+A"} | MATERIAL_SELECTION_KEYS) and not getattr(self, "_desk_window_title", ""):
+            raise RuntimeError("DESKTOP_DIALOG_NAVIGATION_REQUIRED")
         embed = self._external_embed
-        if os.name == "nt" and embed is not None and embed.key(key):
+        if not getattr(self, "_desk_window_title", "") and os.name == "nt" and embed is not None and embed.key(key):
             return
         from PySide6.QtCore import QCoreApplication, QEvent, Qt
         from PySide6.QtGui import QKeyEvent
@@ -8569,6 +11144,28 @@ class ChatSurfaceHost(QObject):
         if key == "Ctrl+V":
             qt_key = Qt.Key.Key_V
             modifiers = Qt.KeyboardModifier.ControlModifier
+        elif key in {"Ctrl+L", "Ctrl+A"}:
+            qt_key = Qt.Key.Key_L if key == "Ctrl+L" else Qt.Key.Key_A
+            modifiers = Qt.KeyboardModifier.ControlModifier
+        elif key in MATERIAL_SELECTION_KEYS:
+            # Window resolution above revalidates the exact material component.
+            # These shortcuts act only on its real file list, never an editor.
+            from PySide6.QtCore import QUrl
+            from PySide6.QtQml import qmlContext
+            from backend.application_paths import PROJECT_ROOT
+            scope = self._desk_popup_bound_scope()
+            chain = self._desk_scoped_local_chain(win) if scope is not None else ()
+            focus = chain[0] if chain else None
+            lists = [item for item in chain if item.objectName() == 'knowledgePickerFileList'
+                     and self._desk_inherits(item, 'QQuickListView')]
+            context = qmlContext(lists[0]) if len(lists) == 1 else None
+            if (scope is None or not self._desk_class_name(scope['owner']).startswith('KnowledgeMaterialPicker_QMLTYPE_')
+                    or focus is None or len(lists) != 1
+                    or context is None or context.baseUrl() != QUrl.fromLocalFile(str(PROJECT_ROOT / 'qml/components/KnowledgeMaterialPicker.qml'))
+                    or focus.window() is not win or not self._desk_popup_contains_item(focus)):
+                raise RuntimeError("DESKTOP_DIALOG_NAVIGATION_REQUIRED")
+            qt_key = keys[key[5:]]
+            modifiers = Qt.KeyboardModifier.ControlModifier
         elif key == "Shift+Insert":
             qt_key = Qt.Key.Key_Insert
             modifiers = Qt.KeyboardModifier.ShiftModifier
@@ -8576,15 +11173,68 @@ class ChatSurfaceHost(QObject):
             qt_key = keys.get(key)
             if qt_key is None:
                 return
+        if self._desk_popup_bound_scope():
+            self._desk_input_focus(win)
+            if key == "Ctrl+L":
+                self._desk_background_location(win)
+            else:
+                self._desk_scoped_local_key(win, qt_key, modifiers, " " if key == "Space" else "")
+            return
+        if not win.isActive() and not (getattr(self, "_desk_window_title", "") and key == "Ctrl+L"):
+            self._desk_scoped_local_key(win, qt_key, modifiers, " " if key == "Space" else "")
+            return
+        if key == "Ctrl+L" and getattr(self, "_desk_window_title", "") and not win.isActive():
+            self._desk_background_location(win)
+            return
+        if key == "Ctrl+L":
+            from PySide6.QtGui import QGuiApplication
+            from PySide6.QtTest import QTest
+            from shiboken6 import getCppPointer, isValid
+
+            # Shortcut dispatch reaches the real folder-location shortcut map
+            # without QTest.keyClick's nested processEvents calls. This public
+            # helper changes Qt's modifier metadata, so restore it in finally.
+            saved_modifiers = QGuiApplication.keyboardModifiers()
+            original_main = self._desk_main_for_dialog()
+            original_main_identity = getCppPointer(original_main)[0]
+            try:
+                QTest.keyEvent(QTest.KeyAction.Shortcut, win, qt_key, modifiers)
+            finally:
+                # Qt rejects Key_unknown before shortcut lookup/state changes.
+                # This sends only ShortcutOverride, never a press or action.
+                # If the dialog was destroyed, use only its original main.
+                restore_window = win
+                if not isValid(restore_window):
+                    # The existing root anchor may refresh a Python wrapper,
+                    # but only for the same unrevoked startup window lifetime.
+                    restore_window = self._desk_main_for_dialog()
+                if (not isValid(restore_window) or (restore_window is not win
+                        and getCppPointer(restore_window)[0] != original_main_identity)):
+                    raise RuntimeError("DESKTOP_WINDOW_UNAVAILABLE")
+                QTest.keyEvent(QTest.KeyAction.Shortcut, restore_window,
+                               Qt.Key.Key_unknown, saved_modifiers)
+            if not isValid(win):
+                raise RuntimeError("DESKTOP_WINDOW_UNAVAILABLE")
+            return
+        from backend.desktop_agent_input import dispatch_input_event
+        def dispatch(receiver, event):
+            return dispatch_input_event(self, receiver, event,
+                                        posted=not bool(getattr(self, "_desk_window_title", "")))
         for event_type in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
-            QCoreApplication.postEvent(
-                win,
-                QKeyEvent(event_type, qt_key, modifiers),
-            )
+            dispatch(win, QKeyEvent(event_type, qt_key, modifiers, " " if key == "Space" else ""))
 
     def _desk_send_char(self, ch: str, *, bound_window=None) -> None:
         embed = self._external_embed
-        if bound_window is None and os.name == "nt" and embed is not None and embed.char(ch):
+        job = getattr(self, "_desk_job", None)
+        local_type_focus = job.get("local_type_focus") if job and job.get("typing") else None
+        if bound_window is None and getattr(self, "_desk_window_title", ""):
+            bound_window = self._desk_window()
+        if local_type_focus is not None:
+            window = bound_window if bound_window is not None else self._desk_window()
+            self._desk_check_binding()
+            if self._desk_scoped_local_chain(window)[0] is not local_type_focus:
+                raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+        if local_type_focus is None and bound_window is None and os.name == "nt" and embed is not None and embed.char(ch):
             return
         from PySide6.QtCore import QCoreApplication, QEvent, Qt
         from PySide6.QtGui import QKeyEvent, QKeySequence
@@ -8603,7 +11253,17 @@ class ChatSurfaceHost(QObject):
             key = seq[0].key() if seq.count() > 0 else Qt.Key.Key_unknown
             text = ch
         mods = Qt.KeyboardModifier.NoModifier
-        dispatch = QCoreApplication.sendEvent if bound_window is not None else QCoreApplication.postEvent
+        if self._desk_popup_bound_scope() or local_type_focus is not None or not win.isActive():
+            focus = self._desk_scoped_local_chain(win)[0]
+            if local_type_focus is not None and focus is not local_type_focus:
+                raise RuntimeError("DESKTOP_INPUT_TARGET_INVALID")
+            if job and job.get("typing") and local_type_focus is None:
+                job["local_type_focus"] = focus
+            self._desk_scoped_local_key(win, key, mods, text)
+            return
+        from backend.desktop_agent_input import dispatch_input_event
+        def dispatch(receiver, event):
+            return dispatch_input_event(self, receiver, event, posted=bound_window is None)
         dispatch(win, QKeyEvent(QEvent.Type.KeyPress, key, mods, text))
         dispatch(win, QKeyEvent(QEvent.Type.KeyRelease, key, mods, text))
 
@@ -8611,20 +11271,33 @@ class ChatSurfaceHost(QObject):
         for ch in str(text or ""):
             self._desk_send_char(ch)
 
-    @Slot(str)
-    def webOperatorReport(self, payload: str) -> None:
+    @Slot(str, result=str)
+    def webOperatorReport(self, payload: str) -> str:
         web_operator = self._reload_web_operator()
 
         try:
             value = json.loads(str(payload or ""))
         except json.JSONDecodeError:
-            return
+            return ""
         if not isinstance(value, dict):
-            return
+            return ""
         try:
             web_operator.write_result(value)
+            return json.dumps(web_operator.command_receipt(value.get("command_id")), ensure_ascii=False)
         except (OSError, web_operator.WebOperatorError):
-            return
+            return json.dumps({"schema": web_operator.SCHEMA_RECEIPT,
+                "command_id": value.get("command_id"), "state": "UNKNOWN",
+                "reason_code": "RECEIPT_STORAGE_UNAVAILABLE", "completion_uncertain": True})
+
+    @Slot(str, result=str)
+    def webOperatorReceipt(self, command_id: str) -> str:
+        web_operator = self._reload_web_operator()
+        try:
+            return json.dumps(web_operator.command_receipt(command_id or None), ensure_ascii=False)
+        except (OSError, web_operator.WebOperatorError):
+            return json.dumps({"schema": web_operator.SCHEMA_RECEIPT,
+                "command_id": command_id, "state": "UNKNOWN",
+                "reason_code": "RECEIPT_UNAVAILABLE", "completion_uncertain": True})
 
     @Slot(result=str)
     def webOperatorViewPath(self) -> str:
@@ -8649,6 +11322,9 @@ class ChatSurfaceHost(QObject):
         root = self._gpt_sessions_root
         if 'ws.tui.gpt' not in self._sessions and not self._gpt_session_id:
             root = DESKTOP_CODEX_SESSIONS
+        if runtime._selection != (str(self._gpt_session_id or ''),str(root)):
+            from backend.model_usage_runtime import usage_observation
+            self._receive_gpt_wallet(json.dumps(usage_observation({'source_state':'PENDING'},source='CODEX_LOCAL_ROLLOUT',attempted_at=time.time())))
         runtime.refresh(self._gpt_session_id, root)
 
     @Slot(str)
@@ -8658,11 +11334,20 @@ class ChatSurfaceHost(QObject):
             self.gptWalletChanged.emit(raw)
 
     def _emit_wallet(self) -> None:
-        payload = grok_wallet_snapshot(
-            pty_overlay=self._wallet_pty,
-            live_base=self._wallet_live_base,
-            tui_pid=self._tui_pid(),
-        )
+        from backend.model_usage_runtime import usage_observation
+        try:
+            payload = grok_wallet_snapshot(
+                pty_overlay=self._wallet_pty,
+                live_base=self._wallet_live_base,
+                tui_pid=self._tui_pid(),
+            )
+        except Exception:
+            payload={'source_state':'UNAVAILABLE','source_error':'SOURCE_READ_FAILED'}
+        key=payload.get('session')
+        previous=getattr(self,'_grok_usage_observation',None)
+        if key and previous and previous.get('session')!=key:previous=None
+        payload=usage_observation(payload,previous,source='GROK_LOCAL_RECORDS',attempted_at=time.time())
+        if payload['observation']['state']!='UNAVAILABLE':self._grok_usage_observation=payload
         used = payload.get("context_used")
         turn = payload.get("turn_tokens")
         if used is not None:
@@ -8676,6 +11361,14 @@ class ChatSurfaceHost(QObject):
         if text != self._wallet_json:
             self._wallet_json = text
             self.grokWalletChanged.emit(text)
+        self._emit_chat_sessions()
+
+    def _emit_chat_sessions(self) -> None:
+        """Publish current chat identity without requesting wallet telemetry."""
+        try:
+            payload = json.loads(self._wallet_json or "{}")
+        except (json.JSONDecodeError, TypeError):
+            payload = {}
         current = ""
         if isinstance(payload, dict):
             session_path = str(payload.get("session") or "")
@@ -8701,6 +11394,28 @@ class ChatSurfaceHost(QObject):
         if getattr(self, "_shutdown_in_progress", False):
             return
         self._shutdown_in_progress = True
+        if self._game_logic_lab is not None:
+            self._game_logic_lab.close()
+        cloud_gpu = getattr(self, '_game_cloud_gpu', None)
+        if cloud_gpu is not None:
+            cloud_gpu.close()
+        cloud_causal = getattr(self, '_game_cloud_causal', None)
+        if cloud_causal is not None:
+            cloud_causal.close()
+        self._settings_permission_open = False
+        self._settings_permission_cached = None
+        self._settings_native_invalidated()
+        permission_reader = getattr(self, "_settings_permission_reader", None)
+        if permission_reader is not None: permission_reader.close()
+        self._tool_adapter_catalog_closed = True
+        self._workbench_package_closed = True
+        package_reader = getattr(self, '_workbench_package_reader', None)
+        if package_reader is not None: package_reader.close()
+        self._workbench_package_pending = None
+        catalog_reader = getattr(self, "_tool_adapter_catalog_reader", None)
+        if catalog_reader is not None:
+            catalog_reader.close()
+        self._gpt_capture_reader.close()
         self._gpt_resume_pending = None
         self._gpt_resume_previous = None
         failures: list[tuple[str, str]] = []
@@ -8719,6 +11434,9 @@ class ChatSurfaceHost(QObject):
             # reload timers that previously survived the shutdown sequence.
             for timer in self.findChildren(QTimer):
                 release("timer", timer.stop)
+            cloud_store = getattr(self, '_game_cloud_store', None)
+            if cloud_store is not None:
+                release('cloud_checkpoint', cloud_store.close_checkpoint_jobs)
             self._startup_chat_restoring = False
             self._startup_chat_blocking = False
             self._tui_focus_terminal = ""
@@ -8767,6 +11485,8 @@ class ChatSurfaceHost(QObject):
             from backend import site_jobs
 
             release("site_jobs", site_jobs.cancel)
+            if getattr(self, '_site_listing', None) is not None:
+                release("site_files", self._site_listing.close)
             release("telemetry", self._tmog_sampler.close)
             # The independent bounded screen service survives an app restart
             # during the same task; explicit stop remains in the visible UI.
@@ -8897,30 +11617,42 @@ class ChatSurfaceHost(QObject):
                 for command in commands:
                     self._run_gpt_shared_command(command)
             else:
-                text = raw.decode("utf-8", errors="replace")
-                screen = session.get("screen")
-                if isinstance(screen, MiniVt):
-                    screen.feed(text)
-                    self.chatTerminalOutput.emit(terminal_id, screen.display())
-                else:
-                    text = _strip_ansi(text)
-                    if text:
-                        self.chatTerminalOutput.emit(terminal_id, text)
+                self._feed_chat_terminal(terminal_id, session, raw)
+        # A synchronous legacy-output consumer may close and reopen this ID.
+        # The old read/EOF must never close the replacement terminal.
+        if self._sessions.get(terminal_id) is not session:
+            return False
         proc = session["proc"]
         exited = proc.poll() is not None
         if pipe_closed or (exited and not hit_budget):
             if exited:
                 self.chatTerminalExit.emit(terminal_id, int(proc.returncode or 0))
-            self._close(terminal_id)
+            if self._sessions.get(terminal_id) is session:
+                self._close(terminal_id)
             return False
         return hit_budget
 
     def _close(self, terminal_id: str) -> None:
-        session = self._sessions.pop(terminal_id, None)
-        if session is None:
+        session = self._sessions.get(terminal_id)
+        if session is None or session.get("closing"):
             return
+        session["closing"] = True
+        if terminal_id in ("ws.tui.gpt", GROK_TUI_TERMINAL_ID):
+            self._settings_native_invalidated()
+        # Flush before removing this exact owner, including a final UTF-8
+        # fragment at EOF. A stopped/deferred old timer cannot paint a reused ID.
+        if isinstance(session.get("screen"), MiniVt) and session.get("decoder") is not None:
+            self._feed_chat_terminal(terminal_id, session, b"", final=True)
+            self._emit_chat_terminal_frame(terminal_id, session)
+        if self._sessions.get(terminal_id) is session:
+            self._sessions.pop(terminal_id, None)
+        frame = session.get("frame_timer")
+        if frame is not None:
+            frame.stop()
+            frame.deleteLater()
         self._tui_input_lines.pop(terminal_id, None)
         if terminal_id == "ws.tui.gpt":
+            self._gpt_capture_reader.invalidate()
             self._gpt_capture_timer.stop()
             self._gpt_capture_attempts = 0
             self._gpt_capture_deadline = 0.0

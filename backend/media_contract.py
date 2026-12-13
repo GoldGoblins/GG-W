@@ -866,7 +866,35 @@ def _scan_files(kind: str, suffixes: frozenset[str]) -> list[dict[str, Any]]:
     return rows
 
 
-def music_catalog(*, cancel=None) -> list[dict[str, Any]]:
+def reread_local_item(row, *, force=True, cache=None):
+    """The existing catalogue, selected play and explicit check share one object."""
+    if str(row.get('media') or '')!='file' or looks_like_url(str(row.get('source') or '')) or row.get('kind') not in ('MUSIC','TV','FETCH'):
+        return dict(row)
+    from backend.media_audio_metadata import AudioMetadataCache, VERSION
+    path=confined(Path(row['source']))
+    owned=cache is None
+    cache=cache or AudioMetadataCache(ensure_state_dir()/'music-tags-v1.json')
+    inspection=cache.inspect(path,force=force,object_id_hint=row.get('id') or item_id(str(row['kind']),str(path)),prior_inspection=row.get('metadata'))
+    if inspection['source_status']=='MISSING':
+        inspection=dict(row.get('metadata',{}),**inspection)
+        inspection['file_revision']['last_known_sha256']=row.get('file_revision_sha256') or inspection['file_revision'].get('last_known_sha256')
+    result=dict(row,id=inspection.get('object_id') or row['id'],local=True,metadata=inspection,
+        local_source_state=inspection['source_status'],file_revision_sha256=inspection.get('file_revision',{}).get('sha256'),
+        sidecar_revision_sha256=inspection.get('sidecar',{}).get('sha256'),audio_metadata_version=VERSION)
+    if inspection['source_status'] in ('PRESENT','EMPTY'):
+        declared=inspection['declared'];result.update(inspection['display'])
+        for field in ('title','source_ref','license','seed','prompt','workflow'):
+            if field in declared:result[field]=declared[field]
+            elif field not in ('title',):result.pop(field,None)
+        result['source_ref']=str(result.get('source_ref') or '')
+        result['license']=str(result.get('license') or '')
+        if inspection['source_status']=='EMPTY':result['availability']='missing'
+    else:result['availability']='missing'
+    if owned:cache.save(complete=False)
+    return result
+
+
+def music_catalog(*, cancel=None, reread=False) -> list[dict[str, Any]]:
     """Index configured local music with tags; never decode every audio file.
 
     The old generic media walk stopped after four folders and 16,000 entries.
@@ -877,7 +905,7 @@ def music_catalog(*, cancel=None) -> list[dict[str, Any]]:
 
     roots = library_roots()
     cache = AudioMetadataCache(ensure_state_dir() / "music-tags-v1.json")
-    rows, seen_files, seen_folders = [], set(), set()
+    rows, seen_files, seen_folders, seen_objects = [], set(), set(), {}
     stack = list(reversed(roots))
     excluded = {"node_modules", "__pycache__", ".venv", "venv", "$recycle.bin", "system volume information"}
     while stack:
@@ -913,16 +941,20 @@ def music_catalog(*, cancel=None) -> list[dict[str, Any]]:
                 if source_key in seen_files:
                     continue
                 stat = entry.stat(follow_symlinks=False)
-                if stat.st_size <= 0:
+                if stat.st_size <= 0 and not (reread and cache.known(resolved)):
                     continue
                 seen_files.add(source_key)
-                metadata = cache.get(resolved, stat)
+                row=reread_local_item(dict(id=item_id('MUSIC',source),kind='MUSIC',source=source,media='file'),force=reread,cache=cache)
             except (OSError, ValueError):
                 continue
-            rows.append(dict(id=item_id("MUSIC", source), kind="MUSIC", source=source,
-                media="file", system="", local=True, source_label="LOKAL", provider="Local",
-                category=metadata["artist"], audio_metadata_version=VERSION, **metadata))
-    cache.save(complete=not (cancel is not None and cancel.is_set()))
+            if row['id'] in seen_objects:
+                seen_objects[row['id']].setdefault('source_aliases',[]).append(source)
+                continue
+            row=dict(row,system='',source_label='LOKAL',provider='Local',category=row['artist'])
+            rows.append(row);seen_objects[row['id']]=row
+    # Missing is a retained source-state transition, not an instruction to erase
+    # the native occurrence needed to distinguish a later same-path replacement.
+    cache.save(complete=False)
     return sorted(rows, key=lambda row: (_title_sort_key(str(row["artist"])), _title_sort_key(str(row["title"])), row["id"]))
 
 

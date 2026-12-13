@@ -904,6 +904,18 @@ class AssetEditor:
                       str(assets.PROJECT_ROOT/"tools/blender/prepare_game_asset_uv.py"),"--",str(source),str(pending)])
 
     def response(self, request, context, loader=None):
+        if str(request.get("op", "OPEN")).upper() not in {"SELECT", "SELECT_ASSET", "PICK_BATCH"}:
+            return self._response(request, context, loader)
+        # A failed detail/library read must not silently retarget later edits
+        # while the visible inspector still shows the previous object.
+        selected, notice = copy.deepcopy(self.selected), self.notice
+        try:
+            return self._response(request, context, loader)
+        except BaseException:
+            self.selected, self.notice = selected, notice
+            raise
+
+    def _response(self, request, context, loader=None):
         self.attach_engine(context)
         if not self.restored:
             self.restore_placements()

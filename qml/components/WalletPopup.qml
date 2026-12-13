@@ -4,7 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 
-Item {
+FocusScope {
     id: root
     objectName: "walletPopup"
     width: root.visualWidth > 0 ? root.visualWidth : 328
@@ -21,6 +21,33 @@ Item {
     property var statusSnapshot: null
     property bool externallyManagedStatus: false
     signal requestClose()
+    signal activated()
+    onActiveFocusChanged: if (activeFocus) root.activated()
+    onVisibleChanged: if (visible) root.activatePanel()
+    readonly property Item activationSurface: root
+
+    TapHandler {
+        acceptedButtons: Qt.AllButtons
+        gesturePolicy: TapHandler.DragThreshold
+        onPressedChanged: if (pressed) root.activatePanel(point.scenePosition)
+    }
+
+    function activatePanel(scenePosition) {
+        if (scenePosition && root.parent) {
+            var siblings = root.parent.children
+            for (var i = 0; i < siblings.length; ++i) {
+                var other = siblings[i]
+                if (other === root || !other.visible || other.z <= root.z || other.activationSurface === undefined)
+                    continue
+                var surface = other.activationSurface
+                var local = surface.mapFromItem(null, scenePosition.x, scenePosition.y)
+                if (local.x >= 0 && local.y >= 0 && local.x < surface.width && local.y < surface.height)
+                    return
+            }
+        }
+        root.focus = true
+        root.activated()
+    }
     signal openDesk()
     signal walletStatusUpdated(string raw)
     readonly property color ink: RuntimeTheme.GGTheme.bright
@@ -107,7 +134,8 @@ Item {
             {start: walletControls.x - 3, end: walletControls.x + walletControls.width + 3}
         ]
     }
-    MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton; onClicked: {} }
+    MouseArea {
+                    onPressed: function(mouse) { root.activatePanel(mapToItem(null, mouse.x, mouse.y)) } anchors.fill: parent; acceptedButtons: Qt.LeftButton; onClicked: {} }
     Item {
         id: walletTitle
         z: 3
@@ -126,11 +154,12 @@ Item {
         anchors.top: parent.top; anchors.topMargin: -12
         spacing: 3
         GGText { colorKey: "ui.WalletPopup.2";
-            id: gripDots; objectName: "walletDragBar"; text: "⋮⋮"
+            id: gripDots; objectName: "walletDragBar"; colorCustomizable: false; text: "⋮⋮"
             width: 26; height: 26
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
             color: root.muted; font.family: "monospace"; font.pixelSize: 13
             MouseArea {
+                    onPressed: function(mouse) { root.activatePanel(mapToItem(null, mouse.x, mouse.y)) }
                 anchors.fill: parent
                 drag.target: root; drag.smoothed: false
                 drag.minimumX: 0; drag.minimumY: 0

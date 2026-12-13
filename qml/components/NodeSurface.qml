@@ -37,21 +37,50 @@ Item {
     readonly property var values: root.evalRow.values || {}
     readonly property string legend: "FLOW · MACHINE GRAPH"
 
-    function applyRaw(raw) {
-        if (raw === undefined || raw === null)
-            return
-        root.statusJson = String(raw)
-        wireCanvas.requestPaint()
+    property int snapshotEpoch: 0
+    property bool snapshotBusy: false
+    property string snapshotNotice: ""
+    property string snapshotTarget: ""
+
+    function knownNumber(value) { return typeof value === "number" && isFinite(value) }
+    function numberText(value, digits) {
+        return root.knownNumber(value) ? (digits === undefined ? String(value) : value.toFixed(digits)) : "okänt"
+    }
+    function applyRaw(raw) { return root.installSnapshot(raw,undefined,"") }
+    function installSnapshot(raw, epoch, target) {
+        if (epoch !== undefined && epoch !== root.snapshotEpoch) return false
+        var parsed
+        try { parsed=JSON.parse(String(raw)) } catch(error) { parsed={error:"Ogiltigt statussvar"} }
+        if (!parsed || typeof parsed!=="object" || parsed.error
+                || parsed.schema!=="gg.node-flow.v1" || !Array.isArray(parsed.blocks) || !Array.isArray(parsed.wires)) {
+            root.snapshotBusy=false
+            root.snapshotNotice=String(target || root.snapshotTarget || "NODES")+": "+String((parsed || {}).error || "Status saknas")
+            return false
+        }
+        root.statusJson=String(raw)
+        root.snapshotNotice=""
+        root.snapshotBusy=false
+        if (wireCanvas) wireCanvas.requestPaint()
+        return true
+    }
+    function readSnapshot(target, action) {
+        var epoch=++root.snapshotEpoch,host=root.surfaceHost
+        root.snapshotTarget=String(target || "NODES")
+        root.snapshotBusy=true
+        var raw
+        try { raw=action() } catch(error) { raw=JSON.stringify({error:String(error)}) }
+        if (!root || root.surfaceHost!==host || epoch!==root.snapshotEpoch) return false
+        return root.installSnapshot(raw,epoch,target)
     }
 
     function refresh() {
         if (root.surfaceHost && root.surfaceHost.nodeFlowStatus)
-            root.applyRaw(root.surfaceHost.nodeFlowStatus())
+            root.readSnapshot("NODES",function(){return root.surfaceHost.nodeFlowStatus()})
     }
 
     function resetFlow() {
         if (root.surfaceHost && root.surfaceHost.nodeFlowReset)
-            root.applyRaw(root.surfaceHost.nodeFlowReset())
+            root.readSnapshot("NODES RESET",function(){return root.surfaceHost.nodeFlowReset()})
     }
 
     function blockById(nodeId) {
@@ -116,39 +145,71 @@ Item {
             return
         var hit = root.hitInput(px, py)
         if (hit && hit.node.length && hit.port.length)
-            root.applyRaw(root.surfaceHost.nodeFlowConnect(
+            root.readSnapshot(root.pendingFromNode,function(){return root.surfaceHost.nodeFlowConnect(
                 root.pendingFromNode,
                 root.pendingFromPort,
                 hit.node,
                 hit.port
-            ))
+            )})
         root.pendingFromNode = ""
         root.pendingFromPort = ""
         wireCanvas.requestPaint()
     }
 
+
+    function wireAt(px,py) {
+        // Same cubic geometry as Canvas; bounded samples only for pointer hit testing.
+        for(var i=0;i<root.wires.length;i++) {
+            var wire=root.wires[i] || {}
+            if(wire.enabled===false)continue
+            var src=root.blockById(wire.from_node_id),dst=root.blockById(wire.to_node_id)
+            if(!src.node_id || !dst.node_id)continue
+            var x1=root.portX(src,"OUTPUT"),y1=root.portY(src,"OUTPUT",wire.from_port_id)
+            var x2=root.portX(dst,"INPUT"),y2=root.portY(dst,"INPUT",wire.to_port_id),mid=(x1+x2)/2
+            for(var step=0;step<=32;step++) {
+                var t=step/32,u=1-t,x=u*u*u*x1+3*u*u*t*mid+3*u*t*t*mid+t*t*t*x2
+                var y=u*u*u*y1+3*u*u*t*y1+3*u*t*t*y2+t*t*t*y2
+                if(Math.abs(px-x)<=8 && Math.abs(py-y)<=8)return wire
+            }
+        }
+        return ({})
+    }
+
     function dropWire(edgeId) {
         if (!root.surfaceHost || !root.surfaceHost.nodeFlowDisconnect)
             return
-        root.applyRaw(root.surfaceHost.nodeFlowDisconnect(String(edgeId || "")))
+        root.readSnapshot(String(edgeId || "NODES"),function(){return root.surfaceHost.nodeFlowDisconnect(String(edgeId || ""))})
     }
 
     function moveBlock(nodeId, x, y) {
         if (!root.surfaceHost || !root.surfaceHost.nodeFlowMove)
             return
-        root.applyRaw(root.surfaceHost.nodeFlowMove(String(nodeId || ""), x, y))
+        root.readSnapshot(String(nodeId || "NODES"),function(){return root.surfaceHost.nodeFlowMove(String(nodeId || ""), x, y)})
+    }
+
+    function beginEdit() {
+        if(root.surfaceHost && root.surfaceHost.nodeFlowBeginEdit)
+            root.readSnapshot("NODES",function(){return root.surfaceHost.nodeFlowBeginEdit()})
+    }
+    function finishEdit() {
+        if(root.surfaceHost && root.surfaceHost.nodeFlowFinishEdit)
+            root.readSnapshot("NODES",function(){return root.surfaceHost.nodeFlowFinishEdit()})
     }
 
     function setParam(nodeId, key, value) {
         if (!root.surfaceHost || !root.surfaceHost.nodeFlowSetParam)
             return
-        root.applyRaw(root.surfaceHost.nodeFlowSetParam(
+        root.readSnapshot(String(nodeId || "NODES"),function(){return root.surfaceHost.nodeFlowSetParam(
             String(nodeId || ""),
             String(key || ""),
             Number(value)
-        ))
+        )})
     }
 
+    onSurfaceHostChanged: {
+        root.snapshotEpoch++;root.snapshotBusy=false
+        Qt.callLater(function(){if(root)root.refresh()})
+    }
     Component.onCompleted: root.refresh()
     onVisibleChanged: if (root.visible)
         root.refresh()
@@ -175,13 +236,20 @@ Item {
     }
 
     GGText { colorKey: "ui.NodeSurface.2";
+        objectName:"nodeFlowStatus"
+        ToolTip.visible:statusHover.containsMouse
+        ToolTip.text:String(root.status.inspection_text || "")
+        ToolTip.delay:350;ToolTip.timeout:15000
+        anchors.left:parent.left;anchors.leftMargin:100
+        horizontalAlignment:Text.AlignRight;elide:Text.ElideRight
         anchors.right: parent.right
         anchors.rightMargin: 12
         anchors.top: parent.top
         anchors.topMargin: 8
-        text: "STREAM " + String(root.evalRow.stream || 0)
-            + "  ·  CONTRAST " + String(root.evalRow.contrast || 0)
-            + "  ·  RESET"
+        text: root.snapshotNotice.length ? "FEL · "+root.snapshotNotice+" · RESET"
+            : root.snapshotBusy ? "LADDAR · "+root.snapshotTarget
+            : "STREAM " + root.numberText(root.evalRow.stream)
+            + "  ·  CONTRAST " + root.numberText(root.evalRow.contrast) + "  ·  RESET"
         color: RuntimeTheme.GGTheme.accent
         font.family: "monospace"
         font.pixelSize: 12
@@ -189,6 +257,8 @@ Item {
         MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
+            id:statusHover
+            hoverEnabled:true
             onClicked: root.resetFlow()
         }
     }
@@ -249,6 +319,14 @@ Item {
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton
+                hoverEnabled:true
+                property var inspectionWire:({})
+                onPositionChanged:function(mouse){inspectionWire=root.wireAt(mouse.x,mouse.y)}
+                onExited:inspectionWire=({})
+                ToolTip.visible:containsMouse && !pressed && !!inspectionWire.edge_id
+                ToolTip.text:String(inspectionWire.inspection_text || "")
+                ToolTip.delay:350
+                ToolTip.timeout:15000
                 onClicked: {
                     var rows = root.wires
                     for (var i = 0; i < rows.length; i++) {
@@ -310,7 +388,7 @@ Item {
                     anchors.top: parent.top
                     anchors.topMargin: 8
                     text: String((root.values[blockCard.block.node_id] !== undefined)
-                                 ? root.values[blockCard.block.node_id] : "—")
+                                 ? root.numberText(root.values[blockCard.block.node_id]) : "okänt")
                     color: RuntimeTheme.GGTheme.positive
                     font.family: "monospace"
                     font.pixelSize: 12
@@ -320,8 +398,17 @@ Item {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     height: 28
+                    hoverEnabled:true
+                    preventStealing:true
+                    objectName:"nodeFlowHeader_"+String(blockCard.block.node_id || "")
+                    property string inspectionText:String(blockCard.block.inspection_text || "")
+                    ToolTip.visible:containsMouse && !pressed
+                    ToolTip.text:inspectionText
+                    ToolTip.delay:350
+                    ToolTip.timeout:15000
                     cursorShape: Qt.SizeAllCursor
                     onPressed: {
+                        root.beginEdit()
                         root.dragNode = String(blockCard.block.node_id || "")
                         root.dragOffX = mouse.x
                         root.dragOffY = mouse.y
@@ -335,7 +422,8 @@ Item {
                             blockCard.y + mouse.y - root.dragOffY
                         )
                     }
-                    onReleased: root.dragNode = ""
+                    onReleased: {root.dragNode = "";root.finishEdit()}
+                    onCanceled: {root.dragNode = "";root.finishEdit()}
                 }
 
                 Repeater {
@@ -350,6 +438,14 @@ Item {
                         color: RuntimeTheme.GGTheme.positive
                         border.width: 1
                         border.color: RuntimeTheme.GGTheme.canvas
+                        MouseArea {
+                            anchors.fill:parent;anchors.margins:-5
+                            acceptedButtons:Qt.NoButton;hoverEnabled:true
+                            property string inspectionText:String((blockCard.inPorts[parent.index] || {}).inspection_text || "")
+                            ToolTip.visible:containsMouse
+                            ToolTip.text:inspectionText
+                            ToolTip.delay:350;ToolTip.timeout:15000
+                        }
                     }
                 }
 
@@ -369,6 +465,11 @@ Item {
                             anchors.fill: parent
                             anchors.margins: -6
                             cursorShape: Qt.CrossCursor
+                            hoverEnabled:true
+                            property string inspectionText:String((blockCard.outPorts[parent.index] || {}).inspection_text || "")
+                            ToolTip.visible:containsMouse && !pressed
+                            ToolTip.text:inspectionText
+                            ToolTip.delay:350;ToolTip.timeout:15000
                             onPressed: {
                                 root.pendingFromNode = String(blockCard.block.node_id || "")
                                 root.pendingFromPort = String((blockCard.outPorts[index] || {}).port_id || "")
@@ -399,27 +500,32 @@ Item {
                     spacing: 2
 
                     GgSlider { property string uiColorScope: "ui.widget.NodeSurface.GgSlider.1";
+                        objectName:"nodeFlowGain_"+String(blockCard.block.node_id || "")
+                        onPressedChanged: {if(pressed)root.beginEdit();else root.finishEdit()}
                         width: parent.width
                         from: 0
                         to: 2
-                        value: Number((blockCard.block.params || {}).gain || 1)
+                        enabled:root.knownNumber((blockCard.block.params || {}).gain)
+                        value: root.knownNumber((blockCard.block.params || {}).gain) ? (blockCard.block.params || {}).gain : 0
                         onMoved: root.setParam(blockCard.block.node_id, "gain", value)
                     }
                     GGText { colorKey: "ui.NodeSurface.5";
-                        text: "GAIN " + Number((blockCard.block.params || {}).gain || 1).toFixed(2)
+                        text: "GAIN " + root.numberText((blockCard.block.params || {}).gain,2)
                         color: RuntimeTheme.GGTheme.dim
                         font.family: "monospace"
                         font.pixelSize: 10
                     }
                     GgSlider { property string uiColorScope: "ui.widget.NodeSurface.GgSlider.2";
+                        onPressedChanged: {if(pressed)root.beginEdit();else root.finishEdit()}
                         width: parent.width
                         from: 0
                         to: 1
-                        value: Number((blockCard.block.params || {}).mix || 1)
+                        enabled:root.knownNumber((blockCard.block.params || {}).mix)
+                        value: root.knownNumber((blockCard.block.params || {}).mix) ? (blockCard.block.params || {}).mix : 0
                         onMoved: root.setParam(blockCard.block.node_id, "mix", value)
                     }
                     GGText { colorKey: "ui.NodeSurface.6";
-                        text: "MIX " + Number((blockCard.block.params || {}).mix || 1).toFixed(2)
+                        text: "MIX " + root.numberText((blockCard.block.params || {}).mix,2)
                         color: RuntimeTheme.GGTheme.dim
                         font.family: "monospace"
                         font.pixelSize: 10
@@ -435,7 +541,7 @@ Item {
         anchors.margins: 10
         width: parent.width - 20
         text: "Drag a gold output to a green input. Right-click a wire midpoint to cut it. "
-            + "GAIN/MIX retune the stream. Same machine-graph as the workbench, not a second brain."
+            + "GAIN/MIX retune the stream. Linked to the Workbench machine-graph; retained-source controls create no agent jobs."
         color: RuntimeTheme.GGTheme.dim
         font.family: "monospace"
         font.pixelSize: 11

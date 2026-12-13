@@ -398,7 +398,7 @@ Column { width: (parent ? parent.width : 0); spacing: 2
         }
     }
     Loader { x: root.mainWidth; y: toolbar.height; width: root.railWidth; height: Math.max(0, root.height - y); active: root.railVisible; visible: active; sourceComponent: telemetryComponent }
-    Popup { id: factsDrawer; objectName: "consensusFactsDrawer"; x: Math.max(0, root.width - width); y: toolbar.height; width: Math.min(360, root.width); height: Math.max(0, root.height - y); padding: 0; modal: true; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    Popup { id: factsDrawer; objectName: "consensusFactsDrawer"; x: Math.max(0, root.width - width); y: toolbar.height; width: Math.min(360, root.width); height: Math.max(0, root.height - y); padding: 0; modal: true; dim: false; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle { color: RuntimeTheme.GGTheme.base; LedgerBorder { property string uiColorScope: "ui.widget.GGConsensusDashboard.LedgerBorder.60"; anchors.fill: parent; color: RuntimeTheme.GGTheme.edge; radius: 0 } }
         contentItem: Item {
             Action { property string uiColorScope: "ui.control.GGConsensusDashboard.26"; anchors.right: parent.right; anchors.rightMargin: 8; y: 2; width: 28; text: "×"; enabled: true; tip: "Stäng validatorpanelen"; Accessible.name: tip; onClicked: factsDrawer.close() }
@@ -420,7 +420,7 @@ Column { width: (parent ? parent.width : 0); spacing: 2
 }
         background: Rectangle { color: RuntimeTheme.GGTheme.panel; border.color: RuntimeTheme.GGTheme.edge }
     }
-    Popup { id: setupHelp; objectName: "consensusSetupHelp"; x: 8; y: 52; width: Math.min(450, root.width - 16); padding: 16; modal: true; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    Popup { id: setupHelp; objectName: "consensusSetupHelp"; x: 8; y: 52; width: Math.min(450, root.width - 16); padding: 16; modal: true; dim: false; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle { color: RuntimeTheme.GGTheme.panel; LedgerBorder { property string uiColorScope: "ui.widget.GGConsensusDashboard.LedgerBorder.62"; anchors.fill: parent; color: RuntimeTheme.GGTheme.edge; radius: 2 } }
         contentItem: Column { width: (parent ? parent.width : 0); spacing: 4
             Label { colorKey: "ui.GGConsensusDashboard.61"; width: (parent ? parent.width : 0); text: "Valfri lokal konsensusmotor"; color: RuntimeTheme.GGTheme.bright; font.pixelSize: 13 }
@@ -429,7 +429,7 @@ Column { width: (parent ? parent.width : 0); spacing: 2
             Action { property string uiColorScope: "ui.control.GGConsensusDashboard.27"; text: "Stäng"; enabled: true; onClicked: setupHelp.close() }
         }
     }
-    Popup { id: eventsPopup; objectName: "consensusEventsPopup"; x: 8; y: 8; width: Math.max(0, root.width - 16); height: Math.max(0, root.height - 16); padding: 14; modal: true; focus: true; closePolicy: Popup.CloseOnEscape
+    Popup { id: eventsPopup; objectName: "consensusEventsPopup"; x: 8; y: 8; width: Math.max(0, root.width - 16); height: Math.max(0, root.height - 16); padding: 14; modal: true; dim: false; focus: true; closePolicy: Popup.CloseOnEscape
         background: Rectangle { color: RuntimeTheme.GGTheme.base; LedgerBorder { property string uiColorScope: "ui.widget.GGConsensusDashboard.LedgerBorder.64"; anchors.fill: parent; color: RuntimeTheme.GGTheme.edge; radius: 2 } }
         contentItem: Item {
             Label { colorKey: "ui.GGConsensusDashboard.64"; width: (parent ? parent.width : 0) - 40; height: 28; text: "GG VALIDATORER · HÄNDELSER · " + root.events.length; color: RuntimeTheme.GGTheme.bright; verticalAlignment: Text.AlignVCenter }
@@ -447,7 +447,7 @@ Column { width: (parent ? parent.width : 0); spacing: 2
         objectName:"consensusReviewPopup";visible:root.visible&&root.hasReview
         x:Math.max(8,(root.width-width)/2);y:Math.max(8,(root.height-height)/2)
         width:Math.min(540,root.width-16);height:Math.min(root.height-16,reviewContent.implicitHeight+24)
-        padding:12;modal:true;focus:true;closePolicy:Popup.NoAutoClose
+        padding:12;modal:true; dim: false;focus:true;closePolicy:Popup.NoAutoClose
         background:Rectangle{color:RuntimeTheme.GGTheme.panel;LedgerBorder{ property string uiColorScope: "ui.widget.GGConsensusDashboard.LedgerBorder.66";anchors.fill:parent;color:RuntimeTheme.GGTheme.edge;radius:2}}
         contentItem: Column { id:reviewContent; objectName: "consensusReview"; width: (parent ? parent.width : 0); visible: root.hasReview; spacing: 4
                         Head { property string uiColorScope: "ui.widget.GGConsensusDashboard.Head.67"; title: "GRANSKA TESTÖVERFÖRING"; detail: "låst underlag" }

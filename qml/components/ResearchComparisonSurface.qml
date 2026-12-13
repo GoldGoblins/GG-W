@@ -14,6 +14,7 @@ Item {
     property string requestContext: ""
     property string notice: "Välj samma frysta prov och resultat från de varianter du vill jämföra."
     property var report: ({})
+    property bool experimentsOpen: false
     readonly property bool busy: ticket.length > 0
     onSuitePathChanged: root.report = ({})
     onResultsPathChanged: root.report = ({})
@@ -59,6 +60,7 @@ Item {
     ColumnLayout {
         anchors.fill: parent; spacing: 10
         GGText { colorKey: "ui.ResearchComparisonSurface.title"; Layout.fillWidth: true; text: "Jämför accepterade uppgifter"; color: RuntimeTheme.GGTheme.bright; font.pixelSize: 17 }
+        ResearchAction { text: "Experiment och granskningsrapporter…"; onClicked: root.experimentsOpen=true }
         GGText { colorKey: "ui.ResearchComparisonSurface.scope"; Layout.fillWidth: true; text: "Ett klarbesked räcker inte. Resultaten jämförs med provets frysta referenssvar. Kostnader och tider anges med sin rapporteringsgrund."; color: RuntimeTheme.GGTheme.muted; font.pixelSize: 12; wrapMode: Text.WordWrap }
         RowLayout {
             Layout.fillWidth: true
@@ -93,5 +95,10 @@ Item {
                 }
             }
         }
+    }
+    Rectangle {
+        anchors.fill:parent;visible:root.experimentsOpen;z:10;color:RuntimeTheme.GGTheme.panel
+        ResearchExperimentSurface {anchors.fill:parent;anchors.topMargin:35;surfaceHost:root.surfaceHost}
+        ResearchAction {anchors.right:parent.right;text:"Tillbaka till svarjämförelse";onClicked:root.experimentsOpen=false}
     }
 }

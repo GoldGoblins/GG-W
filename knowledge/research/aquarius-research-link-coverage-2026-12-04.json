@@ -1,0 +1,871 @@
+{
+  "schema": "gg.aquarius.research-link-coverage.v1",
+  "date": "2026-12-04",
+  "root": "https://aquariuslab.org/research",
+  "rootHtmlBytes": 48171,
+  "rootHtmlSha256": "8a3154d1c47dd20f9536520e0382898542cfdd4f1e0e4043a330344f9392e6a1",
+  "ledgerUrl": "https://aquariuslab.org/research.json",
+  "ledgerBytes": 22024,
+  "ledgerSha256": "d899539f31cc6109806e5d4c7a29a7e073e8111feb6aca64d631342191d1873e",
+  "ledgerUpdated": "2026-12-03",
+  "repositoryCommit": "ef8d250d4f5a101c4c975ec099a1dc852d1c06b1",
+  "entries": [
+    {
+      "id": "paper",
+      "title": "Aquarius: Exact Reading and Writing in a Closed Circulation",
+      "version": "1.9.0",
+      "status": "proved",
+      "date": "2026-12-03",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "matched-width-speed",
+      "title": "Theorem A0 curved-target synthesis past 10¹⁵ junctions/J and compiled LUT-3 silicon",
+      "version": "1.4.0",
+      "status": "measured",
+      "date": "2026-12-01",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "frequency-channels",
+      "title": "multi-channel particle engine: Pass G/H state density & M1 encoded depth",
+      "version": "pass-h",
+      "status": "measured",
+      "date": "2026-12-01",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "aq-array",
+      "title": "Aquarius computer: substrate-first headless WebGPU particle computer",
+      "version": "2.0.0",
+      "status": "measured",
+      "date": "2026-12-01",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "visualizer",
+      "title": "Aquarius visualizer: live Frame-0 Prototype 1.5.0 particle computer",
+      "version": "1.5.0",
+      "status": "measured",
+      "date": "2026-12-01",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "riscv-boot",
+      "title": "RISC-V junction core and Linux 6.5.12 boot",
+      "version": "5d5d6ec",
+      "status": "measured",
+      "date": "2026-12-01",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "engine",
+      "title": "Aquarius Engine 1.4.0, Curved-Target Kernel Library v1 & @aquarius.kernel",
+      "version": "1.4.0",
+      "status": "measured",
+      "date": "2026-12-01",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "particle-compute",
+      "title": "Pass D in-particle computing and particle registers",
+      "version": "058bc9a",
+      "status": "measured",
+      "date": "2026-12-01",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "aquarius-mark",
+      "title": "AquariusMark: standardized hardware proving ground",
+      "version": "1.4.0",
+      "status": "measured",
+      "date": "2026-12-01",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "energy-bench",
+      "title": "GPU energy benchmark suite",
+      "version": "1.4.0",
+      "status": "measured",
+      "date": "2026-12-01",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "prototype",
+      "title": "Aquarius benchtop prototype and simulated fluidic gates",
+      "version": "1.5.0",
+      "status": "simulated",
+      "date": "2026-11-29",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "epfl-round-two",
+      "title": "EPFL benchmarks round two",
+      "version": "round-2",
+      "status": "submitted",
+      "date": "2026-11-29",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    },
+    {
+      "id": "epfl-round-one",
+      "title": "EPFL benchmarks round one",
+      "version": "round-1",
+      "status": "submitted",
+      "date": "2026-11-28",
+      "coverage": "HANDLED_WITH_STATED_LIMITS"
+    }
+  ],
+  "directResearchLinks": [
+    {
+      "url": "https://github.com/aquariuslab/aquarius/tree/main/paper",
+      "entryIds": [
+        "paper"
+      ],
+      "roles": [
+        "repoUrl"
+      ],
+      "reviewState": "PARTIAL",
+      "note": "Complete directory/declaration inventory and19file receipt-content consistency; selected theorem bodies/assumptions reviewed, no local Lean build."
+    },
+    {
+      "url": "https://aquariuslab.org/",
+      "entryIds": [
+        "paper"
+      ],
+      "roles": [
+        "livePage"
+      ],
+      "reviewState": "PARTIAL",
+      "note": "Root retrieved complete4,521,361BHTML; v1.9paper text227,657visible characters includes duplicated formula markup. Semantic review through selected45pagePDF passages and Lean sources, not every rendered formula."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/main/paper/evidence/lean_receipt.json",
+      "entryIds": [
+        "paper"
+      ],
+      "roles": [
+        "receiptUrl"
+      ],
+      "reviewState": "READ",
+      "note": "Complete receipt and159declaration/19file consistency checked against pinned sources; no independent Lean compilation."
+    },
+    {
+      "url": "https://doi.org/10.5281/zenodo.24807975",
+      "entryIds": [
+        "paper"
+      ],
+      "roles": [
+        "doi"
+      ],
+      "reviewState": "READ",
+      "note": "Resolved records/24807975: preprint1.9.0, metadata/files reviewed. Published PDF matches website and pinnedGitHub."
+    },
+    {
+      "url": "https://doi.org/10.5281/zenodo.24620018",
+      "entryIds": [
+        "paper"
+      ],
+      "roles": [
+        "conceptDoi"
+      ],
+      "reviewState": "ALIAS",
+      "note": "ConceptDOI currently redirects to records/24807975; versionDOI reviewed separately."
+    },
+    {
+      "url": "https://aquariuslab.org/aquarius.pdf?v=190",
+      "entryIds": [
+        "paper"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "PARTIAL",
+      "note": "Complete353741B/45pagePDF retrieved and text scanned; focused semantic review pages1,26,30-32,34,36-37,39. Full proof replication not performed."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/tree/main/bench/engine-opt",
+      "entryIds": [
+        "matched-width-speed",
+        "frequency-channels"
+      ],
+      "roles": [
+        "repoUrl"
+      ],
+      "reviewState": "PARTIAL",
+      "note": "Directory index read and relevant reports/kernels/runners followed; entire source subtree not semantically audited."
+    },
+    {
+      "url": "https://bench.aquariuslab.org/",
+      "entryIds": [
+        "matched-width-speed",
+        "frequency-channels",
+        "aquarius-mark",
+        "energy-bench"
+      ],
+      "roles": [
+        "livePage",
+        "receiptUrl"
+      ],
+      "reviewState": "READ",
+      "note": "HTML and all relevant own stage/shader/control/scorecard/repro paths read; vendorReact internals excluded; no benchmark execution."
+    },
+    {
+      "url": "https://bench.aquariuslab.org/repro/bench_epfl_twenty_10p15_results.json",
+      "entryIds": [
+        "matched-width-speed",
+        "energy-bench"
+      ],
+      "roles": [
+        "receiptUrl",
+        "extra"
+      ],
+      "reviewState": "ALIAS",
+      "note": "Live source reviewed and textidentical to pinned bench/engine-opt/results/bench_epfl_twenty_10p15_results.json; measured vs logicalgate-equivalent units separated."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/main/bench/engine-opt/REPORT.md",
+      "entryIds": [
+        "matched-width-speed",
+        "frequency-channels",
+        "energy-bench"
+      ],
+      "roles": [
+        "extra",
+        "receiptUrl"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/main/bench/engine-opt/results/bench_full_results.json",
+      "entryIds": [
+        "matched-width-speed"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/lsils/benchmarks/pull/97",
+      "entryIds": [
+        "matched-width-speed",
+        "epfl-round-one"
+      ],
+      "roles": [
+        "extra",
+        "livePage",
+        "receiptUrl"
+      ],
+      "reviewState": "READ",
+      "note": "PR text/files/state/reviews/issue-comments/line-comments read viaGitHubAPI; open/unmerged,no reviews/comments observed. Checkercontracts inspected,not rerun."
+    },
+    {
+      "url": "https://github.com/lsils/benchmarks/pull/101",
+      "entryIds": [
+        "matched-width-speed",
+        "epfl-round-two"
+      ],
+      "roles": [
+        "extra",
+        "livePage",
+        "receiptUrl"
+      ],
+      "reviewState": "READ",
+      "note": "PR text/files/state/reviews/issue-comments/line-comments read viaGitHubAPI; open/unmerged,no reviews/comments observed. Checkercontracts inspected,not rerun."
+    },
+    {
+      "url": "https://bench.aquariuslab.org/repro/bench_pass_h_results.json",
+      "entryIds": [
+        "frequency-channels",
+        "energy-bench"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "ALIAS",
+      "note": "Live source reviewed, textidentical to pinned bench/engine-opt/results/bench_pass_h_results.json and byteidentical to PDF attachment."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/689d62f/bench/engine-opt/results/bench_pass_g_results.json",
+      "entryIds": [
+        "frequency-channels",
+        "energy-bench"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/689d62f/bench/engine-opt/results/bench_pass_f_results.json",
+      "entryIds": [
+        "frequency-channels"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/689d62f/bench/engine-opt/results/bench_pass_e_results.json",
+      "entryIds": [
+        "frequency-channels"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/689d62f/bench/engine-opt/results/bench_pass_c_results.json",
+      "entryIds": [
+        "frequency-channels"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "ALIAS",
+      "note": "Byteidentical to reviewed058bc9a PassCreceipt."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/689d62f/bench/engine-opt/results/bench_dram_537m_results.json",
+      "entryIds": [
+        "frequency-channels"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/689d62f/bench/engine-opt/results/bench_particles_results.json",
+      "entryIds": [
+        "frequency-channels"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://computer.aquariuslab.org/",
+      "entryIds": [
+        "aq-array"
+      ],
+      "roles": [
+        "livePage"
+      ],
+      "reviewState": "READ",
+      "note": "HTML/application structure and relevant app/runtime/codec/driver controls reviewed; interactive boot not run, livebundle-to-commit linkage unverified."
+    },
+    {
+      "url": "https://visualizer.aquariuslab.org/",
+      "entryIds": [
+        "visualizer"
+      ],
+      "roles": [
+        "livePage"
+      ],
+      "reviewState": "READ",
+      "note": "HTML, metadata and relevant compute/render/inspection paths reviewed; displayed population may be sampled. Interactive boot not run."
+    },
+    {
+      "url": "https://boot.aquariuslab.org/",
+      "entryIds": [
+        "riscv-boot"
+      ],
+      "roles": [
+        "livePage"
+      ],
+      "reviewState": "READ",
+      "note": "Complete HTML/inlinecode read; EventSource/api/events presents serverUART/counters, not proof of localWebGPUboot."
+    },
+    {
+      "url": "https://boot.aquariuslab.org/receipt.json",
+      "entryIds": [
+        "riscv-boot"
+      ],
+      "roles": [
+        "receiptUrl"
+      ],
+      "reviewState": "READ",
+      "note": "Complete older5d5d6ec receipt:47804055instructions,378.146seconds,7checkpoints; not evidence for distinct57.7sWebGPUclaim."
+    },
+    {
+      "url": "https://boot.aquariuslab.org/vendor.md",
+      "entryIds": [
+        "riscv-boot"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "READ",
+      "note": "Complete provenance/reference-emulator modifications and Linux/DTB/version origins read."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius",
+      "entryIds": [
+        "engine"
+      ],
+      "roles": [
+        "repoUrl"
+      ],
+      "reviewState": "PARTIAL",
+      "note": "Complete605entry repository tree, README and selected runtime/compiler/kernel/codec/proof/bench sources reviewed at pinned commit. Not every file semantically audited."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/tree/058bc9a/bench/engine-opt",
+      "entryIds": [
+        "particle-compute"
+      ],
+      "roles": [
+        "repoUrl"
+      ],
+      "reviewState": "PARTIAL",
+      "note": "Directory index read and relevant reports/kernels/runners followed; entire source subtree not semantically audited."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/058bc9a/bench/engine-opt/REPORT.md",
+      "entryIds": [
+        "particle-compute"
+      ],
+      "roles": [
+        "receiptUrl"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/058bc9a/bench/engine-opt/results/bench_pass_d_results.json",
+      "entryIds": [
+        "particle-compute",
+        "energy-bench"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/058bc9a/bench/engine-opt/results/bench_pass_c_results.json",
+      "entryIds": [
+        "particle-compute"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/058bc9a/bench/job_particle_compute/results/particle_compute_results.json",
+      "entryIds": [
+        "particle-compute"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/058bc9a/bench/job_particles/results/particles_radix_results.json",
+      "entryIds": [
+        "particle-compute"
+      ],
+      "roles": [
+        "extra"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/tree/main/bench",
+      "entryIds": [
+        "energy-bench"
+      ],
+      "roles": [
+        "repoUrl"
+      ],
+      "reviewState": "PARTIAL",
+      "note": "Directory index read and relevant reports/kernels/runners followed; entire source subtree not semantically audited."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/main/bench/REPORT.md",
+      "entryIds": [
+        "energy-bench"
+      ],
+      "roles": [
+        "receiptUrl"
+      ],
+      "reviewState": "READ",
+      "note": "Complete assigned report/receipt reviewed including relevant rawmeasurement rows, units, scaling,margin or comparison identities; no upstream measurements rerun."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/tree/088af8b/prototype",
+      "entryIds": [
+        "prototype"
+      ],
+      "roles": [
+        "repoUrl"
+      ],
+      "reviewState": "PARTIAL",
+      "note": "Historical directory and selected DESIGN/form-factor/CAD/simulation dependencies reviewed; not every simulation/datafile executed or read."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/088af8b/prototype/REPORT.md",
+      "entryIds": [
+        "prototype"
+      ],
+      "roles": [
+        "receiptUrl"
+      ],
+      "reviewState": "READ",
+      "note": "Historical308964Breport read and compared with Zenodo/pinnedlatest.14896signed numeric tokens in the section1-onward body match; no physical experiment rerun."
+    },
+    {
+      "url": "https://doi.org/10.5281/zenodo.24665054",
+      "entryIds": [
+        "prototype"
+      ],
+      "roles": [
+        "doi"
+      ],
+      "reviewState": "READ",
+      "note": "Dataset1.5.0 metadata/version/filelist and publishedREPORT reviewed; REPORTbyte-identical to historical088af8b."
+    },
+    {
+      "url": "https://doi.org/10.5281/zenodo.24644515",
+      "entryIds": [
+        "prototype"
+      ],
+      "roles": [
+        "conceptDoi"
+      ],
+      "reviewState": "ALIAS",
+      "note": "ConceptDOI currently resolves to reviewed records/24665054."
+    }
+  ],
+  "navigationOrMetadataLinks": [
+    {
+      "url": "https://account.aquariuslab.org/",
+      "reviewState": "OUT_OF_SCOPE",
+      "note": "Metadata reviewed separately; account/donation/legal navigation is not a computational implementation dependency."
+    },
+    {
+      "url": "https://aquariuslab.org/donate",
+      "reviewState": "OUT_OF_SCOPE",
+      "note": "Metadata reviewed separately; account/donation/legal navigation is not a computational implementation dependency."
+    },
+    {
+      "url": "https://aquariuslab.org/llms.txt",
+      "reviewState": "READ",
+      "note": "Complete metadata file read. research.jsonhas13entries; llms repeats project claims; sitemap dates lag paper1.9."
+    },
+    {
+      "url": "https://aquariuslab.org/privacy",
+      "reviewState": "OUT_OF_SCOPE",
+      "note": "Metadata reviewed separately; account/donation/legal navigation is not a computational implementation dependency."
+    },
+    {
+      "url": "https://aquariuslab.org/research",
+      "reviewState": "OUT_OF_SCOPE",
+      "note": "Metadata reviewed separately; account/donation/legal navigation is not a computational implementation dependency."
+    },
+    {
+      "url": "https://aquariuslab.org/research.json",
+      "reviewState": "READ",
+      "note": "Complete metadata file read. research.jsonhas13entries; llms repeats project claims; sitemap dates lag paper1.9."
+    },
+    {
+      "url": "https://aquariuslab.org/sitemap.xml",
+      "reviewState": "READ",
+      "note": "Complete metadata file read. research.jsonhas13entries; llms repeats project claims; sitemap dates lag paper1.9."
+    },
+    {
+      "url": "https://aquariuslab.org/terms",
+      "reviewState": "OUT_OF_SCOPE",
+      "note": "Metadata reviewed separately; account/donation/legal navigation is not a computational implementation dependency."
+    }
+  ],
+  "childLinks": [
+    {
+      "url": "https://computer.aquariuslab.org/assets/index-BDq5ZKwd.js",
+      "reviewState": "PARTIAL",
+      "note": "Own apptext/init/calibrationShader/memory/capacity and call paths reviewed."
+    },
+    {
+      "url": "https://computer.aquariuslab.org/assets/aquarius-runtime-core-CgyQQlE7.js",
+      "reviewState": "PARTIAL",
+      "note": "Runtime selection, CPU particle path, workers, memory and reporting paths reviewed."
+    },
+    {
+      "url": "https://computer.aquariuslab.org/assets/aquarius-engine-contracts-Cr5eyhyr.js",
+      "reviewState": "PARTIAL",
+      "note": "Compute/codec/capacity/comparator contracts reviewed."
+    },
+    {
+      "url": "https://computer.aquariuslab.org/assets/aquarius-wgsl-Bq577ygu.js",
+      "reviewState": "PARTIAL",
+      "note": "Relevant shaders read; corresponding RV32 source reviewed at frozen repository revision."
+    },
+    {
+      "url": "https://computer.aquariuslab.org/assets/aq8r.worker-9zqqLxgj.js",
+      "reviewState": "PARTIAL",
+      "note": "Workerreference identified; separate complete worker review not performed."
+    },
+    {
+      "url": "https://visualizer.aquariuslab.org/assets/index-IonPde-6.js",
+      "reviewState": "PARTIAL",
+      "note": "App/inspection/import paths reviewed."
+    },
+    {
+      "url": "https://visualizer.aquariuslab.org/assets/LiveViewport-Ch0rpBJh.js",
+      "reviewState": "PARTIAL",
+      "note": "Compute/render linking, CPU/WebGPUfallback,particle channel/parity reviewed."
+    },
+    {
+      "url": "https://visualizer.aquariuslab.org/assets/cad-viewer-D34SbsOp.js",
+      "reviewState": "PARTIAL",
+      "note": "Runtime, authoritative particle exports, display sampling/backend/source refs reviewed."
+    },
+    {
+      "url": "https://visualizer.aquariuslab.org/assets/aq8r.worker-CCd2X8_4.js",
+      "reviewState": "PARTIAL",
+      "note": "Workerreference identified; separate complete worker review not performed."
+    },
+    {
+      "url": "https://visualizer.aquariuslab.org/bench-ledger.csv",
+      "reviewState": "PARTIAL",
+      "note": "Reference identified; payload not read."
+    },
+    {
+      "url": "https://visualizer.aquariuslab.org/device/aquarius_d12_plates.bin",
+      "reviewState": "PARTIAL",
+      "note": "CADreference identified; binary payload not inspected."
+    },
+    {
+      "url": "https://boot.aquariuslab.org/api/events",
+      "reviewState": "PARTIAL",
+      "note": "Consumer code read; event stream not opened."
+    },
+    {
+      "url": "https://computer.aquariuslab.org/runtime/fixtures",
+      "reviewState": "PARTIAL",
+      "note": "Loader base identified; frozen IR/A0manifests reviewed, guest Image/DTB not downloaded/executed."
+    },
+    {
+      "url": "https://visualizer.aquariuslab.org/runtime/fixtures",
+      "reviewState": "PARTIAL",
+      "note": "Loader base identified; guest Image/DTB not downloaded/executed."
+    },
+    {
+      "url": "https://bench.aquariuslab.org/assets/index-80aX-vIL.js",
+      "reviewState": "READ",
+      "note": "All relevant own stages,shaders,control,scorecard,repropaths reviewed. Local energy uses assumed25WWebGPU/15WCPU; RV32stagefields constant."
+    },
+    {
+      "url": "https://bench.aquariuslab.org/aquarius-mark.py",
+      "reviewState": "READ",
+      "note": "Complete344line source read. PythonCPUloops, NVMLstartonly, noCUDA/PyTorchdispatch; RV32fieldsconstant. Not run."
+    },
+    {
+      "url": "https://bench.aquariuslab.org/repro/swirl_capacity.mm",
+      "reviewState": "READ",
+      "note": "Complete source read. TwoMetaldispatches materialize/read coordinates; host reuses for three Graystrides. Not compiled/run."
+    },
+    {
+      "url": "https://bench.aquariuslab.org/repro/Pass-H-Reversible-Capacity.pdf",
+      "reviewState": "READ",
+      "note": "All4pages text+visual reviewed inRAM; all7attachments reviewed. Projection/excludedencoding and conventional skipahead caveats explicit."
+    },
+    {
+      "url": "https://bench.aquariuslab.org/repro/The-Narnia-Box.png",
+      "reviewState": "READ",
+      "note": "Entire image visually reviewed:3bitstride1/5 illustration, not a newmeasurement."
+    },
+    {
+      "url": "https://bench.aquariuslab.org/repro/S08-SHIP-023.json",
+      "reviewState": "READ",
+      "note": "CompleteDec1acceptance receipt read, noexplicitcommit; says15ordersnativeadvantage notachieved."
+    },
+    {
+      "url": "https://bench.aquariuslab.org/repro/STACKED-CUDA-V2-023.json",
+      "reviewState": "ALIAS",
+      "note": "Textidentical to reviewed pinned engine/runtime/receipts/STACKED-CUDA-V2-023.json."
+    },
+    {
+      "url": "https://bench.aquariuslab.org/repro/STACKED-METAL-A0-CONTRACTED-023.json",
+      "reviewState": "ALIAS",
+      "note": "Textidentical to reviewed pinned engine/runtime/receipts/STACKED-METAL-A0-CONTRACTED-023.json."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/689d62f/bench/engine-opt/REPORT.md",
+      "reviewState": "READ",
+      "note": "Historical report reviewed separately from latest."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/058bc9a/bench/REPORT.md",
+      "reviewState": "READ",
+      "note": "Historical originaltiers/scale/radix/channels report reviewed."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/bench/engine-opt/results/bench_onchip_native_results.json",
+      "reviewState": "READ",
+      "note": "Packedonchipnative comparison reviewed; stronger comparator than u8DRAM."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/bench/engine-opt/compile_epfl_twenty.py",
+      "reviewState": "PARTIAL",
+      "note": "Functionreconstruction/dataflow/equivalence contract targeted inspection."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/bench/engine-opt/particles_pass_h.cu",
+      "reviewState": "PARTIAL",
+      "note": "Actual encode/decode and returned-symbol dependency inspected."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/bench/engine-opt/run_pass_h.py",
+      "reviewState": "PARTIAL",
+      "note": "Resolution probes, margin selection and counter units inspected."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/bench/engine-opt/run_pass_g.py",
+      "reviewState": "PARTIAL",
+      "note": "Resolution probes,margin and measurement contract inspected."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/engine/runtime/src/browser/commutationRegistry.ts",
+      "reviewState": "READ",
+      "note": "Eligible/ineligibletransform rules reviewed; oddstride additivity wording qualification recorded."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/engine/runtime/src/browser/stackedCapacityAbi.ts",
+      "reviewState": "PARTIAL",
+      "note": "BigInt effective shift descriptor and Fibonacci composition inspected."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/engine/runtime/src/aquariusCompiler.ts",
+      "reviewState": "READ",
+      "note": "Operation union, compile fusion/boundaries and execute hostfallback pathways read."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/engine/runtime/kernels/wgsl/rv32_particle_a0_pass_h.wgsl",
+      "reviewState": "PARTIAL",
+      "note": "LUT/gate/latch/RAM/codec/cycle/counter paths targeted review."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/engine/runtime/src/browser/webgpuRv32Driver.ts",
+      "reviewState": "PARTIAL",
+      "note": "Backend,storage,dispatch and lifecycle pathways read."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/engine/runtime/src/memory.ts",
+      "reviewState": "PARTIAL",
+      "note": "ParticleMemory allocation,maskedwrite,undo,history andstats read."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/088af8b/prototype/UNIFIED-FORM-FACTORS.md",
+      "reviewState": "READ",
+      "note": "Historical/latest formfactor document compared; byteidentical."
+    },
+    {
+      "url": "https://github.com/aquariuslab/aquarius/blob/088af8b/prototype/sim/s19_2_sapphire_monolithic_clock.py",
+      "reviewState": "PARTIAL",
+      "note": "Parameters and predictedpower/Q/thermal model reviewed; notexecuted."
+    }
+  ],
+  "limits": [
+    "Complete direct research-link inventory is distinct from complete recursive semantic review of every repository source or third-party dependency.",
+    "No backend performance, fullLinuxboot or physicalhardware reexecution is implied byREAD."
+  ],
+  "sourceRetrievalNotes": {
+    "homepageBytes": 4521361,
+    "homepageSha256": "f2d46cb64fd24dbe1c7cd7c8f4832a3fbc5ccb5f04ffe52b795c54a52dd0b5ef",
+    "pdfBytes": 353741,
+    "pdfPages": 45,
+    "temporaryPaperLoanScratchReclaimedBytes": 694286,
+    "temporaryPaperLoanScratchRemoved": true
+  },
+  "embeddedPdfAttachments": [
+    {
+      "name": "bench_pass_h_results.json",
+      "reviewState": "ALIAS",
+      "note": "Byteidentical to live /repro/ and pinned source."
+    },
+    {
+      "name": "swirl_capacity.mm",
+      "reviewState": "ALIAS",
+      "note": "Byteidentical to live /repro/."
+    },
+    {
+      "name": "network_capacity.mjs",
+      "reviewState": "READ",
+      "note": "CPUreference;5addresswidths,4addressesx2targetbits/width, fullprogram-restoration checks. Not run."
+    },
+    {
+      "name": "network-result.json",
+      "reviewState": "READ",
+      "note": "8pairs/width; logicalswapcounts separatelyreported."
+    },
+    {
+      "name": "swirl-result.json",
+      "reviewState": "READ",
+      "note": "M1single sweep,2dispatches,3strides,publishedzeroerrors."
+    },
+    {
+      "name": "pass-h-capacity.csv",
+      "reviewState": "READ",
+      "note": "24rows;grosscost arithmetic checked against reportedJoules/updates."
+    },
+    {
+      "name": "reproduce.txt",
+      "reviewState": "READ",
+      "note": "SeparatesT4energy,M1isolatedprobe,CPUnetworktest; noM1wattmeasurement."
+    }
+  ],
+  "unfollowablePdfLocalReferences": {
+    "reviewState": "PARTIAL",
+    "count": 7,
+    "reason": "PDF hyperlinks target author-local /Users paths; inaccessible as public web sources. Attachment and pinned source alternatives reviewed where available."
+  },
+  "excludedEffects": [
+    "No installation or upstream code execution.",
+    "No account/httpc/provider or execute API calls.",
+    "Vendorframeworkimplementation,CSS,icons/decorativeassets and recursive wholebibliography are not independent Aquariuscompute-evidence review."
+  ],
+  "reviewSummary": {
+    "entryCount": 13,
+    "directLinkCount": 38,
+    "directReviewStates": {
+      "READ": 25,
+      "PARTIAL": 8,
+      "ALIAS": 5,
+      "BLOCKED": 0,
+      "PENDING": 0
+    },
+    "allDirectLinksHandled": true,
+    "recursiveFullAudit": false,
+    "childLinkRecords": 37,
+    "embeddedPdfAttachmentsReviewed": 7,
+    "scope": "Every research ledger entry and its distinct direct evidence link handled, with selected evidence-bearing descendants. Not every transitive repository file, vendor framework, bibliography item or inaccessible authorlocal path was semantically audited."
+  },
+  "findings": [
+    "PassH actually uses decodedcoordinates in subsequentstate updates; locality/codebook and margin policy are reusable.",
+    "PassH higherdensityprobes withzeroobservederrors butinsufficientmargin were rejected; safe resolution isnotjustzeroerrors.",
+    "MatchedLUT3/native wins1.111-1.143xthroughput; energy1.091-1.134xnet.",
+    "SameDRAM K12 fused/nativeu8netbitsperJ ratio0.14048; onchip-versusDRAM ratios mustnotbe substituted for equalresidence gains.",
+    "AquariusMarkCLI hasCPU-onlypaths andstartNVMLreading; RV32constants are not localbootverification.",
+    "Browserenergy uses assumed25W/15W, some stagefields referencereceipts orconstants.",
+    "PaperA12 realfluidcollectivephasehypothesis requires experiments; A19logicalerasure distinct fromphysicaldissipation.",
+    "BothEPFLPRs openunmerged withnoreviews/comments; checksaremeaningful butnotrerunhere."
+  ]
+}

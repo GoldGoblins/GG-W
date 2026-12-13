@@ -105,21 +105,25 @@ class OsintResearchTests(unittest.TestCase):
             osint.collect_snapshot(force=True)
             self.assertEqual(source["status"], "STALE")
             self.assertEqual(source["last_success_at"], "")
-            self.assertEqual(osint._collections["cameras"], [bundled])
+            retained = osint._collections["cameras"][0]
+            self.assertEqual(retained["external_id"], bundled["id"])
+            self.assertEqual((retained["lat"], retained["lon"]), (bundled["lat"], bundled["lon"]))
+            self.assertEqual(retained["provider_id"], "seed:unknown")
+            self.assertEqual(retained["collected_at"], "")
             self.assertEqual(osint._histories["cameras"], [])
 
             osint.collect_snapshot(force=True)
             success = source["last_success_at"]
             self.assertTrue(success)
             self.assertEqual(source["status"], "PARTIAL")
-            self.assertEqual([row["id"] for row in osint._collections["cameras"]], ["bundled", "tfl"])
+            self.assertEqual([row["external_id"] for row in osint._collections["cameras"]], ["bundled", "tfl"])
 
             with patch.object(osint, "_utc_now", return_value="2099-01-01T00:00:00Z"):
                 osint.collect_snapshot(force=True)
             self.assertEqual(source["status"], "STALE")
             self.assertEqual(source["last_success_at"], success)
             self.assertEqual(source["last_attempt_at"], "2099-01-01T00:00:00Z")
-            self.assertEqual([row["id"] for row in osint._collections["cameras"]], ["bundled", "tfl"])
+            self.assertEqual([row["external_id"] for row in osint._collections["cameras"]], ["bundled", "tfl"])
             self.assertEqual(osint._histories["cameras"], [2])
 
     def test_evidence_resolves_backend_record_and_is_idempotent(self) -> None:

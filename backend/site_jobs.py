@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+import json
 import threading
 import uuid
 
@@ -10,6 +11,71 @@ from backend import web_surface
 _LOCK = threading.RLock()
 _JOBS = OrderedDict()
 BUSY = {'RUNNING', 'CANCELLING'}
+
+
+class SiteFileListing:
+    """Coalesce filesystem scans off the UI thread; publish only current results."""
+
+    def __init__(self, ready, *, load=None):
+        self._ready = ready
+        self._load = load or web_surface.list_site_files
+        self._lock = threading.Lock()
+        self._files = '[]'
+        self._revision = 0
+        self._running = False
+        self._closed = False
+
+    def snapshot(self) -> str:
+        with self._lock:
+            return self._files
+
+    def request(self) -> int:
+        with self._lock:
+            if self._closed:
+                return self._revision
+            self._revision += 1
+            revision = self._revision
+            if self._running:
+                return revision
+            self._running = True
+        threading.Thread(target=self._work, name='gg-site-files', daemon=True).start()
+        return revision
+
+    def _work(self):
+        while True:
+            with self._lock:
+                if self._closed:
+                    self._running = False
+                    return
+                revision = self._revision
+            try:
+                files = self._load()
+                if not isinstance(json.loads(files), list):
+                    raise ValueError('SITE_FILE_LIST_INVALID')
+                state = 'READY'
+            except Exception:
+                files, state = None, 'ERROR'
+            with self._lock:
+                if self._closed:
+                    self._running = False
+                    return
+                if revision != self._revision:
+                    continue
+                if files is not None:
+                    self._files = files
+                payload = json.dumps({'revision': revision, 'state': state,
+                                      'files': self._files})
+                self._running = False
+            try:
+                self._ready(payload)
+            except RuntimeError:
+                # The Qt owner may already have been destroyed during shutdown.
+                pass
+            return
+
+    def close(self):
+        with self._lock:
+            self._closed = True
 
 
 def start(kind: str, source: str = '') -> dict:

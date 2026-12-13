@@ -9,7 +9,7 @@ import sys
 
 PROJECT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT))
-from backend import knowledge_atlas, knowledge_code_map, knowledge_objects, knowledge_scenes
+from backend import knowledge_atlas, knowledge_code_map, knowledge_objects, knowledge_scenes, knowledge_graph
 from backend.platform_support import configure_stdio
 
 
@@ -34,6 +34,37 @@ def main() -> int:
     page.add_argument("source_id")
     page.add_argument("page", type=int)
     page.add_argument("--raster", action="store_true")
+    page.add_argument("--revision", help="Open this saved revision; never fall back to the current source")
+    page.add_argument("--start", type=int, help="Exact Unicode text start offset")
+    page.add_argument("--end", type=int, help="Exact Unicode text end offset")
+    page.add_argument("--quote", help="Require this exact selected text")
+    page.add_argument("--region", nargs=4, type=float, metavar=("X","Y","W","H"), help="Normalized original page rectangle")
+    reader=sub.add_parser("reader",help="Revision-bound explicit read marks and saved position")
+    reader.add_argument("source_id");reader.add_argument("revision")
+    reader.add_argument("--read",type=int);reader.add_argument("--unread",type=int)
+    zipper=sub.add_parser("zip-list",help="List a bounded ZIP before explicit member selection")
+    zipper.add_argument("path",type=Path)
+    batch=sub.add_parser("zip-import",help="Import explicitly selected ZIP members as separate sources")
+    batch.add_argument("path",type=Path);batch.add_argument("digest");batch.add_argument("members",nargs="+")
+    collection=sub.add_parser("collection-preview",help="Review an explicit external collection manifest before indexing selected parts")
+    collection.add_argument("path",type=Path);collection.add_argument("--selected",nargs="*",default=[])
+    collection_import=sub.add_parser("collection-import",help="Index only reviewed unchanged collection originals; declarations grant no authority")
+    collection_import.add_argument("path",type=Path);collection_import.add_argument("review_revision");collection_import.add_argument("selected",nargs="+")
+    collection_history=sub.add_parser("collection-history",help="Reopen retained original collection declarations and actual typed part outcomes")
+    collection_history.add_argument("batch_id",nargs="?")
+    collection_history.add_argument("--cursor")
+    collection_save=sub.add_parser("collection-save",help="Save collection references without reading or indexing fulltext")
+    collection_save.add_argument("path",type=Path);collection_save.add_argument("manifest_revision")
+    collection_catalog=sub.add_parser("collection-catalog",help="Search saved references and retained exact local reading revisions")
+    collection_catalog.add_argument("query",nargs="?",default="");collection_catalog.add_argument("--offset",type=int,default=0)
+    collection_catalog.add_argument("--limit",type=int,default=32)
+    page.add_argument('--ocr',action='store_true',help='Read derived OCR, separately from original text')
+    study=sub.add_parser('study',help='Source-bound local guide/course request; learner activity and originals stay separate')
+    study.add_argument('request',type=Path)
+    page.add_argument('--ocr-revision',default='',help='Open this exact saved OCR interpretation')
+    ocr=sub.add_parser('ocr',help='Recognize one selected current textless source page with installed local OCR')
+    ocr.add_argument('source_id');ocr.add_argument('page',type=int);ocr.add_argument('--revision',required=True)
+    ocr.add_argument('--language',default='',help='An installed language, or actual Windows profile recognizer')
     publisher = sub.add_parser("publish", help="Publish a source-cited raster scene manifest")
     publisher.add_argument("manifest", type=Path)
     scenes = sub.add_parser("scenes", help="List saved raster scenes")
@@ -48,19 +79,131 @@ def main() -> int:
     code_map.add_argument("--import", dest="import_map", action="store_true", help="Import the map into KNOWLEDGE")
     benchmark = sub.add_parser("search-benchmark", help="Compare lexical search on frozen revision-bound page labels")
     benchmark.add_argument("manifest", type=Path)
+    comparison = sub.add_parser("compare", help="Open preserved/current original pages together")
+    comparison.add_argument("source_id")
+    comparison.add_argument("page", type=int)
+    comparison.add_argument("--revision", required=True)
+    comparison.add_argument("--quote", default="")
+    comparison.add_argument("--expected-current", default="")
+    notes = sub.add_parser("derivations", help="Read separate note/interpretation/guidance revision histories")
+    notes.add_argument("--source", default="")
+    note = sub.add_parser("derivation-add", help="Append an explicit actor/source-bound derivation revision")
+    note.add_argument("manifest", type=Path)
+    sub.add_parser("provenance-export", help="Export portable entities, activities, actors and own source edges")
+    restore = sub.add_parser("provenance-import", help="Validate and atomically import lineage against retained originals")
+    restore.add_argument("manifest", type=Path)
+    candidate = sub.add_parser("graph-candidates", help="Keep same-title source candidates and exact project anchors separate")
+    candidate.add_argument("title", nargs="?", default="")
+    sub.add_parser("graph-claims", help="Read immutable relation claims and revision impacts")
+    graph_anchor = sub.add_parser("graph-anchor", help="Capture an exact source/page or mapped-code object anchor")
+    graph_anchor.add_argument("source_id"); graph_anchor.add_argument("page", type=int)
+    graph_anchor.add_argument("--revision", required=True); graph_anchor.add_argument("--file", default="")
+    graph_anchor.add_argument("--start", type=int); graph_anchor.add_argument("--end", type=int)
+    for operation in ("graph-open", "graph-save", "graph-support"):
+        item = sub.add_parser(operation, help="Verify an exact anchor or append a reviewable relation claim")
+        item.add_argument("manifest", type=Path)
+    sub.add_parser("graph-rebuild", help="Rebuild only lexical indices, preserving source and citation identities")
+    fields=sub.add_parser('fields',help='List immutable labelled document field proposals and independent judgments')
+    fields.add_argument('--source',default='')
+    field=sub.add_parser('field-check',help='Check exact spans, row association and proposed normalized value')
+    field.add_argument('manifest',type=Path)
+    field_save=sub.add_parser('field-save',help='Append explicit source-bound field proposal revision')
+    field_save.add_argument('manifest',type=Path)
+    field_open=sub.add_parser('field-open',help='Reopen exact original/OCR field span')
+    field_open.add_argument('manifest',type=Path);field_open.add_argument('--part',choices=['label','value'],default='value')
+    navigation=sub.add_parser("code-navigation",help="Bounded static source navigation request; no target execution")
+    navigation.add_argument("manifest",type=Path)
+    vault=sub.add_parser('vault',help='Exact local vault project/source/anchor operation; data only')
+    vault.add_argument('manifest',type=Path)
     args = parser.parse_args()
     try:
-        if args.command == "import":
+        if args.command == "code-navigation":
+            if args.manifest.stat().st_size>32768:raise ValueError("CODE_NAV_REQUEST_LIMIT")
+            value=knowledge_code_map.navigation_command(json.loads(args.manifest.read_text(encoding="utf-8")),root=args.root)
+        elif args.command=='study':
+            from backend import knowledge_study,knowledge_collections
+            data=knowledge_collections._bytes(knowledge_atlas._valid_input(args.request),512*1024)
+            request=json.loads(data.decode('utf-8-sig'))
+            if not isinstance(request,dict) or set(request)!={'op','payload'}:raise ValueError('STUDY_REQUEST_INVALID')
+            value=knowledge_study.command(request['op'],request['payload'],root=args.root)
+        elif args.command=='vault':
+            from backend import data_vault, data_vault_context
+            if args.manifest.stat().st_size>768*1024:raise ValueError('VAULT_MANIFEST_LIMIT')
+            request=json.loads(args.manifest.read_text(encoding='utf-8'))
+            folders=request.get('folders',[])
+            if not isinstance(folders,list) or len(folders)>32:raise ValueError('VAULT_FOLDERS_INVALID')
+            folders=[data_vault.select_folder(p) for p in folders]
+            value=data_vault_context.command(data_vault.roots(folders),request.get('op'),request.get('payload',{}))
+        elif args.command in {'fields','field-check','field-save','field-open'}:
+            from backend import knowledge_fields
+            if args.command=='fields':value=knowledge_fields.list_fields(args.source,root=args.root)
+            else:
+                if args.manifest.stat().st_size>32768:raise ValueError('FIELD_MANIFEST_LIMIT')
+                payload=json.loads(args.manifest.read_text(encoding='utf-8'))
+                if args.command=='field-check':value=knowledge_fields.check(payload,root=args.root)
+                elif args.command=='field-save':value=knowledge_fields.save(payload,root=args.root)
+                else:value=knowledge_fields.open_field(payload,args.part,root=args.root)
+        elif args.command == "import":
             value = knowledge_atlas.import_paths(args.paths, root=args.root)
+        elif args.command=='ocr':
+            value=knowledge_atlas.recognize_ocr(args.source_id,args.page,root=args.root,revision=args.revision,language=args.language)
+        elif args.command == "reader":
+            mark=({'page':args.read,'read':True} if args.read is not None else
+                  {'page':args.unread,'read':False} if args.unread is not None else None)
+            value=knowledge_atlas.reader_state(args.source_id,args.revision,root=args.root,read=mark)
+        elif args.command == "zip-list":
+            value=knowledge_atlas.zip_list(args.path)
+        elif args.command == "zip-import":
+            value=knowledge_atlas.import_zip(args.path,args.members,args.digest,root=args.root)
+        elif args.command in {"collection-preview","collection-import","collection-history","collection-save","collection-catalog"}:
+            from backend import knowledge_collections
+            if args.command=="collection-preview":value=knowledge_collections.preview(args.path,args.selected)
+            elif args.command=="collection-import":value=knowledge_collections.import_selected(args.path,args.selected,args.review_revision,root=args.root)
+            elif args.command=="collection-save":value=knowledge_collections.save(args.path,args.manifest_revision,root=args.root)
+            elif args.command=="collection-catalog":value=knowledge_collections.catalog(args.query,root=args.root,offset=args.offset,limit=args.limit)
+            else:value=knowledge_collections.history(args.batch_id,root=args.root,cursor=args.cursor)
         elif args.command == "search":
             value = knowledge_atlas.snapshot(args.query, args.kind, root=args.root,
                                              question_terms=not args.literal)
+        elif args.command == "graph-candidates":
+            value = knowledge_graph.candidates(args.title, root=args.root)
+        elif args.command == "graph-claims":
+            value = knowledge_graph.claims(root=args.root)
+        elif args.command == "graph-anchor":
+            with knowledge_atlas._LOCK, knowledge_atlas._db(args.root) as db:
+                selection = None if args.start is None and args.end is None else {"start": args.start, "end": args.end}
+                value = {"status": "GRAPH_ANCHOR", "anchor": knowledge_graph.anchor(db, args.source_id,
+                    args.revision, args.page, file=args.file, selection=selection)}
+        elif args.command in {"graph-open", "graph-save", "graph-support"}:
+            if args.manifest.stat().st_size > 32768:
+                raise ValueError("GRAPH_MANIFEST_LIMIT")
+            payload = json.loads(args.manifest.read_text(encoding="utf-8"))
+            operation = {"graph-open":knowledge_graph.open_anchor, "graph-save":knowledge_graph.save,
+                         "graph-support":knowledge_graph.support_anchor}[args.command]
+            value = operation(payload, root=args.root)
+        elif args.command == "graph-rebuild":
+            value = knowledge_graph.rebuild(root=args.root)
         elif args.command == "relations":
             value = knowledge_atlas.relations(args.source, args.query, root=args.root)
         elif args.command == "relation-add":
             if args.manifest.stat().st_size > 32768:
                 raise ValueError("RELATION_MANIFEST_TOO_LARGE")
             value = knowledge_atlas.add_relation(json.loads(args.manifest.read_text(encoding="utf-8")), root=args.root)
+        elif args.command == "compare":
+            value = knowledge_atlas.compare_revisions(dict(source_id=args.source_id, page=args.page,
+                revision=args.revision, quote=args.quote, expected_current=args.expected_current), root=args.root)
+        elif args.command == "derivations":
+            value = knowledge_atlas.derivations(args.source, root=args.root)
+        elif args.command == "derivation-add":
+            if args.manifest.stat().st_size > 32768:
+                raise ValueError("DERIVATION_MANIFEST_LIMIT")
+            value = knowledge_atlas.add_derivation(json.loads(args.manifest.read_text(encoding="utf-8")), root=args.root)
+        elif args.command == "provenance-export":
+            value = knowledge_atlas.export_derivations(root=args.root)
+        elif args.command == "provenance-import":
+            if args.manifest.stat().st_size > 8 * 1024 * 1024:
+                raise ValueError("PROVENANCE_IMPORT_LIMIT")
+            value = knowledge_atlas.import_derivations(json.loads(args.manifest.read_text(encoding="utf-8")), root=args.root)
         elif args.command == "code-map":
             value = (knowledge_code_map.import_map(args.path, root=args.root) if args.import_map else
                      knowledge_code_map.build(args.path))
@@ -76,7 +219,17 @@ def main() -> int:
             value = knowledge_objects.detail(args.key, root=args.root)
         elif args.command == "page":
             getter = knowledge_atlas.page_image if args.raster else knowledge_atlas.source_page
-            value = getter(args.source_id, args.page, root=args.root)
+            selection={}
+            if args.start is not None or args.end is not None:
+                selection.update(start=args.start,end=args.end)
+            if args.quote is not None:selection['quote']=args.quote
+            if args.region is not None:selection['rect']=args.region
+            if args.ocr:
+                getter=knowledge_atlas.ocr_page if args.raster else knowledge_atlas.ocr_source_page
+                if selection:selection.update(text_layer='OCR',ocr_revision=args.ocr_revision)
+                value=getter(args.source_id,args.page,root=args.root,revision=args.revision,selection=selection or None,ocr_revision=args.ocr_revision)
+            else:
+                value = getter(args.source_id, args.page, root=args.root, revision=args.revision,selection=selection or None)
         elif args.command == "publish":
             if args.manifest.stat().st_size > 1_000_000:
                 raise ValueError("SCENE_MANIFEST_TOO_LARGE")

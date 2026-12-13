@@ -44,6 +44,40 @@ kvar, men den ändrade budgeten kräver ett nytt chattgodkännande. Anropsbudget
 avser det totala antalet starter i körningen, inklusive redan använda anrop,
 planering, granskare, sammanställare och omförsök.
 
+## Återhämtning, historik och förgrening
+
+Jobbdetaljen visar sparade resultat, direkta blockerare, tidigare försök och
+orsaken till väntan eller återtagning. Historiska körvillkor visar den policy
+som observerades inför det faktiska försöket. Äldre jobb utan ett sådant
+kvitto visar UNKNOWN; historik återställer inget godkännande. Samma underlag
+finns i CLI:ns `detail`, `dependencies` och `events`.
+
+`gg-flow events` har ordnad cursor och ett fast `through`-värde för konsekvent
+sidvis läsning. `gg-flow recover` läser den sparade körningen genom den aktuella
+chattens verifierade läsväg utan att ta över körningen eller återuppliva dess
+behörighet. `gg-flow export-events` skriver en ny JSONL-fil utan att ersätta
+en befintlig fil. Ett exportfel redovisas separat och ändrar inte jobbstatus.
+Flaggan `--recovered` väljer uttryckligen den återhämtade läsvägen.
+
+**Förgrena sparat läge** och `gg-flow fork` skapar en ny körning från sparad
+arbetarplan. Resultat från källan märks som äldre underlag; ny granskning och
+den vanliga godkännandevägen gäller för den nya körningen. **Fortsätt** hör
+fortfarande till den ursprungliga körningen.
+
+Versionsbunden analyscache är ett uttryckligt tillval genom jobbets
+`analysis_inputs` med schema `gg.flow.selected-analysis.v1`. Den gäller högst
+16 valda lokala UTF-8-textfiler om sammanlagt 64 KiB och vald färskhet på högst
+24 timmar. Filbytes, förkrav, begäran och lokal körkonfiguration ska matcha.
+Vanliga breda uppgifter och en förgrenings behållna resultat blir inte cache
+automatiskt. En träff återanvänder tidigare godkänd analysdata med noll nya
+provideranrop, men kräver ny granskning. Försöket räknas konservativt mot
+anropsbudgeten. Modellleverantörens oföränderliga fjärrrevision är inte styrkt.
+
+FLOW använder sitt eget versionerade köprotokoll. MCP Tasks-förhandling är
+inte implementerad och inget Tasks-SDK används. Vanliga MCP-verktyg får därför
+inte antas ha FLOW:s beständighet eller avbrottsstöd. Stopp hanterar den egna
+körningen och ägda processer; avbrott hos en fjärrleverantör är inte styrkt.
+
 ## Stora planer
 
 Det finns ingen inställning `max_agents` och ingen gräns på 50 eller 10 000
@@ -103,8 +137,11 @@ inte till arbetare eller chatt. MCP, egna hooks, appar och extra agentstarter
 är avstängda i arbetarna. Ett lokalt prov måste visa både tillåten projektläsning,
 nekad läsning utanför filvyn och nekad skrivning innan modellen startas.
 
-Resultaten är rapporter och ändringsförslag. FLOW applicerar inte kodpatchar,
-kör projektets program eller publicerar något. Modellgranskning är inte ett
+Resultaten ska vara rapporter och ändringsförslag. FLOW har ingen väg för
+automatisk publicering eller applicering av kodpatchar. Förbudet att köra
+projektets program ges i instruktionerna; det är inte ett bevis för att alla
+kommandon är tekniskt avstängda. Den installerade CLI:ns unified_exec har inte
+visats vara avstängt. Fil- och nätverksgränser provas separat före modellstart. Modellgranskning är inte ett
 bevis för att tester passerade. Begränsade och avkortade underlag markeras och
 granskare ska avvisa otillräcklig evidens. Ett underkänt beroende blockerar
 efterföljare och sammanställning.

@@ -1,0 +1,216 @@
+{
+  "schema": "gg.game-engine.relation-cloud.receipt.v1",
+  "date": "2026-12-03",
+  "purpose": "Bounded editable relational clouds: exact coordinate readback, noise, modular inverse and retained-content Merkle sharing.",
+  "source_sha256": {
+    "qml/components/engine/RelationCloud.html": "c24f431325559630647c8c672ac255f07b1663fc72dcb7e513a19cacc4063489",
+    "qml/components/engine/RelationCloud.js": "dffb6d538b88fb5b60d60d881de8e9b3f9837b7eda346ccfabfee26258ba4dd0",
+    "qml/components/engine/RelationCloudMath.js": "02bd18a5551f06944adeecb0c85bfde321dd7c0df30399da4fede139b369d961",
+    "qml/components/engine/RelationCloudMerkle.js": "0e61a8df724a5f5b2d3ad7d2f37a6b59958e0e0b0afff5fa69ae2d99dc198069",
+    "qml/components/GameEngineCloudLab.qml": "8516645a20e9b1ceb669d35d88f735ba65523a5271398decd574f90212d14fb1",
+    "qml/components/GameEngineLogicLab.qml": "bb71bdfa859a5a6879130cd8be96d079207eb5abab1592d2074c88e0baefbfc9",
+    "tests/test_game_engine_cloud_math.py": "e8d564dc249ab5cd829dd7ce98f1c19770f82fada0db35c60f187176234c0b7a",
+    "tests/test_game_engine_cloud_merkle.py": "caaa856edc051d07859d837f71a5c423838c1162e8e54145c37f61e5eca829f4",
+    "tests/test_game_engine_cloud_ui.py": "d413d085c4595eac446750117e0388a256c471a12da754024cce7a112b36dcf9"
+  },
+  "reproduce": ".venv-windows/Scripts/python.exe -B -m unittest tests.test_game_engine_cloud_math tests.test_game_engine_cloud_merkle tests.test_game_engine_cloud_ui",
+  "fixture": {
+    "clouds": 4,
+    "pointsPerCloud": 256,
+    "seed": 123,
+    "noiseSeed": 97,
+    "time": 0,
+    "dt": 0.25
+  },
+  "readback": [
+    {
+      "phaseBits": 2,
+      "noise": 0,
+      "payloadBits": 4096,
+      "modelBytes": 19680,
+      "packedBytes": 512,
+      "symbolErrors": 0,
+      "bitErrors": 0,
+      "rateErrors": 0
+    },
+    {
+      "phaseBits": 2,
+      "noise": 0.001,
+      "payloadBits": 4096,
+      "modelBytes": 19680,
+      "packedBytes": 512,
+      "symbolErrors": 0,
+      "bitErrors": 0,
+      "rateErrors": 0
+    },
+    {
+      "phaseBits": 2,
+      "noise": 0.01,
+      "payloadBits": 4096,
+      "modelBytes": 19680,
+      "packedBytes": 512,
+      "symbolErrors": 0,
+      "bitErrors": 0,
+      "rateErrors": 0
+    },
+    {
+      "phaseBits": 2,
+      "noise": 0.1,
+      "payloadBits": 4096,
+      "modelBytes": 19680,
+      "packedBytes": 512,
+      "symbolErrors": 521,
+      "bitErrors": 646,
+      "rateErrors": 521
+    },
+    {
+      "phaseBits": 6,
+      "noise": 0,
+      "payloadBits": 8192,
+      "modelBytes": 19680,
+      "packedBytes": 1024,
+      "symbolErrors": 0,
+      "bitErrors": 0,
+      "rateErrors": 0
+    },
+    {
+      "phaseBits": 6,
+      "noise": 0.001,
+      "payloadBits": 8192,
+      "modelBytes": 19680,
+      "packedBytes": 1024,
+      "symbolErrors": 0,
+      "bitErrors": 0,
+      "rateErrors": 0
+    },
+    {
+      "phaseBits": 6,
+      "noise": 0.01,
+      "payloadBits": 8192,
+      "modelBytes": 19680,
+      "packedBytes": 1024,
+      "symbolErrors": 25,
+      "bitErrors": 52,
+      "rateErrors": 0
+    },
+    {
+      "phaseBits": 6,
+      "noise": 0.1,
+      "payloadBits": 8192,
+      "modelBytes": 19680,
+      "packedBytes": 1024,
+      "symbolErrors": 903,
+      "bitErrors": 2526,
+      "rateErrors": 502
+    },
+    {
+      "phaseBits": 12,
+      "noise": 0,
+      "payloadBits": 14336,
+      "modelBytes": 19680,
+      "packedBytes": 1792,
+      "symbolErrors": 0,
+      "bitErrors": 0,
+      "rateErrors": 0
+    },
+    {
+      "phaseBits": 12,
+      "noise": 0.001,
+      "payloadBits": 14336,
+      "modelBytes": 19680,
+      "packedBytes": 1792,
+      "symbolErrors": 735,
+      "bitErrors": 1528,
+      "rateErrors": 0
+    },
+    {
+      "phaseBits": 12,
+      "noise": 0.01,
+      "payloadBits": 14336,
+      "modelBytes": 19680,
+      "packedBytes": 1792,
+      "symbolErrors": 996,
+      "bitErrors": 3243,
+      "rateErrors": 0
+    },
+    {
+      "phaseBits": 12,
+      "noise": 0.1,
+      "payloadBits": 14336,
+      "modelBytes": 19680,
+      "packedBytes": 1792,
+      "symbolErrors": 1023,
+      "bitErrors": 5548,
+      "rateErrors": 502
+    }
+  ],
+  "merkle": {
+    "before": {
+      "nodeCount": 5,
+      "uniqueClouds": 4,
+      "instances": 4,
+      "contentBytes": 39512,
+      "manifestBytes": 1109,
+      "bundleBytes": 41276,
+      "root": "265c38633041fa8366923d52a244811029c930f40bcfe2b0757cf43dea07ef9c"
+    },
+    "shared": {
+      "nodeCount": 2,
+      "uniqueClouds": 1,
+      "instances": 4,
+      "contentBytes": 9878,
+      "manifestBytes": 1109,
+      "bundleBytes": 11437,
+      "root": "8c8f15d571351e3b794b1e3d5dde1de51842f3b9b49f2106d79b01463eef9256"
+    },
+    "changedRoot": true,
+    "inverseRestoredRoot": true,
+    "restoredBitErrors": 0
+  },
+  "validation": {
+    "mathTests": 7,
+    "merkleTests": 5,
+    "qtWebEngineTests": 2,
+    "webgl": "SwiftShader function/render check, not a physical GPU performance measurement",
+    "ui": "Actual controls, modular+inverse root restoration, noisy readback, content sharing, tamper rejection, hidden/static rendering stop, unavailable-WebGL path, 360/960px overflow checks",
+    "mainAfterNormalRestart": "PENDING",
+    "targetedRegressionTests": 51,
+    "targetedRegressionCommand": ".venv-windows/Scripts/python.exe -B -m unittest tests.test_game_engine_cloud_math tests.test_game_engine_cloud_merkle tests.test_game_engine_cloud_ui tests.test_game_engine_logic_lab tests.test_game_engine_workspace tests.test_deferred_surface tests.test_game_engine_relations tests.test_game_engine_relations_lab tests.test_app_patch"
+  },
+  "limitations": [
+    "Nominal symbol bits are not independent entropy after copying contents.",
+    "Model typed arrays include references and truth labels; JS heap, transient decoder allocations, WebEngine and GPU copies add further memory.",
+    "CPU readback is a deterministic two-snapshot codebook test, not channel capacity, arbitrary compression or AI acceleration.",
+    "Merkle restoration retains exact content records and manifest; digest alone does not reconstruct data.",
+    "Reversible modular symbol permutation does not establish zero-energy operation on the host."
+  ],
+  "research": [
+    {
+      "source": "https://raw.githubusercontent.com/aquariuslab/aquarius/main/engine/runtime/receipts/STACKED-METAL-A0-CONTRACTED-023.json",
+      "status": "AUTHOR_MEASURED_RECEIPT_REVIEWED_NOT_REPLICATED",
+      "finding": "At 1048576 elements: Aquarius 1.0101ms, native algebraic .9466ms, native bitsliced 2.5223ms. logicalDepthIsNotHardwareSpeedup true."
+    },
+    {
+      "source": "https://raw.githubusercontent.com/aquariuslab/aquarius/main/bench/engine-opt/REPORT.md",
+      "status": "AUTHOR_MEASURED_REPORT_REVIEWED_NOT_REPLICATED",
+      "finding": "Matched compiled-LUT kernels report 1.11-1.14x speed; gate-equivalent contraction and logical counts have distinct units."
+    },
+    {
+      "source": "https://raw.githubusercontent.com/aquariuslab/aquarius/main/paper/lean/Aquarius/Program.lean",
+      "status": "FORMAL_SOURCE_REVIEWED_BUILD_NOT_RERUN",
+      "finding": "Claims under model hypotheses; formal universality is separate from inexpensive arbitrary evaluation."
+    },
+    {
+      "source": "https://raw.githubusercontent.com/aquariuslab/aquarius/main/prototype/REPORT.md",
+      "status": "AUTHOR_SIMULATION_PREDICTION_NOT_PHYSICAL_HARDWARE_MEASUREMENT",
+      "finding": "Sapphire physical-design throughput requires material and engineering assumptions."
+    }
+  ],
+  "artifacts": {
+    "rawFixtures": "RAM only",
+    "ownedScratchCleaned": true,
+    "retained": "This compact report only; no screenshots, SDK copies or browser profile retained.",
+    "visualQaReclaimedBytes": 12692899
+  },
+  "historicalStatus": "Patch 044 measurement record. Its math fixtures remain reproducible; some original UI sources have since changed. Original raw profiles/screenshots were removed, so the complete old execution cannot be independently replayed from retained evidence alone."
+}

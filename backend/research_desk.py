@@ -282,6 +282,15 @@ def _db(root: Path | None = None) -> Iterator[sqlite3.Connection]:
             method_id TEXT PRIMARY KEY REFERENCES methods(id) ON DELETE CASCADE,
             reason TEXT NOT NULL, retired_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS source_clips (
+            id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES sources(id),
+            occurrence TEXT NOT NULL, original_url TEXT NOT NULL,
+            discovery_url TEXT NOT NULL, context TEXT NOT NULL,
+            note TEXT NOT NULL, quote TEXT NOT NULL, anchor_json TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            UNIQUE(source_id, occurrence)
+        );
+        CREATE INDEX IF NOT EXISTS source_clips_source ON source_clips(source_id,created_at,id);
         """
     )
     _TRANSACTION.connection = connection
@@ -560,9 +569,36 @@ def add_evidence(payload: dict[str, Any] | None = None) -> dict[str, Any]:
 
 def ingest_source(payload: dict[str, Any] | None = None) -> dict[str, Any]:
     data = payload if isinstance(payload, dict) else {}
+    # A portable source report remains attributed source material through the
+    # ordinary source-import UI, including its remember=True note path.
+    from backend import research_source_reports
+    report=data.get('report')
+    raw=data.get('content') or data.get('text') or data.get('note') or ''
+    if report is None and research_source_reports.is_report_envelope(raw):
+        report=raw
+    if report is not None:
+        result=research_source_reports.import_source_report(report,task=data.get('task',''))
+        return dict(result,schema=SCHEMA,status='SOURCE_INGESTED',memory_id='',
+                    detail='External source and derived summary retained separately; historical context is not activated.')
+    raw_link = data.get('origin') or data.get('source_url') or ''
+    if data.get('kind') == 'LINK' or (not (data.get('content') or data.get('text'))
+            and isinstance(raw_link, str) and raw_link.lower().startswith(('http://', 'https://'))):
+        from backend import research_workbench
+        saved = research_workbench.capture_source(
+            url=data.get('origin') or data.get('source_url') or '', title=data.get('title', ''),
+            note=data.get('note', ''), quote=data.get('quote', ''), reference=data.get('reference'),
+            discovery_url=data.get('discovery_url', ''), discovery_context=data.get('discovery_context', ''),
+            occurrence=data.get('occurrence', ''))
+        return dict(saved, schema=SCHEMA, status='SOURCE_INGESTED', memory_id='')
     title = _scrub(data.get("title") or "Imported source", 180)
     kind = _scrub(data.get("kind") or "TEXT", 48).upper()
-    origin = _scrub(data.get("origin") or data.get("source_url") or "LOCAL", 500)
+    raw_origin = str(data.get("origin") or data.get("source_url") or "LOCAL").strip()
+    if raw_origin.lower().startswith(('http://', 'https://')):
+        from backend import research_source_identity, research_workbench
+        research_source_identity.public_url(raw_origin)
+        origin = research_workbench._redact(raw_origin.strip().rstrip('.,;)'))
+    else:
+        origin = _scrub(raw_origin, 500)
     content = _scrub(data.get("content") or data.get("text") or "", MAX_SOURCE)
     if not content:
         return {"schema": SCHEMA, "status": "SOURCE_EMPTY"}

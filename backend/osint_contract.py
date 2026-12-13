@@ -1125,6 +1125,7 @@ def _normalize_news(root: ET.Element, feed: dict[str, str] | None = None) -> lis
             "source": feed["provider"] if feed else "BBC WORLD",
             "language": feed["language"] if feed else "en",
             "source_url": feed["url"] if feed else BBC_URL,
+            "provider_id": feed["id"] if feed else "bbc",
             "published": published, "published_epoch": epoch, "url": url,
             "risk_score": _risk_score(title + " " + description), "type": "news",
         })
@@ -1143,7 +1144,7 @@ def _build_news_stream() -> list[dict[str, Any]]:
     per_source: dict[str, int] = {}
     for row in sorted(_collections.get("news", []), key=lambda row: row.get("published_epoch", 0), reverse=True):
         source = str(row.get("source") or "NEWS")
-        key = str(row.get("url") or row.get("id") or row.get("title"))
+        key = source + "\0" + str(row.get("url") or row.get("id") or row.get("title"))
         if key in seen or per_source.get(source, 0) >= MAX_STREAM_ROWS:
             continue
         seen.add(key)
@@ -1213,6 +1214,7 @@ def _build_stream() -> list[dict[str, Any]]:
                 lat=row.get("lat"),
                 lon=row.get("lon"),
                 extra={
+                    **{key: row[key] for key in ("provider_id","source_key","source_url","collected_at","feed_stale","external_id") if key in row},
                     "callsign": row.get("callsign") or "",
                     "country": row.get("country") or "",
                     "alt_m": row.get("alt_m"),
@@ -1237,6 +1239,7 @@ def _build_stream() -> list[dict[str, Any]]:
                 lat=row.get("lat"),
                 lon=row.get("lon"),
                 extra={
+                    **{key: row[key] for key in ("provider_id","source_key","source_url","collected_at","feed_stale","external_id") if key in row},
                     "photo": row.get("photo") or "",
                     "media_url": row.get("media_url") or row.get("photo") or "",
                     "live_video": bool(row.get("live_video")),
@@ -1452,56 +1455,111 @@ def _adsb_point_urls(lat: float, lon: float, radius: int) -> tuple[str, str]:
     return live, lol
 
 
-def _collect_adsb_sample() -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    seen: set[str] = set()
+def _provider_records(values: list[dict[str, Any]], provider_id: str,
+                      provider: str, url: str, stamp: str) -> list[dict[str, Any]]:
+    """Preserve external identity while giving each provider its own record."""
+    result: list[dict[str, Any]] = []
+    for row in values:
+        external_id = str(row.get("external_id") or row.get("id") or "")
+        if not external_id:
+            continue
+        result.append({**row, "external_id": external_id,
+                       "id": provider_id + ":" + hashlib.sha256(external_id.encode()).hexdigest()[:24],
+                       "provider_id": provider_id, "source_key": provider_id,
+                       "source": provider, "source_url": str(row.get("source_url") or url),
+                       "collected_at": stamp, "feed_stale": False})
+    return result
 
-    def pull(url: str) -> None:
-        payload = json.loads(
-            _read_map_api(url, timeout=6.0).decode("utf-8", errors="replace")
-        )
-        for row in _normalize_adsb_ac(payload):
-            key = str(row.get("id") or "")
-            if not key or key in seen:
-                continue
-            seen.add(key)
-            row["source"] = urlparse(url).hostname or "ADS-B SAMPLE"
-            row["source_url"] = url
-            rows.append(row)
+
+def _retained_provider(kind: str, provider_id: str) -> tuple[list[dict[str, Any]], str]:
+    with _lock:
+        rows = [{**row, "feed_stale": True} for row in _collections[kind]
+                if row.get("provider_id") == provider_id]
+        previous = next((feed for feed in _sources[kind].get("feeds", [])
+                         if feed.get("id") == provider_id), {})
+    stamp = str(previous.get("last_success_at") or "")
+    return rows, stamp
+
+
+def _collect_adsb_sample(*, with_health: bool = False) -> Any:
+    """Keep providers separate; request completion order cannot choose a winner."""
+    completed: list[tuple[str, list[dict[str, Any]], str, str]] = []
+
+    def pull(url: str) -> tuple[str, list[dict[str, Any]], str, str]:
+        try:
+            payload = json.loads(_read_map_api(url, timeout=6.0).decode("utf-8", errors="replace"))
+            values = _normalize_adsb_ac(payload)
+            stamp = _utc_now()
+            provider_id = str(urlparse(url).hostname or "UNKNOWN")
+            values = _provider_records(values, provider_id, provider_id, url, stamp)
+            return url, values, stamp, ""
+        except Exception as exc:
+            return url, [], _utc_now(), _bounded_text(exc, 80)
 
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="gg-adsb") as pool:
-        jobs = []
-        for lat, lon, radius in AIRCRAFT_SAMPLE_POINTS:
-            live, lol = _adsb_point_urls(lat, lon, radius)
-            jobs.append(pool.submit(pull, live))
-            jobs.append(pool.submit(pull, lol))
-        for job in as_completed(jobs):
-            try:
-                job.result()
-            except Exception:
-                continue
-    return _sample_rows(rows, MAX_AIRCRAFT_CATALOG)
+        jobs = [pool.submit(pull, url) for point in AIRCRAFT_SAMPLE_POINTS
+                for url in _adsb_point_urls(*point)]
+        completed = [job.result() for job in as_completed(jobs)]
+    rows: list[dict[str, Any]] = []
+    feeds: list[dict[str, Any]] = []
+    for provider_id in ("api.airplanes.live", "api.adsb.lol"):
+        results = sorted((value for value in completed if urlparse(value[0]).hostname == provider_id), key=lambda value: value[0])
+        successful = [value for value in results if not value[3]]
+        errors = [value[3] for value in results if value[3]]
+        unique: dict[str, dict[str, Any]] = {}
+        # Latest actual read wins only within one provider. Stable URL tie-break.
+        for _, values, _, _ in sorted(successful, key=lambda value: (value[2], value[0])):
+            for value in values:
+                unique[value["id"]] = value
+        last_attempt = max((value[2] for value in results), default="")
+        if unique:
+            values = sorted(unique.values(), key=lambda value: value["id"])
+            stamp = max(value["collected_at"] for value in values)
+            state = "PARTIAL" if errors else "OK"
+        else:
+            values, stamp = _retained_provider("aircraft", provider_id)
+            state = "ERROR"
+            errors.append("No usable aircraft records")
+        rows.extend(values)
+        feeds.append({"id": provider_id, "provider": provider_id,
+                      "url": "https://" + provider_id, "status": state,
+                      "last_attempt_at": last_attempt, "last_success_at": stamp,
+                      "count": len(values), "error": "; ".join(errors)[:240]})
+    result = _sample_rows(rows, MAX_AIRCRAFT_CATALOG)
+    health = {"feeds": feeds,
+              "error": "; ".join(feed["provider"] + ": " + feed["error"] for feed in feeds if feed["status"] != "OK"),
+              "stale": not any(feed["status"] in ("OK", "PARTIAL") for feed in feeds)}
+    return (result, health) if with_health else result
 
 
 def _collect_aircraft() -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    region = "OPENSKY"
+    error = ""
     try:
-        rows = _normalize_aircraft(
-            _read_json(OPENSKY_URL), cap=MAX_AIRCRAFT_CATALOG
-        )
-    except Exception:
+        rows = _normalize_aircraft(_read_json(OPENSKY_URL), cap=MAX_AIRCRAFT_CATALOG)
+        if not rows:
+            raise ValueError("No usable aircraft records")
+    except Exception as exc:
         rows = []
-    if not rows:
-        rows = _collect_adsb_sample()
-        region = "ADS-B SAMPLE"
+        error = _bounded_text(exc, 160)
+    stamp = _utc_now()
+    if rows:
+        values = _provider_records(rows, "opensky", "OPENSKY", OPENSKY_URL, stamp)
+        return values, {"region": "OPENSKY", "feeds": [{"id": "opensky", "provider": "OPENSKY",
+            "url": OPENSKY_URL, "status": "OK", "last_attempt_at": stamp,
+            "last_success_at": stamp, "count": len(values)}]}
+    retained, previous = _retained_provider("aircraft", "opensky")
+    rows, extras = _collect_adsb_sample(with_health=True)
+    extras["feeds"].insert(0, {"id": "opensky", "provider": "OPENSKY", "url": OPENSKY_URL,
+        "status": "ERROR", "error": error, "last_attempt_at": stamp,
+        "last_success_at": previous, "count": len(retained)})
+    extras["error"] = "OPENSKY: " + error + ("; " + extras["error"] if extras["error"] else "")
+    rows = retained + rows
+    extras["region"] = "LAST GOOD" if extras["stale"] else "ADS-B SAMPLE"
+    # Legacy cached rows remain explicitly stale rather than inheriting a new source.
     if not rows:
         with _lock:
-            cached = [dict(item) for item in (_collections.get("aircraft") or [])]
-        if cached:
-            return cached, {"region": "LAST GOOD", "stale": True}
-        raise OSError("aircraft feed empty")
-    return rows, {"region": region}
+            rows = [{**row, "feed_stale": True} for row in _collections.get("aircraft", [])]
+    return rows, extras
 
 
 def _collect_fires() -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -1724,36 +1782,55 @@ def _sample_rows(rows: list[dict[str, Any]], cap: int) -> list[dict[str, Any]]:
 
 
 def _collect_cameras() -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    rows = _load_bundled_cctv()
+    rows: list[dict[str, Any]] = []
+    health: list[dict[str, Any]] = []
     errors: list[str] = []
     provider_rows = 0
-    for name, url, parser in (
-        ("TfL", TFL_CAM_URL, _normalize_tfl_cameras),
-        ("Digitraffic", FIN_CAM_URL, _normalize_digitraffic_cameras),
+    seed_groups: dict[str, list[dict[str, Any]]] = {}
+    for row in _load_bundled_cctv():
+        key = "seed:" + _bounded_text(row.get("source") or "UNKNOWN", 48).casefold()
+        seed_groups.setdefault(key, []).append(row)
+    for provider_id, values in sorted(seed_groups.items()):
+        provider = str(values[0].get("source") or "BUNDLED")
+        prepared: list[dict[str, Any]] = []
+        for row in values:
+            origin = str(row.get("source_url") or row.get("photo") or row.get("media_url") or "")
+            prepared.extend(_provider_records([row], provider_id, provider, origin, ""))
+        rows.extend(prepared)
+        health.append({"id": provider_id, "provider": provider, "url": "",
+                       "status": "REFERENCE", "last_attempt_at": "", "last_success_at": "",
+                       "count": len(prepared), "origin_kind": "BUNDLED_REFERENCE_NOT_PROBED"})
+    for provider_id, name, url, parser in (
+        ("tfl", "TFL", TFL_CAM_URL, _normalize_tfl_cameras),
+        ("digitraffic", "DIGITRAFFIC", FIN_CAM_URL, _normalize_digitraffic_cameras),
     ):
+        error = ""
         try:
             records = parser(_read_json(url, timeout=10.0))
+            if not records:
+                raise ValueError("No usable camera records")
         except Exception as exc:
-            errors.append(f"{name}: {_bounded_text(exc, 80)}")
-            continue
-        if not records:
-            errors.append(f"{name}: no usable camera records")
-        provider_rows += len(records)
-        rows.extend(records)
-    seen: set[str] = set()
-    unique: list[dict[str, Any]] = []
-    for row in rows:
-        key = str(row.get("id") or "")
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(row)
-    sampled = _sample_rows(unique, MAX_CAMERA_ROWS)
-    return sampled, {
-        "total": len(unique),
-        "mode": "PUBLIC_SNAPSHOTS",
-        "error": "; ".join(errors),
-        "stale": provider_rows == 0,
+            records = []
+            error = _bounded_text(exc, 80)
+        attempt = _utc_now()
+        if records:
+            values = _provider_records(records, provider_id, name, url, attempt)
+            stamp = attempt
+            provider_rows += len(values)
+            state = "OK"
+        else:
+            values, stamp = _retained_provider("cameras", provider_id)
+            state = "ERROR"
+            errors.append(("TfL" if provider_id == "tfl" else "Digitraffic") + ": " + error)
+        rows.extend(values)
+        health.append({"id": provider_id, "provider": name, "url": url, "status": state,
+                       "last_attempt_at": attempt, "last_success_at": stamp,
+                       "count": len(values), "error": error})
+    # Composite provider identities are already assigned; deduplicate only exact copies.
+    unique = {row["id"]: row for row in rows}
+    return _sample_rows(list(unique.values()), MAX_CAMERA_ROWS), {
+        "total": len(unique), "mode": "PUBLIC_SNAPSHOTS", "feeds": health,
+        "error": "; ".join(errors), "stale": provider_rows == 0,
     }
 
 
@@ -2224,6 +2301,8 @@ def _source_health(row: dict[str, Any]) -> dict[str, Any]:
     result["stale"] = not reference and (
         expired or result.get("status") != "OK"
     )
+    if isinstance(row.get("feeds"), list):
+        result["feeds"] = [_source_health(feed) for feed in row["feeds"] if isinstance(feed, dict)]
     result["freshness"] = "REFERENCE" if reference else (
         "NOT_FETCHED" if not stamp else ("STALE" if result["stale"] else "FRESH")
     )
@@ -2277,6 +2356,40 @@ def _snapshot_locked(page: str, view: Any = None) -> dict[str, Any]:
             _collections["cameras"], "cameras", MAX_CAMERA_RENDER, view
         ),
     }
+    # Collection freshness cannot make another provider's retained row new.
+    health_by_id = {row["id"]: row for row in source_rows}
+    news_stream = _build_news_stream()
+    stream = _build_stream()
+    for kind in rendered:
+        values = [dict(item) for item in rendered[kind]]
+        rendered[kind] = values
+        collection = health_by_id[kind]
+        feeds = {str(feed.get("id")): feed for feed in collection.get("feeds", [])}
+        provider_names = {str(feed.get("provider")): feed for feed in feeds.values()}
+        projected = [item for item in stream if item.get("kind") == kind]
+        if kind == "news":
+            projected += news_stream
+        for item in values + projected:
+            provider = feeds.get(str(item.get("provider_id"))) or provider_names.get(str(item.get("source"))) or collection
+            if item.get("cluster") or (kind in ("aircraft", "cameras") and feeds and provider is collection):
+                # A render aggregate or unbound legacy row is not a provider observation.
+                item.update(source_id=kind, source_key=str(item.get("source_key") or "aggregate:" + kind),
+                            provider=str(item.get("source") or "MULTIPLE_OR_UNKNOWN"),
+                            source_url=str(item.get("source_url") or ""),
+                            collected_at=str(item.get("collected_at") or ""),
+                            source_status="AGGREGATE" if item.get("cluster") else "UNKNOWN",
+                            source_freshness="UNKNOWN", source_age_seconds=None)
+                continue
+            item["source_id"] = kind
+            if provider is not collection:
+                item["provider_id"] = str(provider["id"])
+            item["source_key"] = str(item.get("provider_id") or item.get("source_url") or item.get("source") or collection["id"])
+            item["provider"] = str(item.get("source") or provider.get("provider") or collection["provider"])
+            item["source_url"] = str(item.get("source_url") or provider.get("url") or (collection["url"] if provider is collection else ""))
+            item["collected_at"] = str(item.get("collected_at") or provider.get("last_success_at") or "")
+            item["source_status"] = str(provider["status"])
+            item["source_freshness"] = "STALE" if item.get("feed_stale") else provider["freshness"]
+            item["source_age_seconds"] = provider.get("age_seconds")
     return {
         "schema": SCHEMA,
         "scope": SAFE_SCOPE,
@@ -2293,8 +2406,8 @@ def _snapshot_locked(page: str, view: Any = None) -> dict[str, Any]:
         **rendered,
         "solar": dict(_solar),
         "conflicts": [dict(row) for row in REFERENCE_ZONES],
-        "stream": _build_stream(),
-        "news_stream": _build_news_stream(),
+        "stream": stream,
+        "news_stream": news_stream,
         "sources": source_rows,
         "histories": {key: list(value) for key, value in _histories.items()},
         "focus": {
@@ -2359,19 +2472,30 @@ def observation_evidence(kind: str, event_id: str) -> dict[str, Any]:
     event_id = str(event_id or "")
     with _lock:
         rows = REFERENCE_ZONES if kind == "conflicts" else _collections.get(kind, [])
-        row = next((dict(item) for item in rows if str(item.get("id") or "") == event_id), None)
+        matches = [dict(item) for item in rows if str(item.get("id") or "") == event_id]
+        if len(matches) > 1:
+            return {"status": "OBSERVATION_AMBIGUOUS"}
+        row = matches[0] if matches else None
         if not row or not event_id or row.get("cluster") or kind not in _sources:
             return {"status": "OBSERVATION_NOT_FOUND"}
-        source = _source_health(_sources[kind])
-    reference = kind == "conflicts"
+        collection = _source_health(_sources[kind])
+        provider_id = str(row.get("provider_id") or "")
+        source = next((feed for feed in collection.get("feeds", [])
+                       if provider_id and feed.get("id") == provider_id
+                       or not provider_id and row.get("source_url") and feed.get("url") == row.get("source_url")), collection)
+    reference = kind == "conflicts" or source.get("status") == "REFERENCE"
     title = str(row.get("title") or row.get("callsign") or row.get("place") or row.get("label") or row.get("name") or kind)
     summary = str(row.get("summary") or row.get("description") or row.get("category") or "Source-reported record; not independently corroborated.")
-    if reference:
+    if kind == "conflicts":
         summary = "Reference watchlist location; not a verified live incident."
+    elif reference:
+        summary = "Bundled source reference; remote image availability has not been probed."
     origin = str(row.get("source_url") or source["url"])
     provider = str(row.get("source") or source["provider"])
     details = {
         "event_id": event_id,
+        "external_id": str(row.get("external_id") or event_id),
+        "provider_id": str(row.get("provider_id") or "UNKNOWN"),
         "collection": kind,
         "source": provider,
         "feed_url": origin,
@@ -2405,6 +2529,7 @@ def _commit_source(source_id: str, result: Any, error: str, stamp: str) -> None:
     global _solar, _alpr_total
     row = _sources[source_id]
     row["last_attempt_at"] = stamp
+    row["fetching"] = False
     if source_id == "conflicts":
         row["status"] = "REFERENCE"
         row["count"] = len(REFERENCE_ZONES)
@@ -2415,6 +2540,8 @@ def _commit_source(source_id: str, result: Any, error: str, stamp: str) -> None:
         row["error"] = error
         return
     rows, extras = result or ([], {})
+    if "feeds" in extras:
+        row["feeds"] = extras["feeds"]
     if extras.get("stale"):
         row["status"] = "STALE"
         row["error"] = str(extras.get("error") or "Feed unavailable; retaining last successful data")
@@ -2422,7 +2549,7 @@ def _commit_source(source_id: str, result: Any, error: str, stamp: str) -> None:
             row["feeds"] = extras.get("feeds", [])
             _collections["news"] = rows[:MAX_NEWS_ROWS]
             _rebuild_geo_lod("news", _collections["news"])
-        elif source_id == "cameras" and not _collections["cameras"]:
+        elif source_id == "cameras":
             _collections["cameras"] = rows[:MAX_CAMERA_ROWS]
             _rebuild_camera_index(_collections["cameras"])
             row["count"] = int(extras.get("total") or len(rows))
@@ -2463,8 +2590,8 @@ def _commit_source(source_id: str, result: Any, error: str, stamp: str) -> None:
         row["status"] = "PARTIAL" if extras.get("error") else "OK"
         row["error"] = str(extras.get("error") or "")
         return
-    row["status"] = "OK"
-    row["error"] = ""
+    row["status"] = "PARTIAL" if extras.get("error") else "OK"
+    row["error"] = str(extras.get("error") or "")
 
 
 def collect_snapshot(page: str = "OVERVIEW", force: bool = False,
@@ -2476,6 +2603,9 @@ def collect_snapshot(page: str = "OVERVIEW", force: bool = False,
         if not force and _last_generated_at and now - _last_collect_at < CACHE_TTL_SECONDS:
             return {**_snapshot_locked(page), "fetching": False}
     last_publish = 0.0
+    with _lock:
+        for source_id in _COLLECTORS:
+            _sources[source_id]["fetching"] = True
     with ThreadPoolExecutor(max_workers=len(_COLLECTORS), thread_name_prefix="gg-osiris") as pool:
         futures = {pool.submit(collector): source_id for source_id, collector in _COLLECTORS.items()}
         for future in as_completed(futures):

@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' qrc:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>GG · Relationsmoln</title>
+  <link rel="stylesheet" href="RelationCloud.css">
+  <script src="qrc:///qtwebchannel/qwebchannel.js" defer></script>
+  <script src="RelationCloud.js" defer></script>
+</head>
+<body>
+  <main class="dashboard">
+    <header class="header">
+      <div class="heading"><h1>OMNI · GEOMETRISK MODELL</h1><span class="scope">ETT TILLSTÅND · FORTSATT INLÄRNING</span></div>
+      <div class="header-status"><span id="telemetry-state">LOKALT</span><span class="pill" id="activity">PAUSAD</span></div>
+    </header>
+
+    <div class="computer-bar" aria-label="Relationsdatorns arbete">
+      <strong class="model-title primary-only">SAMMA MODELL · TILLS PAUS</strong>
+      <label id="computer-task-field" class="computer-task-field expert-action">Uppgift<select id="computer-task"><option value="geometric" selected>Geometrisk modell</option><option value="rotor">Fasprogram</option><option value="neural">Mönsterminne</option><option value="language">Tidigare språkprototyp</option><option value="matrix">Relationsanalys</option></select></label>
+      <label id="computer-engine-field" class="computer-engine-field expert-action" title="Auto använder CPU för mindre uppgifter och GPU över 4 096 punkter när uppgiften stöder GPU. Träningskedjan för text och uppgifter använder CPU.">Motor<select id="computer-engine"><option value="auto" selected>Auto</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
+      <label id="computer-budget-field" class="computer-budget-field expert-action" title="0 = kör tills du pausar. Positiva värden begränsar körtiden.">Budget, s<input id="computer-budget" type="number" min="0" max="60" step="1" value="0"></label>
+      <div class="computer-actions"><button id="computer-start" class="primary">STARTA</button><button id="computer-pause" disabled>PAUSA</button><button id="computer-train" hidden class="expert-action">TRÄNA</button></div>
+      <p id="computer-status" role="status" aria-live="polite">Modellen förbereds…</p>
+      <button id="computer-release" class="expert-action">FRIGÖR GPU</button>
+    </div>
+
+    <div class="toolbar" aria-label="Matris och visning">
+      <div class="control-cluster expert-action">
+        <label>Moln<select id="clouds"><option>1</option><option>2</option><option>4</option><option>8</option><option selected>9</option><option>16</option></select></label>
+        <label>Punkter<select id="points"><option>32</option><option>64</option><option>128</option><option selected>256</option><option>512</option></select></label>
+        <label>Fasbitar<select id="bits"><option>2</option><option>4</option><option selected>6</option><option>8</option><option>10</option><option>12</option></select></label>
+        <label>Layout<select id="layout"><option value="central" selected>Mittklot</option><option value="grid">Rutnät</option></select></label>
+        <label>Punkter i<select id="distribution"><option value="volume" selected>Volym</option><option value="shell">Skal</option></select></label>
+        <button id="build">BYGG</button>
+      </div>
+      <div class="control-cluster motion-controls">
+        <button id="play" class="expert-action">STARTA RÖRELSE</button><button id="reset-time" class="expert-action" title="Återställ visningstiden">TID 0</button>
+        <label class="hz-control" title="Övre gräns för bilduppdatering. Faktisk takt visas i grafen.">Takt<select id="target-hz"><option value="30">30 Hz</option><option value="60" selected>60 Hz</option><option value="120">120 Hz</option></select></label>
+      </div>
+      <div class="control-cluster display-controls">
+        <label class="check"><input type="checkbox" id="links" checked>Relationer</label>
+        <label class="check"><input type="checkbox" id="trails" checked>Bågar</label>
+        <label class="check" title="Kort visning av beräknade lägesändringar. Ändrar inte modellen eller beräkningen."><input type="checkbox" id="work-motion" checked>Arbetsrörelse</label>
+        <button id="data-focus" class="expert-action" title="Öppna datareglagen utan att dölja molnvyn">DATA &amp; PROGRAM</button>
+      </div>
+    </div>
+
+    <section class="metric-grid" id="model-metrics" aria-label="Virtuell modell och fysisk kostnad">
+      <article class="metric"><div><small id="metric-symbol-label">SYMBOLER</small><span class="value" id="payload">—</span></div><small id="per-point">—</small></article>
+      <article class="metric virtual-capacity" id="virtual-memory-card" hidden title="Den behållna modellens kodade ordkapacitet i befintlig punktpool. Detta är inte fysiskt RAM eller mängden inlärd kunskap. Provbilder räknas inte som behållen tillväxt."><div><small>VIRTUELLT MINNE</small><span class="value" id="virtual-memory-value">—</span></div><small id="virtual-memory-scope">Behållet / ordpool</small><div class="capacity-meter" id="virtual-memory-meter" role="meter" aria-label="Behållen kodad ordkapacitet" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span data-memory-part="weights"></span><span data-memory-part="work"></span><span data-memory-part="control"></span><span data-memory-part="free"></span></div></article>
+      <article class="metric" id="virtual-work-card" hidden title="Faktiska SGD-steg i slutförda prov delat med deras uppmätta förflutna kärntid, inklusive validering och väntan. Ingen jämförelse mot en annan processor."><div><small>VIRTUELLT ARBETE</small><span class="value" id="virtual-work-value">—</span></div><small id="virtual-work-scope">Faktiska steg/s · ännu inga slutförda prov</small></article>
+      <article class="metric" title="Storleken på räknade arrayer. Hela processens RAM, tillfälliga objekt och runtime mäts inte här."><div><small>ARRAYER · RAM</small><span class="value" id="resident">—</span></div><small id="state-scope">Arrayer inkl. facit och referenser</small></article>
+      <article class="metric"><div><small id="metric-packed-label">PACKAD DATA</small><span class="value" id="packed">—</span></div><small id="packed-scope">Samma fas- och hastighetssymboler</small></article>
+      <article class="metric"><div><small>RENDER · CPU-RAM</small><span class="value" id="render-bytes">—</span></div><small>Grafikbuffertar, före GPU-kopior</small></article>
+    </section>
+
+    <section class="workspace" aria-label="Moln och verktyg">
+      <div class="stage" id="stage">
+        <canvas id="scene" tabindex="0" aria-label="3D-moln. Dra för att rotera, rulla för att zooma, klicka på en punkt för att redigera."></canvas>
+        <div class="stage-top"><strong id="scene-label">Laddar lokalt…</strong><div class="legend"><span>punkter</span><span>referens</span><span>vald relation</span></div><small id="pair-count"></small><strong id="dynamics-observation" hidden></strong><small id="work-motion-note" hidden></small></div>
+        <div class="hint">Dra · rotera &nbsp; Rulla · zooma &nbsp; Klicka · välj punkt</div>
+      </div>
+
+      <aside class="tools" aria-label="Datahantering">
+        <nav class="section-tabs" role="tablist" aria-label="Datorns arbetsyta">
+          <button type="button" id="section-work" role="tab" data-section="work" aria-selected="true">MODELL</button>
+          <button type="button" id="section-data" role="tab" data-section="data" aria-controls="tool-system-data" aria-selected="false" tabindex="-1">DATA</button>
+          <button type="button" id="section-advanced" role="tab" data-section="advanced" aria-selected="false" tabindex="-1">AVANCERAT</button>
+        </nav>
+        <nav class="tool-tabs expert-action" id="advanced-tabs" role="tablist" aria-label="Avancerade molnverktyg">
+          <button type="button" id="tab-point" role="tab" data-tool="point" aria-controls="tool-point" aria-selected="true">PUNKT</button>
+          <button type="button" id="tab-dynamics" role="tab" data-tool="dynamics" aria-controls="tool-dynamics" aria-selected="false" tabindex="-1">DYNAMIK</button>
+          <button type="button" id="tab-ai" role="tab" data-tool="ai" aria-controls="tool-ai" aria-selected="false" tabindex="-1">AI</button>
+          <button type="button" id="tab-matrix" role="tab" data-tool="matrix" aria-controls="tool-matrix" aria-selected="false" tabindex="-1">MATRIS</button>
+          <button type="button" id="tab-data" role="tab" data-tool="data" aria-controls="tool-data" aria-selected="false" tabindex="-1">DATA</button>
+          <button type="button" id="tab-program" role="tab" data-tool="program" aria-controls="tool-program" aria-selected="false" tabindex="-1">PROGRAM</button>
+          <button type="button" id="tab-merkle" role="tab" data-tool="merkle" aria-controls="tool-merkle" aria-selected="false" tabindex="-1">MERKLE</button>
+        </nav>
+        <div class="tool-deck">
+          <section class="tool-panel system-data-panel" id="tool-system-data" role="tabpanel" aria-labelledby="section-data" hidden>
+            <details class="tool-details" id="data-main-details" open><summary>Innehåll</summary><div class="details-body data-slot" id="data-main-slot"></div></details>
+            <button id="computer-pack">PACKA</button>
+            <details class="tool-details" id="storage-main-details" open><summary>Spara och ladda innehåll</summary><small>Innehållsarkivet sparar datafälten. Tränade modeller sparas i arbetsvyn.</small><div class="details-body data-slot" id="storage-main-slot"></div></details>
+            <details class="tool-details" id="point-main-details"><summary>Vald punkt</summary><div class="details-body data-slot" id="point-main-slot"></div></details>
+          </section>
+          <section class="tool-panel" id="tool-matrix" data-panel="matrix" role="tabpanel" aria-labelledby="tab-matrix" hidden>
+            <div class="section-heading"><h2>IMPLICIT RELATIONSMATRIS</h2><span id="matrix-state">REDO</span></div>
+            <label>Relationsregel<select id="matrix-mode"><option value="geometry32" selected>Lägen + rörelse · 32 kanaler</option><option value="world3">Global XYZ · 3 kanaler</option></select></label>
+            <small id="matrix-rule">Lokala och globala lägen, klotens orientering och relativ rörelse.</small>
+            <p class="vector" id="matrix-summary">Fånga molnets läge för att se dimensioner och minne.</p>
+            <div class="row"><label>Indatavektor<select id="matrix-input"><option value="ones">Alla +1</option><option value="alternating">Växlande +1 / −1</option></select></label><button id="matrix-recapture">FÅNGA LÄGE</button></div>
+            <div class="row"><label>Rad · punkt<input id="matrix-row" type="number" min="0" value="0" step="1"></label><label>Kolumn · punkt<input id="matrix-column" type="number" min="0" value="256" step="1"></label></div>
+            <button id="matrix-query">LÄS KOPPLING</button>
+            <p class="vector" id="matrix-cell">Välj två punkter för deras matrisvärde.</p>
+            <div class="row expert-action"><button id="matrix-cpu" class="expert-action">W × INDATA · CPU</button><button id="matrix-gpu" class="primary expert-action">W × INDATA · GPU</button></div>
+            <div class="row"><button id="matrix-step" class="expert-action">RÖRELSESTEG + CPU</button><label class="expert-action" title="0 = tills paus">Driftbudget, s<input id="matrix-budget" type="number" min="0" max="60" step="1" value="10"></label></div>
+            <div class="row"><label>Rörelseklocka<select id="matrix-clock-mode"><option value="realtime" selected>Realtid · mjuk vy</option><option value="steps">Ett steg per matrisjobb</option></select></label><label>Tempo ×<input id="matrix-tempo" type="number" min="0.1" max="16" step="0.1" value="1"></label></div>
+            <div class="row expert-action"><button id="matrix-start-cpu" class="expert-action">STARTA DATOR · CPU</button><button id="matrix-start-gpu" class="primary expert-action">STARTA DATOR · GPU</button></div>
+            <button id="matrix-pause" disabled class="expert-action">PAUSA EFTER KÖRNINGEN</button>
+            <p class="vector expert-action" id="matrix-clock">Rörelseklockan startar på begäran.</p>
+            <div class="row expert-action"><button id="matrix-dense" class="expert-action">KONTROLLERA DELMATRIS</button><button id="matrix-cancel" disabled class="expert-action">AVBRYT</button></div>
+            <details class="tool-details" id="matrix-geometry-controls"><summary>Punkt och klot · lokal XYZ och rörelse</summary><div class="details-body">
+              <div class="row align-end"><label>Vald punkt<input id="matrix-geometry-point" type="number" min="0" step="1" value="0"></label><button id="matrix-inspect">HÄMTA LÄGE</button></div>
+              <small>Lokal position · inuti enhetsklotet</small>
+              <div class="row"><label>X<input id="matrix-point-x" type="number" min="-1" max="1" step="0.01" value="0"></label><label>Y<input id="matrix-point-y" type="number" min="-1" max="1" step="0.01" value="0"></label><label>Z<input id="matrix-point-z" type="number" min="-1" max="1" step="0.01" value="0"></label></div>
+              <small>Punktens rotation · rad/s</small>
+              <div class="row"><label>X<input id="matrix-point-spin-x" type="number" min="-4" max="4" step="0.1" value="0"></label><label>Y<input id="matrix-point-spin-y" type="number" min="-4" max="4" step="0.1" value="0"></label><label>Z<input id="matrix-point-spin-z" type="number" min="-4" max="4" step="0.1" value="0"></label></div>
+              <button id="matrix-point-write">SKRIV PUNKTENS LÄGE OCH RÖRELSE</button>
+              <small>Klotets position · relativt mittklotet</small>
+              <div class="row"><label>X<input id="matrix-cloud-x" type="number" min="-8" max="8" step="0.1" value="0"></label><label>Y<input id="matrix-cloud-y" type="number" min="-8" max="8" step="0.1" value="0"></label><label>Z<input id="matrix-cloud-z" type="number" min="-8" max="8" step="0.1" value="0"></label></div>
+              <small>Klotets orientering · grader</small>
+              <div class="row"><label>X<input id="matrix-cloud-angle-x" type="number" min="-180" max="180" step="1" value="0"></label><label>Y<input id="matrix-cloud-angle-y" type="number" min="-180" max="180" step="1" value="0"></label><label>Z<input id="matrix-cloud-angle-z" type="number" min="-180" max="180" step="1" value="0"></label></div>
+              <small>Klotets egen rotation · rad/s</small>
+              <div class="row"><label>X<input id="matrix-cloud-spin-x" type="number" min="-2" max="2" step="0.1" value="0"></label><label>Y<input id="matrix-cloud-spin-y" type="number" min="-2" max="2" step="0.1" value="0"></label><label>Z<input id="matrix-cloud-spin-z" type="number" min="-2" max="2" step="0.1" value="0"></label></div>
+              <small>Klotets bana runt mittklotet · rad/s</small>
+              <div class="row"><label>X<input id="matrix-cloud-orbit-x" type="number" min="-2" max="2" step="0.1" value="0"></label><label>Y<input id="matrix-cloud-orbit-y" type="number" min="-2" max="2" step="0.1" value="0"></label><label>Z<input id="matrix-cloud-orbit-z" type="number" min="-2" max="2" step="0.1" value="0"></label></div>
+              <button id="matrix-cloud-write">SKRIV KLOTETS LÄGE OCH RÖRELSE</button>
+              <p class="vector" id="matrix-geometry-note">Hämta en punkt för att redigera dess utgångsläge och klot.</p>
+            </div></details>
+            <p class="result" id="matrix-result">Ingen matrisberäkning körd.</p>
+            <p class="vector" id="matrix-metrics">Matrisvärden härleds vid behov. Ingen full N×N-matris lagras.</p>
+            <small>Realtid låter geometrin röra sig med vyns bildmål medan matrisjobben räknas färdigt var för sig. Varje resultat anger sin fångsttid; bildrutor är inte extra matrisberäkningar. Ett steg per matrisjobb behåller den tidigare klockan. Relationsvärdena delar information och regeln har rang högst kanalantalet.</small>
+          </section>
+          <section class="tool-panel" id="tool-dynamics" data-panel="dynamics" role="tabpanel" aria-labelledby="tab-dynamics" hidden>
+            <label class="expert-action">Rörelsemotor<select id="dynamics-kind"><option value="rotor" selected>Programmerbar rörelsekärna</option><option value="coupled">Kopplade rörelseprov</option></select></label>
+            <div id="dynamics-rotor-controls" class="details-body">
+              <div class="section-heading"><h2>FASPROGRAM · SAMMA KLOT</h2><span id="rotor-state">FÅNGA OCH KODA FÖRST</span></div>
+              <div class="row"><label>Fasupplösning<select id="rotor-bits"><option value="auto" selected>Auto · säker marginal</option><option>4</option><option>6</option><option>8</option><option>10</option><option>12</option><option>14</option><option>16</option></select></label><label>Avläsningsbrus, σ<select id="rotor-noise"><option value="0">0 · Float32</option><option value="0.000001">0,000001</option><option value="0.00001">0,00001</option><option value="0.0001">0,0001</option><option value="0.001">0,001</option></select></label></div>
+              <div class="row"><button id="rotor-capture">FÅNGA OCH KODA</button><button id="rotor-read">LÄS POSITIONER</button></div>
+              <p class="vector" id="rotor-codebook"></p>
+              <div class="row expert-action"><button id="rotor-cpu" class="expert-action">KÖR · CPU</button><button id="rotor-gpu" class="primary expert-action">KÖR · GPU</button></div>
+              <label>Program · klot numreras från 0<textarea id="rotor-program" rows="6" maxlength="16384" spellcheck="false">SHIFT 0 17
+SHIFT 0 5
+ADD 0 1 1
+CSWAP 8 2 3
+OBSERVE</textarea></label>
+              <div class="row"><label>Programvarv<input id="rotor-ticks" type="text" inputmode="numeric" value="1" maxlength="16"></label><label class="expert-action" title="0 = tills paus">Driftbudget, s<input id="rotor-budget" type="number" min="0" max="60" step="1" value="10"></label></div>
+              <div class="row expert-action"><button id="rotor-inverse" class="expert-action">KÖR INVERS · CPU</button><button id="rotor-compare" class="expert-action">JÄMFÖR TRE VÄGAR</button></div>
+              <div class="row expert-action"><button id="rotor-start" class="primary expert-action">STARTA · GPU</button><button id="rotor-pause" disabled class="expert-action">PAUSA EFTER BLOCK</button></div>
+              <div class="row expert-action"><button id="rotor-cancel" disabled class="expert-action">AVBRYT</button><button id="rotor-release" class="expert-action">FRIGÖR GPU</button></div>
+              <p class="vector expert-action" id="rotor-service"></p>
+              <p class="result" id="rotor-result">Inget fasprogram kört.</p>
+              <p class="vector" id="rotor-metrics"></p>
+              <details class="tool-details"><summary>Instruktioner och mätning</summary><div class="details-body"><small>SHIFT klot steg flyttar fasen. ADD källa mål koefficient kopplar motsvarande punkter. CSWAP kontroll vänster höger byter faser när kontrollens övre halva är aktiv. OBSERVE bevarar en full avläsning. Alla ändringar är reversibla; invers återställer fasorden. Högst 8 avläsningar och 20 miljoner arbetsenheter per jobb. Endast rena SHIFT-program kan slå ihop upp till 10¹⁵ varv. Dessa representerade varv är inte utförda fysiska operationer.</small><small>Fångsten kvantiserar de gemensamma punkternas lokala faser. Auto väljer högsta provade upplösning med minst 4× marginal mot Float32-avrundning och ett 6σ-brusantagande. Det är ingen absolut garanti för obegränsat brus. GPU:n behåller exakta fasregister; geometriavläsning och kontroll mäts separat. Jämförelsen kör också geometriavläsning efter varje övergång. Klotens gemensamma klocka kan visas i 60 Hz; bildrutor är inte extra programvarv.</small></div></details>
+            </div>
+            <div id="dynamics-coupled-controls" class="details-body" hidden>
+            <div class="section-heading"><h2>KOPPLAD RÖRELSE</h2><span id="dynamics-state">Välj ett rörelseprov</span></div>
+            <label>Rörelseregel<select id="dynamics-mode"><option value="logic">Logik · 45 kopplade punkter</option><option value="field-grouped">Alla moln · gemensamma fält</option><option value="field-direct">Alla moln · varje par direkt</option></select></label>
+            <div class="row" id="dynamics-a-row"><label>Indata A<input id="dynamics-a" type="number" min="0" max="15" step="1" value="7"></label><label>Indata B<input id="dynamics-b" type="number" min="0" max="15" step="1" value="5"></label></div>
+            <div class="row"><label>Beräkningssteg<input id="dynamics-ticks" type="number" min="1" max="4096" step="1" value="2048"></label><label>Vinkelsteg, °<input id="dynamics-angle" type="number" min="1" max="15" step="1" value="1"></label></div>
+            <div class="row"><label>Koordinatupplösning<select id="dynamics-scale"><option>90</option><option>180</option><option selected>360</option></select></label><label>Avläsningsbrus, σ<select id="dynamics-noise"><option value="0">0 · Float32</option><option value="0.0001">0,0001</option><option value="0.001">0,001</option><option value="0.01">0,01</option></select></label></div>
+            <div class="row expert-action"><button id="dynamics-run-cpu" class="expert-action">KÖR · CPU</button><button id="dynamics-run-gpu" class="primary expert-action">KÖR · GPU</button></div>
+            <div class="row expert-action"><button id="dynamics-start-cpu" class="expert-action">KONTINUERLIG · CPU</button><button id="dynamics-start-gpu" class="primary expert-action">KONTINUERLIG · GPU</button></div>
+            <div class="row align-end"><label class="expert-action">Driftbudget, s<input id="dynamics-budget" type="number" min="1" max="600" value="300" step="1"></label><button id="dynamics-pause" disabled class="expert-action">PAUSA EFTER STEGET</button></div>
+            <p class="vector" id="dynamics-clock">Klockan startar på begäran. Fortsätter från senaste tillstånd.</p>
+            <div class="row"><button id="dynamics-step" class="expert-action">ETT RÖRELSESTEG</button><button id="dynamics-reset">ÅTERSTÄLL INDATA</button></div>
+            <button id="dynamics-compare" class="expert-action">JÄMFÖR DIREKT / GEMENSAMT FÄLT · GPU</button>
+            <div class="row"><button id="dynamics-cancel" disabled class="expert-action">AVBRYT</button><button id="dynamics-clear">VISA DATAMOLNET</button></div>
+            <p class="result" id="dynamics-result">Indata kodas i lägen. Kopplingarna ändrar fortsatt rörelse; svaret avläses ur slutpositionerna.</p>
+            <p class="vector" id="dynamics-selection">Klicka på en beräkningspunkt för dess läge och kopplingar.</p>
+            <p class="vector" id="dynamics-metrics">Inga beräkningssteg körda.</p>
+            <small>Motorn kör utan koppling till bildtakten. Koordinaterna i vyn kommer från det körda tillståndet. Logikprovet använder 360 vinkellägen; upplösningen styr koordinatavrundning. Datamolnets sparade innehåll hålls separat.</small>
+            </div>
+          </section>
+          <section class="tool-panel" id="tool-ai" data-panel="ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
+            <label class="expert-action">Neuronnät<select id="ai-kind"><option value="geometric" selected>Geometrisk modell</option><option value="scalable">Tidigare mönsterminne</option><option value="language">Tidigare språkprototyp</option><option value="legacy16">Klassiskt minne · 16 neuroner</option></select></label>
+            <section id="geometric-lab" class="details-body geometric-lab" hidden aria-label="Den gemensamma geometriska modellen">
+              <div class="section-heading"><h2>EN GEOMETRISK MODELL</h2><span id="geom-state" role="status" aria-live="polite">FÖRBEREDER</span></div>
+              <div id="geom-summary" class="geometric-facts" aria-label="Modellens mätvärden">
+                <section class="geometric-fact-section"><h3>Modell</h3><dl>
+                  <div class="geometric-fact"><dt title="Modell">Modell</dt><dd id="geom-fact-model">—</dd></div>
+                  <div class="geometric-fact"><dt title="Aktiva parametrar">Aktiva parametrar</dt><dd id="geom-fact-parameters">—</dd></div>
+                  <div class="geometric-fact"><dt title="Primära neuroner">Primära neuroner</dt><dd id="geom-fact-neurons">—</dd></div>
+                  <div class="geometric-fact"><dt title="FFN-enheter i AI-blocken">AI-FFN-enheter</dt><dd id="geom-fact-ai-units">—</dd></div>
+                  <div class="geometric-fact"><dt title="Dimensioner · block · FFN">Dimensioner · block · FFN</dt><dd id="geom-fact-shape">—</dd></div>
+                  <div class="geometric-fact"><dt title="AI-kontext">AI-kontext</dt><dd id="geom-fact-ai-context">—</dd></div>
+                  <div class="geometric-fact"><dt title="Grundnätets kontext">Grundnätets kontext</dt><dd id="geom-fact-base-context">—</dd></div>
+                  <div class="geometric-fact"><dt title="Behållna AI-steg">Behållna AI-steg</dt><dd id="geom-fact-ai-steps">—</dd></div>
+                  <div class="geometric-fact"><dt title="Behållna träningssteg i grundnätet">Grundnät · behållna steg</dt><dd id="geom-fact-base-steps">—</dd></div>
+                  <div class="geometric-fact"><dt title="Geometriska övergångar">Geometriska övergångar</dt><dd id="geom-fact-transitions">—</dd></div>
+                  <div class="geometric-fact"><dt title="Validerade och sparade förbättringar i samma tidsfönster sedan arbetsytan laddades">Gemensamt · förbättringar</dt><dd id="geom-fact-learning-total">0</dd></div>
+                </dl></section>
+                <section class="geometric-fact-section"><h3 id="geom-learning-heading">Lärande</h3><dl>
+                  <div class="geometric-fact"><dt title="Pass">Pass</dt><dd id="geom-fact-passes">—</dd></div>
+                  <div class="geometric-fact"><dt title="Förbättringar">Förbättringar</dt><dd id="geom-fact-improvements">—</dd></div>
+                  <div class="geometric-fact"><dt title="Försöksuppdateringar">Försöksuppdateringar</dt><dd id="geom-fact-attempted-updates">—</dd></div>
+                  <div class="geometric-fact"><dt title="Valideringsfel · före → nu">Valideringsfel · före → nu</dt><dd id="geom-fact-validation">—</dd></div>
+                  <div class="geometric-fact"><dt title="Historiskt kontrollfel">Historiskt kontrollfel</dt><dd id="geom-fact-ai-validation">—</dd></div>
+                  <div class="geometric-fact"><dt title="Bred kunskapskontroll">Bred kunskapskontroll</dt><dd id="geom-fact-ai-retention">—</dd></div>
+                  <div class="geometric-fact"><dt title="Historiskt kunskapsskydd">Historiskt kunskapsskydd</dt><dd id="geom-fact-retention">—</dd></div>
+                  <div class="geometric-fact"><dt title="Senaste lärförsök">Senaste lärförsök</dt><dd id="geom-fact-decision">—</dd></div>
+                  <div class="geometric-fact"><dt title="Kontroll · skyddade områden">Kontroll · skyddade områden</dt><dd id="geom-fact-protected">—</dd></div>
+                  <div class="geometric-fact"><dt title="Träningsexempel">Träningsexempel</dt><dd id="geom-fact-examples">—</dd></div>
+                  <div class="geometric-fact"><dt title="Aktuellt träningsurval">Träningsurval</dt><dd id="geom-fact-curriculum">—</dd></div>
+                  <div class="geometric-fact"><dt title="Nya verifierbara uppgifter · fasta förmågeprov">Nya uppgifter · prov</dt><dd id="geom-fact-discovery">—</dd></div>
+                  <div class="geometric-fact"><dt title="Kontrollfall · bred / historisk">Kontrollfall · bred / historisk</dt><dd id="geom-fact-validation-count">—</dd></div>
+                  <div class="geometric-fact"><dt title="Uppdatering">Uppdatering</dt><dd id="geom-fact-gradient">—</dd></div>
+                </dl></section>
+                <section class="geometric-fact-section"><h3>Områdesfel · kontroll / historiskt</h3><dl>
+                  <div class="geometric-fact"><dt title="Språk">Språk</dt><dd id="geom-fact-domain-language">—</dd></div>
+                  <div class="geometric-fact"><dt title="Aritmetik">Aritmetik</dt><dd id="geom-fact-domain-arithmetic">—</dd></div>
+                  <div class="geometric-fact"><dt title="Logik">Logik</dt><dd id="geom-fact-domain-logic">—</dd></div>
+                  <div class="geometric-fact"><dt title="Geometri">Geometri</dt><dd id="geom-fact-domain-geometry">—</dd></div>
+                  <div class="geometric-fact"><dt title="Vetenskap">Vetenskap</dt><dd id="geom-fact-domain-science">—</dd></div>
+                  <div class="geometric-fact"><dt title="Tillstånd">Tillstånd</dt><dd id="geom-fact-domain-state">—</dd></div>
+                  <div class="geometric-fact"><dt title="Eget material">Eget material</dt><dd id="geom-fact-domain-replay">—</dd></div>
+                </dl></section>
+                <section class="geometric-fact-section"><h3>Tillväxt</h3><dl>
+                  <div class="geometric-fact"><dt title="Prövade parametrar">Prövade parametrar</dt><dd id="geom-fact-growth-proposal">—</dd></div>
+                  <div class="geometric-fact"><dt title="Behållna parametrar">Behållna parametrar</dt><dd id="geom-fact-growth-retained">—</dd></div>
+                  <div class="geometric-fact"><dt title="Senaste tillväxtprov">Senaste tillväxtprov</dt><dd id="geom-fact-growth-status">—</dd></div>
+                  <div class="geometric-fact"><dt title="Kontrollfel / kandidatfel">Kontrollfel / kandidatfel</dt><dd id="geom-fact-growth-loss">—</dd></div>
+                  <div class="geometric-fact"><dt title="Tillväxt · skyddade områden">Tillväxt · skyddade områden</dt><dd id="geom-fact-growth-protected">—</dd></div>
+                  <div class="geometric-fact"><dt title="Tillväxt jämförs med">Tillväxt jämförs med</dt><dd id="geom-fact-growth-competitor">—</dd></div>
+                  <div class="geometric-fact"><dt title="AI-tillväxtprov">AI-tillväxtprov</dt><dd id="geom-fact-ai-growth-attempts">—</dd></div>
+                  <div class="geometric-fact"><dt title="Behållna AI-tillväxter">Behållna AI-tillväxter</dt><dd id="geom-fact-ai-growths">—</dd></div>
+                  <div class="geometric-fact"><dt title="Grundnätets verkliga tillväxtprov">Grundnät · tillväxtprov</dt><dd id="geom-fact-growth-attempts">—</dd></div>
+                  <div class="geometric-fact"><dt title="Grundnätets behållna tillväxter">Grundnät · tillväxter</dt><dd id="geom-fact-growths">—</dd></div>
+                </dl></section>
+                <section class="geometric-fact-section"><h3 id="geom-primary-heading">Grundnätets lärande</h3><dl>
+                  <div class="geometric-fact"><dt title="Slutförda prov i samma maskin">Grundnät · pass</dt><dd id="geom-fact-base-passes">—</dd></div>
+                  <div class="geometric-fact"><dt title="Validerade och sparade förbättringar">Grundnät · förbättringar</dt><dd id="geom-fact-base-improvements">—</dd></div>
+                  <div class="geometric-fact"><dt title="Grundnätets separata valideringsfel, före → nu">Grundnät · kontrollfel</dt><dd id="geom-fact-base-validation">—</dd></div>
+                  <div class="geometric-fact"><dt title="Skydd av grundnätets sex kunskapsområden">Grundnät · kunskapsskydd</dt><dd id="geom-fact-base-retention">—</dd></div>
+                  <div class="geometric-fact"><dt title="Tid för grundnätets senaste verkliga prov">Grundnät · senaste prov</dt><dd id="geom-fact-base-trial">—</dd></div>
+                </dl></section>
+                <section class="geometric-fact-section"><h3>Tider</h3><dl>
+                  <div class="geometric-fact"><dt title="Senaste hela pass">Senaste hela pass</dt><dd id="geom-fact-last-pass">—</dd></div>
+                  <div class="geometric-fact"><dt title="Förberedelse">Förberedelse</dt><dd id="geom-fact-preparation">—</dd></div>
+                  <div class="geometric-fact"><dt title="Arbete / kontroll">Arbete / kontroll</dt><dd id="geom-fact-compute">—</dd></div>
+                  <div class="geometric-fact"><dt title="Sparning / visning">Sparning / visning</dt><dd id="geom-fact-checkpoint">—</dd></div>
+                  <div class="geometric-fact"><dt title="Senaste prov">Senaste prov</dt><dd id="geom-fact-last-trial">—</dd></div>
+                  <div class="geometric-fact"><dt title="Koordinatläsning">Koordinatläsning</dt><dd id="geom-fact-coordinate-read">—</dd></div>
+                  <div class="geometric-fact"><dt title="Koordinatskrivning / kontroll">Koordinatskrivning / kontroll</dt><dd id="geom-fact-coordinate-write">—</dd></div>
+                  <div class="geometric-fact"><dt title="Neuralt arbete">Neuralt arbete</dt><dd id="geom-fact-neural">—</dd></div>
+                  <div class="geometric-fact"><dt title="Validering · ingår i arbete">Validering · ingår i arbete</dt><dd id="geom-fact-validation-time">—</dd></div>
+                </dl></section>
+                <section class="geometric-fact-section"><h3>Minne och geometri</h3><dl>
+                  <div class="geometric-fact"><dt title="Modellens geometri">Modellens geometri</dt><dd id="geom-fact-geometry">—</dd></div>
+                  <div class="geometric-fact"><dt title="Uppskattad buffertbudget, inte processens RAM">Uppskattad buffertbudget</dt><dd id="geom-fact-working-budget">—</dd></div>
+                  <div class="geometric-fact"><dt title="Övningsminne">Övningsminne</dt><dd id="geom-fact-replay">—</dd></div>
+                  <div class="geometric-fact"><dt title="Sparad modellfil">Sparad modellfil</dt><dd id="geom-fact-file">—</dd></div>
+                  <div class="geometric-fact"><dt title="Geometrisk kodning">Geometrisk kodning</dt><dd id="geom-fact-encoding">—</dd></div>
+                  <div class="geometric-fact"><dt title="Bit per axel / punkt">Bit per axel / punkt</dt><dd id="geom-fact-bits">—</dd></div>
+                  <div class="geometric-fact"><dt title="Matrisadressrymd">Matrisadressrymd</dt><dd id="geom-fact-matrix">—</dd></div>
+                  <div class="geometric-fact"><dt title="Klot">Klot</dt><dd id="geom-fact-cloud">—</dd></div>
+                  <div class="geometric-fact"><dt title="Matrisens faktorrang">Matrisens faktorrang</dt><dd id="geom-fact-matrix-rank">—</dd></div>
+                  <div class="geometric-fact"><dt title="Oberoende faktorplatser">Oberoende faktorplatser</dt><dd id="geom-fact-factor-slots">—</dd></div>
+                  <div class="geometric-fact"><dt title="Allokerade sidor">Allokerade sidor</dt><dd id="geom-fact-pages">—</dd></div>
+                  <div class="geometric-fact"><dt title="Packad matrisgeometri">Packad matrisgeometri</dt><dd id="geom-fact-packed">—</dd></div>
+                  <div class="geometric-fact"><dt title="AI-projektionernas rang">AI-projektionernas rang</dt><dd id="geom-fact-ai-rank">—</dd></div>
+                  <div class="geometric-fact"><dt title="Träningsbara faktorvärden">Träningsbara faktorvärden</dt><dd id="geom-fact-trainable-factors">—</dd></div>
+                  <div class="geometric-fact"><dt title="Prövade faktorpar i AI-projektionerna">Prövade faktorpar</dt><dd id="geom-fact-factor-tested">—</dd></div>
+                  <div class="geometric-fact"><dt title="Sparade faktorprov">Sparade faktorprov</dt><dd id="geom-fact-factor-kept">—</dd></div>
+                  <div class="geometric-fact"><dt title="Senast ändrade koefficienter och matrisvärden">Ändrat i senaste prov</dt><dd id="geom-fact-factor-changes">—</dd></div>
+                  <div class="geometric-fact"><dt title="Härledda parametrar">Härledda parametrar</dt><dd id="geom-fact-derived-parameters">—</dd></div>
+                  <div class="geometric-fact"><dt title="Vikter och bias">Vikter och bias</dt><dd id="geom-fact-factor-learning">—</dd></div>
+                  <div class="geometric-fact"><dt title="Primär minnesreserv">Primär minnesreserv</dt><dd id="geom-fact-reserve">—</dd></div>
+                  <div class="geometric-fact"><dt title="Längre sammanhang">Längre sammanhang</dt><dd id="geom-fact-context-reserve">—</dd></div>
+                </dl></section>
+                <section class="geometric-fact-section"><h3>Gästprogram</h3><dl>
+                  <div class="geometric-fact"><dt title="Slutförda instruktioner">Slutförda instruktioner</dt><dd id="geom-fact-instructions">—</dd></div>
+                  <div class="geometric-fact"><dt title="Bildrutor">Bildrutor</dt><dd id="geom-fact-guest-frames">—</dd></div>
+                  <div class="geometric-fact"><dt title="Stopporsak">Stopporsak</dt><dd id="geom-fact-stop-reason">—</dd></div>
+                </dl></section>
+                <small class="geometric-fact-note">Reserverade matrisadresser räknas inte som tränade parametrar.</small>
+              </div>
+              <p id="geom-growth-result" class="vector" aria-live="polite">Tillväxt prövas inom samma modell.</p>
+              <p id="geom-capacity-details" class="vector" title="Fördelning av kodade 16-bitarsord, inte processens RAM."></p>
+              <small id="geom-cost-comparison">Jämförelse mot vanlig implementation: ännu inte uppmätt. Effekt och VRAM mäts inte här.</small>
+              <label for="geom-material">Lär modellen</label>
+              <textarea id="geom-material" rows="4" maxlength="4096" spellcheck="false" placeholder="Lägg till text eller en kodad övning i samma modell." aria-describedby="geom-material-status"></textarea>
+              <button id="geom-add" class="primary">LÄGG TILL</button>
+              <label class="check" title="Ett lokalt lärarsvar per vanligt AI-pass och alla tolv vid riktade faktorprov. Valet gäller från nästa pass."><input type="checkbox" id="geom-qwen4" checked>Träna på 12 Qwen4-svar</label>
+              <label class="check" title="Sex lokala svar per vanligt pass. Vid riktade faktorprov med Qwen4 ryms ett extra svar åt gången. Valet gäller från nästa pass."><input type="checkbox" id="geom-chatgpt" checked>Träna på 102 ChatGPT-svar</label>
+              <p id="geom-material-status" class="vector" role="status" aria-live="polite">Nytt material förs in mellan träningspassen och sparas tillsammans med geometrin.</p>
+              <button id="geom-doom-load">KÖR DOOM I MODELLEN</button>
+              <button id="geom-doom-unload" hidden>STÄNG SPELET · BEHÅLL LÄRANDET</button>
+              <button id="geom-doom-ai" hidden>LÅT SAMMA AI SPELA DOOM</button>
+              <label id="geom-doom-clock-label" for="geom-doom-clock" hidden>Doomhastighet</label>
+              <select id="geom-doom-clock" hidden title="Snabb träning används när AI:n spelar. Manuell styrning växlar tillbaka till vanligt spel."><option value="realtime">Vanligt spel</option><option value="training">Snabb träning</option></select>
+              <output id="geom-doom-ai-status" class="vector" role="status"></output>
+              <small>Öppna eller stäng spelet medan maskinen arbetar. Nytt material tas emot under tiden. STARTA/PAUSA styr hela maskinen; lärda vikter och övningar finns kvar när spelet stängs.</small>
+              <output id="geom-guest-console" class="vector" role="log" aria-label="Gästprogrammets konsol"></output>
+              <details class="tool-details geometric-probe"><summary>Prova modellen</summary><div class="details-body">
+                <label for="geom-probe">Text eller kodad indata</label><input id="geom-probe" maxlength="512" value="hej " spellcheck="false">
+                <button id="geom-predict">PROVA</button>
+                <output id="geom-answer" class="geometric-answer" aria-live="polite">Modellens beräknade svar visas här.</output>
+              </div></details>
+              <details class="tool-details geometric-point-editor"><summary>Punktens XYZ-läge</summary><div class="details-body">
+                <small>Läs en punkt eller flytta den i klotets lokala volym. Giltiga ändringar sparas i samma modell.</small>
+                <div class="row"><label>Punkt<input id="geom-point-id" type="number" min="0" step="1" placeholder="Vald punkt eller 0"></label><button id="geom-point-read">LÄS XYZ</button></div>
+                <div class="row"><label>X<input id="geom-point-x" type="number" min="-1" max="1" step="any" value="0"></label><label>Y<input id="geom-point-y" type="number" min="-1" max="1" step="any" value="0"></label><label>Z<input id="geom-point-z" type="number" min="-1" max="1" step="any" value="0"></label></div>
+                <button id="geom-point-write">SPARA XYZ-LÄGE</button>
+                <p id="geom-point-result" class="vector" role="status" aria-live="polite">XYZ-volym · 12 bit per axel. Reglagen är tillgängliga när modellen är pausad.</p>
+              </div></details>
+              <details class="tool-details geometric-program expert-action"><summary>Program i samma modell</summary><div class="details-body">
+                <small>Begränsat RV32I-prov i modellens koordinatminne. Exemplet summerar 1–12, skriver och läser svaret i 1 KiB RAM och stannar vid EBREAK. Högst 4 096 instruktioner per tryck.</small>
+                <label for="geom-program">32-bitars instruktionsord i hex</label>
+                <textarea id="geom-program" rows="4" maxlength="4096" spellcheck="false" aria-describedby="geom-program-result">00100093 00d00113 00000513 10000193
+00150533 00a1a023 0001a203 00108093
+fe20c8e3 00100073</textarea>
+                <button id="geom-program-run">KÖR PROGRAM I MODELLEN</button>
+                <small>Doom använder samma geometriska maskin och STARTA/PAUSA. Klicka på spelbilden för tangentbordet. Pilar eller WASD: rörelse · Ctrl: skjut · mellanslag: öppna.</small>
+                <output id="geom-program-result" class="vector" role="status" aria-live="polite">Inget program installerat. Ett tryck använder samma modell och sparade övningsminne.</output>
+              </div></details>
+              <small>Experimentell modell. Vikter och beräkningstillstånd avläses ur samma nio klots koordinater. CPU:n utför de geometriska uppdateringarna. Tidigare modeller finns kvar under Avancerat.</small>
+            </section>
+            <div id="ai-language-controls" class="details-body" hidden>
+              <div class="section-heading"><h2>SAMMA GEOMETRISKA MODELL</h2><span id="lang-state">FÖRBEREDER</span></div>
+              <section class="omni-material-block primary-only" aria-label="Lär den gemensamma modellen">
+                <p id="omni-model" class="omni-model" aria-live="polite">Neuroner och kopplingar följer modellen.</p>
+                <label for="omni-material">Lär modellen</label>
+                <textarea id="omni-material" rows="4" maxlength="4096" spellcheck="false" placeholder="Skriv eller klistra in något att lära." aria-describedby="omni-status"></textarea>
+                <button id="omni-add" class="primary">LÄGG TILL</button>
+                <p id="omni-status" role="status" aria-live="polite">Starta och fortsätt från modellens senaste tillstånd. Nytt material läggs till i samma inlärning.</p>
+              </section>
+              <small class="expert-action">Nätets neuroner och in-/utdata är adresser i samma klot som resten av systemet. Träningen använder en fryst fångst av deras lägen och rörelse; visningen kan fortsätta i 60 Hz.</small>
+              <div class="row expert-action"><label>Kunskapsuppgifter<select id="lang-curriculum"><option value="omni" selected>Gemensam modell</option><option value="text">Text · nästa tecken</option><option value="relations">Geometriska relationer</option><option value="logic">Logiska uppgifter</option><option value="mixed">Blandade uppgifter</option></select></label><button id="lang-load-curriculum">BYGG ÖVNINGSNÄT</button></div>
+              <small class="expert-action">Diagnostiska prov kan välja en avgränsad uppgift. Den gemensamma modellen fortsätter utan att dessa reglage används.</small>
+              <div class="row expert-action"><label>Inre neuroner<select id="lang-neurons"><option>8</option><option selected>16</option><option>32</option><option>64</option><option>128</option><option>256</option><option>512</option><option>1024</option></select></label><button id="lang-build">BYGG NÄT</button><button id="lang-preset">FYLL PROVTEXT</button></div>
+              <div class="row expert-action"><button id="lang-exercises">BYGG SVENSKT ÖVNINGSNÄT</button></div>
+              <details class="tool-details expert-action"><summary>Övningsdata · träning / validering / slutprov</summary><div class="details-body">
+                <label>Träning<textarea id="lang-train-text" maxlength="32768" spellcheck="false" aria-label="Träningsdata: text eller strukturerade uppgifter"></textarea></label>
+                <label>Validering<textarea id="lang-validation-text" maxlength="16384" spellcheck="false" aria-label="Separata valideringsdata för val av tillväxt"></textarea></label>
+                <label>Slutprov<textarea id="lang-test-text" maxlength="16384" spellcheck="false" aria-label="Separat slutprov som inte styr träningen"></textarea></label>
+                <small>Träningen använder bara träningsdata. Validering väljer mellan fortsatt träning och tillväxt. Slutprovet visas på begäran och styr inga viktuppdateringar.</small>
+              </div></details>
+              <div class="row expert-action"><label>Träningssteg<input id="lang-updates" type="number" min="1" max="2000" value="1500" step="1"></label><label>Lärhastighet<input id="lang-rate" type="number" min="0.001" max="1" value="0.35" step="0.01"></label><label>Driftbudget, s<input id="lang-budget" type="number" min="1" max="30" value="10" step="1"></label></div>
+              <label class="check expert-action"><input id="lang-auto-grow" type="checkbox" checked>Pröva en tillväxt efter träning</label>
+              <div class="row expert-action"><button id="lang-train" class="primary">TRÄNA · CPU</button><button id="lang-grow">PRÖVA TILLVÄXT · CPU</button></div>
+              <small class="expert-action">Tillväxtprovet prövar 16 nya neuroner och jämför högst 500 lika träningssteg per kontroll och kandidat.</small>
+              <div class="row expert-action"><button id="lang-evaluate">MÄT SLUTPROV · CPU</button><button id="lang-cancel" disabled>AVBRYT</button></div>
+              <details class="tool-details expert-action" open><summary>Kontinuerlig träning · verifierad tillväxt</summary><div class="details-body">
+                <div class="row"><label class="expert-action" title="0 = tills paus">Körbudget, s<input id="lang-service-budget" type="number" min="0" max="600" value="60" step="1"></label><label>Nya neuroner per prov<select id="lang-service-add"><option selected>16</option><option>32</option></select></label></div>
+                <div class="row expert-action"><button id="lang-service-start" class="primary expert-action">STARTA LÄRANDE · CPU</button><button id="lang-service-pause" disabled class="expert-action">PAUSA EFTER PASS</button></div>
+                <p class="vector" id="lang-service-status">Väntar på start.</p>
+                <small>0 s fortsätter träna tills du pausar. Vid utebliven vinst prövas ny träningsordning och varierad lärhastighet; bara validerade förbättringar ersätter den rullande checkpointen. Felaktiga indata eller lagringsproblem behöver rättas innan träningen kan fortsätta. Positiv budget har högst 64 pass och åtta checkpointfiler. Varje pass är begränsat; högst 1 024 neuroner. Slutprovet styr aldrig träningen. Klotens visning följer 60 Hz-målet; bildrutor är inte träningssteg. Att lämna vyn pausar arbetet.</small>
+              </div></details>
+              <details class="tool-details omni-probe"><summary>Prova modellen</summary><div class="details-body">
+                <label><span id="lang-prompt-label">Indata</span><input id="lang-prompt" maxlength="512" value="hej " spellcheck="false" aria-label="Indata till den gemensamma modellen"></label>
+                <div class="row"><label class="expert-action"><span id="lang-length-label">Nya tecken</span><input id="lang-length" type="number" min="1" max="256" value="80" step="1"></label><button id="lang-generate">PROVA</button></div>
+                <textarea id="lang-output" readonly aria-label="Nätets beräknade svar"></textarea>
+              </div></details>
+              <p class="result" id="lang-result">Modellen förbereds. Du fortsätter från samma tillstånd.</p>
+              <p class="vector expert-action" id="lang-metrics">Modell, arbetsminne och filstorlek mäts separat.</p>
+              <details class="tool-details"><summary>Modell och sparning</summary><div class="details-body">
+                <label>Modellnamn<input id="lang-model-name" maxlength="64" value="Mitt geometriska nät" aria-label="Namn på sparad modell"></label>
+                <div class="row"><button id="lang-save">SPARA KOPIA</button><button id="lang-list">VISA SPARADE</button></div>
+                <div class="row"><select id="lang-saved" aria-label="Sparade modeller"><option value="">Välj Visa sparade</option></select><button id="lang-load">LADDA MODELL</button></div>
+                <p class="vector" id="lang-storage">Ingen modellfil sparad. Högst 1 MiB per fil.</p>
+              </div></details>
+              <small class="expert-action">Experimentellt nät med begränsad kontext. Modellfilen innehåller lärda parametrar och nödvändigt tillstånd; vybuffertar och härledda viktmatriser ingår inte.</small>
+            </div>
+            <div id="ai-scalable-controls" class="details-body expert-action">
+              <div class="section-heading"><h2>NEURONER · LÄRDA VIKTER</h2><span id="neural-state">OTRÄNAT</span></div>
+              <small>Tre aktiveringslägen − / 0 / +. Vikter lärs som geometriska faktorer och kopplar neuroner inom och mellan kloten.</small>
+              <div class="row"><label>Neuroner<select id="neural-neurons"><option>64</option><option>256</option><option>1024</option><option selected>2048</option></select></label><button id="neural-build">BYGG NÄT</button><button id="neural-reset">NOLLSTÄLL</button></div>
+              <details class="tool-details"><summary>Träningsmönster · − / 0 / +</summary><div class="details-body">
+                <button id="neural-preset">FYLL TRE PROVMÖNSTER</button>
+                <textarea id="neural-patterns" maxlength="131072" spellcheck="false" aria-label="Träningsmönster med ett tecken per neuron"></textarea>
+                <small>Varje rad innehåller ett läge per neuron. Varje träningsomgång lägger till faktorer; högst 32 faktorer totalt.</small>
+              </div></details>
+              <div class="row expert-action"><button id="neural-train-cpu" class="expert-action">TRÄNA · CPU</button><button id="neural-train-gpu" class="primary expert-action">TRÄNA · GPU</button></div>
+              <div class="row"><label>Störning<input id="neural-noise" type="number" min="0" max="100" value="10" step="1"></label><button id="neural-disturb">STÖR FÖRSTA MÖNSTRET</button></div>
+              <details class="tool-details"><summary>Fullständig indatatext</summary><div class="details-body"><textarea id="neural-input" maxlength="8192" spellcheck="false" aria-label="Indatamönster med ett tecken per neuron"></textarea></div></details>
+              <div class="row"><label>Första neuron i förhandsvyn<input id="neural-preview-start" type="number" min="0" step="64" value="0"></label><label>Visat lager<select id="neural-layer"><option value="-1">Neurontillstånd</option></select></label></div>
+              <div class="neural-preview"><div><small>INDATA · KLICKA FÖR − / 0 / +</small><div class="neural-grid" id="neural-input-grid"></div></div><div><small>AVLÄST UR GEOMETRIN</small><div class="neural-grid output" id="neural-output-grid"></div></div></div>
+              <div class="row"><label>Nätsvep<input id="neural-sweeps" type="number" min="1" max="16" value="4" step="1"></label><label>Tröskel<input id="neural-threshold" type="number" min="0" max="64" value="0" step="1"></label></div>
+              <div class="row expert-action"><button id="neural-recall-cpu" class="expert-action">ÅTERKALLA · CPU</button><button id="neural-recall-gpu" class="primary expert-action">ÅTERKALLA · GPU</button></div>
+              <div class="row expert-action"><button id="neural-start-cpu" class="expert-action">STARTA AI · CPU</button><button id="neural-start-gpu" class="primary expert-action">STARTA AI · GPU</button></div>
+              <div class="row"><label class="expert-action" title="0 = tills paus">Driftbudget, s<input id="neural-budget" type="number" min="0" max="60" value="10" step="1"></label><button id="neural-pause" disabled class="expert-action">PAUSA AI</button></div>
+              <details class="tool-details"><summary>Inspektera en lärd koppling</summary><div class="details-body">
+                <div class="row"><label>Från neuron<input id="neural-weight-row" type="number" min="0" value="0" step="1"></label><label>Till neuron<input id="neural-weight-column" type="number" min="0" value="1" step="1"></label></div>
+                <button id="neural-weight-query">LÄS VIKT</button><p class="vector" id="neural-weight-result">Välj två neuroner för att härleda deras vikt.</p>
+              </div></details>
+              <p class="result" id="neural-result">Träna nätet innan återkallning.</p>
+              <p class="vector" id="neural-metrics">Ingen inlärning startad.</p>
+              <details class="tool-details"><summary>Spara och återladda mönsterminne</summary><div class="details-body">
+                <label>Modellnamn<input id="neural-model-name" maxlength="64" value="Mitt mönsterminne" aria-label="Namn på sparat neuralt mönsterminne"></label>
+                <div class="row"><button id="neural-save">SPARA MODELL</button><button id="neural-list">VISA SPARADE</button></div>
+                <div class="row"><select id="neural-saved" aria-label="Sparade neurala mönsterminnen"><option value="">Välj Visa sparade</option></select><button id="neural-load">LADDA MODELL</button></div>
+                <p class="vector" id="neural-storage">Ingen modellfil sparad. Faktor- och neuronkoder packas kompakt; vy och härledda matriser ingår inte.</p>
+              </div></details>
+              <small>STARTA AI behandlar nya indata och väntar när kön är tom. Klotens bärarrörelse fortsätter under driftbudgeten; rörelse är inte extra inlärning. Modellen och dess faktorvikter finns i denna session.</small>
+            </div>
+            <div id="ai-legacy-controls" class="details-body expert-action" hidden>
+            <div class="section-heading"><h2>AI · NEURALT MINNE</h2><span id="ai-state">OTRÄNAT</span></div>
+            <small>16 neuroner och en 16×16 viktmatris i molnets lägen. Nätet lär mönster och återkallar dem från störda indata.</small>
+            <label>Träning · ett 16-bitars mönster per rad<textarea id="ai-patterns" maxlength="2048" spellcheck="false" aria-label="Träningsmönster med sexton nollor eller ettor per rad">0000000011111111
+0000111100001111
+0011001100110011</textarea></label>
+            <div class="row expert-action"><button id="ai-train-cpu" class="expert-action">TRÄNA · CPU</button><button id="ai-train-gpu" class="primary expert-action">TRÄNA · GPU</button></div>
+            <label>Indata · klicka för att ändra celler<input id="ai-input" value="1000000011111111" maxlength="16" spellcheck="false" aria-label="Sexton bitar att återkalla"></label>
+            <div class="ai-patterns"><div><small>INDATA</small><div class="ai-grid" id="ai-input-grid" aria-label="Redigera fyra gånger fyra indataceller"></div></div><div><small>AVLÄST UR MOLNET</small><div class="ai-grid output" id="ai-output-grid" aria-label="Återkallat mönster från geometrin"></div></div></div>
+            <div class="row expert-action"><button id="ai-recall-cpu" class="expert-action">ÅTERKALLA · CPU</button><button id="ai-recall-gpu" class="primary expert-action">ÅTERKALLA · GPU</button></div>
+            <div class="row expert-action"><button id="ai-start" class="primary expert-action">STARTA AI · GPU</button><button id="ai-pause" disabled class="expert-action">PAUSA AI</button></div>
+            <div class="row align-end"><label class="expert-action">Driftbudget, s<input id="ai-budget" type="number" min="1" max="600" value="300" step="1"></label><button id="ai-reset">NOLLSTÄLL MODELL</button></div>
+            <p class="result" id="ai-result">Träna nätet med exempel. Återkallningen använder de lärda kopplingarna.</p>
+            <p class="vector" id="ai-metrics">Ingen inlärning startad.</p>
+            <small>STARTA AI behåller modellen och behandlar nya indata medan vyn är aktiv. Tom kö väntar utan nya beräkningar. Detta är ett litet associativt neuralt nät; en språkmodell kräver fortsatt utveckling.</small>
+            </div>
+          </section>
+          <section class="tool-panel" id="tool-point" data-panel="point" role="tabpanel" aria-labelledby="tab-point">
+            <div class="section-heading"><h2>BYGG EN RELATION</h2><span id="cloud-label">Moln 1 · punkt 1</span></div>
+            <div class="row"><label>Vald punkt<input id="selection" type="number" min="0" value="0" step="1"></label><div class="selected-value"><small>FAS / HASTIGHET</small><p id="symbol-label">—</p></div></div>
+            <div class="row"><label>Fassymbol<input id="phase" type="number" min="0" value="0" step="1"></label><label>Hastighet<select id="rate"><option value="0">−1,5 rad/s</option><option value="1">−0,5 rad/s</option><option value="2">+0,5 rad/s</option><option value="3">+1,5 rad/s</option></select></label></div>
+            <button id="edit" class="primary">SKRIV RELATION</button>
+            <div class="row align-end"><label>Bärarrotation, rad/s<input id="carrier" type="number" min="-4" max="4" step="0.05" value="0.12"></label><button id="duplicate">DELA → NÄSTA</button></div>
+            <p class="vector" id="relation-info">—</p>
+            <div class="row align-end"><label>Jämför med punkt<input id="pair-target" type="number" min="0" value="2048" step="1"></label><small>Härleds ur samma koordinatobservation.</small></div>
+            <p class="vector" id="pair-info">—</p>
+            <details class="tool-details" id="motion-settings" open><summary>Klotets rörelse · X / Y / Z</summary><div class="details-body">
+              <small id="motion-scope">Egen rotation och omlopp runt mittklotet. Punkterna har dessutom egna fashastigheter.</small>
+              <div class="row"><label>Rotation X<input id="spin-x" type="number" min="-2" max="2" step="0.01"></label><label>Y<input id="spin-y" type="number" min="-2" max="2" step="0.01"></label><label>Z<input id="spin-z" type="number" min="-2" max="2" step="0.01"></label></div>
+              <div class="row"><label>Omlopp X<input id="orbit-x" type="number" min="-2" max="2" step="0.01"></label><label>Y<input id="orbit-y" type="number" min="-2" max="2" step="0.01"></label><label>Z<input id="orbit-z" type="number" min="-2" max="2" step="0.01"></label></div>
+              <button id="apply-motion">SÄTT KLOTETS RÖRELSE · rad/s</button>
+            </div></details>
+            <details class="tool-details"><summary>Avläsning och reversibla steg</summary><div class="details-body">
+              <div class="row align-end"><label>Positionsbrus, σ<select id="noise"><option value="0">0 · Float32</option><option value="0.001">0,001</option><option value="0.01" selected>0,01</option><option value="0.1">0,1</option></select></label><button id="read">LÄS &amp; KONTROLLERA</button></div>
+              <p class="result" id="read-result">Välj Läs för att kontrollera återlästa symboler.</p>
+              <div class="row"><button id="step-forward">MOLNET +1</button><button id="step-back">MOLNET −1</button></div>
+              <small>Två Float32-observationer, 0,25 s isär. +1 följt av −1 återställer fassymbolerna exakt. Provet körs på CPU.</small>
+            </div></details>
+          </section>
+
+          <section class="tool-panel" id="tool-data" data-panel="data" role="tabpanel" aria-labelledby="tab-data" hidden>
+            <div id="data-workbench">
+              <div class="section-heading"><h2>DATA I MOLNET</h2><span>UTF-8 / BYTE</span></div>
+              <div class="row"><label>Datamoln<select id="payload-cloud"></select></label><label>Format<select id="payload-format"><option value="utf8">Text · UTF-8</option><option value="hex">Byte · hex</option></select></label><label>Läsbrus, σ<select id="payload-noise"><option value="0">0 · Float32</option><option value="0.001">0,001</option><option value="0.01">0,01</option><option value="0.1">0,1</option></select></label></div>
+              <label>Indata<textarea id="payload-input" maxlength="32768" spellcheck="false" aria-label="Text eller hexadecimaldata att lagra i molnet">Hej från Gold Goblins! Åäö ♒</textarea></label>
+              <small id="payload-capacity">—</small>
+              <div class="row"><button id="write-data" class="primary">SKRIV</button><button id="read-data">LÄS GEOMETRIN</button></div>
+              <p class="result" id="payload-status">Skriv ersätter innehållet i valt moln.</p>
+              <label>Återläst innehåll<textarea id="payload-output" readonly aria-label="Data återlästa från geometrin" placeholder="Återläst innehåll visas här."></textarea></label>
+              <details><summary>Om dataramen</summary><small>Längd och CRC32 lagras i samma punkter som innehållet. Avläsning använder observerad geometri. CRC32 kontrollerar oavsiktlig korruption.</small></details>
+            </div>
+          </section>
+
+          <section class="tool-panel" id="tool-program" data-panel="program" role="tabpanel" aria-labelledby="tab-program" hidden>
+            <div class="section-heading"><h2>PROGRAM MELLAN MOLN</h2><span>HÖGST 64 STEG</span></div>
+            <label>Operation · källa · mål<textarea id="program-input" spellcheck="false" aria-label="ADD, SUB eller XOR följt av två molnnummer">ADD 1 2</textarea></label>
+            <div class="row expert-action"><button id="run-program" class="primary expert-action">KÖR · CPU</button><button id="undo-program" disabled class="expert-action">BAKLÄNGES</button></div>
+            <div class="row expert-action"><button id="gpu-run" class="primary expert-action">KÖR · GPU + SYNK</button><button id="gpu-cancel" disabled class="expert-action">AVBRYT GPU</button></div>
+            <div class="row"><button id="gpu-release" disabled class="expert-action">FRIGÖR GPU</button><small>CPU-kopian behålls</small></div>
+            <p class="result" id="gpu-state">GPU körs endast på begäran. Samma program och molndata används.</p>
+            <details><summary>GPU-minne och faktiska tider</summary><p class="result" id="gpu-result">Verifierade arbetsdata behålls på GPU:n mellan program. Varje körning läser tillbaka resultatet och synkar CPU-kopian för 3D-vyn. Nästa program återanvänder bufferten när innehållet stämmer. Frigörs vid inaktivitet, dolt fönster eller FRIGÖR GPU.</p><small>Lokalt installerad Chromium används när den inbyggda vyn saknar WebGPU-adapter. GPU-tid, överföring och startkostnad hålls isär. SHA-256 för Merkle-paket finns under MERKLE.</small></details>
+            <button id="demo-compute" class="expert-action">PROVA 7 + 5 = 12 OCH BAKÅT</button>
+            <p class="result" id="compute-result">Programmet arbetar på molnens råsymboler. Kör baklänges för att återställa textens ram och kontrollsumma.</p>
+            <details><summary>Syntax och exempel</summary><small>ADD 1 2 betyder moln 2 ← moln 2 + moln 1. ADD/SUB räknar modulo symbolstorleken; XOR är sin egen invers. Exemplet skriver 7 och 5 i första punkten i moln 1 och 2. Ingen beräkning eller sparning startar automatiskt.</small></details>
+            <details class="tool-details"><summary>Mät mot packade tal</summary><div class="details-body"><button id="bench-compute" class="expert-action">KÖR CPU-PROV</button><p class="result" id="bench-result">Samma ADD/SUB-arbete jämförs med en packad Uint16-array. Konstruktion och avläsning mäts separat.</p></div></details>
+          </section>
+
+          <section class="tool-panel" id="tool-merkle" data-panel="merkle" role="tabpanel" aria-labelledby="tab-merkle" hidden>
+            <div class="section-heading"><h2>MERKLE · DATAARKIV</h2><span>LOKALT</span></div>
+            <div class="row"><button id="pack" class="expert-action">PACKA MOLN</button><button id="restore">ÅTERSKAPA</button></div>
+            <div class="row expert-action"><button id="pack-gpu" class="primary expert-action">PACKA · GPU</button><button id="hash-cancel" disabled class="expert-action">AVBRYT</button><button id="hash-release" disabled class="expert-action">FRIGÖR GPU</button></div>
+            <p class="result" id="hash-state">SHA-256 på begäran · samma innehållsadresser som vanlig packning.</p>
+            <details><summary>GPU-hash · faktiska tider</summary><p class="result" id="hash-result">Innehåll och manifest hashas på GPU:n. Alla resultat kontrolleras även med WebCrypto och den lokala SHA-256-referensen. Serialisering, uppladdning och återläsning kostar fortfarande tid och minne.</p></details>
+            <div class="pack-reuse-row"><small id="pack-cache-size">Återbruk ej tillgängligt</small><button id="clear-pack-cache" disabled>TÖM ÅTERBRUK</button></div>
+            <p class="result" id="pack-summary">Ingen packning mätt ännu. Oförändrade verifierade noder kan återanvändas.</p>
+            <details class="pack-measurements"><summary>Packning · total tid</summary><div class="section-heading"><h2>VÄGGTID · ms</h2><strong id="pack-total-value">—</strong></div><svg id="pack-total-chart" viewBox="0 0 300 48" preserveAspectRatio="none" role="img" aria-label="Total väggtid för slutförda packningar"><path class="chart-grid" d="M0 12H300 M0 24H300 M0 36H300"/><path class="chart-series" data-series="primary" d=""/></svg><small id="pack-total-note">Endast slutförda packningar. Ingen automatisk provkörning.</small><small class="pack-measurement-scope">Inklusive väntan och arkivarbete. Återbruksstorleken räknar serialiserade nycklar/adresser och senast behållet paket; JS-objekt och övrigt arbetsminne tillkommer.</small></details>
+            <p class="hash" id="root-hash">Ingen rot skapad.</p>
+            <p class="result" id="merkle-result">Gemensam geometri och packade symboler återskapar samma Merkle-innehåll.</p>
+            <div class="row"><button id="save-local" class="primary">SPARA LOKALT</button><button id="list-local">VISA SPARADE</button></div>
+            <div class="row align-end"><label>Sparat molnpaket<select id="stored-roots"><option value="">Välj Visa sparade</option></select></label><button id="load-local">LADDA</button></div>
+            <p class="result" id="storage-result">Verifierade paket sparas i programmets lokala datalager. Högst 32 paket; tidigare versioner raderas inte automatiskt.</p>
+            <details><summary>Kopiera / klistra in paket</summary><div class="details-body"><textarea id="bundle" spellcheck="false" aria-label="Merkle-paket i JSON. Klistra in och välj Återskapa."></textarea><small>Packning hålls i arbetsminnet tills du sparar. Paketet innehåller referenserna och innehållet som krävs för återställning.</small></div></details>
+          </section>
+        </div>
+      </aside>
+    </section>
+
+    <section class="telemetry" aria-label="Uppmätt aktivitet">
+      <article class="chart-card"><header><h2>BILDER/s</h2><small class="chart-scale" id="frame-scale" title="Dynamisk skala med dämpad anpassning">0–60</small><strong id="frame-value">—</strong></header><svg id="frame-chart" viewBox="0 0 300 48" preserveAspectRatio="none" role="img" aria-label="Uppmätt bilduppdatering"><path class="chart-grid" d="M0 12H300 M0 24H300 M0 36H300"/><path class="chart-series" data-series="primary" d=""/></svg><small id="frame-note">1 s snitt · kurva senaste 3 s</small></article>
+      <article class="chart-card"><header><h2>BILDTID · JS ms</h2><small class="chart-scale" id="time-scale" title="Dynamisk ms-skala med dämpad anpassning">0–1</small><strong id="time-value">—</strong></header><svg id="time-chart" viewBox="0 0 300 48" preserveAspectRatio="none" role="img" aria-label="Uppmätt JavaScript-bildtid"><path class="chart-grid" d="M0 12H300 M0 24H300 M0 36H300"/><path class="chart-series" data-series="primary" d=""/></svg><small id="time-note">1 s snitt · JS + WebGL-inlämning</small></article>
+      <article class="chart-card" title="Förfluten tid per slutfört jobb, inklusive validering och väntan. Kurvan binder ihop jobben vid deras verkliga sluttider; den visar inte kontinuerlig CPU-belastning."><header><h2>JOBBTID · ms</h2><small class="chart-scale" id="work-scale" title="Dynamisk ms-skala med dämpad anpassning">0–1</small><strong id="work-value">—</strong></header><svg id="work-chart" viewBox="0 0 300 48" preserveAspectRatio="none" role="img" aria-label="Förfluten tid för genomförda operationer, inklusive väntan"><path class="chart-grid" d="M0 12H300 M0 24H300 M0 36H300"/><path class="chart-series" data-series="primary" d=""/></svg><small id="work-note">Slutförda jobb · inga prov ännu</small></article>
+    </section>
+
+    <footer class="footer"><p id="notice" role="status" aria-live="polite"></p><details class="scope-details"><summary>Om måtten</summary><small>Modellens arrayer och renderingsattribut är komponentstorlekar före GPU-kopior, inte processens hela minne. Bågar är geometriska rörelsespår. Härledda relationer är inte ytterligare oberoende bitar.</small></details></footer>
+  </main>
+</body>
+</html>

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from backend.qml_root_reference import MainRootReference
+
 from backend.platform_files import (
     secure_open,
 )
@@ -42,6 +44,8 @@ class GrokWorkerError(RuntimeError):
 
 
 class GrokWorkerTransport(QObject):
+    _root = MainRootReference()
+
     def __init__(
         self,
         parent: QObject,

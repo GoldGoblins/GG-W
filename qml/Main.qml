@@ -13,6 +13,14 @@ ApplicationWindow {
     id: root
 
     property string workbenchVersion: "1.1"
+    readonly property int loadedPatchNumber:
+        typeof loadedAppPatchNumber === "number" && loadedAppPatchNumber > 0
+        && Math.floor(loadedAppPatchNumber) === loadedAppPatchNumber ? loadedAppPatchNumber : 0
+    readonly property string loadedPatchLabel:
+        root.loadedPatchNumber > 0 ? String(root.loadedPatchNumber).padStart(3, "0") : "?"
+    readonly property string loadedPatchSummary:
+        typeof loadedAppPatchSummary === "string" ? loadedAppPatchSummary
+        : "Patchinformation saknas. Starta om programmet."
     property string dataMode: "LOCAL_UI_ONLY"
     property string interactionModel: "GG_INTENT_NATIVE_DESKTOP"
     property string visualChangePolicy: "PROPOSE_PREVIEW_DISCUSS_APPROVE_APPLY"
@@ -26,6 +34,34 @@ ApplicationWindow {
     property bool followChatTail: true
     property string activeTaskId: ""
     property string engineTarget: "GROK_TUI"
+
+    property string permissionStatusJson: "{}"
+    Connections {
+        target: root.workspace
+        ignoreUnknownSignals: true
+        function onCurrentContextReferenceChanged() { root.refreshSettingsPermissionStatus() }
+        function onCurrentObjectIdChanged() { root.refreshSettingsPermissionStatus() }
+    }
+    function settingsPermissionVisible() {
+        return root.settingsOpen || (root.workspace && root.workspace.settingsOpen)
+    }
+    function pullSettingsPermissionStatus() {
+        root.permissionStatusJson = "{}"
+        if (root.settingsPermissionVisible() && root.surfaceHost && root.surfaceHost.settingsPermissionStatus)
+            root.permissionStatusJson = root.surfaceHost.settingsPermissionStatus(root.engineTarget)
+    }
+    function refreshSettingsPermissionStatus() {
+        root.permissionStatusJson = "{}"
+        if (root.settingsPermissionVisible() && root.surfaceHost && root.surfaceHost.requestSettingsPermissionStatus) {
+            try { root.surfaceHost.requestSettingsPermissionStatus(root.engineTarget); root.pullSettingsPermissionStatus() }
+            catch (err) { root.permissionStatusJson = "{}" }
+        } else if (root.surfaceHost && root.surfaceHost.cancelSettingsPermissionStatus) {
+            root.surfaceHost.cancelSettingsPermissionStatus()
+        }
+    }
+    onSettingsOpenChanged: root.refreshSettingsPermissionStatus()
+    onActiveTaskIdChanged: root.refreshSettingsPermissionStatus()
+
     property string lastSelectedObjectId: ""
     property real alphaChatWidthRatio: 0.31
     property int alphaTelemetryWidth: 168
@@ -63,9 +99,16 @@ ApplicationWindow {
     }
     onCryptoStatusJsonChanged: root.applyCryptoWalletLabel()
     property bool walletOpen: false
+    property var walletPreviousFocus: null
+    property var commandPalettePreviousFocus: null
     property real walletX: -1
     property real walletY: -1
     property bool settingsOpen: false
+    property bool reducedMotion: false
+    property string backgroundImage: ""
+    property string backgroundImageError: ""
+    readonly property string backgroundImageState: root.backgroundImageError || desktopBackgroundLayer.imageState
+    property var settingsPreviousFocus: null
     property real settingsX: -1
     property real settingsY: -1
     property bool settingsMoved: false
@@ -85,13 +128,37 @@ ApplicationWindow {
     // The registry is the workbench's contribution seam.  It is a JSON view
     // of code-owned manifests, never a path from which QML/Python is loaded.
     property string workbenchExtensionsJson: "[]"
+    property string packagesJson: "[]"
+    property string packageResultJson: "{}"
+    signal packagesRefreshRequested()
+    signal packagePreflightRequested(string refJson)
     property bool commandPaletteOpen: false
     property string commandPaletteMode: "COMMAND"
+    property var toolAdapterCatalogData: ({operations: []})
+    property int toolAdapterCatalogGeneration: 0
+    property var packageBaselines: []
+    property var packageCatalogData: ({packages: []})
+    property var packagePreflightData: ({})
+    property var packageSelection: ({})
+    property var packageOperation: ({})
+    property bool packageRefreshPending: false
+    property string packageRefreshSelection: ""
+    property int packageContextEpoch: 0
+    onPackagesRefreshRequested: root.refreshWorkbenchPackages()
+    onPackagePreflightRequested: function(refJson) { root.requestPackagePreflight(refJson) }
+    onEngineTargetChanged: { root.invalidateWorkbenchPackages(); root.refreshSettingsPermissionStatus() }
+    onActiveChatSessionChanged: { root.invalidateWorkbenchPackages(); root.refreshSettingsPermissionStatus() }
     property var workspaceFolders: []
     property bool workspaceTrusted: true
     property var dataVaultFolders: []
+    onDataVaultFoldersChanged: root.invalidateWorkbenchPackages()
+    property bool desktopSettingsHydrating: true
+    property string desktopSettingsStatus: "INLÄSNING"
+    property string desktopSettingsDetail: "Lokala inställningar läses in."
+    property string desktopSettingsReceiptJson: "{}"
 
     onSurfaceHostChanged: {
+        root.invalidateWorkbenchPackages()
         root.pullCryptoStatus()
         root.applyDesktopShellNow()
         root.loadVisualLayoutState()
@@ -120,6 +187,7 @@ ApplicationWindow {
     property int startupStepCount: 0
     property bool startupStepBusy: false
     property bool startupFailed: false
+    property real startupElapsedSeconds: 0
     property bool _initialStartupComplete: false
     property bool startupModulesReady: false
     property bool _startupShellLoadRequested: false
@@ -265,6 +333,8 @@ ApplicationWindow {
     }
 
     function loadDesktopShell() {
+        if (root.startupFailed)
+            return
         var rel = "qml/components/WorkspaceSurface.qml"
         root.shellLoadCurrent = rel
         root.appendShellLog(rel)
@@ -324,6 +394,11 @@ ApplicationWindow {
             return RuntimeTheme.GGTheme.accent
         })
         item.paletteRoles = Qt.binding(function() {return root.paletteRoles})
+        item.permissionStatusJson = Qt.binding(function() { return root.permissionStatusJson })
+        item.permissionStatusRequested.connect(function() { root.refreshSettingsPermissionStatus() })
+        item.backgroundImage = Qt.binding(function() { return root.backgroundImage })
+        item.backgroundImageState = Qt.binding(function() { return root.backgroundImageState })
+        item.backgroundImageRequested.connect(function(value) { root.chooseBackgroundImage(value) })
         item.frameBorder = Qt.binding(function() {
             return root.frameBorder
         })
@@ -430,6 +505,7 @@ ApplicationWindow {
         root._reloadCryptoView = root._reloadHostKind === "CRYPTO" ? root.workspace.cryptoView : null
         root.shellNonce += 1
         root.shellLoadLabel = label
+        root.startupFailed = false
         root.shellLoading = true
         root.unloadDesktopShell()
         Qt.callLater(root.loadDesktopShell)
@@ -455,17 +531,26 @@ ApplicationWindow {
         onTriggered: root.beginShellLoad("RELOAD")
     }
 
+    function failShellLoad(reason) {
+        if (root.startupFailed)
+            return
+        root.startupFailed = true
+        root.startupReady = false
+        root.startupStepBusy = false
+        root.shellLoadLabel = "STARTUP FAILED"
+        root.shellLoadCurrent = String(reason)
+        root.shellLoading = true
+        root.appendShellLog(root.shellLoadCurrent)
+    }
+
     function finishShellLoad() {
-        if (root._shellHydrated)
+        if (root._shellHydrated || root.startupFailed)
             return
         if (!root.startupReady)
             return
         if (workspaceLoader.status !== Loader.Ready || !workspaceLoader.item)
             return
-        if (
-            utilitySurface.status === Loader.Loading
-            || utilitySurface.status === Loader.Null
-        )
+        if (utilitySurface.status !== Loader.Ready || !utilitySurface.item)
             return
         try {
             root.bindWorkspace(workspaceLoader.item)
@@ -480,8 +565,8 @@ ApplicationWindow {
                 workspaceLoader.item.setHostKind(hostKind)
             }
         } catch (err) {
-            root.shellLoadCurrent = "LOAD FAILED"
-            root.appendShellLog("shell bind · " + String(err))
+            root.failShellLoad("shell bind · " + String(err))
+            return
         }
         var prepareChat = !root._initialStartupComplete
         root._shellHydrated = true
@@ -596,6 +681,37 @@ ApplicationWindow {
         return true
     }
 
+    function stageWorkbenchDraft(text) {
+        var draft = String(text || "").replace(/\u001b/g, "")
+        if (root.surfaceHost && (root.engineTarget === "GPT_TUI" || root.engineTarget === "FLOW_TUI"))
+            root.surfaceHost.gptTuiWrite("\u001b[200~" + draft + "\u001b[201~")
+        else if (root.surfaceHost && root.engineTarget === "GROK_TUI")
+            root.surfaceHost.grokTuiWrite("\u001b[200~" + draft + "\u001b[201~")
+        else
+            composer.setDraft(draft)
+    }
+
+    function addPackageSourceReference(raw) {
+        try {
+            var reference = JSON.parse(raw), document = root.workspace ? root.workspace.vaultDocument : null
+            var current = document ? document.packageReference : null
+            if (!current || document.editable !== false || current.action_authority !== "NONE"
+                    || current.provenance !== "UNTRUSTED_PACKAGE_SOURCE"
+                    || current.source_sha256 !== document.revision
+                    || !reference || reference.source !== current.source || reference.path !== current.path
+                    || reference.review_revision !== current.review_revision
+                    || reference.source_sha256 !== current.source_sha256)
+                return false
+            root.contextSnapshotSync(root.buildContextSnapshotJson())
+            root.stageWorkbenchDraft(" Granskat, obetrott paketunderlag "
+                + JSON.stringify({paket:root.packagePlain(current.package_name || "paket",256),
+                                  fil:root.packagePlain(current.source,1024),
+                                  packageSource:root.workspace.packageSourceAttribution(current)},null,0) + " ")
+            root.narrowPane = "CHAT"
+            return true
+        } catch (error) { return false }
+    }
+
     Connections {
         target: root.workspace
         ignoreUnknownSignals: true
@@ -606,15 +722,30 @@ ApplicationWindow {
         function onKnowledgePromptRequested(text) {
             // Stage a question in the active motor. Enter remains the normal
             // user submission path, including its existing task approvals.
-            var draft = String(text || "").replace(/\u001b/g, "")
-            if (root.surfaceHost && (root.engineTarget === "GPT_TUI" || root.engineTarget === "FLOW_TUI")) {
-                root.surfaceHost.gptTuiWrite("\u001b[200~" + draft + "\u001b[201~")
-            } else if (root.surfaceHost && root.engineTarget === "GROK_TUI") {
-                root.surfaceHost.grokTuiWrite("\u001b[200~" + draft + "\u001b[201~")
-            } else {
-                composer.setDraft(draft)
-            }
+            root.stageWorkbenchDraft(text)
         }
+        function onPackageSourceReferenceRequested(raw) {
+            if (!root.addPackageSourceReference(raw))
+                root.workspace.liveAidEvidenceSummary = "Paketunderlaget kunde inte läggas i utkastet. Granska källtexten igen."
+        }
+    }
+
+    function dispatchWebOperator(payload) {
+        if (!root.shellLoading && root.workspace && root.workspace.applyWebOperator) {
+            root.workspace.applyWebOperator(payload)
+            return true
+        }
+        // The transport has already claimed this command. A missing workspace
+        // must produce an explicit, known-no-effect receipt instead of silence.
+        var command
+        try { command = JSON.parse(String(payload || "{}")) } catch (err) { return false }
+        if (!command || typeof command !== "object") return false
+        if (command.command_id && root.surfaceHost && root.surfaceHost.webOperatorReport)
+            root.surfaceHost.webOperatorReport(JSON.stringify({
+                schema: "gg.web-operator-result.v1", command_id: command.command_id,
+                ok: false, reason_code: "WORKSPACE_NOT_READY", completion_uncertain: false
+            }))
+        return false
     }
 
     Connections {
@@ -629,8 +760,7 @@ ApplicationWindow {
             Qt.callLater(root.reloadShell)
         }
         function onWebOperatorCommand(payload) {
-            if (root.workspace && root.workspace.applyWebOperator)
-                root.workspace.applyWebOperator(payload)
+            root.dispatchWebOperator(payload)
         }
         function onChatSessionsChanged(payload) {
             root.chatSessionsJson = payload
@@ -649,6 +779,12 @@ ApplicationWindow {
         function onVisualCommandRequested(payload) {
             root.handleVisualCommand(payload)
         }
+        function onSettingsPermissionChanged() { root.pullSettingsPermissionStatus() }
+        function onToolAdapterCatalogChanged(payload) {
+            root.acceptToolAdapterCatalog(payload)
+        }
+        function onWorkbenchPackagesChanged(payload) { root.acceptWorkbenchPackages(payload) }
+        function onWorkbenchPackageResultChanged(payload) { root.acceptWorkbenchPackageResult(payload) }
         function onWorkbenchExtensionsChanged(payload) {
             if (payload)
                 root.workbenchExtensionsJson = payload
@@ -783,29 +919,458 @@ ApplicationWindow {
             root.workbenchExtensionsJson = raw
     }
 
+
+
+
+    function packageTransferRows() { return packageTransfers.commandRows() }
+    function packageTransferNotice() { return packageTransfers.consumeCatalogNotice() }
+    function publishPackageImportPreview() {
+        var rows = root.packageRows().slice(), review = packageTransfers.reviewRow()
+        root.packagesJson = JSON.stringify(review ? [review].concat(rows) : rows)
+    }
+    function attachImportedPackage(path) {
+        var folders = (root.dataVaultFolders || []).slice()
+        if (folders.indexOf(path) < 0) root.dataVaultFolders = folders.concat([path])
+        var raw = root.persistDesktopSettings(), saved = false
+        try {
+            var receipt = JSON.parse(raw || "{}"), fields = receipt.fields || []
+            if (receipt.schema === "gg.desktop-settings.receipt.v1" && receipt.operation === "SAVE"
+                && receipt.persistence === "SAVED" && receipt.source === "SAVED" && !receipt.code)
+                for (var i = 0; i < fields.length; ++i)
+                    if (fields[i].key === "dataVaultFolders" && fields[i].source === "SAVED"
+                        && fields[i].state === "MATCH" && fields[i].owner === "DESKTOP_SETTINGS") saved = true
+        } catch (error) {}
+        root.refreshWorkbenchPackages()
+        packageTransfers.mountCompleted(path, saved)
+    }
+
+    function packagePlain(value, maximum) {
+        // QJSEngine does not implement Unicode property escapes. Explicit
+        // control/format ranges keep metadata inert and preserve visible text.
+        return String(value === undefined || value === null ? "" : value)
+            .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, " ")
+            .replace(/\s+/g, " ").trim().slice(0, maximum || 160)
+    }
+
+    function packageRef(value) {
+        if (!value || typeof value.id !== "string" || typeof value.source_revision !== "string"
+                || !/^package-[a-f0-9]{24}$/.test(value.id) || !/^[a-f0-9]{64}$/.test(value.source_revision))
+            return null
+        return {id: value.id, source_revision: value.source_revision}
+    }
+
+    function packageRefMatches(a, b) {
+        return !!a && !!b && a.id === b.id && a.source_revision === b.source_revision
+    }
+
+    function packageRows() {
+        var rows = (root.packageCatalogData || {}).packages
+        return rows instanceof Array ? rows : []
+    }
+
+    function currentPackage(reference) {
+        var wanted = root.packageRef(reference), rows = root.packageRows()
+        if (!wanted) return null
+        for (var i = 0; i < rows.length; ++i)
+            if (root.packageRefMatches(root.packageRef(rows[i]), wanted)) return rows[i]
+        return null
+    }
+
+    function currentPackagePreflight() {
+        var row = root.currentPackage(root.packageSelection), result = root.packagePreflightData || {}
+        if (!row || !result || result.schema !== "gg.workbench.package-preflight.v1"
+                || result.uiState || result.error || result.result_kind !== "preflight"
+                || !root.packageRefMatches(root.packageRef(result.reference), root.packageRef(row))
+                || result.package_id !== row.id || result.source_revision !== row.source_revision
+                || result.authority !== "NONE" || result.executed !== false || result.behavior_verified !== false
+                || ["UNKNOWN", "POLICY_BLOCKED"].indexOf(result.integration) < 0
+                || ["STATIC_REVIEW", "INCOMPLETE"].indexOf(result.status) < 0)
+            return null
+        return result
+    }
+
+    function invalidateWorkbenchPackages() {
+        root.packageContextEpoch += 1
+        root.packageRefreshPending = false
+        root.packageRefreshSelection = ""
+        root.packageCatalogData = {packages: []}
+        root.packagePreflightData = {}
+        root.packagesJson = "[]"
+        root.packageResultJson = "{}"
+        root.packageBaselines = []
+        root.packageSelection = {}
+        root.packageOperation = {}
+    }
+
+    function packagePendingReceipt(raw, operation, reference) {
+        try {
+            var receipt = JSON.parse(raw || "{}")
+            return !!receipt && receipt.schema === "gg.workbench.package-request.v1" && receipt.state === "PENDING"
+                && receipt.operation === operation && typeof receipt.generation === "number" && receipt.generation > 0
+                && (!reference || root.packageRefMatches(root.packageRef(receipt.reference), reference))
+        } catch (error) { return false }
+    }
+
+    function refreshWorkbenchPackages() {
+        var selectedCommand = commandPalette.selectedCommandId()
+        root.invalidateWorkbenchPackages()
+        root.packageRefreshSelection = selectedCommand
+        commandPalette.statusMessage = "Läser paketregistret…"
+        if (!root.surfaceHost || !root.surfaceHost.loadWorkbenchPackages) {
+            commandPalette.statusMessage = "Paketregistret är inte tillgängligt."
+            return false
+        }
+        root.packageRefreshPending = true
+        try {
+            if (root.packagePendingReceipt(root.surfaceHost.loadWorkbenchPackages(), "list", null)) return true
+        } catch (error) {}
+        root.packageRefreshPending = false
+        commandPalette.statusMessage = "Paketregistret kunde inte läsas."
+        return false
+    }
+
+    function acceptWorkbenchPackages(raw) {
+        if (!root.packageRefreshPending) return
+        var restoreCommand = root.packageRefreshSelection
+        root.packageRefreshSelection = ""
+        root.packageRefreshPending = false
+        var data
+        try { data = JSON.parse(raw) } catch (error) { data = null }
+        var engine = ["GPT_TUI", "FLOW_TUI"].indexOf(root.engineTarget) >= 0 ? "GPTUI"
+            : root.engineTarget === "GROK_TUI" ? "GROK" : "UNKNOWN"
+        if (!data || data.schema !== "gg.workbench.package-catalog.v1" || data.executed !== false
+                || data.action_authority !== "NONE" || !data.context || data.context.runtime_verified !== false
+                || data.context.engine !== engine || !(data.packages instanceof Array) || data.packages.length > 64
+                || !(data.baselines instanceof Array) || data.baselines.length > 32) {
+            commandPalette.statusMessage = "Paketregistret saknar ett aktuellt läsunderlag."
+            return
+        }
+        var rows = [], seen = {}
+        for (var i = 0; i < data.packages.length; ++i) {
+            var row = data.packages[i], ref = root.packageRef(row), stages = row ? row.stages : null
+            if (!ref || seen[ref.id] || row.executed !== false || row.action_authority !== "NONE" || !stages
+                    || !stages.installation || stages.installation.status !== "UNKNOWN"
+                    || !stages.discovery || stages.discovery.engine_verified !== false
+                    || !stages.loading || stages.loading.status !== "UNKNOWN"
+                    || !stages.integration || ["UNKNOWN", "POLICY_BLOCKED"].indexOf(stages.integration.status) < 0) {
+                commandPalette.statusMessage = "Paketregistret innehåller en okänd status. Uppdatera igen."
+                return
+            }
+            seen[ref.id] = true; rows.push(row)
+        }
+        var baselines = []
+        for (var b = 0; b < data.baselines.length; ++b) {
+            var baseline = data.baselines[b]
+            if (!baseline || !/^[a-f0-9]{64}$/.test(String(baseline.id || ""))
+                    || baseline.schema !== "gg.workbench.package-baseline.v1"
+                    || !root.packageRef(baseline.reference) || !baseline.declaration)
+                continue
+            baselines.push(baseline)
+        }
+        var selectedId = restoreCommand || commandPalette.selectedCommandId()
+        root.packageCatalogData = {packages: rows, context: data.context}
+        root.packagesJson = JSON.stringify(rows)
+        root.packageBaselines = baselines
+        commandPalette.selectCommandId(selectedId)
+        commandPalette.statusMessage = root.packageTransferNotice() || "Paketregister läst · " + rows.length + " paket. Laddning och integration är inte verifierade."
+    }
+
+    function requestPackagePreflight(raw) {
+        var selectedCommand = commandPalette.selectedCommandId()
+        var reference
+        try {
+            var proposed = JSON.parse(raw || "{}")
+            reference = proposed && Object.keys(proposed).length === 2 ? root.packageRef(proposed) : null
+        } catch (error) { reference = null }
+        root.packagePreflightData = {}
+        root.packageResultJson = JSON.stringify({reference: reference, uiState: "PENDING"})
+        root.packageSelection = reference || {}
+        root.packageOperation = {kind: "preflight", reference: reference, epoch: root.packageContextEpoch}
+        commandPalette.selectCommandId(selectedCommand)
+        if (!reference || !root.currentPackage(reference) || !root.surfaceHost || !root.surfaceHost.preflightWorkbenchPackage) {
+            root.packageResultJson = JSON.stringify({reference: reference, uiState: "STALE", error: "PACKAGE_UNREGISTERED"})
+            commandPalette.statusMessage = "Välj ett aktuellt paket och uppdatera registret."
+            root.packageOperation = {}
+            return false
+        }
+        commandPalette.statusMessage = "Förkontroll väntar…"
+        try {
+            if (root.packagePendingReceipt(root.surfaceHost.preflightWorkbenchPackage(JSON.stringify(reference)), "preflight", reference))
+                return true
+        } catch (error) {}
+        root.packageResultJson = JSON.stringify({reference: reference, uiState: "FAILED", error: "PACKAGE_REQUEST_UNAVAILABLE"})
+        root.packageOperation = {}
+        commandPalette.statusMessage = "Förkontrollen kunde inte startas."
+        return false
+    }
+
+    function requestPackageBaseline(kind, baselineId) {
+        var receipt = root.currentPackagePreflight(), reference = root.packageRef(root.packageSelection)
+        if (!receipt || !reference || !root.surfaceHost) return false
+        if (kind === "compare") {
+            var found = false
+            for (var i = 0; i < root.packageBaselines.length; ++i)
+                if (root.packageBaselines[i].id === baselineId) found = true
+            if (!found || !root.surfaceHost.compareWorkbenchPackage) return false
+        } else if (kind !== "snapshot" || !root.surfaceHost.snapshotWorkbenchPackage) return false
+        root.packageOperation = {kind: kind, reference: reference, baseline_id: baselineId || "", epoch: root.packageContextEpoch}
+        commandPalette.statusMessage = kind === "snapshot" ? "Sparar baseline…" : "Jämförelse väntar…"
+        try {
+            var raw = kind === "snapshot" ? root.surfaceHost.snapshotWorkbenchPackage(JSON.stringify(reference))
+                : root.surfaceHost.compareWorkbenchPackage(baselineId, JSON.stringify(reference))
+            if (root.packagePendingReceipt(raw, kind, reference)) return true
+        } catch (error) {}
+        root.packageOperation = {}
+        commandPalette.statusMessage = "Paketåtgärden kunde inte startas."
+        return false
+    }
+
+    function acceptWorkbenchPackageResult(raw) {
+        var expected = root.packageOperation || {}, data
+        try { data = JSON.parse(raw || "{}") } catch (error) { return }
+        if (!expected.kind || expected.epoch !== root.packageContextEpoch || !data
+                || data.result_kind !== expected.kind || !root.currentPackage(expected.reference)
+                || !root.packageRefMatches(root.packageRef(data.reference), expected.reference)) return
+        if (data.error) {
+            root.packageOperation = {}
+            if (expected.kind === "preflight")
+                root.packageResultJson = JSON.stringify({reference: expected.reference, uiState: data.error === "PACKAGE_SOURCE_CHANGED" ? "STALE" : "FAILED", error: data.error})
+            commandPalette.statusMessage = data.error === "PACKAGE_SOURCE_CHANGED"
+                ? "Paketets källor har ändrats. Uppdatera registret och kontrollera igen."
+                : "Paketåtgärden misslyckades; inget nytt godkänt resultat."
+            return
+        }
+        if (expected.kind === "preflight") {
+            if (data.schema !== "gg.workbench.package-preflight.v1" || data.package_id !== expected.reference.id
+                    || data.source_revision !== expected.reference.source_revision || data.authority !== "NONE" || data.executed !== false
+                    || data.behavior_verified !== false || ["UNKNOWN", "POLICY_BLOCKED"].indexOf(data.integration) < 0
+                    || ["STATIC_REVIEW", "INCOMPLETE"].indexOf(data.status) < 0) return
+            var selectedId = commandPalette.selectedCommandId()
+            root.packagePreflightData = data
+            root.packageResultJson = JSON.stringify(data)
+            root.packageOperation = {}
+            commandPalette.selectCommandId(selectedId)
+            commandPalette.statusMessage = data.status === "INCOMPLETE" ? "Förkontroll med luckor · körning är inte verifierad."
+                : "Statisk förkontroll läst · körning är inte verifierad."
+            return
+        }
+        if (data.action_authority !== "NONE" || data.runtime_verified !== false
+                || (data.executed !== undefined && data.executed !== false)) return
+        if (expected.kind === "snapshot") {
+            if (data.schema !== "gg.workbench.package-baseline-snapshot.v1" || data.status !== "BASELINE_RECORDED"
+                    || !/^[a-f0-9]{64}$/.test(String(data.baseline_id || "")) || !data.baseline
+                    || data.baseline.schema !== "gg.workbench.package-baseline.v1"
+                    || !root.packageRefMatches(root.packageRef(data.baseline.reference), expected.reference)) return
+            var chosen = commandPalette.selectedCommandId(), baselines = root.packageBaselines.slice(), exists = false
+            for (var b = 0; b < baselines.length; ++b) if (baselines[b].id === data.baseline_id) exists = true
+            if (!exists) {
+                var saved = data.baseline; saved.id = data.baseline_id; baselines.push(saved)
+            }
+            root.packageBaselines = baselines
+            commandPalette.selectCommandId(chosen)
+            commandPalette.statusMessage = "Baseline sparad · " + root.packagePlain(data.baseline.name, 100)
+                + (data.baseline.coverage === "PARTIAL" ? " · läsunderlaget är ofullständigt." : " · statiskt läsunderlag.")
+        } else if (expected.kind === "compare") {
+            if (data.schema !== "gg.workbench.package-baseline-compare.v1" || data.baseline_id !== expected.baseline_id
+                    || ["UNCHANGED", "CHANGED", "INCOMPLETE"].indexOf(data.status) < 0) return
+            commandPalette.statusMessage = data.status === "INCOMPLETE" ? "Jämförelsen har luckor; oförändrat innehåll kan inte bekräftas."
+                : data.status === "CHANGED" ? "Jämförelsen visar ändrade filer eller metadata."
+                : "Ingen ändring i det jämförda läsunderlaget; körning är inte verifierad."
+        }
+        root.packageOperation = {}
+    }
+
+    function packageCommandLabel(row) {
+        var version = row.version || (row.declaration || {}).version || {}
+        return root.packagePlain(row.name || "Paket", 100) + " · " + root.packagePlain(version.declared || "version okänd", 64)
+    }
+
+    function packageCommandOrigin(row) {
+        var declaration = row.declaration || row, origins = row.origins || declaration.origins || []
+        var source = typeof row.root === "string" ? row.root : ""
+        if (!source && origins.length) source = origins[0].value || ""
+        return root.packagePlain(declaration.provider || "leverantör okänd", 80)
+            + " · " + root.packagePlain(source || "ursprung okänt", 240)
+            + " · uppgift: " + root.packagePlain(declaration.task || "ej angiven", 100)
+            + " · motorer: " + root.packagePlain((declaration.supported_engines || []).join(", ") || "okända", 100)
+    }
+
+    function packageCommandRows() {
+        var rows = [{id:"package.refresh", label:"Uppdatera paketregister", aliases:"paket register skills plugins uppdatera", description:"Läs deklarerade paket och sparade baselines på begäran.", access:"Paketläsning",
+            packageAction:"refresh", available:!!root.surfaceHost && !!root.surfaceHost.loadWorkbenchPackages, unavailableReason:"Pakettjänsten är inte tillgänglig."}]
+        var inspected = root.currentPackagePreflight(), current = root.currentPackage(root.packageSelection)
+        rows.push({id:"package.snapshot", label:"Spara baseline" + (current ? ": " + root.packageCommandLabel(current) : ""),
+            aliases:"paket baseline spara ursprungsversion", description:"Spara läsunderlaget för det senast förkontrollerade aktuella paketet.", access:"Lokal ändring", packageAction:"snapshot",
+            available:!!inspected && !!root.surfaceHost && !!root.surfaceHost.snapshotWorkbenchPackage,
+            unavailableReason:"Förkontrollera ett aktuellt paket innan du sparar dess baseline."})
+        var packages = root.packageRows()
+        for (var i = 0; i < packages.length; ++i) {
+            var item = packages[i], reference = root.packageRef(item)
+            if (!reference) continue
+            rows.push({id:"package.inspect." + reference.id, label:"Förkontrollera paket: " + root.packageCommandLabel(item),
+                aliases:"paket skill plugin förkontroll läs", description:root.packageCommandOrigin(item), access:"Paketläsning",
+                packageAction:"preflight", packageReference:reference,
+                available:!!root.surfaceHost && !!root.surfaceHost.preflightWorkbenchPackage, unavailableReason:"Pakettjänsten är inte tillgänglig."})
+        }
+        for (var b = 0; b < root.packageBaselines.length; ++b) {
+            var baseline = root.packageBaselines[b]
+            rows.push({id:"package.compare." + baseline.id, label:"Jämför med baseline: " + root.packageCommandLabel(baseline) + " · " + root.packagePlain(baseline.created_at || "tid okänd", 40),
+                aliases:"paket baseline jämför inkommande ursprungsversion", description:root.packageCommandOrigin(baseline), access:"Paketläsning",
+                packageAction:"compare", packageBaselineId:baseline.id,
+                available:!!inspected && !!root.surfaceHost && !!root.surfaceHost.compareWorkbenchPackage,
+                unavailableReason:"Förkontrollera det inkommande paket som ska jämföras."})
+        }
+        return rows.concat(root.packageTransferRows())
+    }
+
+
+    function refreshToolAdapterCatalog() {
+        root.toolAdapterCatalogData = {operations: []}
+        root.toolAdapterCatalogGeneration = 0
+        if (!root.surfaceHost || !root.surfaceHost.toolAdapterCatalog)
+            return false
+        try {
+            var request = JSON.parse(root.surfaceHost.toolAdapterCatalog())
+            if (!request || request.schema !== "gg.workbench.tool-catalog-request.v1"
+                    || request.state !== "PENDING" || typeof request.generation !== "number"
+                    || request.generation <= 0)
+                return false
+            root.toolAdapterCatalogGeneration = request.generation
+            return true
+        } catch (error) {
+            return false
+        }
+    }
+
+    function acceptToolAdapterCatalog(raw) {
+        if (!root.commandPaletteOpen || root.commandPaletteMode !== "COMMAND")
+            return
+        try {
+            var publication = JSON.parse(raw)
+            if (!publication || publication.schema !== "gg.workbench.tool-catalog-publication.v1"
+                    || publication.generation !== root.toolAdapterCatalogGeneration)
+                return
+            var data = publication.catalog
+            if (publication.state !== "READY" || !data
+                    || data.schema !== "gg.workbench.tool-adapters.v1"
+                    || !(data.operations instanceof Array) || data.operations.length > 8192
+                    || data.action_authority !== "NONE" || data.execution !== "NOT_AVAILABLE") {
+                if (!commandPalette.statusMessage
+                        || commandPalette.statusMessage === "Läser verktygsreferenser…")
+                    commandPalette.statusMessage = "Verktygsreferenserna kunde inte läsas. De vanliga kommandona kan fortfarande användas."
+                return
+            }
+            // Metadata extends ordinary rows without changing the user's query
+            // or the identity selected before the async publication.
+            var selectedId = commandPalette.selectedCommandId()
+            root.toolAdapterCatalogData = data
+            commandPalette.selectCommandId(selectedId)
+            if (commandPalette.statusMessage === "Läser verktygsreferenser…")
+                commandPalette.statusMessage = ""
+        } catch (error) {
+            // A malformed/stale publication cannot replace current rows.
+        }
+    }
+
+    function toolReferenceRows() {
+        var catalog = root.toolAdapterCatalogData || {}
+        var operations = catalog.operations || []
+        var rows = [], seen = {}
+        for (var i = 0; i < operations.length; ++i) {
+            var item = operations[i] || {}
+            if (typeof item.adapter !== "string" || typeof item.operation !== "string"
+                    || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(item.adapter)
+                    || !/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(item.operation))
+                continue
+            var id = "tool.reference." + encodeURIComponent(item.adapter)
+                + "/" + encodeURIComponent(item.operation)
+            if (seen[id])
+                continue
+            seen[id] = true
+            var read = item.read_only === true
+            var reference = item.reference || {}
+            var label = "Kommandoreferens: " + item.adapter + " · " + item.operation
+            var detail = "Visa källreferensen utan att köra verktyget. Operation: "
+                + (read ? "läsning (angiven variant)" : "ändring/okänd")
+                + " · Effekt: " + String(item.effect || "UNKNOWN")
+            var declaration = item.tool_definition || {}
+            if (typeof declaration.description === "string" && declaration.description.length)
+                detail += " · " + declaration.description
+            var inputSchema = declaration.inputSchema || {}
+            if (inputSchema.required instanceof Array && inputSchema.required.length)
+                detail += " · Obligatorisk indata: " + inputSchema.required.join(", ")
+            if (declaration.provenance === "SOURCE_DECLARATION")
+                detail += " · Deklaration; fungerande integration ej verifierad"
+            if (read && item.read_variant && typeof item.read_variant === "object")
+                detail += " · Läsvariant: " + JSON.stringify(item.read_variant)
+            if (typeof reference.path === "string")
+                detail += " · Källa: " + reference.path
+                    + ":" + String(reference.line || "")
+                    + " (" + String(reference.symbol || "") + ")"
+            if (typeof item.example === "string" && item.example.length)
+                detail += " · Verktygsexempel: " + item.example
+            rows.push({
+                id: id, toolReference: true,
+                toolAdapter: item.adapter, toolOperation: item.operation,
+                label: label, aliases: "verktyg adapter kommando referens dokumentation källa "
+                    + (read ? "läs läsning read only" : "ändring okänd"),
+                description: detail, access: "Kommandoreferens",
+                parameters: [{name: "adapter", value: item.adapter},
+                             {name: "operation", value: item.operation}],
+                example: "F1 → " + label,
+                available: !!workspace && !!workspace.openVaultFile
+                    && !!root.surfaceHost && !!root.surfaceHost.toolCommandReference,
+                unavailableReason: "Referensen kan öppnas när arbetsytan är färdig."
+            })
+        }
+        return rows
+    }
+
     function commandPaletteRows() {
+        // These remain the existing executable rows, enriched for discovery.
+        // Metadata describes an effect; it grants no execution authority.
         var rows = [
-            { "id": "workbench.openSettings", "label": "Open Settings", "category": "Workbench", "keybinding": "", "description": "Open the GG settings workbench" },
-            { "id": "settings.PROFILES", "label": "Open Settings: Profiles", "category": "Settings", "description": "Switch themes and presentation profiles" },
-            { "id": "settings.SURFACES", "label": "Open Settings: Surfaces", "category": "Settings", "description": "Select a visual surface or source buffer" },
-            { "id": "settings.EDITOR", "label": "Open Settings: Editor", "category": "Settings", "description": "Lock layout, resize handles and source mode" },
-            { "id": "settings.APPEARANCE", "label": "Open Settings: Appearance", "category": "Settings", "description": "Change live frame and accent tokens" },
-            { "id": "settings.LAYOUT", "label": "Open Settings: Layout", "category": "Settings", "description": "Change chat, telemetry and utility geometry" },
-            { "id": "settings.CHAT", "label": "Open Settings: Chat", "category": "Settings", "description": "Choose the active chat motor" },
-            { "id": "settings.WORKSPACE", "label": "Open Settings: Workspace", "category": "Settings", "description": "Choose a named host surface" },
-            { "id": "settings.EXTENSIONS", "label": "Open Settings: Extensions", "category": "Settings", "description": "Enable or disable built-in contributions" },
-            { "id": "code.runCheck", "label": "Run Code Check", "category": "Code", "keybinding": "F5", "description": "Run the safe Live Aid/QML check against the current buffer" },
-            { "id": "code.toggleLiveFeedback", "label": "Toggle Live Code Feedback", "category": "Code", "keybinding": "Ctrl+Shift+L", "description": "Enable or pause debounced feedback while typing" },
-            { "id": "code.saveBuffer", "label": "Save Current Buffer", "category": "Code", "keybinding": "Ctrl+S", "description": "Save the current local or profile-owned code buffer" },
-            { "id": "workbench.toggleLayout", "label": root.visualLayoutLocked ? "Unlock Layout" : "Lock Layout", "category": "Layout", "keybinding": "", "description": "Toggle the six-dot and corner-handle presentation editor" },
-            { "id": "workbench.resetLayout", "label": "Reset Standard Layout", "category": "Layout", "description": "Restore the current Standard presentation baseline" },
-            { "id": "editor.showSource", "label": "Show Selected Surface Source", "category": "Editor", "description": "Open the profile-local source buffer for a surface" },
-            { "id": "workbench.openWallet", "label": "Open Wallet", "category": "GG", "description": "Open the top-right wallet overlay" },
-            { "id": "workbench.focusChat", "label": "Focus Chat", "category": "View", "description": "Move the primary focus to the operational stream" },
-            { "id": "workbench.focusWorkspace", "label": "Focus Workspace", "category": "View", "description": "Move the primary focus to the central workbench" },
-            { "id": "workbench.fullscreen", "label": "Toggle Fullscreen", "category": "Window", "description": "Toggle the existing GG fullscreen mode" },
-            { "id": "workbench.reload", "label": "Reload QML Shell", "category": "Developer", "description": "Recreate the current visual shell" }
+            {id:"workbench.openSettings", label:"Öppna inställningar", aliases:"open settings preferences visa inställningar", description:"Visa GG:s inställningar.", access:"Navigering"},
+            {id:"settings.PROFILES", label:"Inställningar: Profiler", aliases:"settings profiles tema teman presentation öppna inställningar", description:"Välj befintligt tema och presentationsprofil.", access:"Navigering"},
+            {id:"settings.SURFACES", label:"Inställningar: Ytor", aliases:"settings surfaces källa källtext öppna inställningar", description:"Välj befintlig yta eller dess källbuffer.", access:"Navigering"},
+            {id:"settings.EDITOR", label:"Inställningar: Visuell editor", aliases:"settings editor redigerare lås layout draghandtag öppna inställningar", description:"Visa layoutlås, handtag och källäge.", access:"Navigering"},
+            {id:"settings.APPEARANCE", label:"Inställningar: Utseende", aliases:"settings appearance färg färger ram palett öppna inställningar", description:"Visa färgroller och raminställningar.", access:"Navigering"},
+            {id:"settings.LAYOUT", label:"Inställningar: Layout", aliases:"settings layout storlek bredd höjd öppna inställningar", description:"Visa chattens, sidopanelens och verktygsradens mått.", access:"Navigering"},
+            {id:"settings.CHAT", label:"Inställningar: Chatt", aliases:"settings chat samtal motor chattmotor öppna inställningar", description:"Visa valt chattmotoralternativ.", access:"Navigering"},
+            {id:"settings.WORKSPACE", label:"Inställningar: Arbetsyta", aliases:"settings workspace mappar arbetskatalog öppna inställningar", description:"Visa arbetsmappar och befintliga värdytor.", access:"Navigering"},
+            {id:"settings.ACTIVITY", label:"Inställningar: Aktivitet", aliases:"settings activity status öppna inställningar", description:"Visa inställningarnas aktivitetssektion.", access:"Navigering"},
+            {id:"settings.DEVELOPER", label:"Inställningar: Utvecklare", aliases:"settings developer utveckling öppna inställningar", description:"Visa befintliga utvecklarinställningar.", access:"Navigering"},
+            {id:"settings.EXTENSIONS", label:"Inställningar: Tillägg", aliases:"settings extensions plugins komponenter register öppna inställningar", description:"Visa appens registrerade inbyggda komponenter.", access:"Navigering"},
+            {id:"code.runCheck", label:"Kontrollera aktuell kod", aliases:"run code check kontrollera kod granska syntax läsning analys", description:"Kör befintlig Live Aid-kontroll; ändrar inga källfiler.", access:"Kontroll", keybinding:"F5"},
+            {id:"code.toggleLiveFeedback", label:"Växla löpande kodkontroll", aliases:"toggle live code feedback återkoppling analys", description:"Slå på eller pausa befintlig löpande analys.", access:"Lokal inställning", keybinding:"Ctrl+Shift+L"},
+            {id:"code.saveBuffer", label:"Spara aktuell kodbuffer", aliases:"save current buffer spara kod text fil ändring skrivning", description:"Spara genom den aktiva bufferns befintliga sparväg.", access:"Lokal ändring", keybinding:"Ctrl+S"},
+            {id:"workbench.toggleLayout", label:root.visualLayoutLocked ? "Lås upp layout" : "Lås layout", aliases:"unlock lock layout redigera handtag ändring", description:"Växla presentationseditorns befintliga lås.", access:"Lokal inställning"},
+            {id:"workbench.resetLayout", label:"Återställ standardlayout", aliases:"reset standard layout återställ standard ändring", description:"Återställ den befintliga standardpresentationen.", access:"Lokal ändring"},
+            {id:"editor.showSource", label:"Visa vald ytas källa", aliases:"show selected surface source visa källtext källa", description:"Öppna den valda ytans lokala källbuffer.", access:"Navigering"},
+            {id:"workbench.openWallet", label:"Öppna Wallet", aliases:"open wallet plånbok konto saldo översikt läsning", description:"Visa den befintliga kontoöversikten.", access:"Navigering"},
+            {id:"workbench.focusChat", label:"Fokusera chatten", aliases:"focus chat fokus chatt samtal", description:"Flytta tangentfokus till den operativa chatten.", access:"Navigering"},
+            {id:"workbench.focusWorkspace", label:"Fokusera arbetsytan", aliases:"focus workspace fokus arbetsyta", description:"Flytta tangentfokus till Workbench.", access:"Navigering"},
+            {id:"workbench.fullscreen", label:"Växla helskärm", aliases:"toggle fullscreen helskärm fönster", description:"Växla appens befintliga helskärmsläge.", access:"Navigering"},
+            {id:"workbench.reload", label:"Läs om det visuella skalet", aliases:"reload qml shell ladda om uppdatera skal", description:"Återskapa det visuella QML-skalet.", access:"Lokal återläsning"}
         ]
+        var surfaceWords = {
+            CODE:"kod text redigera fil editor programmering",
+            TERMINAL:"terminal powershell kommandotolk skal",
+            WEB:"webb webbläsare internet browser",
+            EXTERNAL:"blender 3d extern modellering",
+            SITE:"webbplats sajt lokalsajt",
+            KNOWLEDGE:"kunskap dokument pdf atlas",
+            CRYPTO:"krypto plånbok konto ekonomi",
+            MARKETPLACE:"marknad handel",
+            TMOG:"hårdvara resurser minne processor",
+            OSINT:"omvärld karta information",
+            RESEARCH:"forskning källor belägg undersökning",
+            MEDIA:"media ljud video musik",
+            DRAW:"rita teckna bild",
+            GAME_ENGINE:"spel spelmotor",
+            NODES:"noder graf",
+            FLOW:"flöde agent arbetsflöde"
+        }
         var hostRows = root.workbenchExtensionRows()
         for (var i = 0; i < hostRows.length; ++i) {
             var contribution = hostRows[i] || {}
@@ -813,19 +1378,31 @@ ApplicationWindow {
             if (!kind || contribution.enabled === false)
                 continue
             rows.push({
-                "id": "workspace." + kind,
-                "label": "Open " + String(contribution.name || kind),
-                "category": "Workspace",
-                "description": String(contribution.description || "")
+                id:"workspace." + kind,
+                label:"Öppna " + String(contribution.name || kind),
+                aliases:"open workspace arbetsyta " + (surfaceWords[kind] || ""),
+                description:String(contribution.description || ""),
+                access:"Navigering",
+                origin:String(contribution.id || "GG"),
+                version:String(contribution.version || ""),
+                installationStatus:"Ytans verktyg kontrolleras vid öppning"
             })
         }
-        rows.push(
-            { "id": "engine.GROK_TUI", "label": "Use GROK TUI", "category": "Chat", "description": "Use the native GROK TUI motor" },
-            { "id": "engine.GPT_TUI", "label": "Use GPTUI", "category": "Chat", "description": "Use the native GPTUI motor" },
-            { "id": "engine.FLOW_TUI", "label": "Use FLOW TUI", "category": "Chat", "description": "Use the native FLOW TUI motor" },
-            { "id": "engine.GROK_WORKER", "label": "Use GROK Worker", "category": "Chat", "description": "Use the resident GROK worker motor" },
-            { "id": "engine.LOCAL_QWEN", "label": "Use Local QWEN", "category": "Chat", "description": "Use the local QWEN motor" }
-        )
+        var motors = [
+            ["GROK_TUI", "GROK TUI", "grok terminal"],
+            ["GPT_TUI", "GPTUI", "gpt codex"],
+            ["FLOW_TUI", "FLOW TUI", "flow flöde"],
+            ["GROK_WORKER", "GROK Worker", "grok worker"],
+            ["LOCAL_QWEN", "Local QWEN", "qwen lokal modell"]
+        ]
+        for (var m = 0; m < motors.length; ++m) {
+            rows.push({
+                id:"engine." + motors[m][0], label:"Byt motor: " + motors[m][1],
+                aliases:"use engine byt byta välj ändra chattmotor motor samtal " + motors[m][2],
+                description:"Spara motorvalet. Motorns CLI eller modell kontrolleras vid start.",
+                access:"Motorbyte", installationStatus:"Kontrolleras vid start"
+            })
+        }
         try {
             var sessions = JSON.parse(root.chatSessionsJson || "[]")
             if (sessions instanceof Array) {
@@ -837,16 +1414,61 @@ ApplicationWindow {
                     var engine = String(session.engine || "")
                     var title = String(session.title || session.label || "")
                     if (!title.length)
-                        title = session.current ? "Current session" : "Saved session"
+                        title = session.current ? "Aktuell chatt" : "Sparad chatt"
                     rows.push({
-                        "id": "session.resume." + sessionId,
-                        "label": "Resume " + title,
-                        "category": "Sessions",
-                        "description": engine + (session.current ? " · current" : "")
+                        id:"session.resume." + sessionId, label:"Återuppta " + title,
+                        aliases:"resume session fortsätt återuppta sparad chatt samtal",
+                        description:engine + (session.current ? " · aktuell" : ""),
+                        access:"Sessionsbyte", parameters:[{name:"chatt", value:title}],
+                        example:"F1 → återuppta " + title,
+                        available:!!root.surfaceHost
+                            && ((engine === "GPT_TUI" && !!root.surfaceHost.activateGptTui)
+                                || (engine === "GROK_TUI" && !!root.surfaceHost.resumeGrokTui)),
+                        unavailableReason:"Den här motorn saknar en återupptagningsväg i paletten."
                     })
                 }
             }
         } catch (err) {
+        }
+        rows = rows.concat(root.toolReferenceRows())
+        rows = rows.concat(root.packageCommandRows())
+        for (var r = 0; r < rows.length; ++r) {
+            var row = rows[r]
+            row.category = row.access
+            row.registered = true
+            row.origin = row.origin || "GG AI Desktop"
+            row.installationStatus = row.installationStatus || "Inbyggd appfunktion"
+            row.available = row.available !== false
+            row.parameters = row.parameters || []
+            if (row.id.indexOf("settings.") === 0)
+                row.parameters = [{name:"sida", value:row.id.slice(9)}]
+            else if (row.id.indexOf("workspace.") === 0) {
+                row.parameters = [{name:"arbetsyta", value:row.id.slice(10)}]
+                row.available = !!workspace && !!workspace.setHostKind
+                row.unavailableReason = "Arbetsytan är inte färdig. Försök igen när den har öppnats."
+            } else if (row.id.indexOf("engine.") === 0)
+                row.parameters = [{name:"motor", value:row.id.slice(7)}]
+            else if (row.id.indexOf("code.") === 0) {
+                row.available = !!workspace && workspace.codeAuthoringActive === true
+                if (row.id === "code.saveBuffer")
+                    row.available = row.available && !!workspace.saveCodeBuffer
+                        && workspace.codeSaveAvailable === true
+                else if (row.id === "code.runCheck")
+                    row.available = row.available && !!workspace.runCodeCheck
+                row.unavailableReason = row.id === "code.saveBuffer"
+                    ? (workspace && workspace.vaultDocument && workspace.vaultDocument.editable === false
+                        ? "Dokumentet är skrivskyddat och kan inte sparas här."
+                        : "Öppna en kodbuffer med en tillgänglig sparväg.")
+                    : "Öppna CODE och en kodbuffer för detta kommando."
+            }
+            row.example = row.example || ("F1 → " + row.label.toLowerCase())
+            var parameterText = []
+            for (var p = 0; p < row.parameters.length; ++p)
+                parameterText.push(row.parameters[p].name + "=" + row.parameters[p].value)
+            row.parameterText = parameterText.length ? parameterText.join(", ") : "inga"
+            row.description = (row.available ? "" : "Otillgänglig: " + row.unavailableReason + " · ")
+                + row.description + " · " + row.access
+                + " · Parametrar: " + row.parameterText + " · Exempel: " + row.example
         }
         return rows
     }
@@ -878,9 +1500,28 @@ ApplicationWindow {
             : root.commandPaletteRows()
     }
 
+    function raiseFloatingPanel(panel) {
+        if (!panel)
+            return
+        var panels = [walletPopup, settingsPopup, commandPalette]
+        panels.sort(function(a, b) { return a.z - b.z })
+        var nextZ = 9997
+        for (var i = 0; i < panels.length; i++) {
+            if (panels[i] !== panel)
+                panels[i].z = nextZ++
+        }
+        panel.z = 9999
+        panel.focus = true
+    }
+
+    function raiseFloatingSurface(surfaceId) {
+        if (surfaceId === "wallet")
+            root.raiseFloatingPanel(walletPopup)
+        else if (surfaceId === "settings")
+            root.raiseFloatingPanel(settingsPopup)
+    }
+
     function openSettingsPage(page) {
-        root.commandPaletteOpen = false
-        root.walletOpen = false
         if (settingsPopup)
             settingsPopup.searchText = ""
         root.openSettings()
@@ -923,6 +1564,92 @@ ApplicationWindow {
 
     function executeCommand(commandId) {
         var id = String(commandId || "")
+        function fail(message) {
+            root.commandPaletteOpen = true
+            commandPalette.statusMessage = message
+            return false
+        }
+        // Resolve again at execution: search results are not an action grant.
+        var registered = null
+        var currentRows = root.commandPaletteRows().concat(root.quickOpenRows())
+        for (var i = 0; i < currentRows.length; ++i) {
+            if (String(currentRows[i].id || "") === id) {
+                registered = currentRows[i]
+                break
+            }
+        }
+        if (!registered) {
+            if (id.indexOf("settings.") === 0)
+                return fail("Ogiltig parameter sida. Välj en registrerad inställningssida i paletten.")
+            if (id.indexOf("engine.") === 0)
+                return fail("Ogiltig parameter motor. Välj ett registrerat motoralternativ i paletten.")
+            if (id.indexOf("workspace.") === 0)
+                return fail("Arbetsytan är okänd eller inte längre aktiverad. Sök efter en aktuell yta.")
+            if (id.indexOf("session.resume.") === 0)
+                return fail("Chatten finns inte längre i den aktuella listan. Välj en ny träff.")
+            return fail("Kommandot är okänt eller inte längre tillgängligt. Sök igen.")
+        }
+        if (registered.available === false)
+            return fail(registered.unavailableReason || "Kommandot är inte tillgängligt i den aktuella arbetsytan.")
+        commandPalette.statusMessage = ""
+        if (registered.packageAction) {
+            if (registered.packageAction === "transfer.preview") {
+                if (!workspace || !workspace.openVaultFile || workspace.editorDirty === true)
+                    return fail("Spara den öppna bufferten innan du granskar paketets källtext.")
+                return packageTransfers.requestPreview(registered.packagePreviewPath,registered.packagePreviewSha256)
+            }
+            if (String(registered.packageAction).indexOf("transfer.") === 0) return packageTransfers.runAction(registered.packageAction)
+            if (registered.packageAction === "refresh") return root.refreshWorkbenchPackages()
+            if (registered.packageAction === "preflight")
+                return root.requestPackagePreflight(JSON.stringify(registered.packageReference))
+            if (registered.packageAction === "snapshot") return root.requestPackageBaseline("snapshot", "")
+            if (registered.packageAction === "compare") return root.requestPackageBaseline("compare", registered.packageBaselineId)
+            return fail("Paketåtgärden är inte längre registrerad.")
+        }
+        if (registered.toolReference === true) {
+            if (!workspace || !workspace.openVaultFile)
+                return fail("Arbetsytan är inte färdig för kommandoreferensen.")
+            if (workspace.editorDirty === true)
+                return fail("Spara den öppna bufferten innan du öppnar kommandoreferensen.")
+            if (!root.surfaceHost || !root.surfaceHost.toolCommandReference)
+                return fail("Kommandoreferensen är inte tillgänglig.")
+            try {
+                var resolved = JSON.parse(root.surfaceHost.toolCommandReference(
+                    registered.toolAdapter, registered.toolOperation))
+                if (resolved && resolved.error)
+                    return fail("Kommandoreferensen kunde inte läsas: " + String(resolved.error))
+                var reference = resolved ? resolved.reference : null
+                var document = resolved ? resolved.document : null
+                if (!resolved || resolved.schema !== "gg.workbench.command-reference-document.v1"
+                        || resolved.read_only !== true || resolved.action_authority !== "NONE"
+                        || !reference || reference.schema !== "gg.workbench.command-reference.v1"
+                        || reference.adapter !== registered.toolAdapter
+                        || reference.operation !== registered.toolOperation
+                        || reference.read_only !== true || reference.action_authority !== "NONE"
+                        || typeof reference.path !== "string"
+                        || !document || typeof document.text !== "string"
+                        || typeof document.revision !== "string"
+                        || document.revision !== reference.source_sha256
+                        || document.editable !== false)
+                    return fail("Kommandoreferensen saknar en verifierad läsversion.")
+                if (workspace.editorDirty === true)
+                    return fail("Spara den öppna bufferten innan du öppnar kommandoreferensen.")
+                if (workspace.openVaultFile("gg", reference.path, document) !== true)
+                    return fail("Kommandoreferensen kunde inte öppnas. Den tidigare bufferten är kvar.")
+                root.commandPaletteOpen = false
+                return true
+            } catch (error) {
+                return fail("Kommandoreferensen kunde inte öppnas. Försök igen från paletten.")
+            }
+        }
+        if (id === "code.saveBuffer") {
+            if (!workspace || !workspace.saveCodeBuffer || workspace.codeSaveAvailable !== true)
+                return fail("Aktuell buffer har ingen tillgänglig sparväg. Kontrollera filens skrivskydd.")
+            if (workspace.saveCodeBuffer() === false)
+                return fail(String(workspace.liveAidEvidenceSummary || "Filen kunde inte sparas. Se beskedet i CODE."))
+            root.commandPaletteOpen = false
+            return
+        }
         root.commandPaletteOpen = false
         if (id === "workbench.openSettings") {
             root.openSettings()
@@ -962,14 +1689,9 @@ ApplicationWindow {
             }
             return
         }
-        if (id === "code.saveBuffer") {
-            if (workspace && workspace.saveCodeBuffer)
-                workspace.saveCodeBuffer()
-            return
-        }
         if (id === "workbench.openWallet") {
-            root.closeSettings()
-            root.walletOpen = true
+            root.openWallet()
+            root.raiseFloatingPanel(walletPopup)
             if (root.walletX < 0) {
                 root.walletX = Math.max(12, root.width - 346)
                 root.walletY = 44
@@ -1017,17 +1739,67 @@ ApplicationWindow {
         }
     }
 
-    function openCommandPalette() {
+    function floatingFocusCandidate(panel) {
+        var target = root.activeFocusItem
+        try {
+            if (target && target.visible && target.enabled
+                    && root.settingsContainsItem(root.contentItem, target)
+                    && !root.settingsContainsItem(panel, target)) return target
+        } catch (err) {}
+        return null
+    }
+
+    function restoreFloatingFocus(panel, target, ownedFocus) {
+        // Only logical focus in this exact scene; do not activate any window.
+        if (!root.active || !ownedFocus || !target) return
+        try {
+            if (target.visible && target.enabled
+                    && root.settingsContainsItem(root.contentItem, target)
+                    && !root.settingsContainsItem(panel, target))
+                target.forceActiveFocus(Qt.OtherFocusReason)
+        } catch (err) {}
+    }
+
+    function openWallet() {
+        if (!root.walletOpen)
+            root.walletPreviousFocus = root.floatingFocusCandidate(walletPopup)
+        root.walletOpen = true
+    }
+
+    function closeWallet() {
+        var owned = root.settingsContainsItem(walletPopup, root.activeFocusItem)
+        var target = root.walletPreviousFocus
+        root.walletPreviousFocus = null
         root.walletOpen = false
-        root.closeSettings()
+        root.restoreFloatingFocus(walletPopup, target, owned)
+    }
+
+    function closeCommandPalette() {
+        var owned = root.settingsContainsItem(commandPalette, root.activeFocusItem)
+        var target = root.commandPalettePreviousFocus
+        root.commandPalettePreviousFocus = null
+        root.commandPaletteOpen = false
+        root.restoreFloatingFocus(commandPalette, target, owned)
+    }
+
+    function openCommandPalette() {
+        if (!root.commandPaletteOpen)
+            root.commandPalettePreviousFocus = root.floatingFocusCandidate(commandPalette)
+        commandPalette.statusMessage = ""
         root.commandPaletteMode = "COMMAND"
         root.commandPaletteOpen = false
+        var catalogReady = root.refreshToolAdapterCatalog()
         root.commandPaletteOpen = true
+        if (!catalogReady)
+            commandPalette.statusMessage = "Verktygsreferenserna kunde inte läsas. De vanliga kommandona kan fortfarande användas."
+        else
+            commandPalette.statusMessage = "Läser verktygsreferenser…"
     }
 
     function openQuickOpen() {
-        root.walletOpen = false
-        root.closeSettings()
+        if (!root.commandPaletteOpen)
+            root.commandPalettePreviousFocus = root.floatingFocusCandidate(commandPalette)
+        commandPalette.statusMessage = ""
         root.commandPaletteMode = "QUICK_OPEN"
         root.commandPaletteOpen = false
         root.commandPaletteOpen = true
@@ -1060,21 +1832,58 @@ ApplicationWindow {
         root.applyCryptoWalletLabel()
     }
 
+    function settingsContainsItem(container, item) {
+        try {
+            for (var depth = 0; item && depth < 128; ++depth) {
+                if (item === container) return true
+                item = item.parent
+            }
+        } catch (err) {}
+        return false
+    }
+
+    function settingsReturnTarget() {
+        var target = root.settingsPreviousFocus
+        try {
+            if (target && target.visible && target.enabled
+                    && root.settingsContainsItem(root.contentItem, target)
+                    && !root.settingsContainsItem(settingsPopup, target)) return target
+        } catch (err) {}
+        return null
+    }
+
     function openSettings() {
+        if (!root.settingsOpen) {
+            var candidate = root.activeFocusItem
+            root.settingsPreviousFocus = root.settingsContainsItem(root.contentItem, candidate)
+                && !root.settingsContainsItem(settingsPopup, candidate) ? candidate : null
+        }
         // Keep the legacy workspace state closed while Settings is a top-level
         // window. This also makes an in-flight QML reload harmless.
         if (workspace && workspace.closeSettings)
             workspace.closeSettings()
-        root.walletOpen = false
         if (!root.settingsMoved || root.settingsX < 0)
             root.positionSettingsPopup()
         root.settingsOpen = true
+        root.raiseFloatingPanel(settingsPopup)
     }
 
     function closeSettings() {
+        // Logical focus only, in this GG scene. An inactive/background window
+        // and a subsequently focused sibling panel never trigger restoration.
+        var ownedFocus = root.settingsContainsItem(settingsPopup, root.activeFocusItem)
+        var target = root.settingsReturnTarget()
+        root.settingsPreviousFocus = null
         root.settingsOpen = false
         if (workspace && workspace.closeSettings)
             workspace.closeSettings()
+        if (root.active && ownedFocus && target) {
+            try {
+                if (target.visible && target.enabled
+                        && root.settingsContainsItem(root.contentItem, target))
+                    target.forceActiveFocus(Qt.OtherFocusReason)
+            } catch (err) {}
+        }
     }
 
     function toggleSettings() {
@@ -1120,11 +1929,44 @@ ApplicationWindow {
         }
     }
 
+    function acceptDesktopSettingsReceipt(raw) {
+        try {
+            var receipt = JSON.parse(raw || "{}")
+            if (receipt.schema !== "gg.desktop-settings.receipt.v1")
+                throw new Error("INVALID_RECEIPT")
+            root.desktopSettingsReceiptJson = raw
+            root.desktopSettingsStatus = String(receipt.label || "OKÄND STATUS")
+            root.desktopSettingsDetail = String(receipt.detail || "")
+        } catch (err) {
+            root.desktopSettingsStatus = "STATUSFEL"
+            root.desktopSettingsDetail = "SETTINGS_RECEIPT_INVALID"
+        }
+    }
+
+    function chooseBackgroundImage(value) {
+        try {
+            var result = JSON.parse(root.surfaceHost.desktopBackgroundSource(String(value || "")))
+            if (!result.ok) {
+                root.backgroundImageError = "Välj en lokal PNG, JPEG, WebP eller BMP. Den tidigare bilden är kvar."
+                return false
+            }
+            root.backgroundImageError = ""
+            root.backgroundImage = String(result.source || "")
+            root.persistDesktopSettings()
+            return true
+        } catch (error) {
+            root.backgroundImageError = "Bildvalet kunde inte kontrolleras. Den tidigare bilden är kvar."
+            return false
+        }
+    }
+
     function persistDesktopSettings() {
-        if (!root.surfaceHost)
-            return
-        root.surfaceHost.saveDesktopSettings(JSON.stringify({
+        if (!root.surfaceHost || root.desktopSettingsHydrating)
+            return ""
+        try {
+        var receipt = root.surfaceHost.saveDesktopSettingsWithStatus(JSON.stringify({
             "engineTarget": root.engineTarget,
+            "reducedMotion": root.reducedMotion,
             "chatWidthRatio": root.alphaChatWidthRatio,
             "telemetryWidth": root.alphaTelemetryWidth,
             "utilityHeight": root.alphaUtilityHeight,
@@ -1139,8 +1981,16 @@ ApplicationWindow {
             "desktopShell": root.desktopShell,
             "workspaceFolders": root.workspaceFolders || [],
             "workspaceTrusted": root.workspaceTrusted,
-            "dataVaultFolders": root.dataVaultFolders
+            "dataVaultFolders": root.dataVaultFolders,
+            "backgroundImage": root.backgroundImage
         }))
+        root.acceptDesktopSettingsReceipt(receipt)
+        return receipt
+        } catch (err) {
+            root.desktopSettingsStatus = "SPARFEL"
+            root.desktopSettingsDetail = "SETTINGS_SAVE_UNAVAILABLE"
+            return ""
+        }
     }
 
     function visualClone() {
@@ -1314,6 +2164,9 @@ ApplicationWindow {
         root.applyVisualThemeTokens(data)
         root.applyVisualProfile()
         root.loadWorkbenchExtensions()
+        if (!root.desktopSettingsHydrating && root.surfaceHost
+                && root.surfaceHost.desktopSettingsStatus)
+            root.acceptDesktopSettingsReceipt(root.surfaceHost.desktopSettingsStatus())
         if (persistDesktop)
             root.persistDesktopSettings()
         root.scheduleVisualLayoutSave()
@@ -1535,11 +2388,11 @@ ApplicationWindow {
         if (root.visualSelectedSurface !== id)
             return
         if (id === "wallet") {
-            root.closeSettings()
-            root.walletOpen = true
+            root.openWallet()
+            root.raiseFloatingPanel(walletPopup)
         } else if (id === "settings") {
-            root.walletOpen = false
-            root.settingsOpen = true
+            root.openSettings()
+            root.raiseFloatingPanel(settingsPopup)
         }
         root.visualEditorMode = "SOURCE"
         root.updateVisualProfile(function(profile) {
@@ -1686,7 +2539,7 @@ ApplicationWindow {
             return
         }
         if (!parsed.valid) {
-            root.settingsOpen = true
+            root.openSettings()
             if (settingsPopup)
                 settingsPopup.page = "EDITOR"
             return
@@ -1698,7 +2551,7 @@ ApplicationWindow {
                 root.setVisualTheme(parsed.id)
             else if (action === "save")
                 root.saveVisualThemeAs(parsed.id)
-            root.settingsOpen = true
+            root.openSettings()
             if (settingsPopup)
                 settingsPopup.page = "PROFILES"
         } else if (command === "/profile") {
@@ -1708,7 +2561,7 @@ ApplicationWindow {
                 root.saveVisualProfileAs(parsed.id)
             else if (action === "reset")
                 root.resetVisualProfile()
-            root.settingsOpen = true
+            root.openSettings()
             if (settingsPopup)
                 settingsPopup.page = "PROFILES"
         } else if (command === "/layout") {
@@ -1718,7 +2571,7 @@ ApplicationWindow {
                 root.setVisualLock(false)
             else if (action === "reset")
                 root.resetVisualStandard()
-            root.settingsOpen = true
+            root.openSettings()
             if (settingsPopup)
                 settingsPopup.page = action === "surfaces"
                     ? "SURFACES"
@@ -1729,7 +2582,7 @@ ApplicationWindow {
             else if (String(parsed.surface || "").length > 0)
                 root.openVisualSource(parsed.surface)
             else {
-                root.settingsOpen = true
+                root.openSettings()
                 if (settingsPopup)
                     settingsPopup.page = "EDITOR"
             }
@@ -1841,6 +2694,11 @@ ApplicationWindow {
         ? Window.FullScreen
         : (root.desktopShell ? Window.Windowed : Window.Maximized)
     color: root.canvas
+    background: DesktopBackground {
+        id: desktopBackgroundLayer
+        imageSource: root.backgroundImage
+        baseColor: root.canvas
+    }
     font.family: "monospace"
 
     ListModel {
@@ -1961,9 +2819,9 @@ ApplicationWindow {
 
         return JSON.stringify({
             "schema": "gg.workbench.context-snapshot.v1",
-            "workspace": workspaceSnapshot,
-            "workspaceFolders": root.workspaceFolders || [],
-            "workspaceTrusted": root.workspaceTrusted,
+            "workspace": {currentIndex:workspaceSnapshot.currentIndex === undefined ? -1 : workspaceSnapshot.currentIndex,
+                          currentObjectId:String(workspaceSnapshot.currentObjectId || ""),
+                          objects:workspaceSnapshot.objects || []},
             "recentChat": recentChat
         })
     }
@@ -2474,6 +3332,8 @@ ApplicationWindow {
         anchors.topMargin: 12
         height: root.narrowLayout ? 82 : 54
         leftLegend: "GG AI DESKTOP · ALPHA"
+        leftLegendSuffix: "· " + root.loadedPatchLabel
+        leftLegendSuffixToolTip: root.loadedPatchSummary
         topGaps: [{start: windowChrome.controlsStart,
                    end: windowChrome.controlsStart + windowChrome.controlsWidth}]
         topRightReserved: width - windowChrome.controlsStart
@@ -2739,11 +3599,11 @@ ApplicationWindow {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             if (root.walletOpen) {
-                                root.walletOpen = false
+                                root.closeWallet()
                                 return
                             }
-                            root.closeSettings()
-                            root.walletOpen = true
+                            root.openWallet()
+                            root.raiseFloatingPanel(walletPopup)
                             if (root.walletOpen) {
                                 if (root.walletX < 0) {
                                     root.walletX = Math.max(12, root.width - 346)
@@ -3474,10 +4334,7 @@ ApplicationWindow {
                         }
                         if (status === Loader.Error) {
                             root.workspaceLoadFailed = true
-                            root.shellLoadCurrent = "WorkspaceSurface.qml · LADDNINGSFEL"
-                            root.appendShellLog(root.shellLoadCurrent)
-                            if (root._initialStartupComplete)
-                                root.shellLoading = false
+                            root.failShellLoad("WorkspaceSurface.qml · LADDNINGSFEL")
                         }
                     }
                 }
@@ -3508,17 +4365,16 @@ ApplicationWindow {
                     onLoaded: {
                         root._utilityLoaderReady = true
                         root.updateShellProgress()
-                        root.bindUtility(utilitySurface.item)
                         root.finishShellLoad()
                     }
                     onStatusChanged: {
-                        if (
-                            status === Loader.Ready
-                            || status === Loader.Error
-                        ) {
+                        if (status === Loader.Ready) {
                             root._utilityLoaderReady = true
                             root.updateShellProgress()
                             root.finishShellLoad()
+                        } else if (status === Loader.Error) {
+                            root._utilityLoaderReady = false
+                            root.failShellLoad("UtilitySurface.qml · LADDNINGSFEL")
                         }
                     }
                 }
@@ -3544,6 +4400,7 @@ ApplicationWindow {
                 height: body.height
                 compactMode: true
                 modelState: root.bridgeBusy ? "BUSY" : "READY"
+                onModelDetailsRequested: root.openSettingsPage("ACTIVITY")
                 engineTarget: root.engineTarget
                 grokWalletJson: root.grokWalletJson
                 gptWalletJson: root.gptWalletJson
@@ -3666,7 +4523,9 @@ ApplicationWindow {
             Text {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
-                text: root.shellLoadLabel
+                objectName: "shellLoadPhaseLabel"
+                text: root.shellLoadLabel + (root.startupFailed
+                    ? " · " + Number(root.startupElapsedSeconds).toFixed(1) + " s" : "")
                 color: root.startupFailed ? BasePalette.negative : shellLoadOverlay.activeColor
                 font.family: "monospace"
                 font.pixelSize: 12
@@ -3701,7 +4560,9 @@ ApplicationWindow {
                 visible: !root.startupFailed
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
-                text: String(root.shellLoadPercent) + "%"
+                objectName: "shellLoadPercentLabel"
+                text: String(root.shellLoadPercent) + "% · "
+                    + Number(root.startupElapsedSeconds).toFixed(1) + " s"
                 color: BasePalette.dim
                 font.family: "monospace"
                 font.pixelSize: 12
@@ -3730,11 +4591,37 @@ ApplicationWindow {
         height: Math.min(540, root.height - 24)
         title: "DATAVALV"
         modal: true
+        dim: false
         standardButtons: Dialog.Close
         background: Rectangle {
             color: RuntimeTheme.GGTheme.panel
             border.color: RuntimeTheme.GGTheme.edge
             radius: root.frameRadius
+        }
+    }
+
+    PackageTransferController {
+        id: packageTransfers
+        objectName: "packageTransferController"
+        surfaceHost: root.surfaceHost
+        contextEpoch: root.packageContextEpoch
+        exportReference: root.currentPackagePreflight() ? root.packageRef(root.packageSelection) : null
+        exportName: { var row = root.currentPackage(root.packageSelection); return row ? row.name : "paket" }
+        sanitizeText: function(value, maximum) { return root.packagePlain(value, maximum) }
+        onNoticeChanged: commandPalette.statusMessage = notice
+        onReviewChangedByRequest: root.publishPackageImportPreview()
+        onDetailsRequested: root.openSettingsPage("EXTENSIONS")
+        onMountRequested: function(path) { root.attachImportedPackage(path) }
+        onPreviewReady: function(document) {
+            if (!root.workspace || !root.workspace.openVaultFile || root.workspace.editorDirty === true) {
+                packageTransfers.notice = "Paketkälltexten är läst. Spara den öppna bufferten och välj källtexten igen."
+                return
+            }
+            if (root.workspace.openVaultFile("package-review",document.packageReference.path,document) !== true) {
+                packageTransfers.notice = "Paketkälltexten kunde inte öppnas. Den tidigare bufferten är kvar."
+                return
+            }
+            root.commandPaletteOpen = false
         }
     }
 
@@ -3778,7 +4665,8 @@ ApplicationWindow {
     WalletPopup { property string uiColorScope: "ui.widget.Main.WalletPopup.25";
         id: walletPopup
         objectName: "walletPopup"
-        z: 9999
+        z: 9997
+        onActivated: root.raiseFloatingPanel(walletPopup)
         visible: root.walletOpen
         x: root.walletX < 0 ? Math.max(12, root.width - 346) : root.walletX
         y: root.walletY < 0 ? 44 : root.walletY
@@ -3791,7 +4679,7 @@ ApplicationWindow {
         statusJson: root.cryptoStatusJson
         statusSnapshot: root.cryptoStatus
         externallyManagedStatus: true
-        onRequestClose: root.walletOpen = false
+        onRequestClose: root.closeWallet()
         onWalletStatusUpdated: function(raw) {
             root.cryptoStatusJson = raw
             root.applyCryptoWalletLabel()
@@ -3819,11 +4707,18 @@ ApplicationWindow {
     SettingsPopup { property string uiColorScope: "ui.widget.Main.SettingsPopup.26";
         id: settingsPopup
         objectName: "settingsPopup"
-        z: 9999
+        settingsStatus: root.desktopSettingsStatus
+        settingsDetail: root.desktopSettingsDetail
+        reducedMotion: root.reducedMotion
+        onReducedMotionChangedByUser: function(value) {
+            root.reducedMotion = value
+            root.persistDesktopSettings()
+        }
+        z: 9998
+        onActivated: root.raiseFloatingPanel(settingsPopup)
         visible: root.settingsOpen
-        x: root.settingsX < 0
-            ? 12
-            : root.settingsX
+        x: Math.max(0, Math.min(root.settingsX < 0 ? 12 : root.settingsX,
+            root.width - width))
         y: root.settingsY < 0 ? 60 : root.settingsY
         chatWidthRatio: root.alphaChatWidthRatio
         telemetryWidth: root.alphaTelemetryWidth
@@ -3840,6 +4735,9 @@ ApplicationWindow {
         showInnerEditorChrome: root.showInnerEditorChrome
         hostKind: workspace ? workspace.hostKind : "CODE"
         engineTarget: root.engineTarget
+        permissionStatusJson: root.permissionStatusJson
+        modelUsageJson: root.engineTarget === "GPT_TUI" || root.engineTarget === "FLOW_TUI" ? root.gptWalletJson : root.engineTarget === "GROK_TUI" ? root.grokWalletJson : "{}"
+        onPermissionStatusRequested: root.refreshSettingsPermissionStatus()
         utilityHeight: root.alphaUtilityHeight
         desktopShell: root.desktopShell
         visualThemeId: root.visualThemeId
@@ -3853,10 +4751,15 @@ ApplicationWindow {
         visualSourcePath: root.visualSourcePath
         visualSourceStatus: root.visualSourceStatus
         extensionsJson: root.workbenchExtensionsJson
+        packagesJson: root.packagesJson
+        packageResultJson: root.packageResultJson
         workspaceFoldersJson: JSON.stringify(root.workspaceFolders || [])
         workspaceTrusted: root.workspaceTrusted
 
         onCloseRequested: root.closeSettings()
+        backgroundImage: root.backgroundImage
+        backgroundImageState: root.backgroundImageState
+        onBackgroundImageChangedByUser: function(value) { root.chooseBackgroundImage(value) }
         onChatWidthRatioChangedByUser: function(value) {
             root.alphaChatWidthRatio = value
             root.persistDesktopSettings()
@@ -3922,6 +4825,8 @@ ApplicationWindow {
             root.setWorkbenchExtensionEnabled(extensionId, enabled)
         }
         onResetExtensionsRequested: root.resetWorkbenchExtensions()
+        onPackagesRefreshRequested: root.packagesRefreshRequested()
+        onPackagePreflightRequested: function(refJson) { root.packagePreflightRequested(refJson) }
         onWorkspaceFoldersChangedByUser: function(foldersJson) {
             try {
                 var folders = JSON.parse(foldersJson || "[]")
@@ -3986,7 +4891,8 @@ ApplicationWindow {
         objectName: "commandPalette"
         parent: root.contentItem
         anchors.fill: parent
-        z: 11000
+        z: 9999
+        onActivated: root.raiseFloatingPanel(commandPalette)
         visible: root.commandPaletteOpen
         title: root.commandPaletteMode === "QUICK_OPEN"
             ? "QUICK OPEN"
@@ -4002,7 +4908,7 @@ ApplicationWindow {
         onCommandRequested: function(commandId) {
             root.executeCommand(commandId)
         }
-        onDismissed: root.commandPaletteOpen = false
+        onDismissed: root.closeCommandPalette()
     }
 
     VisualLayoutOverlay { property string uiColorScope: "ui.widget.Main.VisualLayoutOverlay.28";
@@ -4022,9 +4928,11 @@ ApplicationWindow {
         accentColor: RuntimeTheme.GGTheme.accent
 
         onSurfaceResizeRequested: function(surfaceId, corner, dx, dy) {
+            root.raiseFloatingSurface(surfaceId)
             root.resizeVisualSurface(surfaceId, corner, dx, dy)
         }
         onSurfaceMoveRequested: function(surfaceId, dx, dy) {
+            root.raiseFloatingSurface(surfaceId)
             root.moveVisualSurface(surfaceId, dx, dy)
         }
         onSourceSaveRequested: function(surfaceId, source) {

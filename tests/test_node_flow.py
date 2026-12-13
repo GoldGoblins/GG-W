@@ -61,7 +61,7 @@ def main() -> int:
     for marker in (
         'hostKind === "NODES"',
         'text: "NODES"',
-        "NodeSurface {",
+        'surfaceUrl: Qt.resolvedUrl("NodeSurface.qml")',
         'objectName: "workspaceKindNodes"',
     ):
         if marker not in workspace:

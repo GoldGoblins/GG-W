@@ -12,12 +12,14 @@ from backend.application_paths import HOME, USER_CODEX_HOME, WORKSPACE_ROOT, STA
 import json
 import os
 import stat
+import secrets
 import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from backend.platform_files import is_link, owned_by_current_user
+from backend.platform_files import is_link, owned_by_current_user, secure_open, NOFOLLOW, atomic_replace, sync_directory
+from backend.platform_support import file_locks
 
 from backend.codex_wallet import (
     CODEX_SESSIONS,
@@ -233,12 +235,198 @@ def _sync_long_memory(
         return
 
 
-def run(command: str) -> str:
+def _mirror_remember(note: str) -> None:
+    """Preserve legacy user notes; publish their complete appended copy once."""
+    root = _write_root()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock_fd = secure_open(root / "MEMORY.md.lock", os.O_RDWR | os.O_CREAT | NOFOLLOW, 0o600)
+    with os.fdopen(lock_fd, "r+b") as lock:
+        file_locks.flock(lock, file_locks.LOCK_EX)
+        try:
+            target = root / "MEMORY.md"
+            try:
+                descriptor = secure_open(target, os.O_RDONLY | NOFOLLOW)
+                with os.fdopen(descriptor, "rb") as stream:
+                    body = stream.read(1024 * 1024 + 1)
+            except FileNotFoundError:
+                body = b""
+            addition = ("\n- " + note + "\n").encode("utf-8")
+            if len(body) + len(addition) > 1024 * 1024:
+                raise OSError("Mirror limit")
+            if addition in body:
+                return
+            temporary = root / (".MEMORY.md.tmp-" + secrets.token_hex(8))
+            descriptor = secure_open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600)
+            try:
+                remaining = memoryview(body + addition)
+                while remaining:
+                    written = os.write(descriptor, remaining)
+                    if written <= 0:
+                        raise OSError("Incomplete mirror write")
+                    remaining = remaining[written:]
+                os.fsync(descriptor)
+                os.close(descriptor)
+                descriptor = None
+                atomic_replace(temporary, target)
+                sync_directory(root)
+            except OSError:
+                try:
+                    descriptor_check = secure_open(target, os.O_RDONLY | NOFOLLOW)
+                    with os.fdopen(descriptor_check, "rb") as stream:
+                        if stream.read(1024 * 1024 + 1) == body + addition:
+                            return
+                except OSError:
+                    pass
+                raise
+            finally:
+                try:
+                    if descriptor is not None:
+                        os.close(descriptor)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        finally:
+            file_locks.flock(lock, file_locks.LOCK_UN)
+
+
+def _remember(arg: str) -> str:
+    from backend import long_memory
+
+    value = arg.strip()
+    plain = not value.startswith("--")
+    assertion = "VALUE"
+    if plain:
+        action, subject, statement = "ADD", "note:" + long_memory._sha(value), long_memory._compact(value, long_memory.MAX_STATEMENT)
+        label = long_memory._compact(value, 120)
+    else:
+        flag, _, rest = value.partition(" ")
+        actions = {"--add": "ADD", "--update": "UPDATE", "--delete": "DELETE", "--noop": "NOOP",
+                   "--maybe": "ADD", "--contradict": "ADD"}
+        if flag not in actions:
+            return "[GPT memory] /remember rejected: OPERATION_INVALID"
+        action = actions[flag]
+        subject, separator, statement = rest.partition("=")
+        subject, statement = subject.strip(), statement.strip()
+        label = subject
+        if flag in {"--add", "--update", "--maybe", "--contradict"} and not separator:
+            return "[GPT memory] /remember rejected: use subject = value"
+        assertion = "POSSIBLE_CHANGE" if flag == "--maybe" else "CONTRADICTION" if flag == "--contradict" else "VALUE"
+    try:
+        result = long_memory.maintain(action, subject, statement=statement, source_text="/remember " + value,
+                                      source_id="local:remember", assertion=assertion, motor="GPT_TUI", display_label=label)
+    except (OSError, ValueError):
+        return "[GPT memory] /remember failed: STORAGE_FAILED"
+    if result["status"] not in {"COMMITTED", "NOOP"}:
+        return "[GPT memory] /remember " + result["status"].lower() + ": " + result.get("reason", "UNKNOWN")
+    if plain:
+        try:
+            _mirror_remember(value)
+        except OSError:
+            return "[GPT memory] canonically saved; legacy note mirror could not be updated"
+    return "[GPT memory] remembered · " + result["operation"] + " · " + result["state"]["state_status"]
+
+
+def _inspect_memory(arg: str) -> str:
+    from backend import long_memory
+
+    history = arg.startswith("history ")
+    subject = arg[8:].strip() if history else arg.strip()
+    try:
+        result = long_memory.subject_state(subject, history=history)
+        if result["state"]["state_status"] == "ABSENT":
+            result = long_memory.subject_state("note:" + long_memory._sha(subject), history=history)
+    except (OSError, ValueError, long_memory.LongMemoryError):
+        return "[GPT memory] /memory failed: INVALID_SUBJECT_OR_STORAGE"
+    lines = ["[GPT memory] " + long_memory.describe_hit(result["state"])]
+    if history:
+        for entry in result.get("history") or []:
+            lines.append(entry["operation"] + ": " + str(entry.get("statement") or "") + " · "
+                         + str(entry.get("source_id") or "unknown source") + " lines "
+                         + str(entry.get("source_line_start", "?")) + "-" + str(entry.get("source_line_end", "?"))
+                         + " · " + json.dumps(entry.get("source_quote") or "", ensure_ascii=False))
+    return "\n".join(lines)
+
+
+def _package_inventory_text(command: str, query: str, context=None) -> str:
+    """Render passive package metadata; listing is never runtime evidence."""
+    from backend import workbench_registry
+
+    kind = "skills" if command == "/skills" else "plugins"
+    try:
+        catalog = workbench_registry.package_catalog(context)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return "[GPT " + kind + "] package inventory unavailable"
+
+    def plain(value, limit=320):
+        return "".join(" " if unicodedata.category(ch) in {"Cc", "Cf"} else ch
+                       for ch in str(value or "")).strip()[:limit]
+
+    needle = plain(query).casefold()
+    selected = []
+    for row in catalog.get("packages", []):
+        artifact = str(row.get("artifact_kind", "")).upper()
+        content = str(row.get("content_kind", "")).upper()
+        package_format = str(row.get("format", "")).lower()
+        if package_format == "skill":
+            matches = kind == "skills"
+        elif package_format in {"codex-plugin", "codex_plugin"}:
+            matches = kind == "plugins"
+        elif package_format in {"gg-profile", "gg_profile"}:
+            matches = False
+        elif kind == "skills":
+            matches = artifact == "SKILL" or content == "SKILL"
+        else:
+            matches = artifact in {"PLUGIN", "EXTENSION", "EXTENSION_MANIFEST"} or content == "PLUGIN"
+        if not matches:
+            continue
+        version = row.get("version") or {}
+        haystack = " ".join(plain(row.get(key), 1024) for key in
+                            ("name", "root", "purpose", "provider", "task", "format", "artifact_kind", "content_kind", "management"))
+        haystack += " " + plain(version.get("declared")) + " " + plain(row.get("supported_engines"))
+        if not needle or needle in haystack.casefold():
+            selected.append(row)
+    engine = plain((context or {}).get("engine", "UNKNOWN"), 80)
+    lines = ["[GPT " + kind + "] " + str(len(selected)) + " packages; engine=" + engine]
+    omitted = 0
+    for index, row in enumerate(selected):
+        version = row.get("version") or {}
+        stages = row.get("stages") or {}
+        def stage_label(name):
+            value = stages.get(name, "UNKNOWN")
+            return plain(value.get("status", "UNKNOWN") if isinstance(value, dict) else value, 48)
+        line = ("- " + plain(row.get("name"), 100)
+                + " | format=" + plain(row.get("format") or "UNKNOWN", 60)
+                + " | kind=" + plain(row.get("artifact_kind") or "UNKNOWN", 60) + "/" + plain(row.get("content_kind") or "UNKNOWN", 40)
+                + " | management=" + plain(row.get("management") or "UNKNOWN", 60)
+                + " | version=" + plain(version.get("declared") or "UNKNOWN", 80)
+                + " | provider=" + plain(row.get("provider") or "UNKNOWN", 80)
+                + " | task=" + plain(row.get("task") or "UNSPECIFIED", 100)
+                + " | engines=" + plain(row.get("supported_engines") or "UNKNOWN", 120)
+                + " | loaded=" + stage_label("loading")
+                + " | integration=" + stage_label("integration")
+                + "\n  source=" + plain(row.get("root"), 700))
+        if len(lines) > 40 or sum(map(len, lines)) + len(line) > 6000:
+            omitted = len(selected) - index
+            break
+        lines.append(line)
+    if omitted:
+        lines.append("Omitted " + str(omitted) + " packages; filter by name, source, provider or task.")
+    omissions = catalog.get("omissions") or []
+    if omissions:
+        lines.append("Inventory omissions=" + str(len(omissions)) + "; discovery is partial.")
+    lines.append("Local files are discovery only; installation, loading and integration require separate evidence.")
+    return "\n".join(lines)
+
+
+def run(command: str, *, package_context=None) -> str:
     text = str(command or "").strip()
     name, _, arg = text.partition(" ")
     if name == "/flush":
         return flush()
     if name == "/memory":
+        if arg.strip():
+            return _inspect_memory(arg.strip())
+        from backend import long_memory
+        states = long_memory.subjects()
         files: list[Path] = []
         for root in _memory_roots():
             try:
@@ -246,23 +434,10 @@ def run(command: str) -> str:
             except OSError:
                 pass
         files = sorted(set(files), key=lambda path: path.stat().st_mtime)
-        return "[GPT memory] " + (", ".join(p.name for p in files[-10:]) or "empty")
+        state_text = "; ".join(row["state_status"] + " " + row["subject_label"] for row in states)
+        return "[GPT memory] " + (state_text + (" · notes: " if files else "") if state_text else "") + (", ".join(p.name for p in files[-10:]) or ("" if state_text else "empty"))
     if name == "/remember" and arg.strip():
-        try:
-            root = _write_root()
-            root.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with (root / "MEMORY.md").open("a", encoding="utf-8") as stream:
-                stream.write(f"\n- {arg.strip()}\n")
-            _sync_long_memory(
-                arg.strip(),
-                kind="semantic",
-                note=arg.strip(),
-                motor="GPT_TUI",
-                force=True,
-            )
-            return "[GPT memory] remembered"
-        except OSError as exc:
-            return f"[GPT memory] /remember failed: {exc}"
+        return _remember(arg)
     if name == "/dream":
         files: list[Path] = []
         for root in _memory_roots():
@@ -290,22 +465,8 @@ def run(command: str) -> str:
             force=True,
         )
         return f"[GPT memory] /dream consolidated {len(headings)} session files"
-    if name == "/skills":
-        names: set[str] = set()
-        for root in (Path(str(WORKSPACE_ROOT / '.grok/skills')), Path(str(HOME / '.grok/skills')), Path(str(USER_CODEX_HOME / 'skills'))):
-            try:
-                names.update(path.parent.name for path in root.glob("*/SKILL.md"))
-            except OSError:
-                pass
-        return "[GPT skills] " + (", ".join(sorted(names)) or "none")
-    if name == "/plugins":
-        names: set[str] = set()
-        for root in (Path(str(WORKSPACE_ROOT / '.grok/plugins')), Path(str(HOME / '.grok/plugins')), Path(str(USER_CODEX_HOME / 'plugins'))):
-            try:
-                names.update(path.name for path in root.iterdir() if path.is_dir())
-            except OSError:
-                pass
-        return "[GPT plugins] " + (", ".join(sorted(names)) or "none")
+    if name in {"/skills", "/plugins"}:
+        return _package_inventory_text(name, arg, package_context)
     if name == "/hooks-list":
         hooks: list[str] = []
         for root in (Path(str(WORKSPACE_ROOT / '.grok/hooks')), Path(str(HOME / '.grok/hooks'))):

@@ -7,6 +7,20 @@ Item {
 
     property var values: []
     property var overlayValues: []
+    property real observationPressX:0
+    property var observations: []
+    property var overlayObservations: []
+    signal observationSelected(var observation)
+    function observationAt(x) {
+        var index=primaryPlot.indexAtX(x)
+        if(index<0 || index>=root.observations.length)return null
+        var rows=[root.observations[index]],indices=[index]
+        // Each series uses its actual drawn index; different cadences/spans
+        // keep their own true timestamps rather than substituting another x.
+        var overlayIndex=overlayPlot.indexAtX(x)
+        if(overlayIndex>=0 && overlayIndex<root.overlayObservations.length){rows.push(root.overlayObservations[overlayIndex]);indices.push(overlayIndex)}
+        return {schema:"gg.tmog-chart-selection.v1",observations:JSON.parse(JSON.stringify(rows)),index:index,indices:indices}
+    }
     property color stroke: RuntimeTheme.GGTheme.positive
     property color overlayStroke: RuntimeTheme.GGTheme.accent
     property string seriesColorKey: ""
@@ -33,6 +47,7 @@ Item {
 
     TmogSpark { property string uiColorScope: "ui.widget.TmogHistoryGraph.TmogSpark.1";
         anchors.fill: parent
+        id:primaryPlot
         values: root.values
         yMax: root.yMax
         stroke: root.stroke
@@ -43,6 +58,7 @@ Item {
     TmogSpark { property string uiColorScope: "ui.widget.TmogHistoryGraph.TmogSpark.2";
         anchors.fill: parent
         visible: root.overlayValues && root.overlayValues.length > 0
+        id:overlayPlot
         values: root.overlayValues
         yMax: root.yMax
         stroke: root.overlayStroke
@@ -69,14 +85,18 @@ Item {
         onPressed: function(mouse) {
             root.dragging = true
             var point = root.width > 0 ? root.clamp(mouse.x / root.width) : 0
-            root.rangeStart = point
-            root.rangeEnd = point
+            root.observationPressX=mouse.x
         }
         onPositionChanged: function(mouse) {
-            root.updateRange(mouse.x)
+            if(Math.abs(mouse.x-root.observationPressX)>5){root.rangeStart=root.width>0?root.clamp(root.observationPressX/root.width):0;root.updateRange(mouse.x)}
         }
-        onReleased: {
+        onReleased:function(mouse) {
             root.dragging = false
+            if(Math.abs(mouse.x-root.observationPressX)<5 && root.observations.length){
+                var observation=root.observationAt(mouse.x)
+                if(observation)root.observationSelected(observation)
+                return
+            }
             var start = Math.min(root.rangeStart, root.rangeEnd)
             var end = Math.max(root.rangeStart, root.rangeEnd)
             root.rangeStart = start

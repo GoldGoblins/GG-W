@@ -8,6 +8,7 @@ import QtQuick.Controls
 
 Item {
     id: root
+    readonly property bool narrow: width < 440
 
     objectName: "workspaceSettingsSurface"
     focus: visible
@@ -25,15 +26,23 @@ Item {
     property var paletteRoles: ({})
     property color frameBorder: RuntimeTheme.GGTheme.edge
     property int frameRadius: 4
+    property string backgroundImage: ""
+    property string backgroundImageState: "OFF"
+    signal backgroundImageChangedByUser(string value)
     property bool showDemoFixtures: false
     property bool showProductSourceTabs: false
     property bool showOpenTabInInput: false
     property bool showInnerEditorChrome: true
     property string hostKind: "CODE"
     property string engineTarget: "GROK_TUI"
+    property string permissionStatusJson: "{}"
+    property string modelUsageJson: "{}"
+    signal permissionStatusRequested()
     property int utilityHeight: 112
     property bool desktopShell: false
     property string extensionsJson: "[]"
+    property string packagesJson: "[]"
+    property string packageResultJson: "{}"
     property string workspaceFoldersJson: "[]"
     property bool workspaceTrusted: true
     property bool embedded: false
@@ -57,6 +66,8 @@ Item {
     signal desktopShellChangedByUser(bool value)
     signal extensionEnabledChangedByUser(string extensionId, bool enabled)
     signal resetExtensionsRequested()
+    signal packagesRefreshRequested()
+    signal packagePreflightRequested(string refJson)
     signal workspaceFoldersChangedByUser(string foldersJson)
     signal workspaceTrustedChangedByUser(bool value)
     signal closeRequested()
@@ -75,6 +86,7 @@ Item {
         root.paletteRolesChangedByUser({})
         root.frameBorderChangedByUser(RuntimeTheme.GGTheme.edge)
         root.frameRadiusChangedByUser(4)
+        root.backgroundImageChangedByUser("")
         root.demoVisibilityChangedByUser(false)
         root.productSourceTabsChangedByUser(false)
         root.showOpenTabInInputChangedByUser(false)
@@ -101,6 +113,25 @@ Item {
 
     Flickable {
         id: settingsFlick
+        objectName: "settingsModulesScroll"
+        function revealFocus(item) {
+            if (!root.narrow || !item) return
+            var ancestor = item
+            while (ancestor && ancestor !== modulesColumn) ancestor = ancestor.parent
+            if (!ancestor) return
+            var position = item.mapToItem(modulesColumn, 0, 0)
+            var top = modulesColumn.y + position.y
+            var next = contentY
+            if (top < next) next = top
+            else if (top + item.height > next + height) next = top + item.height - height
+            contentY = Math.max(0, Math.min(Math.max(0, contentHeight - height), next))
+        }
+        Connections {
+            target: root.Window.window
+            function onActiveFocusItemChanged() {
+                settingsFlick.revealFocus(root.Window.window.activeFocusItem)
+            }
+        }
         anchors.fill: parent
         anchors.leftMargin: 14
         anchors.rightMargin: 14
@@ -141,6 +172,9 @@ Item {
                 paletteRoles: root.paletteRoles
                 frameBorder: root.frameBorder
                 frameRadius: root.frameRadius
+                backgroundImage: root.backgroundImage
+                backgroundImageState: root.backgroundImageState
+                onBackgroundImageChangedByUser: function(value) { root.backgroundImageChangedByUser(value) }
 
                 onAccentColorChangedByUser: function(value) {
                     root.accentColorChangedByUser(value)
@@ -236,6 +270,10 @@ Item {
             }
 
             SettingsActivityModule { property string uiColorScope: "ui.widget.SettingsSurface.SettingsActivityModule.6";
+                permissionStatusJson: root.permissionStatusJson
+                engineTarget: root.engineTarget
+                modelUsageJson: root.modelUsageJson
+                onPermissionStatusRequested: root.permissionStatusRequested()
                 width: parent.width
                 height: root.sectionVisible("ACTIVITY")
                     ? implicitHeight
@@ -269,19 +307,26 @@ Item {
                 visible: root.sectionVisible("EXTENSIONS")
 
                 extensionsJson: root.extensionsJson
+                packagesJson: root.packagesJson
+                packageResultJson: root.packageResultJson
 
                 onExtensionEnabledChangedByUser: function(extensionId, enabled) {
                     root.extensionEnabledChangedByUser(extensionId, enabled)
                 }
 
                 onResetExtensionsRequested: root.resetExtensionsRequested()
+                onPackagesRefreshRequested: root.packagesRefreshRequested()
+                onPackagePreflightRequested: function(refJson) { root.packagePreflightRequested(refJson) }
             }
 
-            Row {
+            Grid {
+                objectName: "settingsAllFooter"
+                columns: root.narrow ? 1 : 3
+                rowSpacing: root.narrow ? 8 : 0
+                columnSpacing: 8
                 width: parent.width
-                height: root.section === "ALL" ? 44 : 0
+                height: root.section === "ALL" ? (root.narrow ? implicitHeight : 44) : 0
                 visible: root.section === "ALL"
-                spacing: 8
 
                 GgButton { property string uiColorScope: "ui.control.SettingsSurface.1";
                     text: "Reset standard layout"
@@ -293,12 +338,19 @@ Item {
                     onClicked: root.closeRequested()
                 }
 
-                GGText { colorKey: "ui.SettingsSurface.2";
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "theme-id · " + root.themeId
-                    color: RuntimeTheme.GGTheme.muted
-                    font.family: "monospace"
-                    font.pixelSize: 12
+                Item {
+                    width: root.narrow ? parent.width : footerThemeText.implicitWidth
+                    height: root.narrow ? footerThemeText.implicitHeight : 44
+                    GGText { colorKey: "ui.SettingsSurface.2";
+                        id: footerThemeText
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: root.narrow ? parent.width : implicitWidth
+                        wrapMode: root.narrow ? Text.Wrap : Text.NoWrap
+                        text: "theme-id · " + root.themeId
+                        color: RuntimeTheme.GGTheme.muted
+                        font.family: "monospace"
+                        font.pixelSize: 12
+                    }
                 }
             }
 

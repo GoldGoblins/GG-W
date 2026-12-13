@@ -17,7 +17,8 @@
     const home = {center: [18, 22], zoom: 1.65, bearing: 0, pitch: 0};
     const remoteStyle = 'https://tiles.openfreemap.org/styles/dark';
     // Start the optional basemap request while the local globe initializes.
-    const remoteStylePromise = fetch(remoteStyle).then(response => response.ok ? response.json() : null).catch(() => null);
+    const offline = /(?:[?&])offline=1(?:&|$)/.test(window.location && window.location.search || '');
+    const remoteStylePromise = offline ? Promise.resolve(null) : fetch(remoteStyle).then(response => response.ok ? response.json() : null).catch(() => null);
     const TERRAIN_MIN_ZOOM = 6;
     const BUILDINGS_MIN_ZOOM = 14;
     let terrainEnabled = false, buildingsEnabled = false, terrainFailed = false;
@@ -33,12 +34,27 @@
     let conflictMarkers = [];
     let usingFallback = false;
     let lastMapError = '';
+    let mapGeneration = 0, styleGeneration = 0;
+    let footprintPayload = {geojson: empty, tiles: [], objects: []}, footprintPacket = '';
+    let sourceFailures = new Map(), sourceMeasurements = new Map(), layerSources = [];
+    const active = (owner, generation, style) => owner === map && generation === mapGeneration && (style === undefined || style === styleGeneration);
     window.osintMapReady = false;
     window.osintMapError = '';
     window.osintPositionState = {enabled: false, status: "POSITION OFF", fresh: false, following: false};
 
     function finite(value) {
         return Number.isFinite(value);
+    }
+
+    function nullableNumber(value) {
+        if (value === null || value === undefined || typeof value === 'boolean'
+            || (typeof value === 'string' && !value.trim().length)) return null;
+        const number = Number(value);
+        return finite(number) ? number : null;
+    }
+    function nullableBoolean(value) {
+        return value === true || value === 'true' ? true
+            : value === false || value === 'false' ? false : null;
     }
 
     function destination(lon, lat, heading, km) {
@@ -84,25 +100,31 @@
                     callsign: String(point.callsign || ''),
                     country: String(point.country || ''),
                     color: colors[kind] || String(point.color || '#7fa9c4'),
-                    heading: finite(Number(point.heading)) ? Number(point.heading) : null,
-                    magnitude: finite(Number(point.magnitude)) ? Number(point.magnitude) : null,
-                    alt_m: finite(Number(point.alt_m)) ? Number(point.alt_m) : null,
-                    speed_mps: finite(Number(point.speed_mps)) ? Number(point.speed_mps) : null,
+                    heading: nullableNumber(point.heading),
+                    magnitude: nullableNumber(point.magnitude),
+                    alt_m: nullableNumber(point.alt_m),
+                    speed_mps: nullableNumber(point.speed_mps),
                     squawk: String(point.squawk || ''),
-                    on_ground: Boolean(point.on_ground),
+                    on_ground: nullableBoolean(point.on_ground),
                     url: String(point.url || ''),
                     photo: String(point.photo || point.media_url || ''),
                     summary: String(point.summary || ''),
                     place: String(point.place || ''),
                     source: String(point.source || kind).toUpperCase(),
+                    source_key: String(point.source_key || ''),
+                    source_url: String(point.source_url || ''),
+                    time: String(point.time || ''),
+                    collected_at: String(point.collected_at || ''),
+                    source_status: String(point.source_status || 'UNKNOWN'),
+                    source_freshness: String(point.source_freshness || 'UNKNOWN'),
                     location_precision: String(point.location_precision || ''),
                     city: String(point.city || ''),
                     country: String(point.country || ''),
                     live_video: Boolean(point.live_video),
-                    camera_count: finite(Number(point.camera_count)) ? Number(point.camera_count) : 0,
-                    aircraft_count: finite(Number(point.aircraft_count)) ? Number(point.aircraft_count) : 0,
-                    event_count: finite(Number(point.event_count)) ? Number(point.event_count) : 0,
-                    cluster_count: finite(Number(point.cluster_count)) ? Number(point.cluster_count) : 0,
+                    camera_count: nullableNumber(point.camera_count),
+                    aircraft_count: nullableNumber(point.aircraft_count),
+                    event_count: nullableNumber(point.event_count),
+                    cluster_count: nullableNumber(point.cluster_count),
                     cluster: Boolean(point.cluster),
                     media_kind: String(point.media_kind || ''),
                     availability: String(point.availability || '')
@@ -116,8 +138,8 @@
             if (kind === 'conflicts')
                 conflicts.push(feature);
             if (showTracks && kind === 'aircraft' && !point.cluster
-                && tracks.length < MAX_TRACKS && !point.on_ground
-                && finite(Number(point.heading))) {
+                && tracks.length < MAX_TRACKS && nullableBoolean(point.on_ground) === false
+                && nullableNumber(point.heading) !== null) {
                 const heading = Number(point.heading);
                 const start = destination(point.lon, point.lat, heading, -8);
                 const end = destination(point.lon, point.lat, heading, 28);
@@ -306,7 +328,8 @@
         performanceStats.pointCommits++;
         if (currentPopup && lastPick && finite(Number(lastPick.lat)) && finite(Number(lastPick.lon))) {
             const hit = pending.find(point => validPoint(point)
-                && String(point.id || point.callsign || '') === String(lastPick.id || lastPick.callsign || ''));
+                && String(point.id || point.callsign || '') === String(lastPick.id || lastPick.callsign || '')
+                && String(point.kind || '') === String(lastPick.kind || '') && String(point.source_key || '') === String(lastPick.source_key || ''));
             if (hit) {
                 lastPick.lat = Number(hit.lat);
                 lastPick.lon = Number(hit.lon);
@@ -331,7 +354,7 @@
             return;
         const previousTerrain = map.getTerrain();
         const minimum = previousTerrain && previousTerrain.source === 'gg-terrain' ? TERRAIN_MIN_ZOOM - 0.5 : TERRAIN_MIN_ZOOM;
-        const active = terrainEnabled && !terrainFailed && map.getZoom() >= minimum;
+        const active = !offline && terrainEnabled && !terrainFailed && map.getZoom() >= minimum;
         if (active && !map.getSource('gg-terrain')) {
             map.addSource('gg-terrain', {
                 type: 'raster-dem', tiles: ['https://tiles.mapterhorn.com/{z}/{x}/{y}.webp'],
@@ -377,9 +400,71 @@
                 map.setLayoutProperty('gg-buildings', 'visibility', visibility);
         }
         window.osintTerrainStatus = terrainFailed ? 'TERRAIN UNAVAILABLE' : !terrainEnabled ? 'TERRAIN OFF'
-            : active ? 'TERRAIN ON' : 'TERRAIN · ZOOM ≥6';
+            : offline ? 'TERRAIN OFFLINE' : active ? 'TERRAIN ON' : 'TERRAIN · ZOOM ≥6';
         document.getElementById('terrain-credit').hidden = !active;
+        applyFootprints();
+        publishLayerStatus();
     }
+
+    function sourceState(id) {
+        const present = Boolean(map && map.getSource(id));
+        const measured = sourceMeasurements.get(id) || null;
+        return {source_id: id, measured_at: measured, error: sourceFailures.get(id) || null,
+            status: !present ? 'MISSING' : sourceFailures.has(id) ? 'FAILED'
+                : typeof map.isSourceLoaded !== 'function' ? 'UNKNOWN'
+                    : map.isSourceLoaded(id) ? 'LOADED' : 'LOADING'};
+    }
+    function publishLayerStatus() {
+        const layer = loaded && map.getLayer('gg-buildings');
+        const source = layer ? sourceState(layer.source) : {status: 'MISSING', source_id: null};
+        const zoom = loaded ? map.getZoom() : null;
+        const inZoom = Boolean(layer && zoom >= (layer.minzoom || 0) && (layer.maxzoom === undefined || zoom < layer.maxzoom));
+        const visible = Boolean(layer && (layer.layout || {}).visibility !== 'none');
+        const status = !buildingsEnabled ? 'OFF' : !layer ? 'LAYER_MISSING' : !inZoom ? 'OUTSIDE_ZOOM'
+            : !visible ? 'HIDDEN' : source.status === 'LOADED' ? 'RENDERABLE' : source.status;
+        const local = loaded ? sourceState('local-footprints') : {status: 'MISSING'};
+        const count = (footprintPayload.geojson && footprintPayload.geojson.features || []).length;
+        window.osintLayerStatus = {map_generation: mapGeneration, style_generation: styleGeneration,
+            basemap_buildings: {enabled: buildingsEnabled, layer_present: Boolean(layer), zoom, in_zoom: inZoom, source, status,
+                renderable: status === 'RENDERABLE', coverage: 'UNKNOWN'},
+            local_buildings: {enabled: buildingsEnabled, source: local, status: !buildingsEnabled ? 'OFF' : footprintPayload.status === 'ERROR_RETAINED' ? 'ERROR_RETAINED'
+                : !(footprintPayload.tiles || []).length ? 'MISSING' : local.status !== 'LOADED' ? local.status : count ? 'RENDERABLE' : 'NO_SELECTED_FEATURES',
+                renderable: buildingsEnabled && local.status === 'LOADED' && count > 0, feature_count: count,
+                tiles: footprintPayload.tiles || [], error: footprintPayload.error || null},
+            terrain: {enabled: terrainEnabled, status: window.osintTerrainStatus, source: loaded ? sourceState('gg-terrain') : {status: 'MISSING'}},
+            observations: layerSources};
+        window.osintBuildingsStatus = 'BUILDINGS ' + status + ' · LOCAL ' + window.osintLayerStatus.local_buildings.status;
+    }
+    function applyFootprints() {
+        if (!loaded || !map.getSource('local-footprints')) return;
+        const data = footprintPayload.geojson || empty;
+        const packet = JSON.stringify(data);
+        if (packet !== footprintPacket) {
+            map.getSource('local-footprints').setData(data);
+            footprintPacket = packet;
+        }
+        if (map.getLayer('local-footprints')) map.setLayoutProperty('local-footprints', 'visibility', buildingsEnabled ? 'visible' : 'none');
+    }
+    window.setOsintBuildingsData = payload => {
+        footprintPayload = payload && typeof payload === 'object' ? payload : {geojson: empty, tiles: [], objects: []};
+        if (lastPick && lastPick.kind === 'buildings') {
+            const next = (footprintPayload.objects || []).find(o => o.id === lastPick.id);
+            const previous = lastPick;
+            lastPick = next ? {...next, lat: finite(next.lat) ? next.lat : previous.lat, lon: finite(next.lon) ? next.lon : previous.lon,
+                observation_state: next.status, source: next.dataset_id} : {...previous, observation_state:'MISSING'};
+            if (currentPopup) showPopup(lastPick);
+        }
+        applyFootprints();
+        publishLayerStatus();
+    };
+    window.setOsintSources = sources => { layerSources = Array.isArray(sources) ? sources : []; publishLayerStatus(); };
+    window.getOsintLayerStatus = () => {
+        publishLayerStatus();
+        const ids = loaded && map.getLayer('local-footprints') && typeof map.queryRenderedFeatures === 'function'
+            ? map.queryRenderedFeatures({layers:['local-footprints']}).slice(0,512).map(f => f.properties.id) : [];
+        window.osintLayerStatus.local_buildings.visible_feature_ids = [...new Set(ids)];
+        return window.osintLayerStatus;
+    };
 
     window.setOsintTerrain = enabled => {
         terrainEnabled = Boolean(enabled);
@@ -410,7 +495,8 @@
         bearing: map.getBearing(),
         pitch: map.getPitch(),
         bounds: map.getBounds().toArray(),
-        projection, detailActive: detailActive(), terrainEnabled, buildingsEnabled, terrainStatus: window.osintTerrainStatus || "TERRAIN OFF"
+        projection, detailActive: detailActive(), terrainEnabled, buildingsEnabled, terrainStatus: window.osintTerrainStatus || "TERRAIN OFF",
+        buildingsStatus: window.osintBuildingsStatus, layerStatus: window.getOsintLayerStatus()
     } : null;
     window.restoreOsintView = view => {
         restored = view;
@@ -619,7 +705,7 @@
     }
 
     function ensureOverlays() {
-        for (const id of ['tracks', 'fires', 'quakes', 'events', 'focus', 'route', 'waypoints', 'self-position']) {
+        for (const id of ['tracks', 'fires', 'quakes', 'events', 'focus', 'route', 'waypoints', 'self-position', 'local-footprints']) {
             if (!map.getSource(id))
                 map.addSource(id, {type: 'geojson', data: empty});
         }
@@ -629,6 +715,9 @@
             if (!map.getLayer(layer.id))
                 map.addLayer(layer);
         }
+        if (!map.getLayer('local-footprints'))
+            map.addLayer({id: 'local-footprints', type: 'fill', source: 'local-footprints',
+                paint: {'fill-color': '#dcb75d', 'fill-opacity': 0.55, 'fill-outline-color': '#ffeeaa'}, layout: {visibility: buildingsEnabled ? 'visible' : 'none'}});
         map.moveLayer("self-halo");
         map.moveLayer("self-position");
     }
@@ -637,19 +726,22 @@
         if (eventsBound)
             return;
         eventsBound = true;
-        map.on('movestart', () => { moving = true; });
-        map.on('dragstart', () => { followingPosition = false; publishPositionState(); });
-        map.on('zoom', () => {
+        const owner = map, generation = mapGeneration;
+        const guard = callback => event => { if (active(owner, generation)) callback(event); };
+        map.on('movestart', guard(() => { moving = true; }));
+        map.on('dragstart', guard(() => { followingPosition = false; publishPositionState(); }));
+        map.on('zoom', guard(() => {
             if (map.getTerrain() && map.getZoom() < TERRAIN_MIN_ZOOM - 0.5)
                 syncRelief();
-        });
-        map.on('moveend', () => {
+            publishLayerStatus();
+        }));
+        map.on('moveend', guard(() => {
             moving = false;
             syncRelief();
             syncPositionContext();
             schedulePoints();
             report();
-        });
+        }));
         const pickEventLayer = event => {
             const feature = event.features && event.features[0];
             if (!feature)
@@ -658,7 +750,7 @@
             pickFromFeature(feature, coords, feature.properties.kind || 'event');
         };
         for (const layer of ['events', 'event-clusters']) {
-            map.on('click', layer, pickEventLayer);
+            map.on('click', layer, guard(pickEventLayer));
             map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
             map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
         }
@@ -670,6 +762,36 @@
         });
         map.on('mouseenter', 'alpr', () => { map.getCanvas().style.cursor = 'pointer'; });
         map.on('mouseleave', 'alpr', () => { map.getCanvas().style.cursor = ''; });
+        map.on('click', 'local-footprints', guard(event => {
+            const feature = event.features && event.features[0];
+            const item = feature && (footprintPayload.objects || []).find(o => o.id === feature.properties.id);
+            if (!item || !finite(item.lat) || !finite(item.lon)) return;
+            lastPick = {...item, source: item.dataset_id, source_key: item.dataset_id,
+                summary: 'Source-reported footprint only; population, occupancy, height and ownership unknown.'};
+            lastPickSeq++;
+            showPopup(lastPick);
+        }));
+    }
+
+    function bindStyleSources(owner, generation, epoch) {
+        // MapLibre 5.24 Style is Evented. Bind to that actual style object;
+        // replacing a style (diff:false) prevents old tile errors crossing it.
+        const styleOwner = owner.style && typeof owner.style.on === 'function' ? owner.style : owner;
+        const currentStyle = owner.style;
+        const valid = () => active(owner, generation, epoch) && owner.style === currentStyle;
+        styleOwner.on('data', event => {
+            if (!valid() || event.dataType !== 'source' || !owner.getSource(event.sourceId)) return;
+            sourceMeasurements.set(event.sourceId, new Date().toISOString());
+            if (typeof owner.isSourceLoaded === 'function' && owner.isSourceLoaded(event.sourceId)) sourceFailures.delete(event.sourceId);
+            publishLayerStatus();
+        });
+        styleOwner.on('error', event => {
+            if (!valid() || !event.sourceId || !owner.getSource(event.sourceId)) return;
+            sourceFailures.set(event.sourceId, mapErrorMessage(event));
+            sourceMeasurements.set(event.sourceId, new Date().toISOString());
+            if (event.sourceId === 'gg-terrain') { terrainFailed = true; syncRelief(); }
+            publishLayerStatus();
+        });
     }
 
     let eventsBound = false;
@@ -682,6 +804,7 @@
         ensureOverlays();
         bindMapEvents();
         loaded = true;
+        bindStyleSources(map, mapGeneration, styleGeneration);
         lastMapError = '';
         window.osintMapError = '';
         window.osintMapReady = true;
@@ -707,27 +830,51 @@
 
     function adoptRemoteStyle() {
         remoteTried = true;
+        const owner = map, generation = mapGeneration, epoch = styleGeneration;
         remoteStylePromise.then(style => {
-            if (!map || !style)
+            if (!active(owner, generation, epoch) || !style)
                 return;
-            usingFallback = false;
-            map.once('style.load', () => finishLoad());
+            if (!style || !map) return;
+            changeStyle(style, false);
+        }).catch(() => { /* Local land stays usable when remote tiles fail. */ });
+    }
+
+    function changeStyle(style, fallback) {
+            const owner = map, generation = mapGeneration;
+            const view = window.getOsintView();
+            const epoch = ++styleGeneration;
+            usingFallback = fallback;
+            loaded = false;
+            footprintPacket = ''; lastPointPacket = ''; sourcePackets.clear(); conflictPacket = ''; positionPacket = '';
+            sourceFailures = new Map(); sourceMeasurements = new Map();
+            terrainFailed = false;
+            map.once('style.load', () => {
+                if (!active(owner, generation, epoch)) return;
+                finishLoad();
+                if (view) window.restoreOsintView(view);
+            });
             map.setStyle(style, {
-                diff: true,
+                diff: false,
                 transformStyle: (previous, next) => {
                     const ids = new Set(['tracks', 'fires', 'quakes', 'events', 'focus', 'route', 'waypoints', 'self-position', 'alpr', 'gg-terrain']);
+                    const nextLayerIds = new Set(next.layers.map(layer => layer.id));
                     const sources = {...next.sources};
                     for (const id of ids) {
                         if (previous.sources[id])
                             sources[id] = previous.sources[id];
                     }
                     return {...next, sources,
-                        layers: [...next.layers, ...previous.layers.filter(layer => ids.has(layer.source) && layer.id !== 'gg-buildings')],
+                        layers: [...next.layers, ...previous.layers.filter(layer => ids.has(layer.source) && layer.id !== 'gg-buildings' && !nextLayerIds.has(layer.id))],
                         ...(previous.terrain ? {terrain: previous.terrain} : {})};
                 }
             });
-        }).catch(() => { /* Local land stays usable when remote tiles fail. */ });
     }
+    window.setOsintBackground = mode => {
+        if (!loaded || !['local', 'streets'].includes(mode)) return false;
+        if (mode === 'local') changeStyle(styleSpec(), true);
+        else adoptRemoteStyle();
+        return true;
+    };
 
     function mapErrorMessage(error) {
         const raw = error && error.error
@@ -747,6 +894,10 @@
     }
 
     function start(style, fallback) {
+        const previousView = window.getOsintView && window.getOsintView();
+        if (previousView) restored = previousView;
+        const generation = ++mapGeneration;
+        ++styleGeneration;
         if (map)
             map.remove();
         loaded = false;
@@ -754,6 +905,8 @@
         conflictPacket = "";
         positionPacket = "";
         lastPointPacket = "";
+        footprintPacket = '';
+        sourceFailures = new Map(); sourceMeasurements = new Map();
         if (updateFrame !== null) cancelAnimationFrame(updateFrame);
         updateFrame = null;
         eventsBound = false;
@@ -779,11 +932,14 @@
                 attributionControl: false
             });
             map.addControl(new maplibregl.NavigationControl({visualizePitch: true, showCompass: false}), 'top-right');
+            const owner = map;
             map.on('styleimagemissing', event => {
+                if (!active(owner, generation)) return;
                 if (!map.hasImage(event.id))
                     map.addImage(event.id, {width: 1, height: 1, data: new Uint8Array(4)});
             });
             map.once('load', () => {
+                if (!active(owner, generation)) return;
                 try {
                     finishLoad();
                 } catch (error) {
@@ -791,11 +947,7 @@
                 }
             });
             map.on('error', event => {
-                if (event.sourceId === 'gg-terrain') {
-                    terrainFailed = true;
-                    syncRelief();
-                    return;
-                }
+                if (!active(owner, generation) || event.sourceId) return;
                 const message = mapErrorMessage(event);
                 if (!message)
                     return;
@@ -832,19 +984,21 @@
     }
 
     function knots(mps) {
-        const n = Number(mps);
-        return finite(n) ? Math.round(n * 1.94384) : null;
+        const n = nullableNumber(mps);
+        return n !== null ? Math.round(n * 1.94384) : null;
     }
 
     function flightLevel(meters) {
-        const n = Number(meters);
-        return finite(n) && n > 0 ? Math.round(n / 30.48) : null;
+        const n = nullableNumber(meters);
+        return n !== null && n > 0 ? Math.round(n / 30.48) : null;
     }
 
     function popupHtml(pick) {
         const kind = String(pick.kind || 'event').toUpperCase();
         const title = esc(pick.title || pick.callsign || pick.label || kind);
         const lines = [];
+        const state = String(pick.observation_state || 'UNVERIFIED');
+        if (!['CURRENT', 'REFERENCE'].includes(state)) lines.push('LAST KNOWN · ' + esc(state));
         if (pick.kind === 'aircraft') {
             const count = Number(pick.aircraft_count || pick.cluster_count || 0);
             if (count > 1) {
@@ -853,16 +1007,17 @@
                 const fl = flightLevel(pick.alt_m);
                 const kt = knots(pick.speed_mps);
                 const bits = [];
-                if (fl) bits.push('FL ' + fl);
-                if (kt) bits.push(kt + ' kt');
-                if (finite(Number(pick.heading))) bits.push('HDG ' + Math.round(Number(pick.heading)));
+                const altitude = nullableNumber(pick.alt_m), heading = nullableNumber(pick.heading);
+                bits.push(fl !== null ? 'FL ' + fl : altitude !== null ? altitude + ' m' : 'ALT UNKNOWN');
+                bits.push(kt !== null ? kt + ' kt' : 'SPEED UNKNOWN');
+                bits.push(heading !== null ? 'HDG ' + Math.round(heading) : 'HDG UNKNOWN');
                 if (bits.length) lines.push(bits.join(' · '));
                 if (pick.country) lines.push(esc(pick.country));
                 if (pick.route) lines.push(esc(pick.route));
             }
         } else if (pick.kind === 'earthquakes') {
-            if (finite(Number(pick.magnitude)))
-                lines.push('M' + Number(pick.magnitude).toFixed(1));
+            const magnitude = nullableNumber(pick.magnitude);
+            lines.push(magnitude !== null ? 'M' + magnitude.toFixed(1) : 'MAGNITUDE UNKNOWN');
             if (pick.place || pick.summary) lines.push(esc(pick.place || pick.summary));
         } else if (pick.kind === 'fires') {
             if (pick.summary) lines.push(esc(pick.summary));
@@ -876,13 +1031,16 @@
             else if (pick.summary) lines.push(esc(pick.summary));
             if (!(pick.photo || pick.media_url))
                 lines.push('NO LIVE SNAPSHOT');
+        } else if (pick.kind === 'buildings') {
+            lines.push(esc(String(pick.dataset_id || '') + ' · ' + String(pick.dataset_version || '') + ' · ' + String(pick.selected_at || '')));
+            lines.push('FOOTPRINT ONLY · HEIGHT / POPULATION / OWNERSHIP UNKNOWN');
         } else if (Number(pick.event_count || pick.cluster_count || 0) > 1) {
             lines.push(Number(pick.event_count || pick.cluster_count).toLocaleString() + ' INDEXED EVENTS');
             if (pick.summary) lines.push(esc(pick.summary));
         } else if (pick.summary) {
             lines.push(esc(pick.summary));
         }
-        const media = pick.photo || pick.media_url;
+        const media = pick.kind === 'buildings' ? null : pick.photo || pick.media_url;
         const img = media
             ? '<img class="gg-pop-media" alt="" src="' + esc(media) + '">'
             : '';
@@ -895,7 +1053,7 @@
     }
 
     function showPopup(pick) {
-        if (!loaded || !pick || !finite(Number(pick.lat)) || !finite(Number(pick.lon)))
+        if (!loaded || !validPoint(pick))
             return;
         if (currentPopup)
             currentPopup.remove();
@@ -909,42 +1067,50 @@
             .setLngLat([Number(pick.lon), Number(pick.lat)])
             .setHTML(popupHtml(pick))
             .addTo(map);
+        const popup = currentPopup;
         currentPopup.on('close', () => {
-            if (currentPopup)
+            if (currentPopup === popup)
                 currentPopup = null;
         });
     }
 
     function pickFromFeature(feature, coords, kind) {
+        if (!Array.isArray(coords) || !validPoint({lat: nullableNumber(coords[1]), lon: nullableNumber(coords[0])})) return;
         const props = (feature && feature.properties) || {};
         lastPick = {
             id: String(props.id || props.osm || props.callsign || props.label || coords.join(',')),
             kind: String(kind || props.kind || 'event'),
+            observation_state: String(props.observation_state || 'UNVERIFIED'),
             title: String(props.label || props.callsign || props.brand || props.title || kind || 'Point'),
             callsign: String(props.callsign || props.label || ''),
             country: String(props.country || ''),
             summary: String(props.summary || props.zone || props.place || ''),
             source: String(props.source || kind || 'MAP').toUpperCase(),
-            time: '',
+            time: String(props.time || ''),
+            source_key: String(props.source_key || ''),
+                    source_url: String(props.source_url || ''),
+            collected_at: String(props.collected_at || ''),
+            source_status: String(props.source_status || 'UNKNOWN'),
+            source_freshness: String(props.source_freshness || 'UNKNOWN'),
             url: String(props.url || ''),
             photo: String(props.photo || ''),
             city: String(props.city || ''),
             live_video: props.live_video === true || props.live_video === 'true',
-            camera_count: finite(Number(props.camera_count)) ? Number(props.camera_count) : 0,
+            camera_count: nullableNumber(props.camera_count),
             media_kind: String(props.media_kind || ''),
             availability: String(props.availability || ''),
-            aircraft_count: finite(Number(props.aircraft_count)) ? Number(props.aircraft_count) : 0,
-            event_count: finite(Number(props.event_count)) ? Number(props.event_count) : 0,
-            cluster_count: finite(Number(props.cluster_count)) ? Number(props.cluster_count) : 0,
+            aircraft_count: nullableNumber(props.aircraft_count),
+            event_count: nullableNumber(props.event_count),
+            cluster_count: nullableNumber(props.cluster_count),
             cluster: props.cluster === true || props.cluster === 'true',
-            lat: Number(coords[1]),
-            lon: Number(coords[0]),
-            alt_m: finite(Number(props.alt_m)) ? Number(props.alt_m) : null,
-            speed_mps: finite(Number(props.speed_mps)) ? Number(props.speed_mps) : null,
-            heading: finite(Number(props.heading)) ? Number(props.heading) : null,
+            lat: nullableNumber(coords[1]),
+            lon: nullableNumber(coords[0]),
+            alt_m: nullableNumber(props.alt_m),
+            speed_mps: nullableNumber(props.speed_mps),
+            heading: nullableNumber(props.heading),
             squawk: String(props.squawk || ''),
-            on_ground: props.on_ground === true || props.on_ground === 'true',
-            magnitude: finite(Number(props.magnitude)) ? Number(props.magnitude) : null,
+            on_ground: nullableBoolean(props.on_ground),
+            magnitude: nullableNumber(props.magnitude),
             place: String(props.place || '')
         };
         lastPickSeq += 1;
@@ -957,36 +1123,47 @@
         : null;
     window.clearOsintPick = () => { lastPick = null; };
     window.showOsintPopup = pick => {
-        if (!pick)
+        if (!pick || !validPoint({lat: nullableNumber(pick.lat), lon: nullableNumber(pick.lon)}))
             return;
+        if (pick.kind === 'buildings') {
+            lastPick = {...pick};
+            showPopup(lastPick);
+            return;
+        }
         lastPick = {
             id: String(pick.id || pick.callsign || pick.title || ''),
             kind: String(pick.kind || 'event'),
+            observation_state: String(pick.observation_state || 'UNVERIFIED'),
             title: String(pick.title || pick.callsign || pick.label || pick.kind || 'Point'),
             callsign: String(pick.callsign || pick.title || ''),
             country: String(pick.country || ''),
             summary: String(pick.summary || ''),
             source: String(pick.source || pick.kind || 'MAP').toUpperCase(),
             time: String(pick.time || ''),
+            source_key: String(pick.source_key || ''),
+                    source_url: String(pick.source_url || ''),
+            collected_at: String(pick.collected_at || ''),
+            source_status: String(pick.source_status || 'UNKNOWN'),
+            source_freshness: String(pick.source_freshness || 'UNKNOWN'),
             url: String(pick.url || ''),
             photo: String(pick.photo || pick.media_url || ''),
             city: String(pick.city || ''),
             live_video: Boolean(pick.live_video),
-            camera_count: finite(Number(pick.camera_count)) ? Number(pick.camera_count) : 0,
+            camera_count: nullableNumber(pick.camera_count),
             media_kind: String(pick.media_kind || ''),
             availability: String(pick.availability || ''),
-            aircraft_count: finite(Number(pick.aircraft_count)) ? Number(pick.aircraft_count) : 0,
-            event_count: finite(Number(pick.event_count)) ? Number(pick.event_count) : 0,
-            cluster_count: finite(Number(pick.cluster_count)) ? Number(pick.cluster_count) : 0,
+            aircraft_count: nullableNumber(pick.aircraft_count),
+            event_count: nullableNumber(pick.event_count),
+            cluster_count: nullableNumber(pick.cluster_count),
             cluster: Boolean(pick.cluster),
-            lat: Number(pick.lat),
-            lon: Number(pick.lon),
-            alt_m: finite(Number(pick.alt_m)) ? Number(pick.alt_m) : null,
-            speed_mps: finite(Number(pick.speed_mps)) ? Number(pick.speed_mps) : null,
-            heading: finite(Number(pick.heading)) ? Number(pick.heading) : null,
+            lat: nullableNumber(pick.lat),
+            lon: nullableNumber(pick.lon),
+            alt_m: nullableNumber(pick.alt_m),
+            speed_mps: nullableNumber(pick.speed_mps),
+            heading: nullableNumber(pick.heading),
             squawk: String(pick.squawk || ''),
-            on_ground: Boolean(pick.on_ground),
-            magnitude: finite(Number(pick.magnitude)) ? Number(pick.magnitude) : null,
+            on_ground: nullableBoolean(pick.on_ground),
+            magnitude: nullableNumber(pick.magnitude),
             place: String(pick.place || ''),
             route: String(pick.route || '')
         };

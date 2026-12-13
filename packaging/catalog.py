@@ -15,7 +15,7 @@ import sys
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
 CATALOG_NAME = "FILE-CATALOG.json"
-SOURCE_SUFFIXES = {".py", ".qml", ".js", ".json", ".yaml", ".yml", ".toml", ".rs", ".c", ".cpp", ".h", ".hpp", ".inl", ".natvis", ".wgsl", ".vert", ".frag", ".glsl", ".lock", ".md", ".txt", ".sh", ".qrc", ".pro", ".pri", ".cmake"}
+SOURCE_SUFFIXES = {".py", ".qml", ".js", ".mjs", ".json", ".yaml", ".yml", ".toml", ".rs", ".c", ".cpp", ".h", ".hpp", ".inl", ".natvis", ".wgsl", ".vert", ".frag", ".glsl", ".lock", ".md", ".txt", ".sh", ".qrc", ".pro", ".pri", ".cmake"}
 LINKS = {".agents/skills", ".grok/skills", "tools/skills/gg-live-eyes"}
 SECRET_PATTERNS = (
     re.compile(rb"\bgh[pousr]_[A-Za-z0-9]{25,}"),
@@ -56,7 +56,7 @@ def selected_paths(project: Path = PROJECT) -> list[str]:
         for p in (project / dirname).rglob("*"):
             if p.is_file():
                 selected.add(p.relative_to(project).as_posix())
-    for name in ("AGENTS.md", "FILE-LAYOUT.md", "requirements.txt", "gg-setup", "gg-model", "gg-knowledge", "gg-laser", "gg-flow", "gg-local-testnet", "qml/assets/knowledge-cell.png", "tools/blender/gg_blender_reference.py", "tools/install_site_runtime.py", "tools/verify_site_runtime.py", "qml/components/engine/white.png", "setup-windows.cmd", "run-gg-ai-desktop.cmd", "WINDOWS-PORT.json"):
+    for name in ("AGENTS.md", "FILE-LAYOUT.md", "requirements.txt", "gg-setup", "gg-model", "gg-knowledge", "gg-laser", "gg-flow", "gg-panel", "gg-local-testnet", "qml/assets/knowledge-cell.png", "tools/blender/gg_blender_reference.py", "tools/install_site_runtime.py", "tools/verify_site_runtime.py", "qml/components/engine/white.png", "setup-windows.cmd", "run-gg-ai-desktop.cmd", "WINDOWS-PORT.json"):
         if name.endswith('.cmd') or name == 'WINDOWS-PORT.json':
             if not (project / name).is_file():
                 continue

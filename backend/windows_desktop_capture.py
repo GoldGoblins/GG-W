@@ -79,14 +79,26 @@ def _project_process(pid: int) -> float:
         raise RuntimeError("GG_DESKTOP_PROCESS_UNVERIFIED") from None
 
 
+def _window_title(value):
+    """Exact title only; process and ownership are verified separately."""
+    import unicodedata
+    if (not isinstance(value, str) or not 1 <= len(value) <= 255 or not value.strip()
+            or any(unicodedata.category(char) in {'Cc', 'Cf'} for char in value)):
+        raise ValueError('GG_DESKTOP_WINDOW_TITLE_INVALID')
+    return value
+
+
 class _Window:
-    def __init__(self):
+    def __init__(self, window_title=None):
+        self.requested_title = _window_title(window_title) if window_title is not None else None
+        self._anchor = None
         self.api = ctypes.WinDLL("user32", use_last_error=True)
         self.dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
         self.callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         signatures = {
             "EnumWindows": ([self.callback, wintypes.LPARAM], wintypes.BOOL),
             "IsWindow": ([wintypes.HWND], wintypes.BOOL),
+            "GetWindow": ([wintypes.HWND, wintypes.UINT], wintypes.HWND),
             "IsWindowVisible": ([wintypes.HWND], wintypes.BOOL),
             "IsIconic": ([wintypes.HWND], wintypes.BOOL),
             "GetWindowTextW": ([wintypes.HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int),
@@ -107,27 +119,60 @@ class _Window:
         self.title = None
         self.baseline = self.snapshot()
 
+    def _pid(self, handle):
+        pid = wintypes.DWORD()
+        if not self.api.GetWindowThreadProcessId(handle, ctypes.byref(pid)):
+            raise RuntimeError("GG_DESKTOP_WINDOW_UNAVAILABLE")
+        return pid.value
+
+    def _available(self, handle):
+        if not self.api.IsWindow(handle) or not self.api.IsWindowVisible(handle) or self.api.IsIconic(handle):
+            raise RuntimeError("GG_DESKTOP_WINDOW_UNAVAILABLE")
+
+    def _owned_by(self, handle, anchor, pid):
+        seen = set()
+        for _ in range(64):
+            if handle == anchor:
+                return True
+            if not handle or handle in seen or self._pid(handle) != pid:
+                return False
+            seen.add(handle)
+            handle = self.api.GetWindow(handle, 4)  # GW_OWNER, never input/focus.
+        return False
+
     def snapshot(self):
-        found = []
+        found, selected = [], []
         def visit(handle, _):
             title = ctypes.create_unicode_buffer(256)
             self.api.GetWindowTextW(handle, title, len(title))
             if title.value in WINDOW_TITLES:
                 found.append((int(handle), title.value))
+            if self.requested_title is not None and title.value == self.requested_title:
+                selected.append((int(handle), title.value))
             return True
         if not self.api.EnumWindows(self.callback(visit), 0) or len(found) != 1:
             raise RuntimeError("GG_DESKTOP_WINDOW_NOT_UNIQUE")
-        handle, title = found[0]
+        anchor, anchor_title = found[0]
+        self._available(anchor)
+        pid = self._pid(anchor)
+        created = _project_process(pid)
+        identity = (anchor, pid, created, anchor_title)
+        if self._anchor is not None and self._anchor != identity:
+            raise RuntimeError("GG_DESKTOP_WINDOW_REPLACED")
+        if self.requested_title is not None:
+            if len(selected) != 1:
+                raise RuntimeError("GG_DESKTOP_WINDOW_NOT_UNIQUE")
+            handle, title = selected[0]
+            self._available(handle)
+            if self._pid(handle) != pid or not self._owned_by(handle, anchor, pid):
+                raise RuntimeError("GG_DESKTOP_WINDOW_UNOWNED")
+        else:
+            handle, title = anchor, anchor_title
         if self.title is not None and title != self.title:
             raise RuntimeError("GG_DESKTOP_WINDOW_REPLACED")
         if self.handle is not None and handle != self.handle:
             raise RuntimeError("GG_DESKTOP_WINDOW_REPLACED")
-        if not self.api.IsWindow(handle) or not self.api.IsWindowVisible(handle) or self.api.IsIconic(handle):
-            raise RuntimeError("GG_DESKTOP_WINDOW_UNAVAILABLE")
-        pid = wintypes.DWORD()
-        if not self.api.GetWindowThreadProcessId(handle, ctypes.byref(pid)):
-            raise RuntimeError("GG_DESKTOP_WINDOW_UNAVAILABLE")
-        created = _project_process(pid.value)
+        self._anchor = identity
         client, window, frame = wintypes.RECT(), wintypes.RECT(), wintypes.RECT()
         if not self.api.GetClientRect(handle, ctypes.byref(client)) or not self.api.GetWindowRect(handle, ctypes.byref(window)):
             raise RuntimeError("GG_DESKTOP_GEOMETRY_UNAVAILABLE")
@@ -142,12 +187,12 @@ class _Window:
         self.handle = handle
         self.title = title
         rect = lambda r: (r.left, r.top, r.right, r.bottom)
-        return (handle, pid.value, created, dpi, (a.x, a.y, b.x, b.y), rect(frame), rect(window))
+        return (handle, pid, created, dpi, (a.x, a.y, b.x, b.y), rect(frame), rect(window))
 
 
 class DesktopGrabber:
     """Pillow-compatible grab(bbox=...), actual size and coordinate metadata."""
-    def __init__(self):
+    def __init__(self, window_title=None):
         if os.name != "nt":
             raise RuntimeError("GG_DESKTOP_WINDOWS_REQUIRED")
         self._closed, self._failure, self._frame = False, None, None
@@ -156,7 +201,7 @@ class DesktopGrabber:
         self._capture = self._session = self._sink = None
         self._previous_handler = None
         self._handler_installed = False
-        self._window = _Window()
+        self._window = _Window(window_title=window_title)
         os.environ["QT_MEDIA_BACKEND"] = "ffmpeg"
         os.environ["QT_WINDOW_CAPTURE_BACKEND"] = "uwp"
         try:
@@ -285,10 +330,13 @@ class DesktopGrabber:
         scale = 96 / dpi
         return {"provider": "windows-window-capture", "capture_backend": "qt-ffmpeg-window-uwp",
                 "target": "desktop", "source": "desktop", "source_size": [width, height],
+                "window_title": self._window.title,
+                "window_role": "dialog" if self._window.handle != self._window._anchor[0] else "main",
                 "source_position": [left + x, top + y], "source_pixel_size": list(self._size),
                 "source_coordinate_space": "screen physical pixels for the selected GG window",
                 "timestamp_kind": "capture_received_monotonic", "native_child_coverage": "unverified",
-                "image_to_window": {"coordinate_space": "GG window client logical pixels",
+                "image_to_window": {"coordinate_space": "selected GG window client logical pixels",
+                    "window_title": self._window.title,
                     "scale": [scale, scale], "offset": [(left + x - client[0]) * scale, (top + y - client[1]) * scale]}}
 
     def close(self):

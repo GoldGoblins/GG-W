@@ -332,6 +332,33 @@ alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
 
+## Patch notes · 2026-12-13 · Desktop 143, Logic Lab and offline learning
+
+- Open **GAME ENGINE → LOGIKLABB → 3D RELATIONSMOLN → MODELL** to train
+  one geometric model across six subjects. You can add exercises, try a
+  prompt or pause and resume from a verified checkpoint. The display
+  separates trained parameters from reserved capacity and shows training
+  speed, frame delivery and job times separately.
+- Two independent switches enable 12 local Qwen4 answers and 102 short
+  answers written by ChatGPT. Both are on by default for compatible models.
+  Your own coded corrections take priority. Training uses examples, and
+  no teacher weights or online model service are required.
+- The [local comparison](knowledge/research/aquarius-project-audit-2026-12-04.md)
+  retained one update in 1,344 targeted trials with each configuration.
+  Both scored 0 exact answers on the 24 separate questions. The trial
+  showed no improvement in exact answers.
+- The geometric guest can run, pause and resume in the same workspace.
+  The optional Doom shareware data is separate. On Windows, run
+  `python tools/build_geometric_doom.py --asset-only --install-shareware`
+  in the desktop environment to install it. No game data is fetched at startup.
+- Data Vault gains source-linked study material, OCR and collection checks.
+  The [Firefox export](knowledge/firefox-research-export.md) and
+  [research tools](knowledge/research-experiments.md) keep source references
+  available for review.
+- Shared terminal updates cover offline setup reviews, JSON help and
+  receipt polling on an owned node. The [standalone CLI](https://github.com/GoldGoblins/GG-CLI)
+  uses the same text filter without loading the desktop research tools.
+
 ## Patch notes · 2026-11-28 · Portable DAGoblin proofs and payment work windows
 
 - Account and receipt lookups can pin the same certificate across nodes.

@@ -6,12 +6,29 @@ Item {
     id: root
 
     property string text: ""
+    property int textFormat: Text.AutoText
+    property bool wrapText: false
     property bool checkable: false
     property bool checked: false
     signal clicked()
+    activeFocusOnTab: enabled && visible
+    Accessible.role: checkable ? Accessible.CheckBox : Accessible.Button
+    Accessible.name: text
+    Accessible.checkable: checkable
+    Accessible.checked: checked
+    function activateButton() { if (enabled && visible) clicked() }
+    Accessible.onPressAction: root.activateButton()
+    Accessible.onToggleAction: if (checkable) root.activateButton()
+    Keys.onPressed: function(event) {
+        if (enabled && !event.isAutoRepeat && (event.key === Qt.Key_Return
+                || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+            root.activateButton()
+            event.accepted = true
+        }
+    }
 
     implicitWidth: Math.max(56, label.implicitWidth + 16)
-    implicitHeight: 28
+    implicitHeight: root.wrapText ? Math.max(28, label.implicitHeight + 12) : 28
     opacity: root.enabled ? 1 : 0.42
 
     Rectangle {
@@ -21,7 +38,7 @@ Item {
             : (root.checked ? RuntimeTheme.GGTheme.raised : RuntimeTheme.GGTheme.panel)
         border.width: 1
         border.color: (
-            pressArea.containsMouse || root.checked
+            root.activeFocus || pressArea.containsMouse || root.checked
         ) ? RuntimeTheme.GGTheme.dim : RuntimeTheme.GGTheme.edge
         radius: 2
         antialiasing: false
@@ -31,6 +48,10 @@ Item {
         id: label
         anchors.centerIn: parent
         text: root.text
+        textFormat: root.textFormat
+        width: root.wrapText ? Math.max(0, root.width - 16) : implicitWidth
+        wrapMode: root.wrapText ? Text.Wrap : Text.NoWrap
+        horizontalAlignment: root.wrapText ? Text.AlignHCenter : Text.AlignLeft
         color: (
             root.checked || pressArea.containsMouse
         ) ? RuntimeTheme.GGTheme.bright : RuntimeTheme.GGTheme.text
@@ -47,6 +68,6 @@ Item {
         cursorShape: root.enabled
             ? Qt.PointingHandCursor
             : Qt.ArrowCursor
-        onClicked: root.clicked()
+        onClicked: { if (root.enabled && root.visible) root.forceActiveFocus(Qt.MouseFocusReason); root.activateButton() }
     }
 }

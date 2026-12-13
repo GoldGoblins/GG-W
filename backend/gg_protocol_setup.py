@@ -372,6 +372,9 @@ def _receipt_verify(args):
 
 
 def dispatch(controller, command, args):
+    if command in ('protocol.genesis_review', 'protocol.bootstrap_review'):
+        if type(args) is not dict or set(args) != {'path'}:
+            raise ValueError('GG_PROTOCOL_COMMAND')
     if command=='protocol.device_measure':
         if type(args) is not dict or args:raise ValueError('GG_PROTOCOL_COMMAND')
         from backend.gg_node_device_plan import measure

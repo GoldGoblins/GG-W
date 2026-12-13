@@ -29,6 +29,7 @@ VIEWS=('WALLET','MARKETPLACE','NETWORK')
 PRODUCER_PALETTE=(0,2,1,4,5,3,6,7,8,9,10,11,12,13,14,15)
 RESOURCE_LABELS=(('overall','Totalt'),('cpu','CPU'),('gpu','GPU'),('ram','Minne'),('network','Nätverk'))
 FOREGROUND_COMMANDS=frozenset({'network.start','dag.live_start','lan.start','lan.join_file','lan.resume','protocol.run','protocol.connect','protocol.node_start','protocol.light_start','protocol.replica_restore_start','protocol.local_validator_start'})
+_OFFLINE_READ_VARIANTS = frozenset({'protocol.device_plan', 'protocol.genesis_review', 'protocol.bootstrap_review'})
 OFFLINE_COMMAND_ERRORS = {
     'protocol.device_measure': 'GG_PROTOCOL_DEVICE_MEASURE_OFFLINE_REQUIRED',
     'protocol.recovery_review': 'GG_PROTOCOL_RECOVERY_REVIEW_OFFLINE_REQUIRED',
@@ -2000,6 +2001,7 @@ def main(argv=None,service_factory=None):
         from backend.gg_carrier_cli import main as carrier_main
         return carrier_main(args.carrier)
     service=None;command=None;arguments={}
+    pending_json=None;pending_error=None;interrupted=False
     try:
         if args.connect:
             if args.command or args.args != '{}':raise ValueError('TERMINAL_DUPLICATE_ARGUMENT')
@@ -2041,7 +2043,9 @@ def main(argv=None,service_factory=None):
         extra=_argument_json(args.args)
         if not isinstance(extra,dict):raise ValueError('TERMINAL_ARGUMENT_OBJECT_REQUIRED')
         if args.command:command,arguments=parse_command(args.command,extra)
-        if command in OFFLINE_COMMAND_ERRORS:
+        if (command in OFFLINE_COMMAND_ERRORS or (command in _OFFLINE_READ_VARIANTS
+                and all(value == parser.get_default(name) for name, value in vars(args).items()
+                        if name not in ('command', 'args', 'json')))):
             if any(value != parser.get_default(name) for name, value in vars(args).items()
                    if name not in ('command', 'args', 'json')):
                 raise ValueError(OFFLINE_COMMAND_ERRORS[command])
@@ -2085,6 +2089,13 @@ def main(argv=None,service_factory=None):
                 from backend.lan_dag_runtime import read_public_document
                 if 'bootstrap' in foreground_arguments:raise ValueError('TERMINAL_DUPLICATE_ARGUMENT')
                 foreground_arguments['bootstrap']=read_public_document(args.bootstrap_file,'bootstrap')
+        if args.json and command=='help':
+            # This one-shot public read needs neither asset bootstrap nor service cleanup.
+            # All command/mode parsing above remains shared with ordinary dispatch.
+            if arguments:raise ValueError('TERMINAL_COMMAND_ARGUMENTS')
+            from backend.terminal_service import command_help
+            pending_json=json.dumps(public_value(command_help()),ensure_ascii=False,allow_nan=False)
+            return 0
         starting_protocol=args.interactive and command in FOREGROUND_COMMANDS and command.startswith('protocol.')
         starting_light=starting_protocol and (command=='protocol.light_start' or command=='protocol.connect' and arguments.get('role')=='LIGHT')
         label='DAGoblin · Förbereder nodstarten' if starting_protocol else None
@@ -2156,7 +2167,10 @@ def main(argv=None,service_factory=None):
                 if args.bootstrap_out:service.dispatch('lan.export_bootstrap',{'path':args.bootstrap_out})
                 if args.invite_out:service.dispatch('lan.export_invite',{'path':args.invite_out})
             else:result=service.snapshot()
-            if args.json:print(json.dumps(public_value(result),ensure_ascii=False,allow_nan=False))
+            if args.json:
+                encoded=json.dumps(public_value(result),ensure_ascii=False,allow_nan=False)
+                if args.foreground:print(encoded,flush=True)
+                else:pending_json=encoded
             elif args.command:print(json.dumps(public_value(result),ensure_ascii=False,indent=2,allow_nan=False))
             else:
                 model=TerminalModel(state=public_value(result),view=('wallet','marketplace','network').index(args.view or 'wallet'),notice='Lokal status · --command help visar kommandon')
@@ -2173,19 +2187,39 @@ def main(argv=None,service_factory=None):
         app.model.view=('wallet','marketplace','network').index(args.view or 'wallet')
         asyncio.run(app.run_async())
         return 0
-    except (KeyboardInterrupt,EOFError):return 130
+    except (KeyboardInterrupt,EOFError):
+        interrupted=True
+        return 130
     except Exception as error:
         code=_error(error)
-        if args.json:print(json.dumps(_error_report(error)))
+        if args.json:
+            report=_error_report(error)
+            if args.foreground:print(json.dumps(report))
+            else:
+                pending_error=report
+                pending_json=json.dumps(report)
         else:print('GG: '+code,file=sys.stderr)
         return 1
     finally:
+        cleanup_failed=False
         if service is not None:
             try:service.close()
+            except (KeyboardInterrupt,EOFError):
+                interrupted=True
+                if pending_error is None:pending_json=None
             except Exception as error:
-                if args.json:print(json.dumps(_error_report(error)))
+                cleanup_failed=True
+                if args.json:
+                    report=_error_report(error)
+                    if args.foreground:print(json.dumps(report))
+                    elif pending_error is None:pending_json=json.dumps(report)
+                    else:pending_json=json.dumps(dict(pending_error,cleanup_error=report))
                 else:print('GG: '+_error(error),file=sys.stderr)
-                return 1
+        # A one-shot JSON result describes the completed lifecycle. Foreground
+        # output remains a stream so callers receive progress before shutdown.
+        if pending_json is not None:print(pending_json)
+        if interrupted:return 130
+        if cleanup_failed:return 1
 
 
 if __name__=='__main__':raise SystemExit(main())

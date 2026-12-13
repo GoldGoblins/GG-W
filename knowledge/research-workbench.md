@@ -51,15 +51,20 @@ Operationer och argument:
 
 | Operation | JSON-argument |
 | --- | --- |
-| create_batch | title, links (lista eller inklistrad text, högst 512 länkar) |
+| create_batch | title, links (lista eller inklistrad text, högst 512 länkar), task (valfri) |
 | snapshot | batch_id (valfri), task (valfri) |
+| link_batch | task, batch_id, branch (valfri etikett), required (bool, normalt true), reason (krävs om required=false) |
+| task_coverage | task, batch_id (valfri uttrycklig tilläggskö) |
+| source_parts | item_id; full historik och belägg för en källa |
 | control_batch | batch_id, action: resume/pause/cancel |
 | claim_source | batch_id |
 | renew_source | item_id, lease |
-| complete_source | item_id, lease, outcome: READ/BLOCKED/SKIPPED, note, content (krävs vid READ), exit_code (valfri) |
+| complete_source | item_id, lease, outcome: READ/BLOCKED/SKIPPED, note, content (krävs vid READ), exit_code, coverage och provenance (valfria) |
 | retry_source | item_id |
-| observe | session, source, content, title (valfri), exit_code (valfri) |
+| observe | session, source, content, title, exit_code och provenance (valfria) |
 | observation | session, observation_id, start/count eller offset/length; query och expected_version är valfria |
+| source_cards | query (valfri), offset, limit (normalt 32, högst 96); söker befintliga original och källindex |
+| source_card | kind: OBSERVATION/SOURCE, record_id, offset, limit (normalt 16, högst 96); samlat ursprung och exakta citat |
 | add_requirement | task, title, paths (relativa källfiler), test_module (tests.test_namn) |
 | verdict | task |
 | record_usage | task, model, outcome: SUCCEEDED/FAILED/CANCELLED, basis: PROVIDER_REPORTED/ESTIMATED/UNKNOWN, input_tokens, output_tokens, cost, currency |
@@ -80,6 +85,36 @@ att det angivna underlaget sparats, inte att varje repo, bild eller kommentar
 har fullständigt granskats. Skriv avgränsningen i note. BLOCKED räknas aldrig
 som läst. Registrera inte samma källa igen som en ny uppgift för att kringgå
 paus eller behörighetsgränser.
+
+Ange granskningsomfattningen per del i `coverage`: TEXT, ARTICLE, COMMENTS,
+LINKS, IMAGE, VIDEO och AUDIO. Varje angiven del har `state` och en konkret
+`note`. Tillåtna tillstånd är UNKNOWN, READ, PARTIAL, BLOCKED, SKIPPED och
+NOT_APPLICABLE. Ej angivna delar behåller sin status; nya och äldre omigrerade
+köposter börjar med UNKNOWN. READ/PARTIAL binds till sparat material från samma
+källa och kö, normalt den nya observationen. Valfritt `evidence` anger tidigare
+observationsreferenser. NOT_APPLICABLE kräver en verklig avgränsning, inte ett
+antagande för att få full täckning. En delvis läst READ-källa kan uttryckligen
+läggas tillbaka med `retry_source`; tidigare original, citat och delhistorik
+bevaras. Ett nytt giltigt underlag kan ersätta äldre underlag för den aktuella
+granskningen samtidigt som den äldre historiken förblir åtkomlig.
+
+Exempel på delstatus i ett kvitto: `"coverage":{"TEXT":{"state":"READ",
+"note":"Hela den sparade artikeltexten granskad"},"VIDEO":{"state":"PARTIAL",
+"note":"Endast demonstrationen 00:30–01:10 granskad"}}`. Sparat material ska
+innehålla de faktiska observationerna; exemplet ger ingen automatisk läsning.
+Källköns READ och innehållets FULL är olika mått. Snapshot och claim innehåller
+begränsade historiksvansar och räknare; `source_parts` läser en källas fulla
+bevarade historik. Ursprunglig URL och upptäcktsankare hålls separat från den
+kanoniska resursen, även när upptäckta dubbletter slås ihop.
+
+Länka samtliga köer som hör till uppgiften med `task` vid skapandet eller
+`link_batch`. `task_coverage` räknar alla länkade köer före visningsgränsen 32.
+Okänd eller partiell granskning, blockerad/överhoppad obligatorisk källa och
+avbruten obligatorisk kö hindrar gemensam färdigstatus. En uttryckligt valfri
+kö kräver ett sparat skäl och redovisas fortfarande i totalsummor och luckor.
+En enskild kös färdigstatus gäller den kön; en grenetikett gör den inte till
+ett färdigbesked för andra köer. Olänkade äldre köer kopplas inte automatiskt
+till en uppgift. Coverage Map:s chunkträffar innebär inte full lästäckning.
 
 Spara stora verktygssvar med observe. Kompakt text behåller exitstatus och
 felrader, men är uttryckligen ett utdrag. Använd återläsningsreferensen,
@@ -111,6 +146,50 @@ körbar yta, licensnärvaro och avvikelser redovisas utan att något körs eller
 installeras. STATIC_REVIEW är en statisk observation; INCOMPLETE redovisar
 utelämnad yta. Ingendera är ett intyg om säkert beteende.
 
+## Samlade källkort och läsproveniens
+
+`source_cards` söker befintliga källindex och återläsbara original med separata
+antal, offset och uttrycklig begränsning. `source_card` sammanför ursprung,
+dokumentrevision, exakt sparad läsversion, insamlingsgränser, granskade filer,
+utelämnanden, åtkomsthinder och exakta citat. Ett indexutdrag är EXCERPT_ONLY;
+det intygar varken full läsmängd eller ett känt läsdatum. Äldre adresser vars
+ursprung inte kan återställas får inte uppfinnas från maskad historik.
+
+Valfri `provenance` vid observe/complete_source kan ange `read_at` som ISO-tid
+med tidszon, `document_revision`, `collection`, `destination` och `lifecycle`.
+Läsdatum är uttryckligt deklarerat och märks DECLARED. Utelämnat läsdatum är
+okänt; `recorded_at` är endast lagringstid. `collection` kan ange reviewed_files,
+limits, extent, omissions och access_gaps. Gränser och faktiskt läst omfattning
+är olika uppgifter. En commit i adressen, deklarerad dokumentrevision och den
+sparade textens läsversion hålls separat.
+
+Påstådd omdirigering/namnändring, rekommendation och kompatibilitet är olika
+relationer. En destinationsuppgift kräver en exakt versionsbunden hänvisning
+till sparat underlag för samma resurs. Endast REDIRECT/RENAMED kan ge ett
+källbundet canonical_url; RECOMMENDS/COMPATIBILITY förblir relaterade adresser.
+Livscykelstatus har eget belägg. SOURCE_BOUND innebär stöd i det sparade
+materialet, aldrig automatiskt verifierad sanning eller aktuell nätstatus.
+Inga adresser hämtas av dessa dataoperationer.
+
+Samma X-inlägg grupperas efter postnumret. Offentliga repo-/commitadresser
+behåller sina revisioner, medan credentials fortfarande avvisas eller maskas.
+Originaladresser och upptäcktsankare bevaras. Historiska poster, citat och deras
+identiteter skrivs inte om vid gruppering. Gamla osäkra adresser visas maskade
+och kan inte ge en ny lästilldelning. Kortets köstatus gäller uttryckligen
+nuvarande kö; historiska läsningar identifieras av sina egna belägg.
+
+I **Källstatus** finns den gemensamma sökningen, med 32 träffar per sida och
+totalt antal träffar. Öppna ett kort för att läsa dess metadata i **Original**.
+Ett indexutdrag och ett sparat original har olika tydliga begränsningar.
+Citat visas 16 per sida; citat och destinations-/livscykelbelägg öppnar exakt
+sparad text med versionskontroll. Källkortets metadata kan läsas igen utan
+att den redan öppnade originaltexten försvinner. Ett sent svar efter att
+man lämnat originalvyn ändrar inte den nya vyn.
+
+När uppgifts- eller köväljaren är öppen väntar automatisk uppdatering så att
+listan och valet finns kvar. Sökutkast bevaras också under periodisk uppdatering.
+Kod/test och liveprov efter vanlig omstart redovisas separat i checklistan.
+
 ## Påståenden och leverans
 
 I **Påståenden** skapar man en slutsats och kopplar ett exakt markerat citat
@@ -127,6 +206,10 @@ källkö, kravkontroller, påståenden och rapporterad användning. READY_FOR_RE
 är en granskningsstatus och ger ingen behörighet. Utan aktuella godkända
 kravkontroller, eller med ofärdiga/bestridda påståenden, blir leveransen
 UNVERIFIED. Testknappen kör aldrig kod genom QML:s datakanal.
+Även uppgiftens obligatoriska källtäckning måste vara fullständig. Välj uppgift
+i arbetsytans befintliga uppgiftsväljare; Leverans räknar hela den länkade
+källmängden och visar vald kö separat. Enbart test-PASS eller köstatus READ
+kan inte ge READY_FOR_REVIEW när källdelar återstår.
 
 Testköraren läser ett strukturerat resultat från unittest separat från vanlig
 stdout. Att skriva `OK`, avsluta för tidigt eller köra en tom testsamling ger

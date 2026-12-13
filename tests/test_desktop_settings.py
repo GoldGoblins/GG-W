@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 PROJECT = Path(__file__).resolve().parents[1]
 if str(PROJECT) not in sys.path:
@@ -15,7 +17,8 @@ def main() -> int:
     from backend import desktop_settings
 
     saved_path = desktop_settings.SETTINGS_PATH
-    scratch = Path(tempfile.mkdtemp(prefix="gg-desktop-settings-"))
+    temporary = tempfile.TemporaryDirectory(prefix="gg-desktop-settings-")
+    scratch = Path(temporary.name)
     desktop_settings.SETTINGS_PATH = scratch / "settings-v1.json"
     try:
         loaded = desktop_settings.load_settings()
@@ -108,9 +111,88 @@ def main() -> int:
             raise AssertionError("generic shell in desktop shell")
     finally:
         desktop_settings.SETTINGS_PATH = saved_path
+        temporary.cleanup()
     print("DESKTOP_SETTINGS_TEST=PASS")
     print("SETTINGS=LOCAL_JSON_CLAMPED")
     return 0
+
+
+class SettingsPersistenceTests(unittest.TestCase):
+    def setUp(self):
+        from backend import desktop_settings
+        from backend.test_artifact_budget import ArtifactBudget
+        self.settings = desktop_settings
+        temporary = tempfile.TemporaryDirectory(prefix="gg-settings-atomic-")
+        self.addCleanup(temporary.cleanup)
+        budget = ArtifactBudget(Path(temporary.name))
+        budget.__enter__()
+        self.addCleanup(budget.__exit__, None, None, None)
+        self.path = budget.path / "settings-v1.json"
+        self.previous = {
+            "engineTarget": "GPT_TUI",
+            "dataVaultFolders": [str(budget.path / "selected-vault")],
+            "chatWidthRatio": 0.36,
+        }
+        self.settings.save_settings(self.previous, self.path)
+        self.before = self.path.read_bytes()
+
+    def assert_previous_preserved(self):
+        self.assertEqual(self.path.read_bytes(), self.before)
+        loaded = self.settings.load_settings(self.path)
+        self.assertEqual(loaded["engineTarget"], "GPT_TUI")
+        self.assertEqual(loaded["dataVaultFolders"], self.previous["dataVaultFolders"])
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_interrupted_write_keeps_previous_motor_and_vault_then_allows_retry(self):
+        write = self.settings.os.write
+        calls = 0
+        def interrupted(fd, data):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return write(fd, data[:5])
+            raise OSError("simulated interrupted write")
+        with patch.object(self.settings.os, "write", side_effect=interrupted):
+            with self.assertRaises(OSError):
+                self.settings.save_settings({"engineTarget": "GROK_TUI"}, self.path)
+        self.assert_previous_preserved()
+        self.settings.save_settings({"engineTarget": "GROK_TUI"}, self.path)
+        self.assertEqual(self.settings.load_settings(self.path)["engineTarget"], "GROK_TUI")
+
+    def test_short_writes_complete_without_publishing_partial_settings(self):
+        write = self.settings.os.write
+        observed = []
+        def short_write(fd, data):
+            observed.append(self.path.read_bytes())
+            return write(fd, data[:17])
+        with patch.object(self.settings.os, "write", side_effect=short_write):
+            self.settings.save_settings({"engineTarget": "GROK_TUI"}, self.path)
+        self.assertGreater(len(observed), 1)
+        self.assertTrue(all(value == self.before for value in observed))
+        self.assertEqual(self.settings.load_settings(self.path)["engineTarget"], "GROK_TUI")
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_zero_write_is_failure_and_preserves_previous_settings(self):
+        with patch.object(self.settings.os, "write", return_value=0):
+            with self.assertRaisesRegex(OSError, "SETTINGS_WRITE_INCOMPLETE"):
+                self.settings.save_settings({}, self.path)
+        self.assert_previous_preserved()
+
+    def test_flush_failure_preserves_previous_settings(self):
+        with patch.object(self.settings.os, "fsync", side_effect=OSError("simulated flush failure")):
+            with self.assertRaises(OSError):
+                self.settings.save_settings({}, self.path)
+        self.assert_previous_preserved()
+
+    def test_replace_failure_preserves_previous_settings(self):
+        with patch.object(self.settings, "atomic_replace", side_effect=OSError("simulated replace failure")):
+            with self.assertRaises(OSError):
+                self.settings.save_settings({}, self.path)
+        self.assert_previous_preserved()
+
+    def test_successful_publish_reloads_exact_normalized_settings(self):
+        self.settings.save_settings(self.previous, self.path)
+        self.assertEqual(self.settings.load_settings(self.path), self.settings.normalize_settings(self.previous))
 
 
 if __name__ == "__main__":

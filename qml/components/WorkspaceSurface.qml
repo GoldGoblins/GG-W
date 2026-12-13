@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 import "." as RuntimeTheme
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import QtQuick.Dialogs
 import QtQuick.Window
 
@@ -14,6 +15,7 @@ Item {
     signal activeObjectChanged(string objectId, string title)
     signal knowledgePromptRequested(string text)
     signal dataVaultReferenceRequested(string branch, string path, string source)
+    signal packageSourceReferenceRequested(string referenceJson)
 
     property var liveAidBackend: null
     property bool editorLoaded: false
@@ -190,6 +192,22 @@ Item {
         root.requestLiveAidAnalysis()
     }
 
+
+    property bool codeMapVisible:false
+    function openCodeMapDocument(document,reference) {
+        if(root.editorDirty){root.liveAidEvidenceSummary="Spara det öppna dokumentet innan du navigerar.";return false}
+        if(!document || !reference || document.editable!==false || document.revision!==reference.revision
+                || !/^[0-9a-f]{64}$/.test(String(document.revision)) || !document.codeMapReference || document.codeMapReference.node_id!==reference.node_id)return false
+        var accepted=root.openVaultFile("code-map",reference.file,document)
+        if(!accepted)return false
+        var position=0,line=1
+        while(line<reference.line){var next=codeEditor.text.indexOf("\n",position);if(next<0)return false;position=next+1;line+=1}
+        codeEditor.cursorPosition=position
+        root.liveAidEvidenceSummary=document.source_copy && document.source_copy.redacted
+            ? "KODKARTA · MASKERAD KÄLLKOPIA · ORIGINALREVISION BEVARAD" : "KODKARTA · KÄLLREVISION · LÄSLÄGE"
+        root.updateEditorCursor();return true
+    }
+
     function saveCodeBuffer() {
         if (root.vaultDocument)
             return root.saveVaultBuffer()
@@ -302,6 +320,13 @@ Item {
             "EXTERNAL CHANGE · BUFFER KEPT · DISK VERSION IGNORED"
     }
 
+    function packageSourceAttribution(reference) {
+        return {schema:"gg.workbench.package-proposal-source.v1",
+            packageName:String(reference.package_name || "").slice(0,256),path:reference.path,
+            sourceRevision:reference.source_sha256,reviewRevision:reference.review_revision,
+            provenance:"UNTRUSTED_PACKAGE_SOURCE",actionAuthority:"NONE",readOnly:true}
+    }
+
     function contextSnapshot(maximumObjects) {
         var maximum = Math.max(
             0,
@@ -313,26 +338,39 @@ Item {
         )
         var objects = []
 
-        for (var i = 0; i < limit; ++i) {
-            var item = workspaceObjects.get(i)
+        var indices = []
+        for (var index = 0; index < limit; ++index) indices.push(index)
+        if (limit > 0 && root.currentIndex >= limit && root.currentIndex < workspaceObjects.count)
+            indices[limit-1] = root.currentIndex
+        for (var i = 0; i < indices.length; ++i) {
+            var item = workspaceObjects.get(indices[i])
 
-            objects.push({
+            var snapshot = {
                 "objectId": String(item.objectId || ""),
                 "title": String(item.title || ""),
                 "objectType": String(item.objectType || ""),
                 "provenanceClass": String(item.provenanceClass || ""),
                 "sourcePath": String(item.sourcePath || ""),
                 "activityState": String(item.activityState || "")
-            })
+            }
+            var file = root.vaultFiles[item.objectId]
+            var reference = file ? file.packageReference : null
+            if (reference) {
+                snapshot.packageSource = root.packageSourceAttribution(reference)
+            }
+            objects.push(snapshot)
         }
 
         return {
-            "currentIndex": workspaceObjects.count > 0
-                ? root.currentIndex
+            "currentIndex": objects.length > 0
+                ? indices.indexOf(root.currentIndex)
                 : -1,
-            "currentObjectId": workspaceObjects.count > 0
+            "currentObjectId": objects.length > 0
                 ? root.currentObjectId
                 : "",
+            "webSessionNotice": root.webSessionNotice,
+            "ordinaryWebLiveLimit": root.ordinaryWebLiveLimit,
+            "recentOrdinaryWebIds": root.recentWebIds,
             "activeEditor": {
                 "title": String(root.currentObjectTitle || ""),
                 "sourcePath": String(root.currentObjectSourcePath || ""),
@@ -407,6 +445,10 @@ Item {
             return
         }
 
+        root.applyAuthoringSource(payload)
+    }
+
+    function applyAuthoringSource(payload) {
         root.editorLoaded = false
         root.editorBaseText = payload.source
         root.editorSourceName = payload.source_name
@@ -588,12 +630,17 @@ Item {
     property var paletteRoles: ({})
     property color frameBorder: RuntimeTheme.GGTheme.edge
     property int frameRadius: 4
+    property string backgroundImage: ""
+    property string backgroundImageState: "OFF"
+    signal backgroundImageRequested(string value)
     property bool showOpenTabInInput: false
     property bool showInnerEditorChrome: true
     property bool settingsOpen: false
     property bool keepSettings: false
     property bool chatBusy: false
     property string engineTarget: "GROK_TUI"
+    property string permissionStatusJson: "{}"
+    signal permissionStatusRequested()
     property string hostKind: "CODE"
     property string pendingCryptoSection:""
     property var pendingCryptoView: null
@@ -630,6 +677,21 @@ Item {
     property string workbenchExtensionsJson: "[]"
     property int shellNonce: 0
     property var pendingAdoptedView: null
+    property var pendingNativePopup: null
+    // Ordinary pages have a bounded live set. Popup/opener lifetimes are separate.
+    readonly property int ordinaryWebLiveLimit: 2
+    property var recentWebIds: []
+    property var transientWebIds: ({})
+    property string lastWebActiveId: ""
+    property bool webSessionReady: false
+    property string webSessionNotice: ""
+    readonly property var webSessionHost: Window.window && Window.window.surfaceHost
+        ? Window.window.surfaceHost : null
+    onWebSessionHostChanged: if (webSessionHost) Qt.callLater(root.restoreWebSession)
+    property var _webTabFocusCommand: null
+    property string _webTabFocusId: ""
+    property string _webTabFocusReason: ""
+    property int _webTabFocusAttempts: 0
     readonly property string webPaneSource:
         "WebPane.qml?r=" + String(root.shellNonce)
     property string cryptoWalletLabel: "WALLET · DISCONNECTED"
@@ -646,6 +708,8 @@ Item {
     property string browseUrl: "about:blank"
     property string browseBarText: ""
     property int sitePreviewNonce: 0
+    property int siteFileListRevision: 0
+    property string siteFileListJson: ""
     property string siteImportStatus: "SITE · waiting for import"
     property string siteJobId: ""
     property string siteJobState: "IDLE"
@@ -1034,6 +1098,10 @@ Item {
             root.activate(root.ensureSiteCodeObject(root.siteRelativePath))
             return
         }
+        if (kind === "WEB" && root.webIndex(root.lastWebActiveId) >= 0) {
+            root.activate(root.webIndex(root.lastWebActiveId))
+            return
+        }
         for (var i = 0; i < workspaceObjects.count; ++i) {
             var item = workspaceObjects.get(i)
             if (!root.objectVisibleForKind(item, kind))
@@ -1057,9 +1125,22 @@ Item {
             title = "Terminal " + serial
             objectType = "USER_TERMINAL"
         } else if (kind === "WEB") {
+            if (!root.pendingNativePopup && !root.pendingAdoptedView && root.ordinaryWebIndices().length >= 32) {
+                root.webSessionNotice = "Högst 32 vanliga webbflikar kan hållas i sessionen."
+                return false
+            }
             objectId = "ws.web.stub." + serial
+            while (root.webIndex(objectId) >= 0) {
+                serial = root.nextInstanceSerial++
+                objectId = "ws.web.stub." + serial
+            }
             title = "Web " + serial
             objectType = "WEBSITE"
+            if (root.pendingNativePopup || root.pendingAdoptedView) {
+                var transient = Object.assign({}, root.transientWebIds)
+                transient[objectId] = true
+                root.transientWebIds = transient
+            }
         } else if (kind === "EXTERNAL") {
             objectId = "ws.app.external." + serial
             title = "External app " + serial
@@ -1082,6 +1163,7 @@ Item {
             "activityState": "IDLE"
         })
         root.activate(workspaceObjects.count - 1)
+        return true
     }
 
     function isSpawnedObject(objectId) {
@@ -1209,6 +1291,154 @@ Item {
         return root.saveScratchAs(root.scratchNameFromUrl(url))
     }
 
+    function webIndex(objectId) {
+        for (var i = 0; i < workspaceObjects.count; ++i) {
+            var item = workspaceObjects.get(i)
+            if (item.objectId === objectId && item.objectType === "WEBSITE" && item.provenanceClass === "REAL_UI_STATE")
+                return i
+        }
+        return -1
+    }
+
+    function ordinaryWebIndices() {
+        return root.webTabIndices().filter(function(index) {
+            return root.transientWebIds[workspaceObjects.get(index).objectId] !== true
+        })
+    }
+
+    function rememberWebActivation(objectId) {
+        if (root.transientWebIds[objectId] === true)
+            return
+        root.lastWebActiveId = objectId
+        root.recentWebIds = [objectId].concat(root.recentWebIds.filter(function(id) {
+            return id !== objectId && root.webIndex(id) >= 0 && root.transientWebIds[id] !== true
+        })).slice(0, root.ordinaryWebLiveLimit)
+        root.queueWebSessionSave()
+    }
+
+    function queueWebSessionSave() {
+        if (root.webSessionReady)
+            webSessionSaveTimer.restart()
+    }
+
+    function saveWebSession() {
+        var host = root.scratchHost()
+        if (!root.webSessionReady || !host || !host.webSessionSave || !host.webSessionUrlAllowed)
+            return
+        var tabs = []
+        var omitted = 0
+        root.ordinaryWebIndices().forEach(function(index) {
+            var item = workspaceObjects.get(index)
+            // Authentication handoffs and popup state never become ordinary restore records.
+            if (host.webSessionUrlAllowed(String(item.sourcePath || "about:blank")))
+                tabs.push({id: item.objectId, url: String(item.sourcePath || "about:blank"), title: item.title})
+            else omitted += 1
+        })
+        var active = tabs.some(function(tab) { return tab.id === root.lastWebActiveId })
+            ? root.lastWebActiveId : (tabs.length ? tabs[0].id : "")
+        var result = {}
+        try { result = JSON.parse(host.webSessionSave(JSON.stringify({schema: "gg.web-session.v1", tabs: tabs, active_id: active}))) }
+        catch (err) { result = {status: "ERROR"} }
+        if (result.status !== "SAVED")
+            root.webSessionNotice = "Webbsessionen kunde inte sparas. De öppna flikarna finns kvar i denna körning."
+        else if (omitted)
+            root.webSessionNotice = omitted + " vanliga flikar undantogs från återställning: inloggning eller ej återställbar adress. Popup hålls separat."
+        else if (result.reason === "PUBLISHED_WITH_SYNC_WARNING")
+            root.webSessionNotice = "Webbsessionen sparades, men lagringens slutliga synkronisering kunde inte bekräftas."
+    }
+
+    function restoreWebSession() {
+        if (root.webSessionReady)
+            return
+        var host = root.scratchHost()
+        if (!host || !host.webSessionRead)
+            return
+        if (root.recentWebIds.length) {
+            root.webSessionReady = true
+            root.webSessionNotice = "Befintlig webbsession lämnades orörd eftersom du redan öppnat flikar."
+            return
+        }
+        var result = {}
+        try { result = JSON.parse(host.webSessionRead()) }
+        catch (err) { result = {status: "ERROR"} }
+        var saved = result.session || {}, tabs = saved.tabs || []
+        if ((result.status === "READY" || result.status === "RECOVERED") && tabs.length) {
+            // Validate model collisions before changing the desk, even though the bridge validates the file.
+            var safe = saved.schema === "gg.web-session.v1" && Array.isArray(tabs) && tabs.length <= 32
+            for (var t = 0; t < tabs.length && safe; ++t) {
+                for (var j = 0; j < workspaceObjects.count; ++j) {
+                    var existing = workspaceObjects.get(j)
+                    if (existing.objectId === tabs[t].id && root.webIndex(tabs[t].id) < 0)
+                        safe = false
+                }
+            }
+            if (safe) {
+                var selectedId = root.currentObjectId
+                var old = root.ordinaryWebIndices(), insertion = old.length ? old[0] : workspaceObjects.count
+                for (var n = old.length - 1; n >= 0; --n)
+                    workspaceObjects.remove(old[n])
+                for (var k = 0; k < tabs.length; ++k)
+                    workspaceObjects.insert(insertion + k, {objectId: tabs[k].id, title: tabs[k].title,
+                        objectType: "WEBSITE", provenanceClass: "REAL_UI_STATE", sourcePath: tabs[k].url, activityState: "IDLE"})
+                for (var selected = 0; selected < workspaceObjects.count; ++selected) {
+                    if (workspaceObjects.get(selected).objectId === selectedId) {
+                        root.currentIndex = selected
+                        break
+                    }
+                }
+                root.lastWebActiveId = String(saved.active_id || tabs[0].id)
+                root.recentWebIds = []
+                root.webSessionNotice = result.status === "RECOVERED"
+                    ? "Webbsessionen återställdes från föregående fungerande kopia."
+                    : "Webbsessionen återställdes. Aktiv flik laddas först när WEB öppnas."
+            } else {
+                root.webSessionNotice = "Webbsessionen kunde inte återställas; befintliga flikar finns kvar."
+            }
+        } else if (result.status === "ERROR") {
+            root.webSessionNotice = "Webbsessionen kunde inte återställas; befintliga flikar finns kvar."
+        } else if (result.status === "RECOVERED") {
+            root.webSessionNotice = "Webbsessionen återställdes från föregående fungerande kopia. Inga vanliga flikar fanns sparade."
+        }
+        root.webSessionReady = true
+    }
+
+    function webPaneFor(objectId) {
+        var index = root.webIndex(objectId)
+        var tab = index >= 0 ? webTabsRepeater.itemAt(index) : null
+        return tab ? tab.pane : null
+    }
+
+    function waitForWebTab(cmd, objectId, reason) {
+        root._webTabFocusCommand = cmd
+        root._webTabFocusId = objectId
+        root._webTabFocusReason = reason
+        root._webTabFocusAttempts = 0
+        webTabFocusWait.restart()
+    }
+
+    function completeWebTabFocus() {
+        var cmd = root._webTabFocusCommand
+        if (!root._webCommandLive(cmd)) {
+            webTabFocusWait.stop()
+            return
+        }
+        if (root.currentObjectId !== root._webTabFocusId) {
+            webTabFocusWait.stop()
+            root.reportWebOperator(cmd, false, "PANE_CHANGED", "", "", "", [])
+            return
+        }
+        var pane = root.webPaneFor(root._webTabFocusId)
+        var resetReady = root._webTabFocusReason !== "TAB_RESET" || (pane && pane.currentHref() === "about:blank")
+        if (pane && resetReady && root.liveWebPane === pane && pane.liveEngine && pane.liveEngine()) {
+            webTabFocusWait.stop()
+            root._webOpPane = pane
+            root.reportWebOperator(cmd, true, root._webTabFocusReason, pane.currentHref(), "", String(root.webTabCount()), [])
+        } else if (++root._webTabFocusAttempts >= 100) {
+            webTabFocusWait.stop()
+            root.reportWebOperator(cmd, false, "WEB_PANE_NOT_READY", "", "", "", [])
+        }
+    }
+
     function webTabCount() {
         return root.webTabIndices().length
     }
@@ -1240,17 +1470,22 @@ Item {
     }
 
     function openWebTab(url) {
-        root.setHostKind("WEB")
-        root.spawnHostInstance()
+        // Keep the actual opener current until the new row exists.
+        if (root.hostKind !== "WEB")
+            root.setHostKind("WEB")
+        if (root.spawnHostInstance() === false)
+            return false
         if (String(url || "").length > 0)
             root.goBrowse(url)
+        return true
     }
 
     function adoptPopupView(view) {
         if (!view)
             return
         root.pendingAdoptedView = view
-        root.setHostKind("WEB")
+        if (root.hostKind !== "WEB")
+            root.setHostKind("WEB")
         root.spawnHostInstance()
         var pane = root.liveWebPane
         if (pane && pane.takeView && root.pendingAdoptedView) {
@@ -1264,6 +1499,7 @@ Item {
             return
         workspaceObjects.setProperty(index, "sourcePath", "about:blank")
         workspaceObjects.setProperty(index, "title", "Web")
+        root.queueWebSessionSave()
         if (index === root.currentIndex) {
             root.browseUrl = "about:blank"
             root.browseBarText = ""
@@ -1282,11 +1518,10 @@ Item {
             && item.provenanceClass === "REAL_UI_STATE"
         ) {
             if (
-                item.objectId === "ws.web.stub"
-                || root.webTabCount() <= 1
+                root.webTabCount() <= 1
             ) {
                 root.resetWebTab(index)
-                return
+                return "TAB_RESET"
             }
         } else if (!root.isSpawnedObject(item.objectId))
             return
@@ -1310,16 +1545,30 @@ Item {
             host.stopChatTerminal(item.objectId)
         var closedKind = root.hostKindForType(item.objectType)
         var wasCurrent = index === root.currentIndex
+        var wasWeb = item.objectType === "WEBSITE"
+        if (wasWeb) {
+            root.recentWebIds = root.recentWebIds.filter(function(id) { return id !== objectId })
+            var transient = Object.assign({}, root.transientWebIds)
+            delete transient[objectId]
+            root.transientWebIds = transient
+            if (root.lastWebActiveId === objectId)
+                root.lastWebActiveId = root.recentWebIds.length ? root.recentWebIds[0] : ""
+            if (wasCurrent)
+                root.liveWebPane = null
+        }
         workspaceObjects.remove(index)
+        if (wasWeb)
+            root.queueWebSessionSave()
         if (vaultFile)
             delete root.vaultFiles[objectId]
         if (root.currentIndex > index)
             root.currentIndex -= 1
         if (!wasCurrent)
-            return
+            return "TAB_CLOSED"
         if (vaultFile)
             root.resetAuthoringBuffer()
         root.setHostKind(closedKind)
+        return "TAB_CLOSED"
     }
 
     function applyCryptoWalletLabel() {
@@ -1353,16 +1602,29 @@ Item {
         var host = root.scratchHost()
         if (host === null)
             return
-        var raw = host.listSiteFiles()
+        if (host.requestSiteFileList) {
+            root.siteFileListRevision = Number(host.requestSiteFileList())
+            return
+        }
+        root.applySiteFileList(host.listSiteFiles())
+    }
+
+    function applySiteFileList(raw) {
+        var host = root.scratchHost()
+        if (host === null)
+            return
         var rows = []
         try {
             rows = JSON.parse(raw)
         } catch (e) {
             rows = []
         }
-        siteFileModel.clear()
-        for (var i = 0; i < rows.length; ++i)
-            siteFileModel.append(rows[i])
+        if (root.siteFileListJson !== String(raw)) {
+            siteFileModel.clear()
+            for (var i = 0; i < rows.length; ++i)
+                siteFileModel.append(rows[i])
+            root.siteFileListJson = String(raw)
+        }
         if (
             !root.sitePreviewRunning
             && root.siteImportStatus.indexOf("IMPORT") !== 0
@@ -1370,6 +1632,10 @@ Item {
             && rows.length > 0
         )
             root.siteImportStatus = "SITE · local · " + String(rows.length) + " listed"
+        var siteCode = root.currentObjectType === "CODE_FILE"
+            && String(root.currentObjectId).indexOf("ws.site.file.") === 0
+        if (root.editorDirty || (root.hostKind !== "SITE" && !siteCode))
+            return
         var preferred = host.preferredSiteFile
             ? host.preferredSiteFile()
             : ""
@@ -1408,11 +1674,40 @@ Item {
     }
 
     function openVaultFile(branch, path, document) {
+        if (root.editorDirty) {
+            root.hostKind = "CODE"
+            root.liveAidEvidenceSummary = "Spara det öppna dokumentet innan du byter fil."
+            return false
+        }
+        var packageSource = document.packageReference
+        if (packageSource && (document.editable !== false
+                || packageSource.schema !== "gg.workbench.package-source-reference.v1"
+                || packageSource.provenance !== "UNTRUSTED_PACKAGE_SOURCE"
+                || packageSource.action_authority !== "NONE" || packageSource.read_only !== true
+                || !/^[a-f0-9]{64}$/.test(String(packageSource.review_revision || ""))
+                || !/^[a-f0-9]{64}$/.test(String(packageSource.source_sha256 || ""))
+                || packageSource.source_sha256 !== document.revision || packageSource.source !== document.source))
+            return false
+        var reference = document.commandReference
+        var vaultFile = {
+            branch: branch, path: path, readOnly: document.editable === false,
+            commandReference: reference && typeof document.revision === "string"
+                && document.revision.length > 0 && reference.source_sha256 === document.revision
+                ? Object.assign({}, reference) : null,
+            packageReference: packageSource ? JSON.parse(JSON.stringify(packageSource)) : null,
+            codeMapReference: document.codeMapReference || null,
+            reviewDocument: packageSource || document.codeMapReference ? JSON.parse(JSON.stringify(document)) : null
+        }
         for (var i = 0; i < workspaceObjects.count; ++i) {
             var item = workspaceObjects.get(i)
-            if (root.vaultFiles[item.objectId] && item.sourcePath === document.source) {
+            var existing = root.vaultFiles[item.objectId]
+            if (existing && item.sourcePath === document.source
+                    && (!packageSource && !existing.packageReference
+                        || packageSource && existing.packageReference
+                           && packageSource.review_revision === existing.packageReference.review_revision
+                           && packageSource.source_sha256 === existing.packageReference.source_sha256)) {
                 if (!root.editorDirty) {
-                    root.vaultFiles[item.objectId] = {branch: branch, path: path}
+                    root.vaultFiles[item.objectId] = vaultFile
                     if (root.currentObjectId === item.objectId)
                         root.loadVaultBuffer(document)
                 }
@@ -1420,13 +1715,8 @@ Item {
                 return root.currentObjectId === item.objectId
             }
         }
-        if (root.editorDirty) {
-            root.hostKind = "CODE"
-            root.liveAidEvidenceSummary = "Spara det öppna dokumentet innan du byter fil."
-            return false
-        }
         var id = "ws.vault.file." + root.nextInstanceSerial++
-        root.vaultFiles[id] = {branch: branch, path: path}
+        root.vaultFiles[id] = vaultFile
         workspaceObjects.append({
             objectId: id,
             title: document.label,
@@ -1447,10 +1737,26 @@ Item {
         root.editorBaseText = document.text
         codeEditor.text = document.text
         codeEditor.cursorPosition = 0
+        var reference = document.commandReference || (document.codeMapReference ? {source_sha256:document.revision,line:document.codeMapReference.line} : null)
+        if (reference && reference.source_sha256 === document.revision
+                && typeof reference.line === "number" && reference.line > 0
+                && Math.floor(reference.line) === reference.line) {
+            var position = 0, line = 1
+            while (line < reference.line) {
+                var newline = codeEditor.text.indexOf("\n", position)
+                if (newline < 0)
+                    break
+                position = newline + 1
+                line += 1
+            }
+            if (line === reference.line)
+                codeEditor.cursorPosition = position
+        }
         root.editorDirty = false
         root.editorLoaded = true
         root.editorFeedbackState = "SYNCED"
-        root.liveAidEvidenceSummary = document.editable ? "DATAVALV" : "DATAVALV · LÄSLÄGE"
+        root.liveAidEvidenceSummary = document.packageReference
+            ? "PAKET · GRANSKAT UNDERLAG · LÄSLÄGE" : document.editable ? "DATAVALV" : "DATAVALV · LÄSLÄGE"
         root.updateEditorCursor()
     }
 
@@ -1514,6 +1820,7 @@ Item {
         if (item.objectType !== "WEBSITE")
             return
         workspaceObjects.setProperty(index, "sourcePath", href)
+        root.queueWebSessionSave()
         if (index === root.currentIndex) {
             root.browseUrl = href
             root.browseBarText = href === "about:blank" ? "" : href
@@ -1656,7 +1963,10 @@ Item {
         root.chromeShape = "pointer"
         root.moveChromeTo(spawnInstanceButton, spawnInstanceButton.width - 7, 9, function() {
             chromeRipple.play()
-            root.spawnHostInstance()
+            if (root.spawnHostInstance() === false) {
+                root.reportWebOperator(root._webOpCurrent, false, "TAB_LIMIT", "", "", "", [])
+                return
+            }
             Qt.callLater(function() {
                 if (typeof done === "function")
                     done()
@@ -1677,10 +1987,13 @@ Item {
     function _webGuard(cmd, fn) {
         var epoch = root._webOpEpoch
         return function(value) {
-            if (epoch !== root._webOpEpoch || !root._webCommandLive(cmd))
-                return
+            if (epoch !== root._webOpEpoch || !root._webCommandLive(cmd)) {
+                var host = root.scratchHost()
+                return cmd && cmd.command_id && host && host.webOperatorReceipt
+                    ? host.webOperatorReceipt(String(cmd.command_id)) : ""
+            }
             if (typeof fn === "function")
-                fn(value)
+                return fn(value)
         }
     }
 
@@ -1689,6 +2002,8 @@ Item {
         if (!commandId || !cmd || String(cmd.command_id || "") !== String(commandId))
             return
         root.pendingWebOpPayload = ""
+        webTabFocusWait.stop()
+        root._webTabFocusCommand = null
         webOpRetry.stop()
         addrTypeTimer.stop()
         chromeMove.doneFn = null
@@ -1705,14 +2020,20 @@ Item {
     }
 
     function reportWebOperator(cmd, ok, reason, url, title, text, links, image, completionUncertain) {
-        if (!cmd || !cmd.command_id || cmd.command_id !== root._webOpCurrent.command_id)
+        if (!cmd || !cmd.command_id)
             return
+        var host = root.scratchHost()
+        if (cmd.command_id !== root._webOpCurrent.command_id)
+            return host && host.webOperatorReceipt
+                ? host.webOperatorReceipt(String(cmd.command_id)) : ""
+        var pane = root._webOpPane
         root._webOpCurrent = ({})
+        webTabFocusWait.stop()
+        root._webTabFocusCommand = null
         root._webOpEpoch += 1
         root._webOpPane = null
         root._addrCmd = null
         root._addrPane = null
-        var host = root.scratchHost()
         if (!host || !host.webOperatorReport)
             return
         var authorization = (cmd && cmd.task_scoped_authorization)
@@ -1720,7 +2041,7 @@ Item {
         var scoped = authorization
                 && String(authorization.action_authority || "") === "TASK_SCOPED"
                 && String(authorization.general_action_authority || "") === "TASK_SCOPED"
-        host.webOperatorReport(JSON.stringify({
+        var receipt = host.webOperatorReport(JSON.stringify({
             "schema": "gg.web-operator-result.v1",
             "command_id": cmd.command_id,
             "ok": ok,
@@ -1741,6 +2062,9 @@ Item {
             "visible_web_tab": true,
             "visible_cursor": true
         }))
+        if (pane && pane.applyOperatorReceipt)
+            pane.applyOperatorReceipt(String(cmd.command_id), receipt, reason)
+        return receipt
     }
 
     function applyWebOperator(payload) {
@@ -1824,6 +2148,7 @@ Item {
             var url = String(cmd.url || "")
             if (sel.length > 0) {
                 var paneHit = root.liveWebPane
+                var before = root.webTabCount()
                 if (!paneHit || !paneHit.playOperator) {
                     root.reportWebOperator(cmd, false, "WEB_PANE_NOT_READY", "", "", "", [])
                     return
@@ -1842,14 +2167,14 @@ Item {
                 }, root._webGuard(cmd, function(result) {
                     var value = result || {}
                     if (value.ok !== true) {
-                        root.reportWebOperator(cmd, false, String(value.reason || "FAIL"), "", "", "", [], "", value.completion_uncertain)
-                        return
+                        return root.reportWebOperator(cmd, false, String(value.reason || "FAIL"), "", "", "", [], "", value.completion_uncertain)
                     }
                     var href = String(value.url || "")
-                    var before = root.webTabCount()
                     Qt.callLater(root._webGuard(cmd, function() {
-                        if (root.webTabCount() === before && href.length > 0)
-                            root.openWebTab(href)
+                        if (root.webTabCount() === before && href.length > 0 && root.openWebTab(href) === false) {
+                            root.reportWebOperator(cmd, false, "TAB_LIMIT", "", "", "", [])
+                            return
+                        }
                         root.reportWebOperator(
                             cmd,
                             true,
@@ -1860,6 +2185,9 @@ Item {
                             []
                         )
                     }))
+                    var host = root.scratchHost()
+                    return host && host.webOperatorReceipt
+                        ? host.webOperatorReceipt(String(cmd.command_id)) : ""
                 }))
                 return
             }
@@ -1897,30 +2225,16 @@ Item {
             return
         }
         if (action === "TAB_CLOSE") {
-            root.closeHostInstance(root.currentIndex)
-            root.reportWebOperator(
-                cmd,
-                true,
-                "TAB_CLOSED",
-                "",
-                "",
-                String(root.webTabCount()),
-                []
-            )
+            var closed = root.closeHostInstance(root.currentIndex)
+            if (closed === "TAB_CLOSED" || closed === "TAB_RESET")
+                root.waitForWebTab(cmd, root.currentObjectId, closed)
+            else root.reportWebOperator(cmd, false, "TAB_MISSING", "", "", "", [])
             return
         }
         if (action === "TAB_NEXT" || action === "TAB_PREV") {
             var moved = root.focusWebTabDelta(action === "TAB_NEXT" ? 1 : -1)
-            var href = root.liveWebPane ? root.liveWebPane.currentHref() : ""
-            root.reportWebOperator(
-                cmd,
-                moved,
-                moved ? "TAB_FOCUSED" : "TAB_MISSING",
-                href,
-                "",
-                String(root.webTabCount()),
-                []
-            )
+            if (moved) root.waitForWebTab(cmd, root.currentObjectId, "TAB_FOCUSED")
+            else root.reportWebOperator(cmd, false, "TAB_MISSING", "", "", "", [])
             return
         }
         var pane = root.liveWebPane
@@ -1935,7 +2249,7 @@ Item {
         }
         pane.playOperator(cmd, root._webGuard(cmd, function(result) {
             var value = result || {}
-            root.reportWebOperator(
+            return root.reportWebOperator(
                 cmd,
                 value.ok === true,
                 String(value.reason || "FAIL"),
@@ -2308,6 +2622,8 @@ Item {
             root.currentIndex === index
             && root.currentObjectId === item.objectId
         ) {
+            if (item.objectType === "WEBSITE" && item.provenanceClass === "REAL_UI_STATE")
+                root.rememberWebActivation(item.objectId)
             root.settingsOpen = false
             root.hostKind = root.hostKindForType(item.objectType)
             return
@@ -2318,14 +2634,54 @@ Item {
             root.liveAidEvidenceSummary = "Spara det öppna dokumentet innan du byter fil."
             return
         }
+        if (vaultFile && !vaultData && (vaultFile.packageReference || vaultFile.codeMapReference) && vaultFile.reviewDocument) {
+            // Re-selection preserves reviewed evidence, rather than silently
+            // reading changed package text as the previous review revision.
+            vaultData = JSON.parse(JSON.stringify(vaultFile.reviewDocument))
+        }
         if (vaultFile && !vaultData) {
             vaultData = JSON.parse(root.scratchHost().dataVaultRead(vaultFile.branch, vaultFile.path))
             if (vaultData.error || vaultData.text === undefined) {
                 root.liveAidEvidenceSummary = vaultData.error || vaultData.message || "Filen är inte tillgänglig."
                 return
             }
+            // Keep reference navigation only for the exact source revision.
+            var reference = vaultFile.commandReference
+            if (reference && reference.source_sha256 === vaultData.revision) {
+                vaultData = Object.assign({}, vaultData)
+                vaultData.commandReference = Object.assign({}, reference)
+            }
+        }
+        // Re-selecting a reference must not inherit a writable document
+        // from ordinary Datavalv reads. Keep the per-tab capability ceiling.
+        if (vaultFile && vaultFile.readOnly === true && vaultData) {
+            vaultData = Object.assign({}, vaultData)
+            vaultData.editable = false
+        }
+        var preparedSource = null
+        if (item.provenanceClass === "REAL_LOCAL_FILE") {
+            try {
+                if (root.liveAidBackend === null)
+                    throw new Error("Source loader is not ready.")
+                preparedSource = JSON.parse(
+                    root.liveAidBackend.loadSource(item.objectId)
+                )
+                if (!preparedSource || preparedSource.status !== "PASS")
+                    throw new Error(
+                        preparedSource && preparedSource.message
+                            ? preparedSource.message : "source load failed"
+                    )
+            } catch (error) {
+                root.liveAidEvidenceSummary =
+                    "Could not open " + item.title + ": " + String(error)
+                return
+            }
         }
         root.settingsOpen = false
+        if (item.objectType === "WEBSITE" && item.provenanceClass === "REAL_UI_STATE")
+            root.rememberWebActivation(item.objectId)
+        if (item.objectType === "WEBSITE")
+            root.liveWebPane = null
         root.currentIndex = index
         root.currentObjectId = item.objectId
         root.currentObjectTitle = item.title
@@ -2333,7 +2689,8 @@ Item {
         root.currentObjectProvenance = item.provenanceClass
         root.currentObjectSourcePath = item.sourcePath
         root.hostKind = root.hostKindForType(item.objectType)
-        root.activeObjectChanged(item.objectId, item.title)
+        if (preparedSource === null)
+            root.activeObjectChanged(item.objectId, item.title)
 
         root.resetAuthoringBuffer()
         root.syncObjectActivities()
@@ -2385,11 +2742,9 @@ Item {
             return
         }
 
-        if (
-            item.provenanceClass === "REAL_LOCAL_FILE"
-            && root.liveAidBackend !== null
-        ) {
-            Qt.callLater(root.loadCurrentAuthoringBuffer)
+        if (preparedSource !== null) {
+            root.applyAuthoringSource(preparedSource)
+            root.activeObjectChanged(item.objectId, item.title)
         }
     }
 
@@ -2397,6 +2752,7 @@ Item {
 
     Component.onCompleted: {
         activate(0)
+        Qt.callLater(root.restoreWebSession)
         root.refreshSiteFiles()
         root.applyCryptoWalletLabel()
         var host = root.scratchHost()
@@ -2405,6 +2761,15 @@ Item {
         if (Window.window)
             sitePreviewFullscreenWindow.transientParent = Window.window
     }
+    Component.onDestruction: root.saveWebSession()
+    Connections {
+        target: root.Window.window
+        ignoreUnknownSignals: true
+        function onClosing(close) { root.saveWebSession() }
+    }
+
+    Timer { id: webSessionSaveTimer; interval: 150; repeat: false; onTriggered: root.saveWebSession() }
+    Timer { id: webTabFocusWait; interval: 50; repeat: true; onTriggered: root.completeWebTabFocus() }
 
     onLiveAidStateChanged: root.syncObjectActivities()
     onPreflightStateChanged: root.syncObjectActivities()
@@ -2415,6 +2780,7 @@ Item {
     onChatBusyChanged: root.syncObjectActivities()
     onEngineTargetChanged: root.syncObjectActivities()
     onSettingsOpenChanged: {
+        root.permissionStatusRequested()
         if (settingsOpen)
             root.keepSettings = true
         if (root.settingsOpen)
@@ -2596,6 +2962,20 @@ Item {
 
         function onWorkspaceFileChanged(path, text, kind) {
             root.queueExternalFile(path, text, kind)
+        }
+
+        function onSiteFilesReady(raw) {
+            try {
+                var reply = JSON.parse(String(raw))
+                if (Number(reply.revision) < root.siteFileListRevision)
+                    return
+                if (reply.state === "READY")
+                    root.applySiteFileList(String(reply.files))
+                else
+                    root.siteImportStatus = "SITE · file list unavailable"
+            } catch (error) {
+                root.siteImportStatus = "SITE · file list unavailable"
+            }
         }
     }
 
@@ -3291,7 +3671,7 @@ Item {
                     ? ((marketplacePane.item && marketplacePane.item.workspaceNetworkLabel) || "PUBLIKT / LOKALT")
                     : (root.hostKind === "GAME_ENGINE"
                         ? ((gameEnginePane.item && gameEnginePane.item.legend)
-                            || "LOCAL · FIXED 60 HZ")
+                            || "VÄLJ SPEL ELLER LOGIKLABB")
                         : (
                             root.currentObjectTitle.length > 0
                                 ? "@current"
@@ -3440,11 +3820,26 @@ Item {
                         onKeepExternalRequested: root.keepExternalBuffer()
                     }
 
+                    Row {
+                        id:codeViewActions
+                        anchors.left:parent.left;anchors.right:parent.right;anchors.top:codeRunnerBar.bottom
+                        anchors.margins:2;height:28;spacing:6
+                        GgButton {objectName:"workspaceCodeMapButton";text:"Kodkarta";onClicked:root.codeMapVisible=!root.codeMapVisible}
+                        GgButton {objectName:"workspacePanelButton";text:"Datapanel";enabled:root.editorLoaded
+                            onClicked:{if(!panelPreview.view.document)panelPreview.loadBuffer(root.editorText);codePanelPopup.open()}}
+                    }
+                    CodeMapPanel {
+                        id:codeNavigationPanel
+                        anchors.right:parent.right;anchors.top:codeViewActions.bottom;anchors.bottom:parent.bottom
+                        width:Math.max(300,Math.min(460,parent.width*0.46));visible:root.codeMapVisible
+                        surfaceHost:root.scratchHost();bufferDirty:root.editorDirty
+                        onSourceOpened:function(document,reference){root.openCodeMapDocument(document,reference)}
+                    }
                     Flow {
                         id: vaultCodeActions
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.top: codeRunnerBar.bottom
+                        anchors.top: codeViewActions.bottom
                         anchors.leftMargin: 2
                         anchors.rightMargin: 2
                         height: visible ? implicitHeight : 0
@@ -3468,7 +3863,10 @@ Item {
                             text: "Lägg filreferens i chatten"
                             onClicked: {
                                 var file = root.vaultFiles[root.currentObjectId]
-                                root.dataVaultReferenceRequested(file.branch, file.path, root.vaultDocument.source)
+                                if (file.packageReference)
+                                    root.packageSourceReferenceRequested(JSON.stringify(file.packageReference))
+                                else
+                                    root.dataVaultReferenceRequested(file.branch, file.path, root.vaultDocument.source)
                             }
                         }
 
@@ -3482,10 +3880,13 @@ Item {
                     ScrollView {
                         id: codeScroll
                         objectName: "workspaceCodeScroll"
-                        anchors.fill: parent
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: vaultCodeActions.bottom
+                        anchors.bottom: parent.bottom
                         anchors.leftMargin: 2
-                        anchors.rightMargin: 2
-                        anchors.topMargin: codeRunnerBar.implicitHeight + vaultCodeActions.height + 6
+                        anchors.rightMargin: root.codeMapVisible ? codeNavigationPanel.width+10 : 2
+                        anchors.topMargin: 4
                         anchors.bottomMargin: 8
                         clip: true
                         ScrollBar.horizontal: GgScrollBar { property string uiColorScope: "ui.widget.WorkspaceSurface.GgScrollBar.4";}
@@ -3634,17 +4035,22 @@ Item {
                     paletteRoles: Qt.binding(function() { return root.paletteRoles }),
                     frameBorder: Qt.binding(function() { return root.frameBorder }),
                     frameRadius: Qt.binding(function() { return root.frameRadius }),
+                    backgroundImage: Qt.binding(function() { return root.backgroundImage }),
+                    backgroundImageState: Qt.binding(function() { return root.backgroundImageState }),
                     showDemoFixtures: Qt.binding(function() { return root.showDemoFixtures }),
                     showProductSourceTabs: Qt.binding(function() { return root.showProductSourceTabs }),
                     showOpenTabInInput: Qt.binding(function() { return root.showOpenTabInInput }),
                     showInnerEditorChrome: Qt.binding(function() { return root.showInnerEditorChrome }),
                     hostKind: Qt.binding(function() { return root.hostKind }),
                     engineTarget: Qt.binding(function() { return root.engineTarget }),
+                    permissionStatusJson: Qt.binding(function() { return root.permissionStatusJson }),
                     utilityHeight: Qt.binding(function() { return root.utilityHeight }),
                     desktopShell: Qt.binding(function() { return root.desktopShell })
                 })
                 Connections {
                     target: settingsSurface.item
+                    function onBackgroundImageChangedByUser(value) { root.backgroundImageRequested(value) }
+                    function onPermissionStatusRequested() { root.permissionStatusRequested() }
                     function onChatWidthRatioChangedByUser(value) {
                         root.chatWidthRatioRequested(value)
                     }
@@ -4273,16 +4679,15 @@ Item {
                 objectName: "workspaceGameEnginePane"
                 z: 20
                 anchors.fill: parent
-                anchors.leftMargin: 2
-                anchors.rightMargin: 4
-                anchors.topMargin: 4
+                anchors.leftMargin: 0
+                anchors.rightMargin: 0
+                anchors.topMargin: 0
                 anchors.bottomMargin: 18
-                // Keep the playground alive after the first visit.  Tearing
-                // the Loader down rebuilt every native mesh and RuntimeLoader
-                // asset, which lagged the desktop and made props pop in.
+                // Retain the chooser after the first visit. It loads only
+                // the explicitly selected game or lab and owns their lifetime.
                 active: root.keepGameEngine || root.hostKind === "GAME_ENGINE"
                 visible: !root.settingsOpen && root.hostKind === "GAME_ENGINE"
-                surfaceUrl: Qt.resolvedUrl("GameEngineSurface.qml")
+                surfaceUrl: Qt.resolvedUrl("GameEngineWorkspace.qml")
                 surfaceProperties: ({
                     objectName: "workspaceGameEnginePane",
                     surfaceHost: Qt.binding(function() { return root.scratchHost() }),
@@ -4396,6 +4801,7 @@ Item {
                     && root.currentObjectProvenance === "REAL_UI_STATE"
 
                 Repeater {
+                    id: webTabsRepeater
                     model: workspaceObjects
 
                     delegate: Item {
@@ -4406,7 +4812,16 @@ Item {
                         required property string provenanceClass
                         required property string sourcePath
 
-                        property bool holdWebEngine: false
+                        readonly property var pane: webPaneLoader.item
+                        readonly property bool holdWebEngine: webTab.isWebTab
+                            && (webTab.isCurrent || root.recentWebIds.indexOf(webTab.objectId) >= 0 || webTab.retainForPopup)
+                        property int popupChildren: 0
+                        property var popupOwner: null
+                        readonly property bool retainForPopup: popupChildren > 0 || popupOwner !== null
+                        onRetainForPopupChanged: {
+                            if (!webTab.holdWebEngine && webPaneLoader.item && webPaneLoader.item.haltEngine)
+                                webPaneLoader.item.haltEngine()
+                        }
                         readonly property bool isWebTab:
                             webTab.objectType === "WEBSITE"
                             && webTab.provenanceClass === "REAL_UI_STATE"
@@ -4415,25 +4830,22 @@ Item {
 
                         onIsCurrentChanged: {
                             if (webTab.isCurrent && webTab.isWebTab) {
-                                webTab.holdWebEngine = true
-                            } else if (webTab.isWebTab) {
-                                if (webPaneLoader.item && webPaneLoader.item.haltEngine)
-                                    webPaneLoader.item.haltEngine()
-                                webTab.holdWebEngine = false
-                            }
-                            if (webTab.isCurrent) {
                                 root.liveBrowseBar = tabBrowseBar
-                                if (webPaneLoader.item)
-                                    root.liveWebPane = webPaneLoader.item
+                                root.liveWebPane = webPaneLoader.item
                             }
                         }
-                        Component.onCompleted: {
-                            if (webTab.isCurrent && webTab.isWebTab)
-                                webTab.holdWebEngine = true
+                        Component.onDestruction: {
+                            var owner = webTab.popupOwner
+                            if (owner) {
+                                Qt.callLater(function() {
+                                    if (owner && typeof owner.popupChildren === "number")
+                                        owner.popupChildren -= 1
+                                })
+                            }
                         }
 
                         anchors.fill: parent
-                        visible: webTab.isWebTab
+                        visible: webTab.isWebTab && webTab.isCurrent
                         opacity: webTab.isCurrent ? 1 : 0
                         enabled: webTab.isCurrent
                         z: webTab.isCurrent ? 2 : 0
@@ -4462,6 +4874,14 @@ Item {
                                         )
                                     placeholderText: "https://"
                                     onAccepted: root.goBrowse(tabBrowseBar.text)
+                                    HoverHandler { id: webSessionHover }
+                                    ToolTip {
+                                        objectName: "workspaceWebSessionStatus"
+                                        visible: webSessionHover.hovered && root.webSessionNotice.length > 0
+                                        text: root.webSessionNotice
+                                        delay: 300
+                                        timeout: -1
+                                    }
                                 }
 
                                 GgButton { property string uiColorScope: "ui.control.WorkspaceSurface.1";
@@ -4509,6 +4929,11 @@ Item {
                                 source: active ? root.webPaneSource : ""
                                 onLoaded: {
                                     item.siteOnly = false
+                                    if (webTab.isCurrent && root.pendingNativePopup) {
+                                        webTab.popupOwner = root.pendingNativePopup.owner
+                                        item.nativePopupOpener = root.pendingNativePopup.opener
+                                        root.pendingNativePopup = null
+                                    }
                                     item.pageUrl = Qt.binding(function() {
                                         return webTab.sourcePath.length > 0
                                             ? webTab.sourcePath
@@ -4524,21 +4949,56 @@ Item {
                                         root.liveWebPane = item
                                         root.liveBrowseBar = tabBrowseBar
                                     }
+                                    var ownedPane = item
+                                    var ownedId = webTab.objectId
+                                    function ownsPane() { return Boolean(ownedPane) && root.webPaneFor(ownedId) === ownedPane }
+                                    function ownsActivePane() { return ownsPane() && root.currentObjectId === ownedId && root.hostKind === "WEB" }
                                     item.navigated.connect(function(href) {
-                                        root.rememberBrowse(webTab.index, href)
+                                        if (ownsPane()) root.rememberBrowse(root.webIndex(ownedId), href)
                                     })
                                     item.openNewTab.connect(function(href) {
-                                        root.openWebTab(href)
+                                        if (ownsActivePane()) root.openWebTab(href)
                                     })
                                     item.popupViewReady.connect(function(view) {
-                                        root.adoptPopupView(view)
+                                        if (ownsActivePane()) root.adoptPopupView(view)
+                                        else if (view && view.destroy) view.destroy()
+                                    })
+                                    item.nativePopupRequested.connect(function(opener) {
+                                        if (!ownsActivePane() || root.pendingNativePopup)
+                                            return
+                                        webTab.popupChildren += 1
+                                        root.pendingNativePopup = { "owner": webTab, "opener": opener }
+                                        root.spawnHostInstance()
+                                    })
+                                    item.nativePopupClosed.connect(function() {
+                                        var objectId = webTab.objectId
+                                        var openerId = webTab.popupOwner ? webTab.popupOwner.objectId : ""
+                                        Qt.callLater(function() {
+                                            var wasCurrent = root.currentObjectId === objectId
+                                            for (var i = 0; i < workspaceObjects.count; ++i) {
+                                                if (workspaceObjects.get(i).objectId === objectId) {
+                                                    root.closeHostInstance(i)
+                                                    break
+                                                }
+                                            }
+                                            if (!wasCurrent || !openerId)
+                                                return
+                                            for (var j = 0; j < workspaceObjects.count; ++j) {
+                                                if (workspaceObjects.get(j).objectId === openerId) {
+                                                    root.activate(j)
+                                                    break
+                                                }
+                                            }
+                                        })
                                     })
                                     item.titled.connect(function(title) {
                                         var label = String(title || "").trim()
                                         if (label.length > 40)
                                             label = label.slice(0, 37) + "..."
+                                        if (!ownsPane()) return
                                         if (label.length > 0)
-                                            workspaceObjects.setProperty(webTab.index, "title", label)
+                                            workspaceObjects.setProperty(root.webIndex(ownedId), "title", label)
+                                        root.queueWebSessionSave()
                                     })
                                     if (webTab.isCurrent)
                                         Qt.callLater(root.flushPendingWebOp)
@@ -4956,6 +5416,26 @@ Item {
             }
         }
 
+    }
+
+    Popup {
+        id:codePanelPopup;objectName:"workspacePanelPopup";parent:root;anchors.centerIn:parent
+        width:Math.max(260,root.width-24);height:Math.max(260,root.height-24)
+        modal:true;dim:false;focus:true;closePolicy:Popup.CloseOnEscape
+        background:Rectangle {color:RuntimeTheme.GGTheme.panel;border.color:RuntimeTheme.GGTheme.edge}
+        contentItem:ColumnLayout {
+            RowLayout {Layout.fillWidth:true;GGText {Layout.fillWidth:true;text:"Deklarerad panel · data från CODE";textFormat:Text.PlainText;color:RuntimeTheme.GGTheme.bright} GgButton {objectName:"workspacePanelClose";text:"Stäng";onClicked:codePanelPopup.close()}}
+            DeclarativePanel {
+                id:panelPreview;Layout.fillWidth:true;Layout.fillHeight:true
+                surfaceHost:root.scratchHost();currentBufferText:root.editorText;currentBufferId:root.currentObjectId
+                bufferWritable:!codeEditor.readOnly
+                commitBuffer:function(text,expectedBuffer,expectedObject){
+                    if(codeEditor.readOnly || root.editorText!==expectedBuffer || root.currentObjectId!==expectedObject)return false
+                    codeEditor.text=text
+                    return root.editorText===text
+                }
+            }
+        }
     }
 
     FileDialog {

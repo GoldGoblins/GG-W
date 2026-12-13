@@ -50,6 +50,16 @@ styrningsförslag och egna röster med nätverkets befintliga kvorumregler.
 Vanliga fullnoder kan dela signerade producentcertifierade anslutningsfiler.
 Desktop använder samma kommandon och verifieringsregler.
 
+### Patch notes · 2026-12-13 · Kommandon utan nodstart och uppföljning av kvitton
+
+- `python gg-cli.py --command help --json` visar kommandon och argument utan att
+  starta terminaltjänsten. Enhetsplanering och granskning av genesis och
+  bootstrap kan köras lokalt med standardinställningarna.
+- En egen nod söker efter betalningskvitton på den senaste historiksidan
+  vid uppföljning. En uttrycklig historiksökning går vidare till äldre sidor.
+- Källpaketen för Windows, Linux och Termux delar nu textmaskering med
+  skrivbordsappen utan att behöva ladda dess forskningsverktyg eller Qt.
+
 ### Patch notes · 2026-11-28 · Portabla bevis och betalningars arbetsfönster
 
 - Konton och kvitton kan läsas mot samma valda certifikat på flera noder.

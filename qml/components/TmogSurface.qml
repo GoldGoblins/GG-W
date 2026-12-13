@@ -42,6 +42,89 @@ Item {
     property var coreVelocities: []
     property var readingPulse: ({})
     property bool hasReadingPulse: false
+    property var liveReadingHistory: ({})
+    property var coreIdentityRows:[]
+    property string readingGeneration: ""
+    property string diskReadingRevision:""
+    property var selectedObservation: ({})
+    property bool demoPresentation:false
+    property var savedLivePresentation:({})
+    function presentDemo(enabled) {
+        if(enabled===root.demoPresentation)return
+        if(enabled){
+            root.savedLivePresentation={history:root.liveReadingHistory,generation:root.readingGeneration,pulse:root.readingPulse,status:root.statusJson}
+            root.demoPresentation=true
+            var prepared=Readings.demoPayload()
+            root.liveReadingHistory=prepared.reading_history
+            root.readingGeneration=prepared.observation_source
+            root.applyPulse(prepared,0.016)
+            root.statusJson=JSON.stringify(Object.assign({},root.status,prepared))
+        }else{
+            var saved=root.savedLivePresentation
+            root.demoPresentation=false
+            root.liveReadingHistory=saved.history || {}
+            root.readingGeneration=saved.generation || ""
+            root.readingPulse=saved.pulse || {}
+            root.statusJson=saved.status || "{}"
+            root.savedLivePresentation={}
+            root.refresh()
+            root.tick()
+        }
+    }
+    ListModel {id:diskObservationModel}
+    function recordDisks(payload) {
+        if(!Array.isArray(payload.disks))return
+        var meta=payload.disk_observation || {},published=payload.published_wall_ms
+        var stale=typeof published==="number" && (Date.now()-published>1000 || Date.now()-published < -1000)
+        var revision=JSON.stringify([payload.observation_source || "",meta.sampled_at,meta.attempted_at,meta.error,payload.error || "",stale])
+        if(revision===root.diskReadingRevision)return
+        root.diskReadingRevision=revision
+        var ids=payload.disks.map(function(row){return row.id})
+        for(var i=diskObservationModel.count-1;i>=0;i--)if(ids.indexOf(diskObservationModel.get(i).diskId)<0)diskObservationModel.remove(i)
+        payload.disks.forEach(function(original){
+            var row=Object.assign({},original)
+            if(payload.error || meta.error)row.state="ERROR"
+            else if(stale)row.state="STALE"
+            var index=-1
+            for(var i=0;i<diskObservationModel.count;i++)if(diskObservationModel.get(i).diskId===row.id){index=i;break}
+            var values={diskId:row.id,labelText:row.label,statusText:row.state,readText:row.state==="READY" && row.read_bps!==null?root.bps(row.read_bps):"--",writeText:row.state==="READY" && row.write_bps!==null?root.bps(row.write_bps):"--",rawJson:JSON.stringify(row)}
+            if(index<0)diskObservationModel.append(values)
+            else Object.keys(values).forEach(function(key){diskObservationModel.setProperty(index,key,values[key])})
+        })
+    }
+    function graphMetric() {
+        return ({CPU:"cpu_busy",GPU:"gpu_busy",MEMORY:"mem_pct",THERMALS:"temp_c",DISK:"disk_io_kib_s",NETWORK:"net_io_kib_s",ENERGY:"energy_w"})[root.perfKey] || "cpu_busy"
+    }
+    function observationRows(metric) {
+        return root.liveReadingHistory[metric] || (root.status.reading_history || {})[metric] || []
+    }
+    function recordObservations(payload) {
+        root.recordDisks(payload)
+        var records=payload.observations
+        if(!records || typeof records!=="object")return
+        var generation=String(payload.observation_source || "")
+        var sameGeneration=root.readingGeneration===generation
+        var histories=sameGeneration?Object.assign({},root.liveReadingHistory):{}
+        var changed=!sameGeneration
+        root.readingGeneration=generation
+        Object.keys(records).forEach(function(metric){
+            var record=records[metric],previous=histories[metric] || []
+            if(!previous.length || previous[previous.length-1].id!==record.id){
+                var rows=previous.slice()
+                rows.push(JSON.parse(JSON.stringify(record)))
+                if(rows.length>root.liveCap)rows.splice(0,rows.length-root.liveCap)
+                histories[metric]=rows
+                changed=true
+            }
+        })
+        if(changed)root.liveReadingHistory=histories
+        var coreIds=Object.keys(histories).filter(function(key){return key.indexOf("core_")===0}).map(function(key){return Number(key.slice(5))}).sort(function(a,b){return a-b})
+        if(JSON.stringify(coreIds)!==JSON.stringify(root.coreIdentityRows.map(function(row){return row.id})))root.coreIdentityRows=coreIds.map(function(id){return {id:id}})
+    }
+    function inspectObservation(value) {
+        root.selectedObservation=JSON.parse(JSON.stringify(value || {}))
+        observationPopup.open()
+    }
     readonly property var pulseReadingFields: ["cpu_busy", "cores", "gpu_busy", "temp_c", "mhz", "mhz_max",
         "mem_used_kb", "mem_total_kb", "disk_read_bps", "disk_write_bps",
         "net_rx_bps", "net_tx_bps", "energy_w"]
@@ -310,6 +393,7 @@ Item {
     }
 
     function refresh() {
+        if(root.demoPresentation)return
         if (!root.surfaceHost || !root.surfaceHost.tmogSnapshot)
             return
         var raw = root.surfaceHost.tmogSnapshot(root.page)
@@ -414,7 +498,25 @@ Item {
             + String(r).padStart(2, "0")
     }
 
+    function coreHistory(id, index) {
+        // A core graph consumes only its own records. Asking every delegate
+        // to build all core histories made each publication quadratic in the
+        // number of cores. Keep raw values, gaps and record identity intact.
+        var rows = root.observationRows("core_" + id)
+        if (rows.length)
+            return rows.map(function(row) { return row.state === "READY" ? row.value : null })
+        return root.liveCoreHists[index] || root.emptyHist
+    }
+
     function arr(name) {
+        if(name==="cores" || name==="core_hist"){
+            if(name==="cores" && root.coreIdentityRows.length)return root.coreIdentityRows
+            var keys=Object.keys(root.liveReadingHistory).filter(function(key){return key.indexOf("core_")===0}).sort(function(a,b){return Number(a.slice(5))-Number(b.slice(5))})
+            if(keys.length)return keys.map(function(key){var rows=root.observationRows(key);return name==="core_hist"?rows.map(function(row){return row.state==="READY"?row.value:null}):{id:Number(key.slice(5)),pct:rows[rows.length-1].value}})
+        }
+        var metric=({cpu_hist:"cpu_busy",gpu_hist:"gpu_busy",mem_hist:"mem_pct",temp_hist:"temp_c",disk_hist:"disk_io_kib_s",net_hist:"net_io_kib_s",energy_hist:"energy_w"})[name]
+        var recorded=metric?root.observationRows(metric):[]
+        if(recorded.length)return recorded.map(function(row){return row.state==="READY"?row.value:null})
         if (name === "cpu_hist")
             return root.liveCpuHist.length ? root.liveCpuHist : (root.status.cpu_hist || root.emptyHist)
         if (name === "gpu_hist")
@@ -549,6 +651,7 @@ Item {
 
     function applyPulse(payload, elapsedSeconds) {
         var p = payload || {}
+        root.recordObservations(p)
         root.readingPulse = p
         root.hasReadingPulse = true
         var dt = Number(elapsedSeconds || p.dt || 1 / 60)
@@ -628,27 +731,13 @@ Item {
         root.cpuLampOn=cpuActivity!==null && cpuActivity>0 && (root.liveTicks%6)<3
         root.gpuLampOn=gpuActivity!==null && gpuActivity>0 && (root.liveTicks%6)<3
         root.networkLampOn=(netReceive!==null || netSend!==null) && Number(netReceive||0)+Number(netSend||0)>0 && (root.liveTicks%6)<3
-        // Per-core history has no consumers outside the performance page.
-        if (root.page !== "PERFORMANCE")
-            return
-        var cores = p.cores || []
-        var rows = root.liveCoreHists && root.liveCoreHists.length
-            ? root.liveCoreHists.slice()
-            : []
-        var velocities = root.coreVelocities.slice(0, cores.length)
-        var i
-        for (i = 0; i < cores.length; i++) {
-            var hist = rows[i] || []
-            var previous = hist.length ? hist[hist.length - 1] : Number(cores[i] || 0)
-            sprung = root.springFollow(previous, Number(velocities[i] || 0), cores[i], dt)
-            rows[i] = root.pushHist(hist, sprung[0])
-            velocities[i] = sprung[1]
-        }
-        root.coreVelocities = velocities
-        root.liveCoreHists = rows
+        // Curves retain raw sampled records; spring smoothing is presentation
+        // only and never manufactures per-core measurement times or values.
+
     }
 
     function tick() {
+        if(root.demoPresentation)return
         if (!root.surfaceHost || !root.surfaceHost.tmogPulse)
             return
         var now = Date.now()
@@ -680,11 +769,34 @@ Item {
         root.lastVisualTickMs = 0
         if (visible)
             root.refresh()
-        else
+        else {
+            observationPopup.close()
             root.hideEmbed()
+        }
     }
 
     Component.onCompleted: root.refresh()
+
+    Dialog {
+        id:observationPopup;objectName:"tmogObservationPopup"
+        parent:Overlay.overlay;anchors.centerIn:parent
+        popupType:Popup.Item;modal:false;dim:false
+        title:"TMOG · observation"
+        width:Math.max(280,Math.min(620,parent?parent.width-24:620))
+        height:Math.max(240,Math.min(560,parent?parent.height-24:560))
+        standardButtons:Dialog.Close
+        background:Rectangle {color:RuntimeTheme.GGTheme.panel;border.color:RuntimeTheme.GGTheme.edge;radius:4}
+        contentItem:ColumnLayout {
+          GgButton {objectName:"tmogObservationCopy";text:"Kopiera JSON";onClicked:root.copyText(JSON.stringify(root.selectedObservation,null,2))}
+          ScrollView {id:observationScroll;Layout.fillWidth:true;Layout.fillHeight:true;clip:true;TextArea {
+            objectName:"tmogObservationJSON";readOnly:true;selectByMouse:true
+            width:observationScroll.availableWidth
+            color:RuntimeTheme.GGTheme.text;font.family:"monospace";font.pixelSize:11
+            textFormat:TextEdit.PlainText;wrapMode:TextEdit.Wrap
+            text:JSON.stringify(root.selectedObservation,null,2)
+          }}
+        }
+    }
 
     Item {
         id: chrome
@@ -950,7 +1062,8 @@ Item {
                 anchors.leftMargin: 2
                 anchors.top: parent.top
                 anchors.topMargin: 5
-                text: "GG / TMOG · BETA 3 · LIVE"
+                objectName:"tmogPresentationOrigin"
+                text: "GG / TMOG · BETA 3 · "+(root.demoPresentation?"DEMO · förberedda data":"LIVE")
                 color: root.muted
                 font.family: "monospace"
                 font.pixelSize: 9
@@ -969,17 +1082,18 @@ Item {
                 GGText { colorKey: "ui.TmogSurface.14";
                     id: refreshLabel
                     anchors.centerIn: parent
-                    text: "↻  REFRESH"
+                    text: root.demoPresentation?"DEMO ▾":"↻  REFRESH ▾"
                     color: root.text
                     font.family: "monospace"
                     font.pixelSize: 11
                 }
                 MouseArea {
                     id: refreshHit
+                    objectName:"tmogPresentationMenuButton"
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.refresh()
+                    onClicked: presentationMenu.popup(refreshHit,0,refreshHit.height)
                 }
             }
             Rectangle {
@@ -1541,6 +1655,9 @@ Item {
                                 TmogHistoryGraph { property string uiColorScope: "ui.widget.TmogSurface.TmogHistoryGraph.22";
                                     seriesColorKey: root.historyColorKey(root.perfKey)
                                     id: perfHistoryGraph
+                                    objectName:"tmogPerformanceHistory"
+                                    observations:root.observationRows(root.graphMetric())
+                                    onObservationSelected:function(value){root.inspectObservation(value)}
                                     width: parent.width
                                     height: root.perfKey === "CPU"
                                         ? Math.max(96, parent.height * 0.30)
@@ -1644,15 +1761,14 @@ Item {
                                             compactLegend: true
                                             leftLegend: "CPU " + modelData.id
                                             rightLegend: root.coreText(Number(modelData.id))
-                                            TmogSpark { property string uiColorScope: "ui.widget.TmogSurface.TmogSpark.24";
+                                            TmogHistoryGraph { property string uiColorScope: "ui.widget.TmogSurface.TmogSpark.24";
+                                                objectName:"tmogCoreHistory_"+modelData.id
+                                                observations:root.observationRows("core_"+modelData.id)
+                                                selectable:true
+                                                onObservationSelected:function(value){root.inspectObservation(value)}
                                                 seriesColorKey: "ui.chart.tmog.core."+modelData.id
                                                 anchors.fill: parent
-                                                values: {
-                                                    var all = root.arr("core_hist")
-                                                    if (all && all.length > index)
-                                                        return all[index]
-                                                    return root.emptyHist
-                                                }
+                                                values: root.coreHistory(modelData.id, index)
                                                 yMax: 100
                                                 stroke: RuntimeTheme.GGTheme.positive
                                                 fill: "#1c2a22"
@@ -1842,7 +1958,9 @@ Item {
                                 id: sysCol
                                 width: parent.width
                             GGText { colorKey: "ui.TmogSurface.39";
+                                objectName: "tmogRuntimeSystemText"
                                 width: parent.width
+                                textFormat: Text.PlainText
                                 text: "HOST     " + (root.status.hostname || "—")
                                     + "\nOS       " + (root.status.os || "—")
                                     + "\nKERNEL   " + (root.status.kernel || "—")
@@ -1858,6 +1976,8 @@ Item {
                                     + " running / " + String(root.n("process_count"))
                                     + "\nNET      " + String(root.status.net_iface || "—")
                                     + "\nUP       " + root.clock(root.n("uptime_s"))
+                                    + "\n\n" + ((root.status.runtime_environment || {}).summary_lines || ["Körmiljö: ej läst."]).join("\n")
+                                    + "\n" + ((root.status.runtime_environment || {}).sources || []).map(function(s){return "Källäge "+s.name+": "+s.state+" · ålder "+(typeof s.observed_at==="number" ? Math.max(0,Math.floor(Date.now()/1000-s.observed_at))+" s" : "okänd/ej läst")}).join("\n")
                                 color: RuntimeTheme.GGTheme.text
                                 font.family: "monospace"
                                 font.pixelSize: 12
@@ -1886,6 +2006,10 @@ Item {
                                     TmogHistoryGraph { property string uiColorScope: "ui.widget.TmogSurface.TmogHistoryGraph.29";
                                         seriesColorKey: root.historyColorKey("cpu_hist")
                                         overlayColorKey: root.historyColorKey("mem_hist")
+                                        objectName:"tmogFlightHistory"
+                                        observations:root.observationRows("cpu_busy")
+                                        overlayObservations:root.observationRows("mem_pct")
+                                        onObservationSelected:function(value){root.inspectObservation(value)}
                                         width: parent.width
                                         height: Math.max(120, parent.height * 0.34)
                                         selectable: true
@@ -2112,6 +2236,21 @@ Item {
                                         height: parent.height
                                         color: root.n("disk_led") > 0.04 ? RuntimeTheme.GGTheme.negative : RuntimeTheme.GGTheme.selected
                                         radius: 2
+                                    }
+                                }
+                                Repeater {
+                                    model:diskObservationModel
+                                    delegate:GgButton {
+                                        required property string diskId
+                                        required property string labelText
+                                        required property string statusText
+                                        required property string readText
+                                        required property string writeText
+                                        required property string rawJson
+                                        objectName:"tmogDisk_"+diskId
+                                        width:parent.width
+                                        text:labelText+" · "+statusText+" · R "+readText+" · W "+writeText
+                                        onClicked:root.inspectObservation({disk:JSON.parse(rawJson),observation:root.readingPulse.disk_observation || root.status.disk_observation || {},process_attribution:"UNAVAILABLE",raid_mapping:"UNKNOWN"})
                                     }
                                 }
                                 Repeater {
@@ -2395,6 +2534,29 @@ Item {
         }
 
     Menu {
+        id:presentationMenu;objectName:"tmogPresentationMenu"
+        popupType:Popup.Item;padding:4;implicitWidth:280;font.family:"monospace";font.pixelSize:12
+        background:Rectangle {color:RuntimeTheme.GGTheme.panel;border.color:RuntimeTheme.GGTheme.edge;border.width:1;radius:2}
+        MenuItem {
+            id:refreshAction;objectName:"tmogRefreshAction";text:"Uppdatera LIVE";enabled:!root.demoPresentation;onTriggered:root.refresh()
+            implicitHeight:28;leftPadding:10;rightPadding:10
+            contentItem:GGControlCaption {horizontalAlignment:Text.AlignLeft}
+            background:Rectangle {color:refreshAction.highlighted?RuntimeTheme.GGTheme.raised:"transparent"}
+        }
+        MenuItem {
+            id:demoAction;objectName:"tmogDemoAction";text:"Visa DEMO · förberedda data";checkable:true;checked:root.demoPresentation;onTriggered:root.presentDemo(true)
+            implicitHeight:28;leftPadding:10;rightPadding:10
+            contentItem:GGControlCaption {horizontalAlignment:Text.AlignLeft;withIndicator:true}
+            background:Rectangle {color:demoAction.highlighted?RuntimeTheme.GGTheme.raised:"transparent"}
+        }
+        MenuItem {
+            id:liveAction;objectName:"tmogLiveAction";text:"Visa LIVE";checkable:true;checked:!root.demoPresentation;onTriggered:root.presentDemo(false)
+            implicitHeight:28;leftPadding:10;rightPadding:10
+            contentItem:GGControlCaption {horizontalAlignment:Text.AlignLeft;withIndicator:true}
+            background:Rectangle {color:liveAction.highlighted?RuntimeTheme.GGTheme.raised:"transparent"}
+        }
+    }
+    Menu {
         id: tmogMenu
         padding: 4
         overlap: 0
@@ -2489,7 +2651,7 @@ Item {
 
     Popup {
         id: gpuMemoryPopup; anchors.centerIn: parent; width: Math.min(650, root.width-24); height: Math.min(520, root.height-24)
-        modal: true; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        modal: true; dim: false; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle { color: RuntimeTheme.GGTheme.panel; border.color: RuntimeTheme.GGTheme.edge; radius: 5 }
         contentItem: ColumnLayout {
             RowLayout {

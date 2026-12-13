@@ -30,7 +30,8 @@ _TEXT_EXTENSIONS = frozenset({
     ".html", ".css", ".scss", ".php", ".sql", ".go", ".rs", ".c", ".cpp", ".h", ".hpp", ".sh",
     ".cmd", ".bat", ".ps1", ".csv", ".rst", ".svg", ".mermaid", ".mmd", ".wgsl", ".cmake", ".base", ".canvas",
 })
-_TEXT_NAMES = frozenset({"license", "makefile", "cmakelists.txt", "qmldir"})
+from backend.tool_adapter_scope import ROOT_ENTRYPOINTS
+_TEXT_NAMES = frozenset({"license", "makefile", "cmakelists.txt", "qmldir"}) | frozenset(name for name in ROOT_ENTRYPOINTS if "." not in name)
 _LINK_PATTERN = re.compile(r"\[\[([^\]\n]+)\]\]|(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)")
 
 
@@ -266,6 +267,7 @@ def save_file(entries: dict, key: str, relative: str, revision: str, text: str) 
             or (path.suffix.lower() not in _TEXT_EXTENSIONS and path.name.lower() not in _TEXT_NAMES)):
         raise ValueError("Filen går inte att redigera i Datavalvet.")
     previous = _read_text_bytes(path)
+    previous_identity = [str(path.stat().st_dev), str(path.stat().st_ino)]
     if hashlib.sha256(previous).hexdigest() != revision:
         raise ValueError("Originalet har ändrats. Öppna filen igen innan du sparar.")
     if text == _text(previous):
@@ -282,11 +284,19 @@ def save_file(entries: dict, key: str, relative: str, revision: str, text: str) 
         if writer.write(data) != len(data):
             raise OSError("DATAVAULT_WRITE_FAILED")
         current = _resolve(entries, key, relative, stat.S_ISREG)
-        if _read_text_bytes(current) != previous:
+        if (_read_text_bytes(current) != previous
+                or [str(current.stat().st_dev), str(current.stat().st_ino)] != previous_identity):
             raise ValueError("Originalet har ändrats. Öppna filen igen innan du sparar.")
         if not writer.commit():
             raise OSError("DATAVAULT_WRITE_FAILED")
     finally:
         if writer.isOpen():
             writer.cancelWriting()
-    return read_file(entries, key, relative)
+    document = read_file(entries, key, relative)
+    try:
+        from backend import data_vault_context
+        document['file_identity'] = data_vault_context.ident(path)
+        data_vault_context.controlled_save(entries, path, previous_identity, revision, document)
+    except Exception:
+        document['context_notice'] = 'Originalet är sparat; ankarets identitetsövergång behöver granskas.'
+    return document

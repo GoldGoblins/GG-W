@@ -77,6 +77,53 @@ def build_host(sdk: Path, output: Path) -> None:
         raise RuntimeError((result.stdout + result.stderr).decode("utf-8", "replace")[-8000:])
 
 
+def publish_host(built: Path, directory: Path, *, source_sha256: str) -> dict:
+    """Publish an immutable local binary before atomically selecting it.
+
+    Existing processes retain their import-time filename. Never replace their
+    binary, including when a previously built digest is selected again.
+    """
+    source = ROOT / "native/webview/gg_webview.cpp"
+    if hashlib.sha256(source.read_bytes()).hexdigest() != source_sha256:
+        raise ValueError("WEBVIEW_BUILD_SOURCE_CHANGED")
+    digest = hashlib.sha256(built.read_bytes()).hexdigest()
+    directory.mkdir(parents=True, exist_ok=True)
+    library = directory / ("gg_webview-" + digest[:12] + ".dll")
+    try:
+        with library.open("xb") as stream:
+            try:
+                with built.open("rb") as incoming:
+                    shutil.copyfileobj(incoming, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            except BaseException:
+                stream.close()
+                library.unlink()
+                raise
+    except FileExistsError:
+        if library.is_symlink() or hashlib.sha256(library.read_bytes()).hexdigest() != digest:
+            raise ValueError("WEBVIEW_IMMUTABLE_LIBRARY_CHANGED")
+    if hashlib.sha256(library.read_bytes()).hexdigest() != digest:
+        raise ValueError("WEBVIEW_BUILD_BINARY_CHANGED")
+    metadata = {"source": "native/webview/gg_webview.cpp", "sdk_version": SDK_VERSION,
+                "source_sha256": source_sha256, "dll_sha256": digest, "library_file": library.name}
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                         prefix=".webview-build-", suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(json.dumps(metadata, indent=2) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        if hashlib.sha256(source.read_bytes()).hexdigest() != source_sha256:
+            raise ValueError("WEBVIEW_BUILD_SOURCE_CHANGED")
+        os.replace(temporary, directory / "webview-build.json")
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return metadata
+
+
 def install(*, sdk_package: Path | None = None, ublock_package: Path | None = None) -> dict:
     if os.name != "nt":
         raise RuntimeError("This installer is for the Windows WEB engine")
@@ -97,9 +144,8 @@ def install(*, sdk_package: Path | None = None, ublock_package: Path | None = No
                 or manifest.get("manifest_version") != 2):
             raise ValueError("Unexpected uBlock Origin package")
         built = stage / "gg_webview.dll"
+        source_digest = hashlib.sha256((ROOT / "native/webview/gg_webview.cpp").read_bytes()).hexdigest()
         build_host(sdk, built)
-        library = ROOT / "backend/native/windows-x86_64/gg_webview.dll"
-        library.parent.mkdir(parents=True, exist_ok=True)
         # Do not replace extension files in place: WebView2 unloads changed
         # extensions. Every upstream release gets its own immutable directory.
         extension = destination / ("ublock-" + UBLOCK_VERSION + "-" + digest[:12])
@@ -109,9 +155,8 @@ def install(*, sdk_package: Path | None = None, ublock_package: Path | None = No
                 raise RuntimeError("An incomplete extension installation needs inspection")
             shutil.copytree(source, staging)
             staging.replace(extension)
-        staging_library = library.with_suffix(".new.dll")
-        shutil.copy2(built, staging_library)
-        staging_library.replace(library)
+        published = publish_host(built, ROOT / "backend/native/windows-x86_64", source_sha256=source_digest)
+        library = ROOT / "backend/native/windows-x86_64" / published["library_file"]
         notice_root = ROOT / "native/webview"
         for name in ("LICENSE.txt", "NOTICE.txt"):
             shutil.copy2(sdk / name, notice_root / ("MICROSOFT-" + name))
@@ -124,10 +169,6 @@ def install(*, sdk_package: Path | None = None, ublock_package: Path | None = No
         temporary_info = saved.with_suffix(".tmp")
         temporary_info.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
         temporary_info.replace(saved)
-        metadata = {"source": "native/webview/gg_webview.cpp", "sdk_version": SDK_VERSION,
-                    "source_sha256": hashlib.sha256((ROOT / "native/webview/gg_webview.cpp").read_bytes()).hexdigest(),
-                    "dll_sha256": hashlib.sha256(library.read_bytes()).hexdigest()}
-        (library.parent / "webview-build.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     return {"extension": "uBlock Origin", "version": UBLOCK_VERSION,
             "extension_bytes": len(extension_data), "sdk_bytes": len(sdk_data),
             "host_bytes": library.stat().st_size, "restart_required": True}

@@ -3,12 +3,14 @@ pragma ComponentBehavior: Bound
 
 import "." as RuntimeTheme
 import QtQuick
+import QtQuick.Controls
 
-Item {
+FocusScope {
     id: root
 
     objectName: "settingsPopup"
-    width: root.visualWidth > 0 ? root.visualWidth : 760
+    width: Math.min(root.visualWidth > 0 ? root.visualWidth : 760,
+        root.parent ? Math.max(0, root.parent.width - 24) : 760)
     height: root.visualHeight > 0
         ? root.visualHeight
         : (root.parent
@@ -19,11 +21,17 @@ Item {
 
     property color frameBorder: RuntimeTheme.GGTheme.edge
     property int frameRadius: 4
+    property string backgroundImage: ""
+    property string backgroundImageState: "OFF"
+    signal backgroundImageChangedByUser(string value)
     property int maxHeight: 760
     property real visualWidth: -1
     property real visualHeight: -1
     property string page: "APPEARANCE"
     property bool sidebarCollapsed: false
+    readonly property bool sidebarCompact: sidebarCollapsed || width < 620
+    property bool reducedMotion: false
+    signal reducedMotionChangedByUser(bool value)
     readonly property var nav: [
         "PROFILES",
         "SURFACES",
@@ -46,9 +54,14 @@ Item {
     property bool showInnerEditorChrome: true
     property string hostKind: "CODE"
     property string engineTarget: "GROK_TUI"
+    property string permissionStatusJson: "{}"
+    property string modelUsageJson: "{}"
+    signal permissionStatusRequested()
     property int utilityHeight: 112
     property bool desktopShell: false
     property string extensionsJson: "[]"
+    property string packagesJson: "[]"
+    property string packageResultJson: "{}"
     property string workspaceFoldersJson: "[]"
     property bool workspaceTrusted: true
     property bool layoutLocked: true
@@ -63,9 +76,16 @@ Item {
     property string visualSourcePath: ""
     property string visualSourceStatus: ""
     property string searchText: ""
+    property string settingsStatus: ""
+    property string settingsDetail: ""
     property bool _panelsCreated: false
     property bool _resetStandardPending: false
-    onVisibleChanged: if (visible) root._panelsCreated = true
+    onVisibleChanged: {
+        if (visible) {
+            root._panelsCreated = true
+            root.activatePanel()
+        }
+    }
     Component.onCompleted: if (visible) root._panelsCreated = true
 
     signal chatWidthRatioChangedByUser(real value)
@@ -85,6 +105,8 @@ Item {
     signal desktopShellChangedByUser(bool value)
     signal extensionEnabledChangedByUser(string extensionId, bool enabled)
     signal resetExtensionsRequested()
+    signal packagesRefreshRequested()
+    signal packagePreflightRequested(string refJson)
     signal workspaceFoldersChangedByUser(string foldersJson)
     signal workspaceTrustedChangedByUser(bool value)
     signal visualThemeRequested(string themeId)
@@ -100,6 +122,32 @@ Item {
     signal visualSourceCloseRequested()
     signal resetVisualRequested()
     signal closeRequested()
+    signal activated()
+    onActiveFocusChanged: if (activeFocus) root.activated()
+    readonly property Item activationSurface: root
+
+    TapHandler {
+        acceptedButtons: Qt.AllButtons
+        gesturePolicy: TapHandler.DragThreshold
+        onPressedChanged: if (pressed) root.activatePanel(point.scenePosition)
+    }
+
+    function activatePanel(scenePosition) {
+        if (scenePosition && root.parent) {
+            var siblings = root.parent.children
+            for (var i = 0; i < siblings.length; ++i) {
+                var other = siblings[i]
+                if (other === root || !other.visible || other.z <= root.z || other.activationSurface === undefined)
+                    continue
+                var surface = other.activationSurface
+                var local = surface.mapFromItem(null, scenePosition.x, scenePosition.y)
+                if (local.x >= 0 && local.y >= 0 && local.x < surface.width && local.y < surface.height)
+                    return
+            }
+        }
+        root.focus = true
+        root.activated()
+    }
 
     readonly property bool searchActive: root.searchText.trim().length > 0
 
@@ -173,6 +221,7 @@ Item {
     }
 
     function resetStandard() {
+        root.reducedMotionChangedByUser(false)
         if (settingsContent.item)
             settingsContent.item.resetStandard()
         else {
@@ -200,6 +249,7 @@ Item {
     }
 
     MouseArea {
+                    onPressed: function(mouse) { root.activatePanel(mapToItem(null, mouse.x, mouse.y)) }
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton
         onClicked: {}
@@ -214,14 +264,18 @@ Item {
         anchors.topMargin: 16
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 12
-        width: root.sidebarCollapsed ? 48 : 174
+        width: root.sidebarCompact ? 48 : 174
         color: RuntimeTheme.GGTheme.panel
         border.color: RuntimeTheme.GGTheme.edge
         border.width: 1
         radius: 4
 
         Behavior on width {
+            objectName: "settingsSidebarMotion"
+            enabled: !root.reducedMotion
             NumberAnimation {
+                id: sidebarWidthAnimation
+                objectName: "settingsSidebarWidthAnimation"
                 duration: 140
                 easing.type: Easing.OutCubic
             }
@@ -247,12 +301,38 @@ Item {
                 spacing: 3
 
                 Item {
+                    objectName: "settingsSidebarToggleControl"
+                    id: sidebarToggleControl
+                    Rectangle {
+                        objectName: "settingsSidebarToggleFocusBorder"
+                        anchors.fill: parent
+                        anchors.margins: -2
+                        visible: sidebarToggleControl.activeFocus
+                        color: "transparent"
+                        border.width: sidebarToggleControl.activeFocus ? 1 : 0
+                        border.color: RuntimeTheme.GGTheme.bright
+                        radius: 2
+                    }
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Visa eller dölj inställningsmenyn"
+                    function activateToggle() {
+                        if (enabled && visible) root.sidebarCollapsed = !root.sidebarCollapsed
+                    }
+                    Accessible.onPressAction: sidebarToggleControl.activateToggle()
+                    Keys.onPressed: function(event) {
+                        if (!event.isAutoRepeat && (event.key === Qt.Key_Return
+                                || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                            sidebarToggleControl.activateToggle()
+                            event.accepted = true
+                        }
+                    }
                     width: parent.width
                     height: 30
 
                     GGText { colorKey: "ui.SettingsPopup.1";
                         text: "☰"
-                        x: root.sidebarCollapsed
+                        x: root.sidebarCompact
                             ? (parent.width - implicitWidth) / 2
                             : 4
                         anchors.verticalCenter: parent.verticalCenter
@@ -262,7 +342,7 @@ Item {
                     }
 
                     GGText { colorKey: "ui.SettingsPopup.2";
-                        visible: !root.sidebarCollapsed
+                        visible: !root.sidebarCompact
                         text: "SETTINGS MENU"
                         x: 32
                         anchors.verticalCenter: parent.verticalCenter
@@ -273,11 +353,12 @@ Item {
                     }
 
                     MouseArea {
+                    onPressed: function(mouse) { root.activatePanel(mapToItem(null, mouse.x, mouse.y)) }
                         anchors.fill: parent
                         objectName: "settingsSidebarToggle"
                         cursorShape: Qt.PointingHandCursor
                         onClicked:
-                            root.sidebarCollapsed = !root.sidebarCollapsed
+                            parent.activateToggle()
                     }
                 }
 
@@ -289,8 +370,8 @@ Item {
 
                 Item {
                     width: parent.width
-                    height: root.sidebarCollapsed ? 0 : 34
-                    visible: !root.sidebarCollapsed
+                    height: root.sidebarCompact ? 0 : 34
+                    visible: !root.sidebarCompact
 
                     GgField { property string uiColorScope: "ui.widget.SettingsPopup.GgField.2";
                         id: settingsSearchField
@@ -303,10 +384,40 @@ Item {
                 }
 
                 Repeater {
+                    id: navRepeater
                     model: root.filteredNav()
 
                     delegate: Item {
                         required property string modelData
+                        required property int index
+                        id: settingsNavControl
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: root.navLabel(modelData)
+                        Accessible.checkable: true
+                        Accessible.checked: root.page === modelData
+                        function activatePage() {
+                            if (enabled && visible) root.page = modelData
+                        }
+                        Accessible.onPressAction: settingsNavControl.activatePage()
+                        Accessible.onToggleAction: settingsNavControl.activatePage()
+                        onActiveFocusChanged: if (activeFocus) {
+                            root.activatePanel()
+                            navFlick.contentY = Math.max(0, Math.min(navFlick.contentHeight - navFlick.height,
+                                y - Math.max(0, (navFlick.height - height) / 2)))
+                        }
+                        Keys.onPressed: function(event) {
+                            if (!event.isAutoRepeat && (event.key === Qt.Key_Return
+                                    || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                                settingsNavControl.activatePage()
+                                event.accepted = true
+                            } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                                var count = navRepeater.count
+                                var next = navRepeater.itemAt((index + (event.key === Qt.Key_Down ? 1 : count - 1)) % count)
+                                if (next) next.forceActiveFocus(Qt.TabFocusReason)
+                                event.accepted = true
+                            }
+                        }
                         objectName: "settingsNav" + modelData
                         width: navColumn.width
                         height: 30
@@ -314,6 +425,8 @@ Item {
                         Rectangle {
                             anchors.fill: parent
                             radius: 3
+                            border.width: parent.activeFocus ? 1 : 0
+                            border.color: RuntimeTheme.GGTheme.bright
                             color: root.page === modelData
                                 ? RuntimeTheme.GGTheme.line
                                 : navHit.containsMouse
@@ -324,7 +437,7 @@ Item {
                         GGText { colorKey: "ui.SettingsPopup.3";
                             id: navIconText
                             text: root.navIcon(modelData)
-                            x: root.sidebarCollapsed
+                            x: root.sidebarCompact
                                 ? (parent.width - implicitWidth) / 2
                                 : 9
                             anchors.verticalCenter: parent.verticalCenter
@@ -337,7 +450,7 @@ Item {
                         }
 
                         GGText { colorKey: "ui.SettingsPopup.4";
-                            visible: !root.sidebarCollapsed
+                            visible: !root.sidebarCompact
                             text: root.navLabel(modelData)
                             x: 34
                             anchors.verticalCenter: parent.verticalCenter
@@ -350,11 +463,12 @@ Item {
                         }
 
                         MouseArea {
+                    onPressed: function(mouse) { root.activatePanel(mapToItem(null, mouse.x, mouse.y)) }
                             id: navHit
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.page = modelData
+                            onClicked: parent.activatePage()
                         }
                     }
                 }
@@ -367,7 +481,7 @@ Item {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.margins: 8
-            height: root.sidebarCollapsed ? 40 : 58
+            height: root.sidebarCompact ? 66 : 84
             color: RuntimeTheme.GGTheme.raised
             border.color: RuntimeTheme.GGTheme.line
             border.width: 1
@@ -375,30 +489,74 @@ Item {
 
             GGText { colorKey: "ui.SettingsPopup.5";
                 objectName: "settingsResetButton"
-                text: root.sidebarCollapsed ? "↺" : "RESET STANDARD"
-                x: root.sidebarCollapsed
+                id: settingsResetControl
+                Rectangle {
+                    objectName: "settingsResetFocusBorder"
+                    anchors.fill: parent
+                    anchors.margins: -2
+                    visible: settingsResetControl.activeFocus
+                    color: "transparent"
+                    border.width: settingsResetControl.activeFocus ? 1 : 0
+                    border.color: RuntimeTheme.GGTheme.bright
+                    radius: 2
+                }
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: "Återställ standardinställningar"
+                function activateReset() { if (enabled && visible) root.resetStandard() }
+                Accessible.onPressAction: settingsResetControl.activateReset()
+                Keys.onPressed: function(event) {
+                    if (!event.isAutoRepeat && (event.key === Qt.Key_Return
+                            || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                        settingsResetControl.activateReset()
+                        event.accepted = true
+                    }
+                }
+                text: root.sidebarCompact ? "↺" : "RESET STANDARD"
+                x: root.sidebarCompact
                     ? (parent.width - implicitWidth) / 2
                     : 8
                 anchors.top: parent.top
                 anchors.topMargin: 7
                 color: resetHit.containsMouse ? RuntimeTheme.GGTheme.bright : RuntimeTheme.GGTheme.accent
                 font.family: "monospace"
-                font.pixelSize: root.sidebarCollapsed ? 16 : 11
+                font.pixelSize: root.sidebarCompact ? 16 : 11
                 font.bold: true
 
                 MouseArea {
+                    onPressed: function(mouse) { root.activatePanel(mapToItem(null, mouse.x, mouse.y)) }
                     id: resetHit
                     anchors.fill: parent
                     anchors.margins: -5
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.resetStandard()
+                    onClicked: parent.activateReset()
                 }
             }
 
+            GgButton {
+                objectName: "settingsReducedMotion"
+                x: 4; y: 29
+                width: parent.width - 8; height: 20
+                text: root.sidebarCompact ? (root.reducedMotion ? "0" : "1")
+                    : (root.reducedMotion ? "MOTION OFF" : "MOTION ON")
+                checkable: true
+                checked: root.reducedMotion
+                Accessible.name: "Minskad rörelse"
+                onClicked: root.reducedMotionChangedByUser(!root.reducedMotion)
+                ToolTip.visible: motionHover.hovered
+                ToolTip.text: root.reducedMotion ? "Rörelse avstängd" : "Rörelse på"
+                HoverHandler { id: motionHover }
+            }
+
             GGText { colorKey: "ui.SettingsPopup.6";
-                visible: !root.sidebarCollapsed
-                text: "LIVE · " + root.navLabel(root.page)
+                visible: !root.sidebarCompact
+                objectName: "settingsPersistenceStatus"
+                text: root.settingsStatus || ("LIVE · " + root.navLabel(root.page))
+                ToolTip.visible: persistenceHover.hovered && root.settingsDetail.length > 0
+                ToolTip.delay: 350
+                ToolTip.text: root.settingsDetail
+                HoverHandler { id: persistenceHover }
                 x: 8
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 7
@@ -433,15 +591,21 @@ Item {
             paletteRoles: Qt.binding(function() { return root.paletteRoles }),
             frameBorder: Qt.binding(function() { return root.frameBorder }),
             frameRadius: Qt.binding(function() { return root.frameRadius }),
+            backgroundImage: Qt.binding(function() { return root.backgroundImage }),
+            backgroundImageState: Qt.binding(function() { return root.backgroundImageState }),
             showDemoFixtures: Qt.binding(function() { return root.showDemoFixtures }),
             showProductSourceTabs: Qt.binding(function() { return root.showProductSourceTabs }),
             showOpenTabInInput: Qt.binding(function() { return root.showOpenTabInInput }),
             showInnerEditorChrome: Qt.binding(function() { return root.showInnerEditorChrome }),
             hostKind: Qt.binding(function() { return root.hostKind }),
             engineTarget: Qt.binding(function() { return root.engineTarget }),
+            permissionStatusJson: Qt.binding(function() { return root.permissionStatusJson }),
+            modelUsageJson: Qt.binding(function() { return root.modelUsageJson }),
             utilityHeight: Qt.binding(function() { return root.utilityHeight }),
             desktopShell: Qt.binding(function() { return root.desktopShell }),
             extensionsJson: Qt.binding(function() { return root.extensionsJson }),
+            packagesJson: Qt.binding(function() { return root.packagesJson }),
+            packageResultJson: Qt.binding(function() { return root.packageResultJson }),
             workspaceFoldersJson: Qt.binding(function() { return root.workspaceFoldersJson }),
             workspaceTrusted: Qt.binding(function() { return root.workspaceTrusted })
         })
@@ -453,6 +617,8 @@ Item {
         }
         Connections {
             target: settingsContent.item
+            function onBackgroundImageChangedByUser(value) { root.backgroundImageChangedByUser(value) }
+            function onPermissionStatusRequested() { root.permissionStatusRequested() }
             function onChatWidthRatioChangedByUser(value) {
                 root.chatWidthRatioChangedByUser(value)
             }
@@ -515,6 +681,8 @@ Item {
             }
 
             function onResetExtensionsRequested() { root.resetExtensionsRequested() }
+            function onPackagesRefreshRequested() { root.packagesRefreshRequested() }
+            function onPackagePreflightRequested(refJson) { root.packagePreflightRequested(refJson) }
 
             function onWorkspaceFoldersChangedByUser(foldersJson) {
                 root.workspaceFoldersChangedByUser(foldersJson)
@@ -711,6 +879,7 @@ Item {
             GGText { colorKey: "ui.SettingsPopup.8";
                 id: gripDots
                 objectName: "settingsDragBar"
+                colorCustomizable: false
                 text: "⋮⋮"
                 color: RuntimeTheme.GGTheme.dim
                 font.family: "monospace"
@@ -718,6 +887,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
 
                 MouseArea {
+                    onPressed: function(mouse) { root.activatePanel(mapToItem(null, mouse.x, mouse.y)) }
                     anchors.fill: parent
                     anchors.margins: -4
                     drag.target: root
@@ -752,6 +922,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
 
                 MouseArea {
+                    onPressed: function(mouse) { root.activatePanel(mapToItem(null, mouse.x, mouse.y)) }
                     anchors.fill: parent
                     anchors.margins: -4
                     cursorShape: Qt.PointingHandCursor

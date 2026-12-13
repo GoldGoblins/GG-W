@@ -908,7 +908,7 @@ Item {
         width: Math.max(220, Math.min(root.width - 24, 1060))
         height: Math.max(230, Math.min(root.height - 24, 740))
         modal: true
-        dim: true
+        dim: false
         focus: true
         padding: 12
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside

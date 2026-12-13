@@ -8,7 +8,7 @@ Dialog {
     required property var game
     readonly property var question:game.loot.pending_bind || null
     objectName:"gameLootBindingDialog"
-    parent:game;visible:!!question;modal:true;focus:true
+    parent:game;visible:!!question;modal:true; dim: false;focus:true
     closePolicy:Popup.NoAutoClose
     title:"Plocka upp ett bundet föremål?"
     width:Math.min(420,game.width-24);height:220

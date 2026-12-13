@@ -7,6 +7,7 @@ import QtQuick.Controls
 
 Item {
     id: root
+    readonly property bool narrow: width < 440
 
     property string searchText: ""
     signal pageRequested(string page)
@@ -51,6 +52,7 @@ Item {
     }
 
     Column {
+        id: body
         anchors.fill: parent
         anchors.leftMargin: 14
         anchors.rightMargin: 14
@@ -59,6 +61,7 @@ Item {
         spacing: 8
 
         GGText { colorKey: "ui.SettingsSearchModule.1";
+            id: searchCopy
             width: parent.width
             text: "Search finds a settings module or contribution by name, scope or keyword. Select a result to open the existing live controls."
             color: RuntimeTheme.GGTheme.text
@@ -70,7 +73,7 @@ Item {
         ListView {
             id: resultList
             width: parent.width
-            height: Math.max(100, parent.height - 72)
+            height: root.narrow ? Math.max(100, parent.height - searchCopy.implicitHeight - 8) : Math.max(100, parent.height - 72)
             clip: true
             spacing: 5
             model: root.filteredEntries()
@@ -80,16 +83,19 @@ Item {
             delegate: Rectangle {
                 required property var modelData
                 width: resultList.width - 8
-                height: 42
+                height: root.narrow ? Math.max(42, searchTitle.implicitHeight + searchDestination.implicitHeight + 18) : 42
                 color: resultHit.containsMouse ? RuntimeTheme.GGTheme.raised : RuntimeTheme.GGTheme.panel
                 border.color: resultHit.containsMouse ? RuntimeTheme.GGTheme.dim : RuntimeTheme.GGTheme.line
                 border.width: 1
                 radius: 2
 
                 GGText { colorKey: "ui.SettingsSearchModule.2";
+                    id: searchTitle
+                    width: root.narrow ? Math.max(0, parent.width - 18) : implicitWidth
+                    wrapMode: root.narrow ? Text.Wrap : Text.NoWrap
+                    y: root.narrow ? 7 : Math.floor((parent.height - height) / 2)
                     anchors.left: parent.left
                     anchors.leftMargin: 9
-                    anchors.verticalCenter: parent.verticalCenter
                     text: String(modelData.title || modelData.page || "SETTING")
                     color: RuntimeTheme.GGTheme.bright
                     font.family: "monospace"
@@ -98,9 +104,10 @@ Item {
                 }
 
                 GGText { colorKey: "ui.SettingsSearchModule.3";
+                    id: searchDestination
+                    y: root.narrow ? searchTitle.y + searchTitle.height + 4 : Math.floor((parent.height - height) / 2)
                     anchors.right: parent.right
                     anchors.rightMargin: 10
-                    anchors.verticalCenter: parent.verticalCenter
                     text: String(modelData.page || "") + "  →"
                     color: RuntimeTheme.GGTheme.accent
                     font.family: "monospace"

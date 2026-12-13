@@ -63,17 +63,19 @@ class MediaBackgroundWork:
         self._session = None
 
     @staticmethod
-    def _latest(db):
+    def _latest(db, *, ordinary=False):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='media_audit_runs'").fetchone():
             return None
-        row = db.execute("SELECT id,status,cancel_requested,owner,lease_until FROM media_audit_runs ORDER BY id DESC LIMIT 1").fetchone()
+        columns = {row[1] for row in db.execute("PRAGMA table_info(media_audit_runs)")}
+        where = " WHERE saved_cycle=''" if ordinary and "saved_cycle" in columns else ""
+        row = db.execute("SELECT id,status,cancel_requested,owner,lease_until FROM media_audit_runs" + where + " ORDER BY id DESC LIMIT 1").fetchone()
         return dict(id=row[0], status=row[1], cancelled=bool(row[2]), active=bool(row[3]) and row[4] > time.time()) if row else None
 
-    def _inspect(self):
+    def _inspect(self, *, ordinary=False):
         if not self.index.path.is_file():
             return None
         with closing(sqlite3.connect(self.index.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=.25)) as db:
-            return self._latest(db)
+            return self._latest(db, ordinary=ordinary)
 
     def read_status(self):
         status = empty_status()
@@ -88,6 +90,9 @@ class MediaBackgroundWork:
                             "failed_existing", "unknown_existing", "check_video_prepared", *["discovered_" + key for key in scope.DEFAULT_TYPES]):
                     if key in session:
                         status[key] = session[key]
+                if session.get("operation") == "check" and session.get("check_cycle") and "media_audit_runs" in tables:
+                    from backend.media_health_audit import MediaHealthAudit
+                    status.update(MediaHealthAudit.saved_counts(db, session["check_cycle"]))
                 deadline = float(session.get("deadline") or 0)
                 status["remaining_seconds"] = max(0, int(deadline - time.time()))
                 run = self._latest(db)
@@ -166,6 +171,38 @@ class MediaBackgroundWork:
                                  notice="", started_at=time.time(), deadline=time.time() + budget)
             db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (META_KEY, json.dumps(self._session)))
 
+
+    def _run_saved_check(self, bounded, targets, chosen_languages, previous, budget, deadline, notify):
+        from backend.media_health_audit import MediaHealthAudit
+        import uuid
+        resume = (previous.get('operation') == 'check' and previous.get('phase') != 'complete'
+                  and previous.get('selected_types') == list(targets)
+                  and previous.get('selected_languages') == chosen_languages
+                  and bool(previous.get('check_cycle')))
+        if resume:
+            self._session = previous
+            self._save(deadline=time.time() + budget)
+        else:
+            self._baseline(budget, targets)
+            self._save(operation='check', selected_languages=chosen_languages, check_cycle=uuid.uuid4().hex,
+                       check_started_at=time.time(), check_video_prepared=False,
+                       checked_existing=0, available_existing=0, failed_existing=0, unknown_existing=0)
+        # A cycle is durably named before its snapshot is created. If the
+        # process dies between those writes, start_saved idempotently finds or
+        # creates precisely this cycle before any source can be read.
+        audit = _make_audit(self.index)
+        run_id = audit.start_saved(self._session['check_cycle'], selected_types=targets,
+                                   selected_languages=chosen_languages or None)
+        self._save(phase='checking')
+        self._notify(notify)
+        result = audit.run(run_id, workers=2, max_seconds=max(.1, deadline - time.monotonic()),
+                           max_jobs=MAX_JOBS, cancel=bounded)
+        counts = self.read_status()
+        complete = result.get('status') == 'complete'
+        self._save(phase='complete' if complete else 'paused',
+                   **{key: counts.get(key, 0) for key in ('checked_existing', 'available_existing', 'failed_existing', 'unknown_existing')},
+                   notice='Kontrollen är klar.' if complete else 'Pausad. Framstegen är sparade; starta för att fortsätta.')
+
     def run(self, cancel, *, max_seconds=MAX_SECONDS, notify=None, selected_languages=None, page=None, selected_types=None, check_only=False):
         """One explicitly requested slice. No timer or browse calls this."""
         if cancel.is_set():
@@ -186,6 +223,9 @@ class MediaBackgroundWork:
         try:
             previous = json.loads(self.index.meta(META_KEY) or "{}")
             chosen_languages = list(languages.selection(selected_languages) or [])
+            if check_only:
+                self._run_saved_check(bounded, targets, chosen_languages, previous, budget, deadline, notify)
+                raise _Finished
             resume = bool(check_only and previous.get("operation") == "check" and previous.get("phase") in ("paused", "pausing", "error")
                           and previous.get("selected_types") == list(targets) and previous.get("selected_languages") == chosen_languages)
             cycle_started = float(previous.get("check_started_at") or time.time()) if resume else time.time()
@@ -236,7 +276,7 @@ class MediaBackgroundWork:
                            if self._session.get("errors") else "Sökningen är klar. Valda mediatyper har uppdaterats.")
                 raise _Finished
             audit = _make_audit(self.index)
-            latest = self._inspect()
+            latest = self._inspect(ordinary=True)
             if latest and latest["active"]:
                 raise _Finished
             if latest:

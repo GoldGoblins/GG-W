@@ -272,14 +272,15 @@ def search(query="", *, root=None) -> list[dict]:
 def _is_stale(citation: dict, db, pages: dict) -> bool:
     if "source_id" not in citation:
         return False
-    source_page = citation["source_id"], citation["page"]
-    if source_page not in pages:
-        page = db.execute("""SELECT s.revision, p.text FROM pages p JOIN sources s ON s.id=p.source_id
-            WHERE p.source_id=? AND p.page=?""", source_page).fetchone() if db else None
-        pages[source_page] = (page[0], knowledge_scenes.citation_text(page[1])) if page is not None else None
-    page = pages[source_page]
-    return (page is None or page[0] != citation["revision"]
-            or knowledge_scenes.citation_text(citation["quote"]) not in page[1])
+    if db is None:
+        return True
+    factory = db.row_factory
+    try:
+        db.row_factory = sqlite3.Row
+        return knowledge_atlas._citation_impact(db, citation, pages)["stale"]
+    finally:
+        db.row_factory = factory
+
 
 
 def _mentions(names: list[str], db) -> list[dict]:
@@ -316,6 +317,8 @@ def _assemble(row: dict, db) -> dict:
     if "reference" in row:
         result["reference"] = dict(row["reference"])
     result["claims"] = claims
+    result["context_pending"] = any(v.get("status") == "CONTEXT_PENDING" for v in pages.values() if isinstance(v, dict))
+    result["context_unverified"] = any(v.get("status") in {"CONTEXT_UNVERIFIED", "UNAVAILABLE"} for v in pages.values() if isinstance(v, dict))
     result["occurrences"] = [occurrence(location, citations) for location, citations in row["occurrences"]]
     relations = []
     for relation, locations, builtin in row["relations"]:
@@ -340,6 +343,8 @@ def _focus(row: dict, db) -> dict:
             return json.loads(handle.payload_bytes)
     result = _assemble(row, db)
     result["revision"] = _merkle_revision(row["key"], result)
+    if result.get("context_pending") or result.get("context_unverified"):
+        return result
     payload = domain_merkle.canonical_json(result)
     if len(payload) <= compiled_focus.MAX_PAYLOAD_BYTES:
         with _FOCUS_LOCK:
@@ -359,6 +364,9 @@ def detail(key, *, root=None) -> dict:
                 return {"status": "ERROR", "reason": reason}
             key = next(iter(matches))
         row = rows[key]
+        citations = [citation for _, references in row["claims"].values() for citation in references.values()]
+        citations.extend(citation for _, references in row["occurrences"] for citation in references)
+        knowledge_atlas.prepare_contexts(citations, root=root)
         database = knowledge_scenes._root(root) / "atlas.sqlite3"
         if is_link(database):
             raise ValueError("LINKED_STORE_NOT_ALLOWED")

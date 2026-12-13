@@ -16,6 +16,16 @@ _buffer_output = None
 _spectrum = PcmSpectrum()
 _buffer_at = 0.0
 _reconnect = None
+_pending_position = 0
+
+
+def _restore_position(state=None):
+    global _pending_position
+    if (_player is not None and _pending_position>0 and _player.isSeekable()
+            and _player.mediaStatus() in (QMediaPlayer.LoadedMedia,QMediaPlayer.BufferedMedia)):
+        position=min(_pending_position,_player.duration()) if _player.duration()>0 else _pending_position
+        _pending_position=0
+        _player.setPosition(position)
 
 
 def _clear_spectrum():
@@ -64,26 +74,33 @@ def _ensure():
         _buffer_output = QAudioBufferOutput(_player)
         _buffer_output.audioBufferReceived.connect(_receive_buffer)
         _player.setAudioBufferOutput(_buffer_output)
+        _player.mediaStatusChanged.connect(_restore_position)
+        _player.seekableChanged.connect(_restore_position)
         _reconnect = RadioReconnect(_player, before_restart=_clear_spectrum)
         app.aboutToQuit.connect(stop)
     return _player
 
 
-def play(source, volume=70, *, live=False):
+def play(source, volume=70, *, live=False,resume_position=0):
+    global _pending_position
     player = _ensure()
     _reconnect.stop()
     player.stop()
+    _pending_position=0 if live else max(0,int(float(resume_position)*1000))
     _clear_spectrum()
     url = QUrl(source) if str(source).startswith(('https://', 'http://')) else QUrl.fromLocalFile(str(source))
     _output.setVolume(max(0, min(100, int(volume))) / 100)
     player.setSource(url)
     _reconnect.start(url, live=live)
     player.play()
+    _restore_position()
     if _reconnect.enabled and _reconnect._failed():
         _reconnect._schedule()
 
 
 def stop():
+    global _pending_position
+    _pending_position=0
     was_live = _reconnect is not None and _reconnect.live
     if _reconnect is not None:
         _reconnect.stop()
@@ -122,6 +139,8 @@ def status():
     gain = 0 if _output.isMuted() else _output.volume()
     retry_error = _reconnect.last_error if _reconnect is not None and _reconnect.exhausted else ''
     return {'playing': playing, 'buffering': reconnecting or (loading and not playing and not failed),
+            'output_state':'DISCONNECTED' if _player.audioOutput() is None or _output.device().isNull() else 'CONNECTED_NOT_AUDIBILITY_PROOF',
+            'decoded_audio_observed':bool(_buffer_at),
             'reconnecting': reconnecting,
             'retry_attempt': _reconnect.attempts if _reconnect is not None else 0,
             'retry_limit': len(RadioReconnect.DELAYS_MS),

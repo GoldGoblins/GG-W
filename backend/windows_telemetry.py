@@ -127,13 +127,23 @@ def _read_io(now: float) -> dict[str, Any]:
     sample["attempted_at"] = now
     try:
         net = psutil.net_io_counters()
-        disk = psutil.disk_io_counters()
+        disk_rows = psutil.disk_io_counters(perdisk=True)
+        _read_disks(now, counters=disk_rows)
+        if isinstance(disk_rows,dict):
+            from types import SimpleNamespace
+            disk=SimpleNamespace(read_bytes=sum(row.read_bytes for row in disk_rows.values()),
+                                 write_bytes=sum(row.write_bytes for row in disk_rows.values()))
+        else:
+            # Retain aggregate compatibility with older supplied adapters;
+            # physical counters explicitly remain unavailable in that case.
+            disk=disk_rows
         values = (net.bytes_recv, net.bytes_sent,
                   disk.read_bytes if disk else 0, disk.write_bytes if disk else 0)
         if any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in values):
             raise ValueError("INVALID_IO_SAMPLE")
         io_delta = now - _previous_io[0] if _previous_io else 0.0
-        if _previous_io and io_delta > 0:
+        sample["pending"] = not (_previous_io and io_delta > 0 and all(value>=old for value,old in zip(values,_previous_io[1])))
+        if not sample["pending"]:
             _io_rates = tuple(max(0, (value - old) / io_delta)
                               for value, old in zip(values, _previous_io[1]))
         _previous_io = now, values
@@ -141,6 +151,50 @@ def _read_io(now: float) -> dict[str, Any]:
         sample["error"] = type(exc).__name__
     else:
         sample.update(value=_io_rates, sampled_at=now, error=None)
+    return sample
+
+
+def _read_disks(now, counters=_UNSTAMPED):
+    """OS-reported physical counter IDs, not inferred serial/volume/RAID identity."""
+    sample=_probe('disks')
+    sample.setdefault('rows',[])
+    if not _due(now, sample['attempted_at'], IO_SAMPLE_SECONDS):
+        return sample
+    sample['attempted_at'] = now
+    try:
+        if counters is _UNSTAMPED:
+            counters = psutil.disk_io_counters(perdisk=True)
+        if not isinstance(counters, dict):
+            raise ValueError('DISK_COUNTERS_UNAVAILABLE')
+        rows, previous = [], {}
+        for name, value in sorted(counters.items())[:16]:
+            if not isinstance(name,str) or not name or len(name)>160:
+                raise ValueError('INVALID_DISK_ID')
+            read, write = value.read_bytes, value.write_bytes
+            if any(isinstance(v,bool) or not isinstance(v,int) or v<0 for v in (read,write)):
+                raise ValueError('INVALID_DISK_COUNTER')
+            old = sample.get('previous',{}).get(name)
+            ready = old is not None and now>old[0] and read>=old[1] and write>=old[2]
+            dt = now-old[0] if ready else None
+            index = name[len('PhysicalDrive'):] if name.startswith('PhysicalDrive') else ''
+            row={'id':name,'label':name,'provider':'psutil.disk_io_counters(perdisk=True)',
+                 'physical_disk_index':int(index) if index.isdecimal() else None,
+                 'identity_status':'OS_REPORTED_INDEX' if index.isdecimal() else 'OS_COUNTER_ID',
+                 'raid_group':None,'raid_status':'UNKNOWN','system_volume':None,
+                 'process_attribution':'UNAVAILABLE','state':'READY' if ready else 'PENDING',
+                 'sampled_at':now if ready else None,'attempted_at':now,
+                 'clock':'monotonic_seconds','unit':'B/s',
+                 'read_bps':(read-old[1])/dt if ready else None,
+                 'write_bps':(write-old[2])/dt if ready else None,
+                 'busy_pct':None,'busy_pct_status':'UNSUPPORTED',
+                 'capabilities':['read_bytes_per_second','write_bytes_per_second']}
+            previous[name]=(now,read,write)
+            rows.append(row)
+    except (OSError,psutil.Error,ValueError,TypeError,AttributeError) as error:
+        sample['error']=type(error).__name__
+    else:
+        sample.update(rows=rows,previous=previous,sampled_at=now,error=None,
+                      reported=len(counters),included=len(rows),truncated=len(counters)>len(rows))
     return sample
 
 
@@ -161,6 +215,7 @@ def pulse() -> dict[str, Any]:
     frequency_sample = _read_probe("frequency", FREQUENCY_SAMPLE_SECONDS, now, _read_frequency)
     battery_sample = _read_probe("battery", BATTERY_SAMPLE_SECONDS, now, psutil.sensors_battery)
     _read_io(now)
+    disks = _read_disks(now)
     interface_sample = _read_probe("interface", 5.0, now, lambda: next(
         (name for name, info in psutil.net_if_stats().items()
          if info.isup and "loopback" not in name.lower()), ""))
@@ -216,6 +271,9 @@ def pulse() -> dict[str, Any]:
         "dt": round(delta, 4),
         "sampled_at": sampled_at,
         "sample_clock": "monotonic_seconds",
+        "io_pending": _probe("io").get("pending", True),
+        "disks": [dict(row, state="ERROR" if disks["error"] else row["state"]) for row in disks["rows"]],
+        "disk_observation": {key:disks.get(key) for key in ("sampled_at","attempted_at","error","reported","included","truncated")},
         "sample_errors": {**{name: sample["error"] for name, sample in _probe_cache.items()
                           if sample["error"] is not None},
                           **({"gpu": gpu["gpu_sample"]["error"]} if gpu["gpu_sample"]["error"] else {})},
@@ -350,7 +408,7 @@ def snapshot(page: str = "", *, live: dict[str, Any] | None = None) -> dict[str,
     global _cached_snapshot, _history_clock
     kind = str(page or "").strip().upper()
     now = time.monotonic()
-    if (_cached_snapshot and _cached_snapshot[1] == kind
+    if (live is None and _cached_snapshot and _cached_snapshot[1] == kind
             and 0 <= now - _cached_snapshot[0] < 0.25):
         return _cached_snapshot[2]
     # The page worker reuses the meter lane's latest sample. It never steps

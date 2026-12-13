@@ -371,7 +371,7 @@ Column { width: (parent ? parent.width : 0); spacing: 0
     }
     Loader { id: rail; x: root.mainWidth; y: toolbar.height; width: root.railWidth; height: Math.max(0, root.height - y); active: root.railVisible; visible: active; sourceComponent: telemetryComponent }
     Popup {
-        id: factsDrawer; objectName: "networkFactsDrawer"; x: Math.max(0, root.width - width); y: toolbar.height; width: Math.min(360, root.width); height: Math.max(0, root.height - y); padding: 0; modal: true; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        id: factsDrawer; objectName: "networkFactsDrawer"; x: Math.max(0, root.width - width); y: toolbar.height; width: Math.min(360, root.width); height: Math.max(0, root.height - y); padding: 0; modal: true; dim: false; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle { color: RuntimeTheme.GGTheme.base; LedgerBorder { property string uiColorScope: "ui.widget.NetworkDashboard.LedgerBorder.66"; anchors.fill: parent; color: RuntimeTheme.GGTheme.edge; radius: 0 } }
         contentItem: Item {
             NetworkAction { property string uiColorScope: "ui.control.NetworkDashboard.29"; anchors.right: parent.right; anchors.rightMargin: 8; y: 2; height: 28; width: 28; text: "×"; enabled: true; tip: "Stäng nätverkspanelen"; Accessible.name: tip; onClicked: factsDrawer.close() }
@@ -392,7 +392,7 @@ Column { width: (parent ? parent.width : 0); spacing: 0
         background: Rectangle { color: RuntimeTheme.GGTheme.panel; border.color: RuntimeTheme.GGTheme.edge }
     }
     Popup {
-        id: sessionConfirm; objectName: "networkSessionConfirm"; x: Math.max(8, (root.width - width) / 2); y: 52; width: Math.min(390, root.width - 16); padding: 16; modal: true; focus: true; closePolicy: Popup.CloseOnEscape
+        id: sessionConfirm; objectName: "networkSessionConfirm"; x: Math.max(8, (root.width - width) / 2); y: 52; width: Math.min(390, root.width - 16); padding: 16; modal: true; dim: false; focus: true; closePolicy: Popup.CloseOnEscape
         background: Rectangle { color: RuntimeTheme.GGTheme.panel; LedgerBorder { property string uiColorScope: "ui.widget.NetworkDashboard.LedgerBorder.75"; anchors.fill: parent; color: RuntimeTheme.GGTheme.edge; radius: 2 } }
         contentItem: Column { width: (parent ? parent.width : 0); spacing: 4
             Label { colorKey: "ui.NetworkDashboard.53"; width: (parent ? parent.width : 0); text: "Skapa en separat labbsession?"; color: RuntimeTheme.GGTheme.bright; font.pixelSize: 13; wrapMode:Text.NoWrap;elide:Text.ElideRight;ToolTip.visible:infoHover12.hovered;ToolTip.text:text;HoverHandler{id:infoHover12} }

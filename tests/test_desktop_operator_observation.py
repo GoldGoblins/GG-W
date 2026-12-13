@@ -21,10 +21,13 @@ from backend.test_artifact_budget import ArtifactBudget
 PROJECT = Path(__file__).resolve().parents[1]
 METHODS = {
     '_poll_desktop_operator', '_desk_finish', '_desk_tick', '_desk_tick_unchecked', '_desk_class_name',
+    '_desk_binding_category', '_desk_check_binding', '_desk_engine_health', '_desk_failure_fields',
+    '_desk_window', '_desk_content_item', '_desk_current_cursor',
+    '_desk_popup_bound_scope', '_desk_popup_receipt',
     '_desk_is_web_surface', '_desk_item_name', '_desk_is_heavy_surface',
     '_desk_child_items', '_desk_loader_item', '_desk_walk_visible',
     '_desk_visible_items', '_desk_item_label', '_desk_item_shown',
-    '_desk_list_names', '_desk_list_names_unchecked', '_desk_find', '_desk_point',
+    '_desk_list_names', '_desk_list_names_unchecked', '_desk_find_label', '_desk_find', '_desk_point', '_desk_target_point',
     '_desk_plain_echo', '_desk_rejection_text', '_desk_payment_reject', '_desk_payment_hit',
     '_desk_payment_target', '_desk_start', '_desk_send_click', '_desk_send_char',
 }
@@ -57,13 +60,20 @@ class Item:
 def host(root=None):
     value = ObservationHost()
     value._qml_root = root
+    # Pure traversal fixtures model nodes, not Qt ownership. Real Qt tests
+    # restore the production binding check below.
+    value._desk_binding_category = lambda: ''
     value._desk_content_item = lambda: root
     value._desk_point = lambda item: (10, 10)
+    value._desk_target_point = lambda item: value._desk_point(item)
     value.walletCaptureToken = lambda: 0
     value.walletCaptureAllowed = lambda token: token == 0
     value._desk_job = None
     value._desk_dispatching = False
     value._desk_observation_seq = 1
+    # Keep permission-history delivery local to this extracted-method fixture.
+    value.permission_results = []
+    value._record_settings_permission_result = lambda *row: value.permission_results.append(row)
     value._gpt_tui_busy = lambda: False
     value._desk_timer = SimpleNamespace(stopped=0)
     def stop(): value._desk_timer.stopped += 1
@@ -122,6 +132,186 @@ class DesktopObservationTests(unittest.TestCase):
                 self.assertLessEqual(len(value._desk_visible_items()), 200)
                 popup.properties['visible'] = False
                 self.assertIsNone(value._desk_find(control_name))
+
+    def test_named_control_after_snapshot_capacity_remains_discoverable(self):
+        root = Item()
+        root.children = [Item('background-' + str(i)) for i in range(240)]
+        control = Item('commandPaletteField')
+        root.children.append(control)
+        value = host(root)
+        self.assertLessEqual(len(value._desk_visible_items()), 200)
+        self.assertIs(value._desk_find('commandPaletteField'), control)
+        self.assertIsNone(value._desk_find('missingControl'))
+        control.properties['visible'] = False
+        self.assertIsNone(value._desk_find('commandPaletteField'))
+
+    def test_named_control_search_keeps_all_node_budget(self):
+        root = Item()
+        root.children = [Item() for _ in range(800)]
+        for item in root.children:
+            item.children = [Item(), Item()]
+        root.children.append(Item('commandPaletteField'))
+        with self.assertRaisesRegex(RuntimeError, 'OBSERVATION_LIMIT'):
+            host(root)._desk_find('commandPaletteField')
+        with self.assertRaisesRegex(RuntimeError, 'OBSERVATION_LIMIT'):
+            host(root)._desk_find_label('Visa rader')
+
+    def test_targeted_rail_lookup_precedes_dense_workspace_with_original_guards(self):
+        class Rail(Item):
+            def metaObject(self):
+                return SimpleNamespace(className=lambda: 'TelemetryRail_QMLTYPE_123')
+        root, dense, rail = Item(), Item(), Rail()
+        root.children = [dense, rail]
+        dense.children = [Item() for _ in range(800)]
+        for item in dense.children:
+            item.children = [Item(), Item()]
+        control = Item('dataVaultPreviewButton', parent=rail)
+        rail.children = [control]
+        value = host(root)
+        self.assertIs(value._desk_find(control.name), control)
+        self.assertEqual(dense.visits, 0)
+        with self.assertRaisesRegex(RuntimeError, 'OBSERVATION_LIMIT'):
+            value._desk_find('missingControl')
+        with self.assertRaisesRegex(RuntimeError, 'OBSERVATION_LIMIT'):
+            value._desk_visible_items()
+        # A floating panel still takes precedence over the docked rail.
+        panel = Item('settingsPopup')
+        panel_control = Item('settingsFilterField', parent=panel)
+        panel.children = [panel_control]
+        root.children.append(panel)
+        self.assertIs(value._desk_find(panel_control.name), panel_control)
+        root.children = [rail]
+        rail_visits = rail.visits
+        rail.properties['visible'] = False
+        self.assertIsNone(value._desk_find(control.name))
+        rail.properties['visible'] = True
+        rail.name = 'webPane'
+        self.assertIsNone(value._desk_find(control.name))
+        self.assertEqual(rail.visits, rail_visits)
+
+    def test_real_qt_rail_datavault_lookup_after_dense_workspace(self):
+        script = r'''
+from pathlib import Path
+from PySide6.QtCore import QCoreApplication,QEvent,QObject,QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickItem
+from tests.test_desktop_operator_observation import ObservationHost,host
+app=QGuiApplication([]);engine=QQmlApplicationEngine();warnings=[]
+engine.warnings.connect(lambda rows:warnings.extend(row.toString() for row in rows))
+engine.loadData(b"""import QtQuick
+import "components"
+Window {
+ width:1000;height:720;visible:false
+ Item {
+  anchors.fill:parent
+  Item {objectName:"denseFixture";width:700;height:700}
+  TelemetryRail {id:rail;objectName:"fixtureRail";x:720;width:260;height:700}
+  DataVault {parent:rail.vaultContainer;anchors.fill:parent}
+ }
+}""",QUrl(Path.cwd().as_uri()+'/qml/owned-rail-observation-fixture.qml'))
+roots=engine.rootObjects();assert roots,warnings
+window=roots[0];app._gg_qml_engine=engine
+dense=window.findChild(QQuickItem,'denseFixture');retained=[]
+for _ in range(800):
+ item=QQuickItem(dense);retained.append(item)
+ retained.extend([QQuickItem(item),QQuickItem(item)])
+app.processEvents()
+value=host(window)
+for method in ('_desk_binding_category','_desk_content_item'):
+ setattr(value,method,getattr(ObservationHost,method).__get__(value))
+control=value._desk_find('dataVaultPreviewButton')
+assert control is not None and control.isVisible(), 'visible Datavalv control omitted'
+assert control.window() is window
+rail=window.findChild(QQuickItem,'fixtureRail')
+assert value._desk_class_name(rail).startswith('TelemetryRail_QMLTYPE_')
+rail.setVisible(False)
+try:value._desk_find('dataVaultPreviewButton')
+except RuntimeError as error:assert error.args==('DESKTOP_OBSERVATION_LIMIT',)
+else:raise AssertionError('dense remaining tree did not retain original budget')
+rail.setVisible(True)
+assert value._desk_find('modelLimitLabel') is not None
+# Public FIND has its own projection. Named workspace rows must not exhaust
+# its snapshot capacity before it observes the ordinary docked rail controls.
+for index,item in enumerate(retained):item.setObjectName('dense-'+str(index))
+rows=value._desk_list_names('dataVaultPreviewButton')
+assert any('dataVaultPreviewButton' in row for row in rows),rows
+assert len(value._desk_visible_items())<=200
+assert not window.isVisible()
+assert not warnings,warnings
+window.deleteLater();QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+engine.deleteLater();QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+print('PASS')
+'''
+        with self.scratch() as root:
+            environment = dict(os.environ, QT_QPA_PLATFORM='offscreen',
+                QT_QUICK_BACKEND='software', QSG_RHI_BACKEND='software',
+                TEMP=str(root), TMP=str(root), XDG_CACHE_HOME=str(root / 'cache'))
+            result = subprocess.run([sys.executable, '-X', 'utf8', '-B', '-c', script],
+                cwd=PROJECT, env=environment, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stdout.strip(), 'PASS')
+        self.assertFalse(root.exists(), 'Owned observation scratch was not removed')
+
+    def test_public_find_rail_precedes_named_snapshot_capacity(self):
+        class Rail(Item):
+            def metaObject(self):
+                return SimpleNamespace(className=lambda: 'TelemetryRail_QMLTYPE_123')
+        root, dense, rail = Item(), Item(), Rail()
+        root.children = [dense, rail]
+        dense.children = [Item('background-' + str(i)) for i in range(240)]
+        control = Item('dataVaultPreviewButton', parent=rail, text='Original')
+        rail.children = [control]
+        value = host(root)
+        # Exercise the public FIND projection, not merely named input lookup.
+        self.assertTrue(any('dataVaultPreviewButton' in row
+                            for row in value._desk_list_names('dataVaultPreviewButton')))
+        self.assertTrue(any('Original' in row for row in value._desk_list_names('original')))
+        self.assertLessEqual(len(value._desk_visible_items()), 200)
+        self.assertNotIn(control, value._desk_visible_items(), 'Unqueried snapshot order changed')
+        rail.properties['visible'] = False
+        self.assertEqual(value._desk_list_names('dataVaultPreviewButton'), [])
+        rail.properties['visible'] = True
+        rail.name = 'webPane'
+        self.assertEqual(value._desk_list_names('dataVaultPreviewButton'), [])
+
+    def test_public_find_prioritization_keeps_node_and_capture_guards(self):
+        root = Item()
+        root.children = [Item() for _ in range(800)]
+        for item in root.children:
+            item.children = [Item(), Item()]
+        value = host(root)
+        with self.assertRaisesRegex(RuntimeError, 'DESKTOP_OBSERVATION_LIMIT'):
+            value._desk_list_names('missing')
+        value.walletCaptureToken = lambda: -1
+        self.assertEqual(value._desk_list_names('missing'), [])
+        value = host(Item('control', text='Original'))
+        value.walletCaptureAllowed = lambda token: False
+        self.assertEqual(value._desk_list_names('control'), [])
+
+    def test_regular_floating_panels_precede_saturated_background(self):
+        for panel_name, control_name in (('commandPalette', 'commandPaletteField'),
+                                         ('settingsPopup', 'settingsFilterField'),
+                                         ('walletPopup', 'walletClose')):
+            with self.subTest(panel=panel_name):
+                root, background = Item(), Item()
+                background.children = [Item('background-' + str(i)) for i in range(220)]
+                panel = Item(panel_name)
+                control = Item(control_name, parent=panel)
+                panel.children = [control]
+                root.children = [background, panel]
+                value = host(root)
+                self.assertTrue(any(item is control for item in value._desk_visible_items()),
+                                'Floating panel control omitted from snapshot')
+                self.assertIs(value._desk_find(control_name), control)
+
+    def test_front_floating_panel_is_observed_before_lower_panel(self):
+        root = Item()
+        lower = Item('commandPalette', z=10000)
+        upper = Item('settingsPopup', z=10001)
+        root.children = [lower, upper]
+        rows = host(root)._desk_visible_items()
+        self.assertLess(rows.index(upper), rows.index(lower))
 
     def test_payment_popup_and_dag_chrome_precede_opaque_dense_graph(self):
         root, crypto = Item(), Item('workspaceCryptoPane')
@@ -584,6 +774,8 @@ print(json.dumps(dict(status='PASS',dense_blocks=128,qt_fixture_only=True,review
             value._poll_desktop_operator(); value._poll_desktop_operator()
             result = json.loads((operator.ROOT / operator.RESULT_NAME).read_text(encoding='utf-8'))
             self.assertEqual(result['reason_code'], 'DESKTOP_COMMAND_FAILED')
+            self.assertEqual(result['text'], 'DESKTOP_GUARD:COMMAND_START:RUNTIME_ERROR')
+            self.assertNotIn('synthetic wrapper failure', json.dumps(result))
             self.assertEqual(result['command_id'], command['command_id'])
             self.assertFalse(result['ok']); self.assertEqual(result['names'], [])
             self.assertFalse((operator.ROOT / operator.ACTIVE_NAME).exists())
@@ -599,6 +791,44 @@ print(json.dumps(dict(status='PASS',dense_blocks=128,qt_fixture_only=True,review
             self.assertIsNone(value._desk_job); self.assertEqual(value._desk_timer.stopped, 1)
             self.assertEqual(json.loads(path.read_text(encoding='utf-8')), other)
             self.assertFalse((operator.ROOT / operator.RESULT_NAME).exists())
+
+    def test_observation_limit_is_reported_without_replay_or_old_image(self):
+        failures = (
+            (RuntimeError('DESKTOP_OBSERVATION_LIMIT'), 'DESKTOP_OBSERVATION_LIMIT'),
+            (RuntimeError('PRIVATE arbitrary diagnostic'), 'DESKTOP_COMMAND_FAILED'),
+            (ValueError('DESKTOP_OBSERVATION_LIMIT'), 'DESKTOP_COMMAND_FAILED'),
+        )
+        for timer in (False, True):
+            for failure, expected in failures:
+                with self.subTest(timer=timer, expected=expected), self.scratch():
+                    operator.ensure_root(); command = self.command()
+                    (operator.ROOT / operator.VIEW_NAME).write_bytes(b'old capture')
+                    path = operator.ROOT / (operator.ACTIVE_NAME if timer else operator.COMMAND_NAME)
+                    path.write_text(json.dumps(command), encoding='utf-8')
+                    value = host(); calls = []
+                    def fail(*args):
+                        calls.append(True)
+                        raise failure
+                    if timer:
+                        value._desk_job = {'cmd': command}
+                        value._desk_tick_unchecked = fail
+                        value._desk_tick()
+                    else:
+                        value._desk_start = fail
+                        value._poll_desktop_operator(); value._poll_desktop_operator()
+                    result = json.loads((operator.ROOT / operator.RESULT_NAME).read_text(encoding='utf-8'))
+                    self.assertEqual(result['reason_code'], expected)
+                    self.assertFalse(result['ok'])
+                    self.assertEqual(result['image'], '')
+                    expected_text = ('' if expected == 'DESKTOP_OBSERVATION_LIMIT' else
+                        'DESKTOP_GUARD:COMMAND_' + ('TICK' if timer else 'START') + ':' +
+                        ('VALUE_ERROR' if isinstance(failure, ValueError) else 'RUNTIME_ERROR'))
+                    self.assertEqual(result['text'], expected_text)
+                    self.assertEqual(result['names'], [])
+                    self.assertNotIn('PRIVATE', json.dumps(result))
+                    self.assertFalse((operator.ROOT / operator.ACTIVE_NAME).exists())
+                    self.assertIsNone(value._desk_job)
+                    self.assertEqual(len(calls), 1)
 
     def test_stale_finalizer_leaves_newer_memory_job_and_timer_untouched(self):
         with self.scratch():
@@ -672,6 +902,133 @@ print(json.dumps(dict(status='PASS',dense_blocks=128,qt_fixture_only=True,review
                     self.assertEqual(results[0]['text'], 'DESKTOP_GUARD:ITEM_RECHECK:' +
                                      ('DISABLED' if state == 'disabled' else 'IDENTITY_MISMATCH'))
 
+    def test_real_qt_named_point_respects_scroll_and_affine_clipping(self):
+        script = r"""
+from types import SimpleNamespace
+from PySide6.QtCore import QPointF, Qt, QUrl
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQuick import QQuickItem, QQuickWindow
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+from backend import desktop_operator as operator
+from tests.test_desktop_operator_observation import ObservationHost, host
+
+app=QApplication([]);engine=QQmlEngine();component=QQmlComponent(engine)
+window=QQuickWindow();window.resize(1000,720)
+component.setData(b'import QtQuick\nimport QtQuick.Controls\n'
+ b'Item { width:1000;height:720\n'
+ b' ScrollView { objectName:"workbenchOriginalViewport";x:40;y:30;width:300;height:110;clip:true\n'
+ b'  TextArea { objectName:"workbenchOriginal";text:Array(41).join("Source metadata line\\n");'
+ b'   textFormat:TextEdit.PlainText;readOnly:true;selectByMouse:true;'
+ b'   font.pixelSize:12;wrapMode:TextEdit.Wrap }\n }\n'
+ b' Item { objectName:"rotatedClip";x:600;y:120;width:120;height:100;rotation:33;scale:0.75;clip:true\n'
+ b'  Item {objectName:"rotatedTarget";x:-150;y:20;width:200;height:30;rotation:21}\n }\n}',QUrl())
+pane=component.create();assert pane is not None,component.errors()
+pane.setParentItem(window.contentItem());window.show();QTest.qWait(60)
+probe=host(window)
+for method in ('_desk_binding_category','_desk_content_item','_desk_point','_desk_target_point'):
+ setattr(probe,method,getattr(ObservationHost,method).__get__(probe))
+probe._external_embed=None;probe._desk_timer=SimpleNamespace(start=lambda:None,stop=lambda:None,setInterval=lambda n:None)
+probe._desk_current_cursor=lambda:(10,10);probe._desk_set_cursor=lambda *args:None
+results=[];clicks=[]
+def finish(cmd,**result):
+ results.append(result);probe._desk_job=None
+def click(x,y,button):
+ clicks.append((x,y,button));ObservationHost._desk_send_click(probe,x,y,button)
+probe._desk_finish=finish;probe._desk_send_click=click
+editor=pane.findChild(QQuickItem,'workbenchOriginal')
+viewport=pane.findChild(QQuickItem,'workbenchOriginalViewport');flickable=viewport.property('contentItem')
+def inside(item,point):return item.contains(item.mapFromItem(window.contentItem(),QPointF(*point)))
+def start(name='workbenchOriginal',label=''):
+ probe._desk_start(operator.make_command('CLICK',name=name,text=label))
+ if probe._desk_job is not None:probe._desk_job.update(steps=1,settle=0)
+def effect():
+ probe._desk_tick();QTest.qWait(30)
+
+original_center=probe._desk_point(editor)
+assert editor.height()>viewport.height() and not inside(viewport,original_center)
+start();effect()
+assert results[-1]['ok'] and results[-1]['reason_code']=='CLICKED',results
+actual=clicks[-1][:2]
+assert actual!=original_center and inside(editor,actual) and inside(viewport,actual),actual
+assert editor.hasActiveFocus(),'Named click did not focus the visible text'
+for index in range(12):QTest.keyClick(window,Qt.Key_Down)
+QTest.qWait(30)
+assert flickable.property('contentY')>0,'Focused named click did not allow keyboard scrolling'
+
+# A short, fully visible control retains the original center.
+editor.setProperty('text','Short metadata');flickable.setProperty('contentY',0);QTest.qWait(30)
+assert inside(viewport,probe._desk_point(editor)),(editor.height(),probe._desk_point(editor),flickable.property('contentY'))
+assert probe._desk_target_point(editor)==probe._desk_point(editor),(probe._desk_target_point(editor),probe._desk_point(editor),inside(editor,probe._desk_point(editor)),editor.boundingRect(),editor.clipRect(),flickable.property('contentY'))
+editor.setProperty('text','Source metadata line\n'*40);QTest.qWait(30)
+flickable.setProperty('contentY',0)
+# Moving the clip during the visible pointer animation changes the final point.
+start();viewport.setY(180);effect()
+assert results[-1]['ok'] and inside(viewport,clicks[-1][:2]),results[-1]
+assert clicks[-1][1]>=180
+
+# A fully clipped item fails before a click, including layout drift at the
+# last pre-effect check. A second timer tick cannot replay it.
+before=len(clicks);editor.setX(1000);start()
+assert probe._desk_job is None and not results[-1]['ok'] and len(clicks)==before,results[-1]
+editor.setX(0);start();assert probe._desk_job is not None
+editor.setX(1000);effect();effect()
+assert probe._desk_job is None and not results[-1]['ok'] and len(clicks)==before,results[-1]
+editor.setX(0)
+
+rotated=pane.findChild(QQuickItem,'rotatedTarget');clip=pane.findChild(QQuickItem,'rotatedClip')
+assert not inside(clip,probe._desk_point(rotated))
+point=probe._desk_target_point(rotated)
+assert inside(rotated,point) and inside(clip,point),point
+# Foreign and detached objects never replace the original bound scene.
+foreign=QQuickWindow();other=QQuickItem(foreign.contentItem());other.setSize(rotated.size())
+detached=QQuickItem();detached.setSize(rotated.size())
+for target in (other,detached):
+ try:probe._desk_target_point(target)
+ except RuntimeError:pass
+ else:raise AssertionError('Foreign target was accepted')
+ assert probe._qml_root is window
+
+# More than 200 earlier snapshot rows must not hide an unnamed visible label.
+owner=QQuickItem(window.contentItem());owner.setObjectName('fixtureLabelOwner')
+owner.setX(450);owner.setY(400);owner.setWidth(400);owner.setHeight(180)
+retained=[owner]
+for index in range(240):
+ row=QQuickItem(owner);row.setObjectName('earlier-'+str(index));row.setWidth(1);row.setHeight(1)
+ retained.append(row)
+buttons=QQmlComponent(engine)
+buttons.setData(b'import QtQuick.Controls\nButton { width:180;height:32;text:"Visa rader extra" }',QUrl())
+partial=buttons.create();assert partial is not None,buttons.errors();partial.setParentItem(owner)
+buttons.setData(b'import QtQuick.Controls\nButton { width:180;height:32;y:60;text:"Visa rader" }',QUrl())
+button=buttons.create();assert button is not None,buttons.errors();button.setParentItem(owner)
+retained.extend([partial,button,buttons]);invocations=[]
+partial.clicked.connect(lambda:invocations.append('wrong-owner'))
+button.clicked.connect(lambda:invocations.append('correct-owner'))
+QTest.qWait(30)
+assert len(probe._desk_visible_items())==200
+assert probe._desk_find_label('Visa rader') is button,'A later exact label lost to the output cap or earlier partial'
+start('', 'Visa rader');effect()
+assert results[-1]['ok'] and invocations==['correct-owner'] and button.parentItem() is owner,results[-1]
+partial.setVisible(False)
+for state in ('disabled','hidden','outside'):
+ button.setEnabled(state!='disabled');button.setVisible(state!='hidden')
+ button.setX(5000 if state=='outside' else 0)
+ before=len(clicks);start('', 'Visa rader')
+ assert probe._desk_job is None and not results[-1]['ok'] and len(clicks)==before,(state,results[-1])
+ assert invocations==['correct-owner'] and probe._qml_root is window
+
+window.close();window.deleteLater();foreign.deleteLater();app.processEvents()
+print('PASS')
+"""
+        with self.scratch() as root:
+            environment = dict(os.environ, QT_QPA_PLATFORM='offscreen',
+                QT_QUICK_BACKEND='software', QSG_RHI_BACKEND='software',
+                TEMP=str(root), TMP=str(root), XDG_CACHE_HOME=str(root / 'cache'))
+            result = subprocess.run([sys.executable, '-X', 'utf8', '-B', '-c', script],
+                cwd=PROJECT, env=environment, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stdout.strip(), 'PASS')
+
     def test_actual_offscreen_qt_terminal_shape_without_app_startup(self):
         script = r'''
 from PySide6.QtCore import QObject,QUrl
@@ -714,6 +1071,139 @@ popup.setVisible(False)
 assert value._desk_find('connectionHostReview') is None
 assert not window.isVisible()
 window.close();window.deleteLater();app.processEvents()
+print('PASS')
+'''
+        with self.scratch() as root:
+            environment = dict(os.environ, QT_QPA_PLATFORM='offscreen',
+                QT_QUICK_BACKEND='software', QSG_RHI_BACKEND='software',
+                TEMP=str(root), TMP=str(root), XDG_CACHE_HOME=str(root / 'cache'))
+            result = subprocess.run([sys.executable, '-X', 'utf8', '-B', '-c', script],
+                cwd=PROJECT, env=environment, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stdout.strip(), 'PASS')
+
+    def test_real_qt_invalid_binding_blocks_input_and_preserves_normal_miss(self):
+        script = r'''
+import json,os
+from pathlib import Path
+from unittest.mock import patch
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickItem,QQuickWindow
+from shiboken6 import delete,isValid
+from backend import desktop_operator as operator,sensitive_ui_guard
+from tests.test_desktop_operator_observation import ObservationHost,host
+
+app=QGuiApplication([])
+operator.ROOT=Path(os.environ['TEMP'])/'operator';operator.ensure_root()
+engines=[];effects=[];sequence=0
+def fixture():
+ engine=QQmlApplicationEngine();engines.append(engine)
+ engine.loadData(b'import QtQuick\nWindow { width:640;height:480;visible:false }',QUrl())
+ window=engine.rootObjects()[0];app._gg_qml_engine=engine
+ value=host(window)
+ for method in ('_desk_binding_category','_desk_content_item'):
+  setattr(value,method,getattr(ObservationHost,method).__get__(value))
+ value._external_embed=None;value._desk_timer.start=lambda:None
+ value._desk_current_cursor=lambda:(10,10)
+ value._desk_set_cursor=lambda *args:effects.append('cursor')
+ value._desk_send_click=lambda *args,**kwargs:effects.append('click')
+ value._desk_send_char=lambda *args,**kwargs:effects.append('char')
+ value._desk_send_key=lambda *args:effects.append('key')
+ value._desk_send_move=lambda *args:effects.append('move')
+ value._desk_grab_qml=lambda *args:effects.append('capture')
+ assert value._desk_binding_category()==''
+ return value,engine,window
+def command(action,**fields):
+ global sequence
+ sequence+=1
+ return operator.validate_command(dict(schema=operator.SCHEMA_COMMAND,
+     command_id='deskop-public-binding-'+str(sequence),action=action,**fields))
+def result():
+ return json.loads((operator.ROOT/operator.RESULT_NAME).read_text(encoding='utf-8'))
+def dispatch(value,action,**fields):
+ cmd=command(action,**fields)
+ operator._write_exclusive(operator.ROOT/operator.COMMAND_NAME,operator._canonical(cmd))
+ value._poll_desktop_operator()
+ row=result()
+ assert row['command_id']==cmd['command_id']
+ assert not (operator.ROOT/operator.ACTIVE_NAME).exists()
+ return row
+def rejected(row,category,engine_health='ENGINE_ROOTS_VALID'):
+ assert row['ok'] is False and row['reason_code']=='DESKTOP_BINDING_INVALID',row
+ assert row['text']=='DESKTOP_GUARD:BINDING:'+category+':'+engine_health,row
+ assert row['names']==[] and row['image']=='',row
+
+with patch.object(sensitive_ui_guard,'active',return_value=False):
+ value,engine,window=fixture()
+ row=dispatch(value,'FIND',text='missing-control')
+ assert row['ok'] and row['reason_code']=='NO_MATCH' and row['names']==[],row
+ row=dispatch(value,'CLICK',name='missing-control')
+ assert not row['ok'] and row['reason_code']=='MISS',row
+ assert effects==[]
+ # A bound item may belong to the startup engine's own window. Only that
+ # item's actual window can satisfy membership; another window cannot.
+ bound_item=QQuickItem(window.contentItem());value._qml_root=bound_item
+ assert value._desk_binding_category()==''
+ assert value._desk_window() is window
+ row=dispatch(value,'FIND',text='missing-control')
+ assert row['ok'] and row['reason_code']=='NO_MATCH' and row['names']==[],row
+ unrelated=QQuickWindow();foreign_item=QQuickItem(unrelated.contentItem())
+ value._qml_root=foreign_item
+ rejected(dispatch(value,'FIND',text='missing-control'),'ENGINE_ROOT_MISMATCH')
+ assert value._qml_root is foreign_item and effects==[]
+ value._qml_root=window
+ # The wrapper stays referenced while its real C++ root is deleted. Another
+ # engine-owned window survives, but cannot replace the bound scene or
+ # receive input. Its validity remains visible independently of root loss.
+ engine.loadData(b'import QtQuick\nWindow { width:320;height:240;visible:false }',QUrl())
+ surviving_window=engine.rootObjects()[-1];assert surviving_window is not window
+ delete(window);assert not isValid(window)
+ for action,fields in [('FIND',dict(text='missing-control')),
+                       ('CLICK',dict(name='missing-control')),
+                       ('CLICK',dict(x=30,y=30)),('TYPE',dict(text='abc',x=30,y=30)),
+                       ('KEY',dict(text='Escape')),('HOVER',dict(x=30,y=30)),
+                       ('MOVE',dict(x=30,y=30)),('SNAPSHOT',dict(visual=True))]:
+  rejected(dispatch(value,action,**fields),'ROOT_DELETED')
+ assert effects==[],effects
+ delete(engine);assert not isValid(engine) and not isValid(surviving_window)
+ rejected(dispatch(value,'FIND',text='missing-control'),'ROOT_DELETED','ENGINE_DELETED')
+ # Binding loss during an animation and between typed characters is checked
+ # before cursor movement, mouse dispatch or the next character.
+ for typing in (False,True):
+  value,engine,window=fixture();cmd=command('TYPE' if typing else 'CLICK',text='abc' if typing else '',x=30,y=30)
+  operator._write_exclusive(operator.ROOT/operator.ACTIVE_NAME,operator._canonical(cmd))
+  value._desk_job=dict(cmd=cmd,typing=typing,type_text='abc',type_index=0,
+      step=0,steps=1,sx=10,sy=10,tx=30,ty=30,shape='pointer',settle=0)
+  delete(window);value._desk_tick();value._desk_tick()
+  rejected(result(),'ROOT_DELETED','ENGINE_ROOTS_EMPTY')
+  assert value._desk_job is None and effects==[],effects
+ value,engine,window=fixture();value._qml_root=unrelated
+ rejected(dispatch(value,'FIND',text='anything'),'ENGINE_ROOT_MISMATCH')
+ assert value._qml_root is unrelated
+ value._qml_root=window
+ other_engine=QQmlApplicationEngine();delete(other_engine);app._gg_qml_engine=other_engine
+ rejected(dispatch(value,'KEY',text='Escape'),'ENGINE_DELETED','ENGINE_DELETED')
+ app._gg_qml_engine=None;detached=QQuickItem();value._qml_root=detached
+ rejected(dispatch(value,'FIND',text='anything'),'WINDOW_MISSING','ENGINE_MISSING')
+ value._qml_root=None
+ rejected(dispatch(value,'FIND',text='anything'),'ROOT_MISSING','ENGINE_MISSING')
+ app._gg_qml_engine=engine
+ with patch.object(engine,'rootObjects',side_effect=RuntimeError('PRIVATE fixture /engine/path token=fixture-only')):
+  row=dispatch(value,'FIND',text='anything')
+  rejected(row,'ROOT_MISSING','ENGINE_ROOTS_UNAVAILABLE')
+  assert 'PRIVATE' not in json.dumps(row) and 'fixture-only' not in json.dumps(row)
+ # A normal valid scene failure has a whitelisted class and stage; its
+ # private error values, paths, identities and unexpected class names vanish.
+ value,engine,window=fixture()
+ def fail(cmd):raise RuntimeError('PRIVATE fixture /secret/path token=fixture-only')
+ value._desk_start=fail
+ row=dispatch(value,'FIND',text='anything')
+ assert row['reason_code']=='DESKTOP_COMMAND_FAILED',row
+ assert row['text']=='DESKTOP_GUARD:COMMAND_START:RUNTIME_ERROR',row
+ assert 'PRIVATE' not in json.dumps(row) and 'fixture-only' not in json.dumps(row)
+ assert effects==[],effects
 print('PASS')
 '''
         with self.scratch() as root:

@@ -215,13 +215,16 @@ class FlowFacadeTests(unittest.TestCase):
             action_task_continuity=SimpleNamespace(record_action_dispatch=lambda *args: None))
         exec(compile(ast.Module(body=[method], type_ignores=[]), str(PROJECT / 'main.py'), 'exec'), namespace)
         host = SimpleNamespace(resume_flow_operation=lambda identifier: self.service.start())
+        settings_observations=[]
         bridge = SimpleNamespace(_live_mandate_store=mandates, _task_ledger=object(),
+            _settings_action_observe=lambda pending,state,*args:settings_observations.append(state),
             _resident_chat=SimpleNamespace(_surface_host=host), _append=lambda *args: None)
         with patch('backend.flow_tui.service', return_value=self.service):
             namespace['_approve_chat_native_mandate'](bridge, pending_id='fixture-pending', pending=pending,
                 approver_id='human:fixture', request=request, action_intent=intent,
                 current_manifest_sha256='0' * 64, context_reference='@current',
                 workspace_object_id='fixture-workspace', persist_action_approval=lambda: None)
+        self.assertEqual(settings_observations,['APPROVED_SCOPE','DISPATCHED'])
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
             status = self.service.status()

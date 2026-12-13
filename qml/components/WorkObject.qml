@@ -34,6 +34,7 @@ Item {
             return win.surfaceHost
         return null
     }
+    readonly property bool terminalFrames: root.hasTerminalFrames()
 
     readonly property bool syntheticFixture:
         root.provenanceClass === "SYNTHETIC_UI_FIXTURE"
@@ -52,6 +53,12 @@ Item {
             bodyFlick.contentY = 0
     }
 
+    function hasTerminalFrames() {
+        return !root.grokTui && root.surfaceHost !== null
+            && typeof root.surfaceHost.chatTerminalFrame === "function"
+            && typeof root.surfaceHost.chatTerminalSnapshot === "function"
+    }
+
     function attachTerminal() {
         if (!root.liveSurface || root.objectType !== "TERMINAL")
             return
@@ -63,6 +70,24 @@ Item {
             root.surfaceHost.startGrokTui(root.terminalId)
         else
             root.surfaceHost.startChatTerminal(root.terminalId)
+        // A host-change handler can run before dependent bindings reevaluate.
+        // Inspect this host directly so a legacy FakeHost stays a safe fallback.
+        if (root.hasTerminalFrames())
+            root.applyTerminalFrame(root.surfaceHost.chatTerminalSnapshot(root.terminalId))
+    }
+
+    function applyTerminalFrame(text) {
+        if (bodyView.text === text)
+            return
+        var start = bodyView.selectionStart
+        var end = bodyView.selectionEnd
+        var keepSelection = end > start
+            && text.slice(0, end) === bodyView.text.slice(0, end)
+        bodyView.text = text
+        if (keepSelection)
+            bodyView.select(start, end)
+        root.bodyText = text
+        root.stickBodyToEnd()
     }
 
     function sendTerminalLine() {
@@ -241,12 +266,24 @@ Item {
             function onChatTerminalOutput(identity, chunk) {
                 if (identity !== root.terminalId)
                     return
+                if (root.terminalFrames)
+                    return
                 if (root.grokTui)
                     bodyView.text = chunk
                 else
                     bodyView.text += chunk
                 root.bodyText = bodyView.text
                 root.stickBodyToEnd()
+            }
+        }
+
+        Connections {
+            target: root.terminalFrames ? root.surfaceHost : null
+            enabled: root.liveSurface && root.objectType === "TERMINAL"
+
+            function onChatTerminalFrame(identity, text) {
+                if (identity === root.terminalId)
+                    root.applyTerminalFrame(text)
             }
         }
 

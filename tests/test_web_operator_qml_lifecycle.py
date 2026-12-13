@@ -14,6 +14,9 @@ sys.path.insert(0, str(ROOT))
 
 @unittest.skipUnless(os.name == "nt", "Windows browser lifecycle integration")
 class WebOperatorQmlLifecycleTests(unittest.TestCase):
+    pane_source = None
+    workspace_source = None
+
     def test_real_dom_effects_and_late_callbacks(self):
         from backend.platform_process import run_bounded
         with tempfile.TemporaryDirectory(prefix="gg-web-qml-lifecycle-", ignore_cleanup_errors=True) as temporary:
@@ -21,6 +24,12 @@ class WebOperatorQmlLifecycleTests(unittest.TestCase):
                 "GG_DESKTOP_STATE_ROOT": str(Path(temporary) / "state"),
                 "GG_DESKTOP_DATA_ROOT": str(Path(temporary) / "data"),
                 "QT_QPA_PLATFORM": "windows", "QT_QUICK_CONTROLS_STYLE": "Basic", "PYTHONUTF8": "1"}
+            for source, variable in ((self.pane_source, "GG_WEB_PANE_SOURCE"),
+                                     (self.workspace_source, "GG_WEB_WORKSPACE_SOURCE")):
+                if source is not None:
+                    candidate = Path(temporary) / (variable + ".qml")
+                    candidate.write_bytes(source)
+                    environment[variable] = str(candidate)
             code, out, err, reason = run_bounded(
                 [sys.executable, "-X", "utf8", "-X", "faulthandler", "-B", str(Path(__file__).resolve()), "--probe"],
                 cwd=ROOT, env=environment, timeout=45, max_output_bytes=128 * 1024)
@@ -30,11 +39,38 @@ class WebOperatorQmlLifecycleTests(unittest.TestCase):
             self.assertIn("WEB_QML_LIFECYCLE_PASS", detail)
 
 
+    def test_transport_receipts_reach_cancelled_workspace_pane(self):
+        from backend.platform_process import run_bounded
+        from backend.test_artifact_budget import ArtifactBudget
+        with tempfile.TemporaryDirectory(prefix="gg-web-receipt-qml-") as temporary:
+            with ArtifactBudget(Path(temporary)) as budget:
+                environment = {"GG_WEB_QML_TEST_ROOT": str(budget.path),
+                    "GG_DESKTOP_STATE_ROOT": str(budget.path / "state"),
+                    "GG_DESKTOP_DATA_ROOT": str(budget.path / "data"),
+                    "QT_QPA_PLATFORM": "offscreen", "QT_QUICK_BACKEND": "software",
+                    "QT_QUICK_CONTROLS_STYLE": "Basic", "QML_DISABLE_DISK_CACHE": "1",
+                    "TEMP": str(budget.path), "TMP": str(budget.path), "PYTHONUTF8": "1"}
+                for source, variable in ((self.pane_source, "GG_WEB_PANE_SOURCE"),
+                                         (self.workspace_source, "GG_WEB_WORKSPACE_SOURCE")):
+                    if source is not None:
+                        path = budget.path / (variable + ".qml")
+                        path.write_bytes(source)
+                        environment[variable] = str(path)
+                code, out, err, reason = run_bounded(
+                    [sys.executable, "-X", "utf8", "-X", "faulthandler", "-B",
+                     str(Path(__file__).resolve()), "--receipt-probe"],
+                    cwd=ROOT, env=environment, timeout=30, max_output_bytes=128 * 1024)
+                detail = (out + b"\n" + err).decode("utf-8", "replace")
+                self.assertEqual(reason, "NONE", detail)
+                self.assertEqual(code, 0, detail)
+                self.assertIn("WEB_QML_RECEIPTS_PASS", detail)
+
+
 def probe():
     import time
     from backend.native_webview import initialize_native_webview
     initialize_native_webview()
-    from PySide6.QtCore import QObject, Property, QUrl, Slot
+    from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
     from PySide6.QtQml import QQmlComponent, QQmlEngine
     from PySide6.QtQuick import QQuickItem
     from PySide6.QtWidgets import QApplication
@@ -46,13 +82,23 @@ def probe():
     engine.warnings.connect(lambda rows: warnings.extend(row.toString() for row in rows))
 
     class Bridge(QObject):
+        chatTerminalOutput = Signal(str, str)
         nativeWebViewReady = Property(bool, lambda self: False, constant=True)
+        @Slot(str, result=bool)
+        def startChatTerminal(self, terminal_id):
+            return True  # No terminal or provider exists in this browser fixture.
         @Slot(result=str)
         def webProfilePath(self):
             return str(folder / "profile")
         @Slot(result=str)
         def webOperatorViewPath(self):
             return str(folder / "view.png")
+        @Slot(str, result=str)
+        def webOperatorReport(self, payload):
+            value = json.loads(payload)
+            self.reported = value
+            return json.dumps({"schema": "gg.web-operator-receipt.v1", "command_id": value["command_id"],
+                               "state": "UNCERTAIN", "completion_uncertain": True})
 
     bridge = Bridge()
     component = QQmlComponent(engine)
@@ -67,6 +113,7 @@ Window {
     property var surfaceHost: null
     property alias browser: dom
     property alias proxy: testEngine
+    property var pane: null
     property bool documentReady: false
     property int lateGrabSaves: 0
     function setDeskCursor(item, x, y, shape) {}
@@ -120,7 +167,6 @@ Window {
             if(testEngine.deferred.length>0)restart()
         }
     }
-    WebPane { id: pane; anchors.fill: parent; adoptedEngine: testEngine }
 }'''.replace("COMPONENTS", QUrl.fromLocalFile(str(ROOT / "qml/components")).toString())
     component.setData(source.encode(), QUrl.fromLocalFile(str(folder / "fixture.qml")))
 
@@ -139,12 +185,21 @@ Window {
     wait(lambda: component.status() != QQmlComponent.Status.Loading)
     window = component.createWithInitialProperties({"surfaceHost": bridge})
     assert window is not None, [error.toString() for error in component.errors()]
-    pane = window.findChild(QQuickItem, "webPane")
-    js_pane = engine.newQObject(pane)
     js_window = engine.newQObject(window)
     proxy = window.property("proxy")
+    pane_component = QQmlComponent(engine)
+    pane_source = Path(os.environ.get("GG_WEB_PANE_SOURCE", ROOT / "qml/components/WebPane.qml"))
+    pane_component.setData(pane_source.read_bytes(), QUrl.fromLocalFile(str(ROOT / "qml/components/WebPane.qml")))
+    wait(lambda: pane_component.status() != QQmlComponent.Status.Loading)
+    pane = pane_component.createWithInitialProperties({"adoptedEngine": proxy})
+    assert pane is not None, [row.toString() for row in pane_component.errors()]
+    pane.setParentItem(window.contentItem())
+    pane.setWidth(window.width())
+    pane.setHeight(window.height())
+    window.setProperty("pane", pane)
+    js_pane = engine.newQObject(pane)
     js_dom = js_window.property("browser")
-    engine.evaluate("var __results={};var __domValue;")
+    engine.evaluate("var __results={};var __domValue;var __receiptOverride='';")
 
     html = '''<!doctype html><title>Local lifecycle fixture</title>
 <form id="form"><button id="go" type="submit">Go</button></form>
@@ -184,7 +239,7 @@ q.addEventListener('input',()=>inputCount++);window.ready=true;</script>'''
         command = {"action": action, "command_id": "fixture-" + str(counter),
                    "expires_at": time.time() + 10, **values}
         fn = engine.evaluate("(function(pane,command,key){__results[key]=null;"
-            "pane.playOperator(command,function(result){__results[key]=result;});})")
+            "pane.playOperator(command,function(result){__results[key]=result;return __receiptOverride;});})")
         result = fn.call([js_pane, engine.toScriptValue(command), engine.toScriptValue(key)])
         assert not result.isError(), result.toString()
         return command
@@ -277,6 +332,7 @@ q.addEventListener('input',()=>inputCount++);window.ready=true;</script>'''
         proxy.setProperty("holdMatch", "")
         window_call("releaseScript")
         assert done("new-document")["reason"] == "DOCUMENT_CHANGED"
+        assert done("new-document")["completion_uncertain"] is False
         assert evaluate("goCount") == 0
 
         proxy.setProperty("navigateAfterLocate", True)
@@ -294,6 +350,35 @@ q.addEventListener('input',()=>inputCount++);window.ready=true;</script>'''
         window_call("releaseGrab")
         pump(.1)
         assert window.property("lateGrabSaves") == 0 and result("after-grab")["ok"]
+
+        # The same transport receipt wins over a locally successful callback:
+        # the host may already have expired the claim while its reply was lost.
+        reset_document()
+        final = start("CLICK", "transport-uncertain", selector="#go")
+        engine.globalObject().setProperty("__receiptOverride", engine.toScriptValue(json.dumps({
+            "command_id": final["command_id"], "state": "UNCERTAIN", "reason_code": "OPERATOR_TIMEOUT",
+            "completion_uncertain": True})))
+        assert done("transport-uncertain")["ok"]
+        assert evaluate("goCount") == 1
+        assert "OSÄKERT" in pane.property("operatorLabel")
+
+        workspace_component = QQmlComponent(engine)
+        workspace_source = Path(os.environ.get("GG_WEB_WORKSPACE_SOURCE", ROOT / "qml/components/WorkspaceSurface.qml"))
+        workspace_component.setData(workspace_source.read_bytes(), QUrl.fromLocalFile(str(ROOT / "qml/components/WorkspaceSurface.qml")))
+        wait(lambda: workspace_component.status() != QQmlComponent.Status.Loading)
+        workspace = workspace_component.create()
+        assert workspace is not None, [row.toString() for row in workspace_component.errors()]
+        workspace.setVisible(False)
+        workspace.setParentItem(window.contentItem())
+        workspace.setProperty("_webOpCurrent", {"command_id": "webop-own-workspace", "action": "CLICK"})
+        js_workspace = engine.newQObject(workspace)
+        arguments = [{"command_id": "webop-own-workspace", "action": "CLICK"}, False, "SCRIPT_TIMEOUT", "", "", "", [], "", True]
+        reply = js_workspace.property("reportWebOperator").callWithInstance(js_workspace,
+            [engine.toScriptValue(value) for value in arguments])
+        assert not reply.isError(), reply.toString()
+        receipt = json.loads(reply.toString())
+        assert receipt["command_id"] == "webop-own-workspace" and receipt["state"] == "UNCERTAIN"
+        assert bridge.reported["completion_uncertain"] is True
         assert not warnings, warnings
         print("WEB_QML_LIFECYCLE_PASS click-once, submit-once, serial-typing, late-callback, document-change, late-grab", flush=True)
     finally:
@@ -302,8 +387,247 @@ q.addEventListener('input',()=>inputCount++);window.ready=true;</script>'''
         delete(engine)
 
 
+def receipt_probe():
+    import ast
+    import time
+    from unittest.mock import patch
+    from backend import web_operator as op
+    from PySide6.QtCore import QObject, QUrl, Signal, Slot
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtQuick import QQuickItem, QQuickWindow
+
+    # Real host slots, without starting a host, provider, or terminal.
+    tree = ast.parse((ROOT / "backend/chat_surface_host.py").read_text(encoding="utf-8"))
+    host = next(row for row in tree.body if isinstance(row, ast.ClassDef) and row.name == "ChatSurfaceHost")
+    methods = [row for row in host.body if isinstance(row, ast.FunctionDef)
+               and row.name in {"webOperatorReport", "webOperatorReceipt"}]
+    for method in methods:
+        method.decorator_list = []
+    slots = {"json": json}
+    exec(compile(ast.Module(body=methods, type_ignores=[]), "host-receipt-slots", "exec"), slots)
+
+    class Bridge(QObject):
+        webOperatorCancelled = Signal(str, str)
+        def __init__(self):
+            super().__init__()
+            self.reports = 0
+        def _reload_web_operator(self):
+            return op
+        @Slot(str, result=str)
+        def webOperatorReport(self, payload):
+            self.reports += 1
+            return slots["webOperatorReport"](self, payload)
+        @Slot(str, result=str)
+        def webOperatorReceipt(self, command_id):
+            return slots["webOperatorReceipt"](self, command_id)
+        @Slot(result=str)
+        def webProfilePath(self):
+            return str(folder / "profile")
+
+    app = QApplication([])
+    engine = QQmlEngine()
+    folder = Path(os.environ["GG_WEB_QML_TEST_ROOT"])
+    bridge = Bridge()
+    fixture = QQmlComponent(engine)
+    fixture.setData(b"""import QtQuick; import QtQuick.Window
+Window {
+    visible: false
+    property var surfaceHost: null
+    property alias proxy: deferredEngine
+    QtObject {
+        id: deferredEngine
+        property url url: ""
+        property var held: []
+        function runJavaScript(script, callback) { held.push({script:script,callback:callback}) }
+    }
+}""",
+                    QUrl.fromLocalFile(str(folder / "receipt-fixture.qml")))
+    window = fixture.createWithInitialProperties({"surfaceHost": bridge})
+    assert window is not None, [row.toString() for row in fixture.errors()]
+
+    components = []
+    def component(variable, filename):
+        item = QQmlComponent(engine)
+        components.append(item)
+        path = Path(os.environ.get(variable, ROOT / "qml/components" / filename))
+        item.setData(path.read_bytes(), QUrl.fromLocalFile(str(ROOT / "qml/components" / filename)))
+        until = time.monotonic() + 8
+        while item.status() == QQmlComponent.Status.Loading and time.monotonic() < until:
+            app.processEvents()
+            time.sleep(.001)
+        result = item.createWithInitialProperties({"parent": window.contentItem()})
+        assert result is not None, [row.toString() for row in item.errors()]
+        return result
+
+    workspace = component("GG_WEB_WORKSPACE_SOURCE", "WorkspaceSurface.qml")
+    pane = component("GG_WEB_PANE_SOURCE", "WebPane.qml")
+    workspace.setProperty("liveWebPane", pane)
+    pane.setProperty("adoptedEngine", window.property("proxy"))
+    js_workspace, js_pane = engine.newQObject(workspace), engine.newQObject(pane)
+    engine.globalObject().setProperty("workspace", js_workspace)
+    engine.globalObject().setProperty("pane", js_pane)
+
+    def evaluate(script):
+        result = engine.evaluate(script)
+        assert not result.isError(), result.toString()
+        return result
+
+    def invoke(name, *values):
+        result = js_workspace.property(name).callWithInstance(js_workspace,
+            [engine.toScriptValue(value) for value in values])
+        assert not result.isError(), result.toString()
+        return result
+
+    counter = 0
+    def command(action="CLICK"):
+        nonlocal counter
+        counter += 1
+        value = op.validate_command({"schema": op.SCHEMA_COMMAND, "command_id": "webop-own-receipt-" + str(counter),
+            "action": action, "selector": "#own-local", "expires_at": time.time() + 60})
+        op.ensure_root()
+        op._replace_record(op.ROOT / op.COMMAND_NAME, value)
+        return op.take_command(owner="own-receipt-fixture")
+
+    def arm(value):
+        # Run the production dispatcher, guard, report, and pane completion.
+        # The fake page engine queues all scripts: no browser or input effect.
+        value = {**value, "expires_at": time.time() + 60}
+        workspace.setProperty("_webOpCurrent", value)
+        invoke("runWebOperator", json.dumps(value))
+        assert pane.property("operatorBusy") and not pane.property("_mutationSubmitted")
+
+    def finish(ok, reason, url="about:blank"):
+        result = js_pane.property("_finish").callWithInstance(js_pane,
+            [engine.toScriptValue(value) for value in (ok, reason, url, "", "", [])])
+        assert not result.isError(), result.toString()
+
+    def flush_deferred():
+        until = time.monotonic() + .03
+        while time.monotonic() < until:
+            app.processEvents()
+            time.sleep(.001)
+
+    with patch.object(op, "ROOT", folder / "transport"):
+        try:
+            first = command()
+            arm(first)
+            # Backend is terminal before the cancellation reaches real QML.
+            active = op._read_record(op.ROOT / op.ACTIVE_NAME)
+            op._replace_record(op.ROOT / op.ACTIVE_NAME, {**active, "expires_at": time.time() - 1})
+            terminal = op.command_receipt(first["command_id"])
+            assert terminal["state"] == "UNCERTAIN" and terminal["completion_uncertain"] is True
+            # Expired local deadline forces recursive cancel/report in the guard.
+            evaluate("pane._opCmd.expires_at=1;workspace._webOpCurrent.expires_at=1")
+            bridge.webOperatorCancelled.emit(first["command_id"], "OPERATOR_TIMEOUT")
+            assert "OSÄKERT" in pane.property("operatorLabel"), pane.property("operatorLabel")
+            assert "OPERATOR_TIMEOUT" in pane.property("operatorLabel")
+            assert op.command_receipt(first["command_id"]) == terminal
+
+            next_command = command()
+            workspace.setProperty("_webOpCurrent", next_command)
+            epoch, reports = workspace.property("_webOpEpoch"), bridge.reports
+            stale = json.loads(invoke("reportWebOperator", first, True, "LATE", "", "", "", []).toString())
+            assert stale["state"] == "UNCERTAIN" and stale["command_id"] == first["command_id"]
+            assert workspace.property("_webOpCurrent")["command_id"] == next_command["command_id"]
+            assert workspace.property("_webOpEpoch") == epoch and bridge.reports == reports
+            assert op._read_record(op.ROOT / op.ACTIVE_NAME)["command_id"] == next_command["command_id"]
+            # A stale epoch reads the old receipt without running the callback.
+            engine.globalObject().setProperty("oldCommand", engine.toScriptValue(first))
+            evaluate("workspace._webOpCurrent=oldCommand;var staleGuard=workspace._webGuard(oldCommand,function(){throw Error('STALE_CALLBACK_RAN')});workspace._webOpEpoch++")
+            workspace.setProperty("_webOpCurrent", next_command)
+            assert json.loads(evaluate("staleGuard({})").toString())["command_id"] == first["command_id"]
+            assert workspace.property("_webOpCurrent")["command_id"] == next_command["command_id"]
+            assert bridge.reports == reports
+
+            arm(next_command)
+            finish(True, "CLICKED")
+            assert "AVSLUTAT" in pane.property("operatorLabel"), pane.property("operatorLabel")
+            assert op.command_receipt(next_command["command_id"])["state"] == "COMPLETED"
+
+            tab_error = command("TAB_NEW")
+            arm(tab_error)
+            finish(False, "MISS")
+            error_receipt = op.command_receipt(tab_error["command_id"])
+            assert error_receipt["state"] == "COMPLETED" and error_receipt["ok"] is False
+            assert pane.property("operatorLabel") == "WEB · AVSLUTAT · MISS"
+
+            tab_success = command("TAB_NEW")
+            arm(tab_success)
+            # An empty local href exercises the real deferred completion without
+            # creating a tab or starting a browser in this receipt-only fixture.
+            finish(True, "CLICKED", "")
+            assert op.command_receipt(tab_success["command_id"])["state"] == "RECEIVED"
+            assert "MOTTAGET" in pane.property("operatorLabel"), pane.property("operatorLabel")
+            flush_deferred()
+            tab_receipt = op.command_receipt(tab_success["command_id"])
+            assert tab_receipt["state"] == "COMPLETED" and tab_receipt["ok"] is True
+            assert pane.property("operatorLabel") == "WEB · AVSLUTAT · TAB_OPENED"
+
+            tab_timeout = command("TAB_NEW")
+            arm(tab_timeout)
+            finish(True, "CLICKED", "")
+            assert "MOTTAGET" in pane.property("operatorLabel")
+            evaluate("workspace._webOpCurrent.expires_at=1;pane._opCmd.expires_at=1")
+            active = op._read_record(op.ROOT / op.ACTIVE_NAME)
+            op._replace_record(op.ROOT / op.ACTIVE_NAME, {**active, "expires_at": time.time() - 1})
+            flush_deferred()
+            timeout_receipt = op.command_receipt(tab_timeout["command_id"])
+            assert timeout_receipt["state"] == "UNCERTAIN" and timeout_receipt["automatic_replay"] is False
+            assert pane.property("operatorLabel") == "WEB · OSÄKERT · OPERATOR_TIMEOUT"
+
+            replaced_tab = command("TAB_NEW")
+            arm(replaced_tab)
+            finish(True, "CLICKED", "")
+            assert op.cancel(replaced_tab["command_id"], "OPERATOR_REPLACED")
+            replacement = command()
+            arm(replacement)
+            replacement_label = pane.property("operatorLabel")
+            reports = bridge.reports
+            flush_deferred()
+            assert bridge.reports == reports and pane.property("operatorBusy")
+            assert workspace.property("_webOpCurrent")["command_id"] == replacement["command_id"]
+            assert op._read_record(op.ROOT / op.ACTIVE_NAME)["command_id"] == replacement["command_id"]
+            apply_receipt = js_pane.property("applyOperatorReceipt")
+            old_receipt = json.dumps(tab_receipt)
+            for busy in (True, False):
+                if not busy:
+                    finish(True, "CLICKED")
+                    replacement_label = pane.property("operatorLabel")
+                result = apply_receipt.callWithInstance(js_pane, [engine.toScriptValue(value)
+                    for value in (tab_success["command_id"], old_receipt, "STALE_TAB")])
+                assert not result.isError(), result.toString()
+                assert pane.property("operatorLabel") == replacement_label
+
+            unknown = {**first, "command_id": "webop-own-no-facts", "expires_at": 1}
+            arm(unknown)
+            workspace.setProperty("_webOpCurrent", {})
+            finish(True, "LOCAL_SUCCESS")
+            assert "OSÄKERT" in pane.property("operatorLabel"), pane.property("operatorLabel")
+            arm(first)
+            workspace.setProperty("_webOpCurrent", {})
+            with patch.object(op, "command_receipt", side_effect=OSError("own receipt read failure")):
+                finish(True, "LOCAL_SUCCESS")
+            assert "OSÄKERT" in pane.property("operatorLabel") and "RECEIPT_UNAVAILABLE" in pane.property("operatorLabel")
+
+            for raw in ("", "malformed", json.dumps({"command_id": next_command["command_id"], "state": "COMPLETED", "reason_code": "OTHER"})):
+                arm(first)
+                engine.globalObject().setProperty("badReceipt", engine.toScriptValue(raw))
+                evaluate("pane._opDone=function(){return badReceipt}")
+                finish(True, "LOCAL_SUCCESS")
+                assert "OSÄKERT" in pane.property("operatorLabel"), pane.property("operatorLabel")
+                assert "OTHER" not in pane.property("operatorLabel")
+            print("WEB_QML_RECEIPTS_PASS terminal-timeout, recursive-cancel, stale-report, stale-guard, success, deferred-tab-success, tab-error, deferred-tab-timeout, stale-tab-receipt, no-facts, read-failure, malformed", flush=True)
+        finally:
+            from shiboken6 import delete
+            window.close()
+            delete(engine)
+
+
 if __name__ == "__main__":
-    if "--probe" in sys.argv:
+    if "--receipt-probe" in sys.argv:
+        receipt_probe()
+    elif "--probe" in sys.argv:
         probe()
     else:
         unittest.main()

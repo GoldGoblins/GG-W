@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,20 +15,19 @@ if str(PROJECT) not in sys.path:
     sys.path.insert(0, str(PROJECT))
 
 from backend import desktop_operator as op
+from backend.test_artifact_budget import ArtifactBudget
 
 
 class DesktopOperatorTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory(
+        resources = ExitStack()
+        self.addCleanup(resources.close)
+        scratch = resources.enter_context(tempfile.TemporaryDirectory(
             prefix="gg-desk-op-",
             dir=None if os.name == "nt" else Path("/run/user") / str(os.getuid()),
-        )
-        self.saved = op.ROOT
-        op.ROOT = Path(self.tmp.name)
-
-    def tearDown(self) -> None:
-        op.ROOT = self.saved
-        self.tmp.cleanup()
+        ))
+        budget = resources.enter_context(ArtifactBudget(Path(scratch)))
+        resources.enter_context(patch.object(op, "ROOT", budget.path))
 
     def test_click_named_is_yellow(self) -> None:
         cmd = op.make_command("CLICK", name="workspaceSpawnInstanceButton")
@@ -69,9 +69,41 @@ class DesktopOperatorTests(unittest.TestCase):
         command = op.make_command("SNAPSHOT", visual=True)
         with patch("backend.sensitive_ui_guard.active", return_value=False):
             observed = op.make_result(command, ok=True, reason_code="OBSERVED")
+            view.write_bytes(b"fresh capture")
             captured = op.make_result(command, ok=True, reason_code="SNAPSHOT", image=str(view))
         self.assertEqual(observed["image"], "")
         self.assertEqual(captured["image"], str(view))
+
+    def test_semantic_find_and_failed_input_do_not_attach_previous_capture(self) -> None:
+        view = op.ROOT / op.VIEW_NAME
+        view.write_bytes(b"previous capture")
+        with patch("backend.sensitive_ui_guard.active", return_value=False):
+            found = op.make_result(op.make_command("FIND", text="settings"),
+                                   ok=True, reason_code="FOUND")
+            failed = op.make_result(op.make_command("CLICK", name="settings"),
+                                    ok=False, reason_code="DESKTOP_COMMAND_FAILED")
+        self.assertEqual(found["image"], "")
+        self.assertEqual(failed["image"], "")
+
+    def test_successful_input_does_not_attach_a_previous_capture(self) -> None:
+        view = op.ROOT / op.VIEW_NAME
+        view.write_bytes(b"previous capture")
+        os.utime(view, (1, 1))
+        actions = (
+            ("CLICK", {"name": "settings"}, "CLICKED"),
+            ("KEY", {"text": "Enter"}, "KEY_SENT"),
+            ("TYPE", {"text": "hello"}, "TYPED"),
+            ("MOVE", {"x": 4, "y": 8}, "MOVED"),
+            ("HOVER", {"name": "settings"}, "HOVERED"),
+        )
+        for action, arguments, reason in actions:
+            with self.subTest(action=action):
+                command = op.make_command(action, **arguments)
+                result = op.make_result(command, ok=True, reason_code=reason)
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["command_id"], command["command_id"])
+                self.assertEqual(result["reason_code"], reason)
+                self.assertEqual(result["image"], "")
 
     def test_watcher_never_sees_incomplete_command(self) -> None:
         command=op.make_command("SNAPSHOT")

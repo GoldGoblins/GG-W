@@ -296,13 +296,14 @@ def list_for_ui(
             n = int(row.get("n") or 0)
         except (TypeError, ValueError):
             n = 0
-        engine = str(row.get("engine") or ENGINE_GROK_TUI)
+        engine = str(row.get("engine") or "UNKNOWN")
         label = ENGINE_LABEL.get(engine, engine.replace("_", " "))
         rows.append(
             {
                 "n": n,
                 "session_id": sid,
                 "engine": engine,
+                "mode": str(row.get("mode") or "UNKNOWN"),
                 "label": "session " + str(n) + "  ·  " + label,
                 "current": sid == current,
                 "memory": MEMORY,

@@ -1,0 +1,597 @@
+{
+  "schema": "gg.game-engine.relations-lab.v1",
+  "status": "PASS",
+  "source_version": "relations-lab-v1, application patch 043",
+  "seed": 20261203,
+  "side": 128,
+  "depth": 5,
+  "trials": 6,
+  "cases": [
+    {
+      "status": "PASS",
+      "noise_fraction": 0,
+      "side": 128,
+      "positions_per_layer": 2097152,
+      "construction": "direct shared generation rules",
+      "explicit_input_ms": 1.2747,
+      "noise_generation_ms": 0,
+      "construction_ms": 0.6005,
+      "input_storage": {
+        "nodes": 98,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 16,
+        "branch_nodes": 80,
+        "intern_entries": 96,
+        "apply_memo_entries": 0,
+        "count_memo_entries": 0,
+        "memo_entries": 0,
+        "visits": 0,
+        "cache_hits": 0,
+        "apply_visits": 0,
+        "apply_cache_hits": 0,
+        "apply_identity_hits": 0,
+        "count_visits": 0,
+        "count_cache_hits": 0,
+        "intern_hits": 0,
+        "retained_bytes": 17269,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 3920,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "pre_edit_storage": {
+        "nodes": 344,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 80,
+        "branch_nodes": 262,
+        "intern_entries": 342,
+        "apply_memo_entries": 246,
+        "count_memo_entries": 123,
+        "memo_entries": 369,
+        "visits": 2199,
+        "cache_hits": 1830,
+        "apply_visits": 1470,
+        "apply_cache_hits": 1224,
+        "apply_identity_hits": 0,
+        "count_visits": 729,
+        "count_cache_hits": 606,
+        "intern_hits": 0,
+        "retained_bytes": 91173,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 13760,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "storage": {
+        "nodes": 762,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 148,
+        "branch_nodes": 612,
+        "intern_entries": 760,
+        "apply_memo_entries": 246,
+        "count_memo_entries": 123,
+        "memo_entries": 369,
+        "visits": 2199,
+        "cache_hits": 1830,
+        "apply_visits": 1470,
+        "apply_cache_hits": 1224,
+        "apply_identity_hits": 0,
+        "count_visits": 729,
+        "count_cache_hits": 606,
+        "intern_hits": 2,
+        "retained_bytes": 160221,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 30480,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "bitpacked_retained_bytes": 1311776,
+      "cold_boolean_ms": {
+        "dag": 0.9831,
+        "bitpacked": 0.1363
+      },
+      "warm_boolean_ms": {
+        "dag": {
+          "median": 0.0033,
+          "min": 0.0025,
+          "max": 0.0113
+        },
+        "bitpacked": {
+          "median": 0.0268,
+          "min": 0.0264,
+          "max": 0.1745
+        },
+        "bitpacked_whole_result_cache": {
+          "median": 0.0003,
+          "min": 0.0002,
+          "max": 0.0007
+        }
+      },
+      "count_ms": {
+        "dag": 0.224,
+        "bitpacked": 0.1098
+      },
+      "occupied_in_xor": 1052928,
+      "cpu_query_ms": {
+        "dag_scalar": 275.6423,
+        "bitpacked_vectorized": 2.785
+      },
+      "edits_ms": {
+        "dag": 1.0877,
+        "bitpacked": 0.2534
+      },
+      "edits": 128,
+      "queries_checked": 65536,
+      "voxel_bits_checked": 12582912,
+      "mismatches": 0
+    },
+    {
+      "status": "PASS",
+      "noise_fraction": 0.001,
+      "side": 128,
+      "positions_per_layer": 2097152,
+      "construction": "encode independent bitpacked input",
+      "explicit_input_ms": 1.0556,
+      "noise_generation_ms": 0.4444,
+      "construction_ms": 27.3551,
+      "input_storage": {
+        "nodes": 5270,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 1153,
+        "branch_nodes": 4115,
+        "intern_entries": 5268,
+        "apply_memo_entries": 0,
+        "count_memo_entries": 0,
+        "memo_entries": 0,
+        "visits": 0,
+        "cache_hits": 0,
+        "apply_visits": 0,
+        "apply_cache_hits": 0,
+        "apply_identity_hits": 0,
+        "count_visits": 0,
+        "count_cache_hits": 0,
+        "intern_hits": 69630,
+        "retained_bytes": 882241,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 210800,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "pre_edit_storage": {
+        "nodes": 13758,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 4228,
+        "branch_nodes": 9528,
+        "intern_entries": 13756,
+        "apply_memo_entries": 11682,
+        "count_memo_entries": 5088,
+        "memo_entries": 16770,
+        "visits": 76999,
+        "cache_hits": 60229,
+        "apply_visits": 51550,
+        "apply_cache_hits": 39868,
+        "apply_identity_hits": 0,
+        "count_visits": 25449,
+        "count_cache_hits": 20361,
+        "intern_hits": 72824,
+        "retained_bytes": 3792061,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 550320,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "storage": {
+        "nodes": 14091,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 4249,
+        "branch_nodes": 9840,
+        "intern_entries": 14089,
+        "apply_memo_entries": 11682,
+        "count_memo_entries": 5088,
+        "memo_entries": 16770,
+        "visits": 76999,
+        "cache_hits": 60229,
+        "apply_visits": 51550,
+        "apply_cache_hits": 39868,
+        "apply_identity_hits": 0,
+        "count_visits": 25449,
+        "count_cache_hits": 20361,
+        "intern_hits": 72869,
+        "retained_bytes": 3837085,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 563640,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "bitpacked_retained_bytes": 1311776,
+      "cold_boolean_ms": {
+        "dag": 34.4203,
+        "bitpacked": 0.1192
+      },
+      "warm_boolean_ms": {
+        "dag": {
+          "median": 0.00285,
+          "min": 0.0026,
+          "max": 0.0097
+        },
+        "bitpacked": {
+          "median": 0.02805,
+          "min": 0.0268,
+          "max": 0.1436
+        },
+        "bitpacked_whole_result_cache": {
+          "median": 0.0003,
+          "min": 0.0002,
+          "max": 0.0004
+        }
+      },
+      "count_ms": {
+        "dag": 7.2372,
+        "bitpacked": 0.0852
+      },
+      "occupied_in_xor": 1053006,
+      "cpu_query_ms": {
+        "dag_scalar": 277.5519,
+        "bitpacked_vectorized": 2.6006
+      },
+      "edits_ms": {
+        "dag": 1.3071,
+        "bitpacked": 0.2331
+      },
+      "edits": 128,
+      "queries_checked": 65536,
+      "voxel_bits_checked": 12582912,
+      "mismatches": 0
+    },
+    {
+      "status": "PASS",
+      "noise_fraction": 0.01,
+      "side": 128,
+      "positions_per_layer": 2097152,
+      "construction": "encode independent bitpacked input",
+      "explicit_input_ms": 1.0802,
+      "noise_generation_ms": 1.2587,
+      "construction_ms": 31.7838,
+      "input_storage": {
+        "nodes": 18525,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 9195,
+        "branch_nodes": 9328,
+        "intern_entries": 18523,
+        "apply_memo_entries": 0,
+        "count_memo_entries": 0,
+        "memo_entries": 0,
+        "visits": 0,
+        "cache_hits": 0,
+        "apply_visits": 0,
+        "apply_cache_hits": 0,
+        "apply_identity_hits": 0,
+        "count_visits": 0,
+        "count_cache_hits": 0,
+        "intern_hits": 56375,
+        "retained_bytes": 2635073,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 741000,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "pre_edit_storage": {
+        "nodes": 47517,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 28826,
+        "branch_nodes": 18689,
+        "intern_entries": 47515,
+        "apply_memo_entries": 40722,
+        "count_memo_entries": 18177,
+        "memo_entries": 58899,
+        "visits": 112359,
+        "cache_hits": 53460,
+        "apply_visits": 74910,
+        "apply_cache_hits": 34188,
+        "apply_identity_hits": 0,
+        "count_visits": 37449,
+        "count_cache_hits": 19272,
+        "intern_hits": 68105,
+        "retained_bytes": 11641665,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 1900680,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "storage": {
+        "nodes": 47871,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 28865,
+        "branch_nodes": 19004,
+        "intern_entries": 47869,
+        "apply_memo_entries": 40722,
+        "count_memo_entries": 18177,
+        "memo_entries": 58899,
+        "visits": 112359,
+        "cache_hits": 53460,
+        "apply_visits": 74910,
+        "apply_cache_hits": 34188,
+        "apply_identity_hits": 0,
+        "count_visits": 37449,
+        "count_cache_hits": 19272,
+        "intern_hits": 68129,
+        "retained_bytes": 11688261,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 1914840,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "bitpacked_retained_bytes": 1311776,
+      "cold_boolean_ms": {
+        "dag": 66.7946,
+        "bitpacked": 0.1499
+      },
+      "warm_boolean_ms": {
+        "dag": {
+          "median": 0.00295,
+          "min": 0.0022,
+          "max": 0.0095
+        },
+        "bitpacked": {
+          "median": 0.0313,
+          "min": 0.0311,
+          "max": 0.1322
+        },
+        "bitpacked_whole_result_cache": {
+          "median": 0.0002,
+          "min": 0.0001,
+          "max": 0.0007
+        }
+      },
+      "count_ms": {
+        "dag": 11.3141,
+        "bitpacked": 0.0854
+      },
+      "occupied_in_xor": 1052844,
+      "cpu_query_ms": {
+        "dag_scalar": 286.1887,
+        "bitpacked_vectorized": 2.8471
+      },
+      "edits_ms": {
+        "dag": 1.1082,
+        "bitpacked": 0.2502
+      },
+      "edits": 128,
+      "queries_checked": 65536,
+      "voxel_bits_checked": 12582912,
+      "mismatches": 0
+    },
+    {
+      "status": "PASS",
+      "noise_fraction": 1,
+      "side": 128,
+      "positions_per_layer": 2097152,
+      "construction": "encode independent bitpacked input",
+      "explicit_input_ms": 0.8787,
+      "noise_generation_ms": 0.2029,
+      "construction_ms": 41.0786,
+      "input_storage": {
+        "nodes": 74900,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 65536,
+        "branch_nodes": 9362,
+        "intern_entries": 74898,
+        "apply_memo_entries": 0,
+        "count_memo_entries": 0,
+        "memo_entries": 0,
+        "visits": 0,
+        "cache_hits": 0,
+        "apply_visits": 0,
+        "apply_cache_hits": 0,
+        "apply_identity_hits": 0,
+        "count_visits": 0,
+        "count_cache_hits": 0,
+        "intern_hits": 0,
+        "retained_bytes": 9039425,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 2996000,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "pre_edit_storage": {
+        "nodes": 149798,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 131072,
+        "branch_nodes": 18724,
+        "intern_entries": 149796,
+        "apply_memo_entries": 74898,
+        "count_memo_entries": 37449,
+        "memo_entries": 112347,
+        "visits": 112359,
+        "cache_hits": 12,
+        "apply_visits": 74910,
+        "apply_cache_hits": 12,
+        "apply_identity_hits": 0,
+        "count_visits": 37449,
+        "count_cache_hits": 0,
+        "intern_hits": 0,
+        "retained_bytes": 27459113,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 5991920,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "storage": {
+        "nodes": 150218,
+        "max_nodes": 750000,
+        "constant_nodes": 2,
+        "leaf_nodes": 131142,
+        "branch_nodes": 19074,
+        "intern_entries": 150216,
+        "apply_memo_entries": 74898,
+        "count_memo_entries": 37449,
+        "memo_entries": 112347,
+        "visits": 112359,
+        "cache_hits": 12,
+        "apply_visits": 74910,
+        "apply_cache_hits": 12,
+        "apply_identity_hits": 0,
+        "count_visits": 37449,
+        "count_cache_hits": 0,
+        "intern_hits": 0,
+        "retained_bytes": 27512577,
+        "retained_bytes_kind": "recursive_sys_getsizeof_estimate_not_process_peak",
+        "wire_bytes": 6008720,
+        "wire_bytes_kind": "export_nodes_u32x10_payload_only",
+        "wire_bytes_excludes": "root IDs, depths, byte-order metadata and transport"
+      },
+      "bitpacked_retained_bytes": 1311776,
+      "cold_boolean_ms": {
+        "dag": 91.8499,
+        "bitpacked": 0.1161
+      },
+      "warm_boolean_ms": {
+        "dag": {
+          "median": 0.00295,
+          "min": 0.0024,
+          "max": 0.011
+        },
+        "bitpacked": {
+          "median": 0.0274,
+          "min": 0.0271,
+          "max": 0.093
+        },
+        "bitpacked_whole_result_cache": {
+          "median": 0.0003,
+          "min": 0.0002,
+          "max": 0.0005
+        }
+      },
+      "count_ms": {
+        "dag": 12.4484,
+        "bitpacked": 0.0883
+      },
+      "occupied_in_xor": 1049174,
+      "cpu_query_ms": {
+        "dag_scalar": 294.0733,
+        "bitpacked_vectorized": 2.5033
+      },
+      "edits_ms": {
+        "dag": 1.1675,
+        "bitpacked": 0.2475
+      },
+      "edits": 128,
+      "queries_checked": 65536,
+      "voxel_bits_checked": 12582912,
+      "mismatches": 0
+    }
+  ],
+  "cpu_backend": "Python DAG and NumPy uint64 bitpacked arrays",
+  "energy": "NOT_MEASURED",
+  "gpu_queries": {
+    "schema": "gg.game-engine.relations-query.v1",
+    "status": "PASS",
+    "energy": "NOT_MEASURED",
+    "adapter": {
+      "vendor": "amd",
+      "architecture": "rdna-2",
+      "fallback": false
+    },
+    "depth": 5,
+    "count": 65536,
+    "rounds": 256,
+    "trials": 6,
+    "dagPayloadBytes": 30480,
+    "bitpackedPayloadBytes": 262144,
+    "proceduralPayloadBytes": 128,
+    "dagPayloadScope": "whole retained arena for all layers and edit history",
+    "bitpackedPayloadScope": "only the queried XOR layer",
+    "queryBytes": 1048576,
+    "timing": "GPU_TIMESTAMP_AND_COMPLETED_WALL",
+    "compileMs": 55.79999999701977,
+    "results": {
+      "dag": {
+        "wallMs": {
+          "median": 4.999999992549419,
+          "min": 3.5,
+          "max": 6
+        },
+        "gpuMs": {
+          "median": 3.506176,
+          "min": 2.031616,
+          "max": 4.128768
+        },
+        "gpuTimingResolved": true,
+        "mismatches": 0,
+        "checkedCoordinatesPerTrial": 65536
+      },
+      "bitpacked": {
+        "wallMs": {
+          "median": 4,
+          "min": 3.0999999940395355,
+          "max": 5.899999991059303
+        },
+        "gpuMs": {
+          "median": 1.9988480000000002,
+          "min": 1.769472,
+          "max": 3.538944
+        },
+        "gpuTimingResolved": true,
+        "mismatches": 0,
+        "checkedCoordinatesPerTrial": 65536
+      },
+      "procedural": {
+        "wallMs": {
+          "median": 5.4000000059604645,
+          "min": 3.5,
+          "max": 6.0999999940395355
+        },
+        "gpuMs": {
+          "median": 2.686976,
+          "min": 1.245184,
+          "max": 3.014656
+        },
+        "gpuTimingResolved": true,
+        "mismatches": 0,
+        "checkedCoordinatesPerTrial": 65536
+      }
+    },
+    "limitations": [
+      "Only the structured XOR layer is queried on the GPU; CPU layer operations are separate.",
+      "Direct-rule queries use the exact known synthetic generation program; this rule program does not represent the noise cases.",
+      "DAG payload is the entire retained arena including other layers and edit history; flat/rule payloads describe the queried field.",
+      "GPU timestamps cover compute only. Wall time adds recording, sync and readback, not initial upload or compilation.",
+      "The same fixed query batch is repeated equally in all pipelines; not distinct independent information.",
+      "Below 1 ms timestamp results are insufficient for speed ratios. Generated ISA was not inspected."
+    ],
+    "runtime": "Chrome/158.0.8127.91",
+    "scratch_bytes_before_cleanup": 10187075,
+    "scratch_cleaned": true
+  },
+  "elapsed_ms": 3948.079699999653,
+  "limitations": [
+    "CPU layer operations and GPU coordinate queries are separate measurements.",
+    "retained_bytes estimates the Python arena including indexes and memo caches, not process peak RAM.",
+    "wire_bytes is a separate fixed node encoding and excludes runtime index/cache overhead.",
+    "Scalar Python and vectorized NumPy CPU query times also reflect implementation-language overhead.",
+    "Warm identical requests use caching; an equivalent whole-result cache baseline is included.",
+    "No GPU layer-Apply, AI inference, arbitrary data compression or energy improvement is established.",
+    "GPU queries also compare direct evaluation of the known generation rules, which can avoid the hierarchy entirely.",
+    "Full bitwise output checks and original preservation checks are outside measured operation times."
+  ],
+  "command": ".\\.venv-windows\\Scripts\\python.exe -B -m backend.game_engine_relations_lab --depth 5 --trials 6 --queries 65536 --edits 128",
+  "source_files": {
+    "backend/game_engine_relations.py": "42a32c78291c4590cad2d22c4475cf01b84b685889da61e7d5d4bdfefb42b516",
+    "backend/game_engine_relations_lab.py": "d5169fd3a0e8018a4215e4073f91f92a1f279913bb7ae725a998865c2af9f8d2",
+    "backend/game_engine_logic_lab.py": "e1098aa0f319745e9e7805a516cbe63ff081877b42fd1163481d93376c29b6ef",
+    "qml/components/engine/RelationsLab.js": "cb3314b2223979dbf2c851cd11ceae3e337d3bdc9f771e9ed8e6020f35b7e27b"
+  },
+  "controller_scratch_cleaned": true,
+  "controller_scratch_bytes_reclaimed": 0
+}

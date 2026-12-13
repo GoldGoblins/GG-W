@@ -35,6 +35,7 @@ Item {
             || (overviewGlobe.savedView && Number(overviewGlobe.savedView.zoom) >= 15))
     property var payload: ({})
     property var selectedEvent: null
+    property var heldSources: ({})
     property bool navMode: false
     property string navDraft: ""
     property var navPlaces: []
@@ -42,6 +43,101 @@ Item {
     property real lastViewportQueryAt: 0
     property string lastViewportKey: ""
     property string evidenceNotice: ""
+    property string buildingNotice: ""
+    Popup {
+        id: footprintDialog
+        objectName: "osintFootprintDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(900, root.width - 30)
+        height: Math.min(720, root.height - 30)
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle { color: root.panel; border.color: root.frameBorder }
+        ColumnLayout {
+            anchors.fill: parent
+            Label { text: "Local footprint tiles · source data"; textFormat: Text.PlainText; color: root.text }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
+                color: root.muted
+                text: "Paste a gg.osint.building-tiles.v1 package. Each READ_DATA tile has features: [{id: string, geometry: GeoJSON polygon OR wkt: string, confidence: number or null}]. Strict 2D WGS84 Polygon/MultiPolygon; disjoint holes, no touching rings, antimeridian, Z/M or EWKT. At most 512 vertices per geometry, 12 coordinate decimals. Explicit dataset version + selected time required. No URL/file access or height/population/ownership inference."
+            }
+            RowLayout {
+                GgButton { text: "FORMAT EXAMPLE"; onClicked: footprintInput.text = JSON.stringify({schema:"gg.osint.building-tiles.v1",dataset:{id:"own-example",version:"v1",country:"UNKNOWN",coverage:"Own example only",source:"local:own-example",valid_from:null,valid_to:null,quality_gaps:["Own example; no real-world coverage verified"]},select_for_map:{version:"v1",at:new Date().toISOString()},confidence_threshold:0.7,tiles:[{id:"tile-1",region:"own-example-region",bounds:[0,0,1,1],source:"local:own-example",revision:"r1",status:"READ_EMPTY",read_at:new Date().toISOString(),features:[]}]},null,2) }
+                GgButton { text: "IMPORT JSON"; objectName: "osintImportBuildings"; onClicked: root.importBuildings(footprintInput.text) }
+                GgButton { text: "EXPORT GEOJSON"; onClicked: root.buildingCommand("EXPORT") }
+                GgButton { text: "CLEAR LOCAL"; onClicked: root.buildingCommand("CLEAR") }
+                GgButton { text: "LOCAL MAP"; onClicked: overviewGlobe.setBackground("local") }
+                GgButton { text: "STREETS"; onClicked: overviewGlobe.setBackground("streets") }
+                GgButton { text: "CLOSE"; onClicked: footprintDialog.close() }
+            }
+            Label { Layout.fillWidth: true; text: root.buildingNotice; textFormat: Text.PlainText; color: root.ledgerGold; wrapMode: Text.WordWrap }
+            ScrollView {
+                Layout.fillWidth: true; Layout.preferredHeight: 140
+                TextArea { id: footprintInput; objectName: "osintFootprintInput"; textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap; placeholderText: "Local building tile package JSON"; color: root.text }
+            }
+            ListView {
+                Layout.fillWidth: true; Layout.preferredHeight: 130; clip: true
+                model: (root.payload.local_buildings || {}).tiles || []
+                delegate: Label {
+                    required property var modelData
+                    width: ListView.view.width; textFormat: Text.PlainText; wrapMode: Text.WordWrap; color: root.text
+                    text: String(modelData.dataset.id)+" / "+String(modelData.dataset.version)+" · "+String(modelData.tile_id)+" · "+String(modelData.region)+" · "+String(modelData.status)+" · "+String(modelData.raw_count)+" raw · "+String(modelData.source)+" / "+String(modelData.revision)+" · "+String(modelData.read_at)+" · "+String(modelData.freshness)+" · age "+String(modelData.age_seconds)+"s"
+                }
+            }
+            ListView {
+                Layout.fillWidth: true; Layout.preferredHeight: 90; clip: true
+                model: root.rows("buildings")
+                delegate: GgButton {
+                    required property var modelData
+                    textFormat: Text.PlainText
+                    text: "SELECT " + String(modelData.object_id) + " · " + String(modelData.dataset_version) + " · " + String(modelData.status)
+                    onClicked: { root.selectEvent(modelData, true); footprintDialog.close() }
+                }
+            }
+            RowLayout {
+                TextField { id: footprintDataset; Layout.fillWidth: true; placeholderText: "dataset ID" }
+                TextField { id: footprintVersion; Layout.fillWidth: true; placeholderText: "imported version" }
+                TextField { id: footprintTime; Layout.fillWidth: true; placeholderText: "selected ISO time + zone" }
+                GgButton { text: "SELECT VERSION"; onClicked: root.buildingCommand("SELECT", {dataset_id: footprintDataset.text, version: footprintVersion.text, at: footprintTime.text}) }
+            }
+            ScrollView {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                TextArea { id: footprintOutput; objectName: "osintFootprintExport"; readOnly: true; textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap; color: root.text }
+            }
+        }
+    }
+
+    function buildingCommand(op, data) {
+        if (!root.surfaceHost || !root.surfaceHost.osintCommand) return false
+        try {
+            var request = data || ({})
+            request.op = op
+            var response = JSON.parse(root.surfaceHost.osintCommand(JSON.stringify(request)))
+            if (!response.ok) { root.buildingNotice = String(response.error || "Import failed"); return false }
+            if (op === "EXPORT") footprintOutput.text = JSON.stringify(response.result, null, 2)
+            root.buildingNotice = op + " · local source data"
+            root.lastViewportKey = ""
+            root.applyRaw(root.surfaceHost.osintSnapshot(root.page))
+            return true
+        } catch (error) { root.buildingNotice = "Invalid local JSON or command"; return false }
+    }
+    function importBuildings(text) {
+        // Preserve numeric tokens until the bounded native parser has checked
+        // precision/underflow; JSON.parse/Stringify here would erase 1e-999.
+        try {
+            if (!root.surfaceHost || !root.surfaceHost.osintCommand) return false
+            var response = JSON.parse(root.surfaceHost.osintCommand('{"op":"IMPORT","package":' + text + '}'))
+            if (!response.ok) { root.buildingNotice = String(response.error); return false }
+            root.buildingNotice = "IMPORT · local source data"
+            root.lastViewportKey = ""
+            root.applyRaw(root.surfaceHost.osintSnapshot(root.page))
+            return true
+        }
+        catch (error) { root.buildingNotice = "Invalid local JSON"; return false }
+    }
 
     readonly property var nav: [
         "OVERVIEW",
@@ -62,17 +158,19 @@ Item {
             return
         try {
             var parsed = JSON.parse(String(raw))
+            if(!parsed || typeof parsed!=="object" || Array.isArray(parsed))throw new Error("Ogiltigt statussvar")
             root.statusJson = String(raw)
             root.payload = parsed
             if (parsed.fetching !== undefined)
                 root.fetchBusy = !!parsed.fetching
             if (root.selectedEvent && root.selectedEvent.id) {
-                var rebound = root.findById(String(root.selectedEvent.id))
-                if (rebound)
-                    root.selectedEvent = root.mergeKeep(root.selectedEvent, rebound)
+                var rebound = root.findById(String(root.selectedEvent.id),String(root.selectedEvent.kind || ""),root.observationSourceKey(root.selectedEvent))
+                root.selectedEvent = root.selectedObservation(root.selectedEvent,rebound,parsed)
+                overviewGlobe.showPopup(root.selectedEvent)
             }
         } catch (err) {
             root.fetchBusy = false
+            if(root.selectedEvent)root.selectedEvent=root.selectedObservation(root.selectedEvent,null,{error:"Ogiltigt statussvar"})
         }
     }
 
@@ -112,25 +210,47 @@ Item {
     }
 
     function rows(name) {
-        var value = root.payload[name]
+        var held = root.heldSources[name]
+        var value = held ? held.rows : root.payload[name]
         return value && value.length !== undefined ? value : []
     }
 
+    function setSourceHeld(kind, held) {
+        if (["aircraft","earthquakes","fires","satellites","news","gdelt","cameras"].indexOf(kind)<0)return false
+        var values=Object.assign({},root.heldSources)
+        if(held && !values[kind]) {
+            var source=(root.payload.sources || []).filter(function(row){return row.id===kind})[0] || ({})
+            values[kind]=JSON.parse(JSON.stringify({rows:root.rows(kind),stream:(root.payload.stream || []).filter(function(row){return row.kind===kind}),news:root.payload.news_stream || [],count:Number((root.payload.counts || {})[kind] || 0),catalog_count:Number((root.payload.catalog_counts || root.payload.counts || {})[kind] || 0),render_count:Number((root.payload.render_counts || {})[kind] || 0),history:root.history(kind),at:String(root.selectedEvent && root.selectedEvent.kind===kind && root.selectedEvent.collected_at || source.last_success_at || "UNKNOWN")}))
+        } else if(!held)delete values[kind]
+        root.heldSources=values
+        if(root.selectedEvent && root.selectedEvent.kind===kind) {
+            root.selectedEvent=root.selectedObservation(root.selectedEvent,root.findById(String(root.selectedEvent.id),kind,root.observationSourceKey(root.selectedEvent)),root.payload)
+            overviewGlobe.showPopup(root.selectedEvent)
+        }
+        return true
+    }
+
     function count(name) {
+        if(root.heldSources[name])return root.heldSources[name].count
         var counts = root.payload.counts || {}
         return Number(counts[name] || 0)
+    }
+    function viewCatalogCounts() {
+        var counts=Object.assign({},root.payload.catalog_counts || root.payload.counts || {})
+        Object.keys(root.heldSources).forEach(function(kind){counts[kind]=root.heldSources[kind].catalog_count})
+        return counts
     }
 
     function renderedPointCount() {
         var counts = root.payload.render_counts || {}
         var total = 0
         for (var key in counts)
-            total += Number(counts[key] || 0)
+            total += root.heldSources[key] ? root.heldSources[key].render_count : Number(counts[key] || 0)
         return total
     }
 
     function history(name) {
-        var values = (root.payload.histories || {})[name]
+        var values = root.heldSources[name] ? root.heldSources[name].history : (root.payload.histories || {})[name]
         return values && values.length !== undefined && values.length
             ? values
             : [0]
@@ -171,6 +291,7 @@ Item {
     }
 
     function number(value, decimals) {
+        if(value===undefined || value===null || typeof value==="boolean" || (typeof value==="string" && !value.trim().length))return "—"
         var n = Number(value)
         if (!isFinite(n))
             return "—"
@@ -228,32 +349,38 @@ Item {
             var cap = Math.min(values.length, limit)
             for (var i = 0; i < cap; i++) {
                 var item = values[i] || {}
-                if (item.lat === undefined || item.lon === undefined)
+                if (!root.validMapPosition(item.lat,item.lon))
                     continue
                 result.push({
                     id: String(item.id || item.callsign || item.title || item.label || kind),
-                    lat: Number(item.lat),
-                    lon: Number(item.lon),
+                    lat: root.observationNumber(item.lat),
+                    lon: root.observationNumber(item.lon),
                     kind: kind,
-                    label: String(item.callsign || item.place || item.title || item.label || kind),
+                    label: String(item.callsign || item.place || item.title || item.name || item.label || kind),
                     callsign: String(item.callsign || ""),
                     country: String(item.country || ""),
                     color: root.markerColor(kind),
-                    heading: Number(item.heading || 0),
-                    speed_mps: Number(item.speed_mps || 0),
-                    alt_m: Number(item.alt_m || 0),
-                    on_ground: Boolean(item.on_ground),
+                    heading: root.observationNumber(item.heading),
+                    speed_mps: root.observationNumber(item.speed_mps),
+                    alt_m: root.observationNumber(item.alt_m),
+                    on_ground: item.on_ground===true ? true:item.on_ground===false ? false:null,
                     squawk: String(item.squawk || ""),
-                    magnitude: Number(item.magnitude || 0),
-                    severity: Number(item.severity || 0),
-                    camera_count: Number(item.camera_count || 0),
-                    aircraft_count: Number(item.aircraft_count || 0),
-                    event_count: Number(item.event_count || 0),
-                    cluster_count: Number(item.cluster_count || 0),
+                    magnitude: root.observationNumber(item.magnitude),
+                    severity: root.observationNumber(item.severity),
+                    camera_count: root.observationNumber(item.camera_count),
+                    aircraft_count: root.observationNumber(item.aircraft_count),
+                    event_count: root.observationNumber(item.event_count),
+                    cluster_count: root.observationNumber(item.cluster_count),
                     cluster: Boolean(item.cluster),
                     summary: String(item.summary || item.category || item.zone || item.city || ""),
                     place: String(item.place || item.city || ""),
-                    source: String(item.source || kind),
+                    source: String(item.source || item.provider || kind),
+                    source_key: root.observationSourceKey(item),
+                    source_url: String(item.source_url || ""),
+                    time: String(item.time || item.published || ""),
+                    collected_at: String(item.collected_at || ""),
+                    source_status: String(item.source_status || "UNKNOWN"),
+                    source_freshness: String(item.source_freshness || "UNKNOWN"),
                     location_precision: String(item.location_precision || ""),
                     url: String(item.url || ""),
                     photo: String(item.photo || item.media_url || item.feed_url || ""),
@@ -266,6 +393,7 @@ Item {
             }
         }
         add(root.rows("aircraft"), "aircraft", 10000)
+        add(root.rows("satellites"), "satellites", 72)
         add(root.rows("earthquakes"), "earthquakes", 80)
         add(root.rows("fires"), "fires", 80)
         add(root.rows("conflicts"), "conflicts", 40)
@@ -276,12 +404,60 @@ Item {
     }
 
     function streamRows() {
-        if (root.streamMode === "SIGNALS")
-            return root.payload.stream || []
-        var values = root.payload.news_stream || root.rows("news")
+        if (root.streamMode === "SIGNALS") {
+            var signals=(root.payload.stream || []).filter(function(row){return !root.heldSources[row.kind]})
+            Object.keys(root.heldSources).forEach(function(kind){signals=signals.concat(root.heldSources[kind].stream || [])})
+            return signals
+        }
+        var values = root.heldSources.news ? root.heldSources.news.news : root.payload.news_stream || root.rows("news")
         if (root.streamMode === "SVENSKA")
             return values.filter(function(row) { return row.language === "sv" })
         return values
+    }
+
+    function observationNumber(value) {
+        if(value===undefined || value===null || typeof value==="boolean" || (typeof value==="string" && !value.trim().length))return null
+        var number=Number(value);return isFinite(number) ? number:null
+    }
+    function validMapPosition(lat,lon) {
+        var latitude=root.observationNumber(lat),longitude=root.observationNumber(lon)
+        return latitude!==null && longitude!==null && Math.abs(latitude)<=90 && Math.abs(longitude)<=180
+    }
+    function selectedObservation(previous,next,snapshot) {
+        if(!previous && !next)return null
+        var current=next || previous,out=root.mergeKeep(previous,next),kind=String(current.kind || "")
+        if(next){
+            // Observation fields belong to this particular snapshot. Cached
+            // route/photo/airframe enrichment is a separate, optional source.
+            var fields=["lat","lon","time"]
+            if(kind==="aircraft")fields=fields.concat(["alt_m","speed_mps","heading","on_ground","vert_rate_mps","squawk"])
+            else if(kind==="earthquakes")fields=fields.concat(["magnitude","depth_km"])
+            else if(kind==="cameras")fields=fields.concat(["camera_count","availability"])
+            for(var i=0;i<fields.length;i++){
+                var name=fields[i];out[name]=next[name]===undefined || next[name]==="" ? null:next[name]
+            }
+        }
+        snapshot=snapshot || ({})
+        var sourceRows=Array.isArray(snapshot.sources) ? snapshot.sources:[]
+        var state="UNVERIFIED",health=sourceRows.filter(function(row){return row && String(row.id)===kind})[0]
+        if(kind==="buildings") {
+            out.observation_state=next ? String(next.status || "UNVERIFIED") : "MISSING"
+            return out
+        }
+        if(root.heldSources[kind])state="HELD"
+        else if(snapshot.error || snapshot.status==="ERROR")state="ERROR"
+        else if(health && health.fetching===true)state="UPDATING"
+        else if(!next && Array.isArray(snapshot[kind]))state="MISSING"
+        else if(next && next.source_freshness) {
+            state=next.source_freshness==="FRESH" ? "CURRENT" : next.source_freshness==="REFERENCE" ? "REFERENCE" : next.source_freshness==="STALE" ? "STALE" : "UNVERIFIED"
+        }
+        else if(next && health){
+            if(health.status==="REFERENCE")state="REFERENCE"
+            else if(health.status==="OK" && health.stale===false)state="CURRENT"
+            else if(health.stale===true || ["STALE","ERROR","PARTIAL"].indexOf(String(health.status))>=0)state="STALE"
+        }
+        out.observation_state=state
+        return out
     }
 
     function mergeKeep(base, next) {
@@ -304,7 +480,7 @@ Item {
         if (!item)
             return null
         var k = String(item.kind || kind || "event")
-        var title = String(item.title || item.callsign || item.place || item.label || k)
+        var title = String(item.title || item.callsign || item.place || item.name || item.label || k)
         return root.mergeKeep({
             "id": String(item.id || item.callsign || title),
             "kind": k,
@@ -340,24 +516,29 @@ Item {
         }, item)
     }
 
-    function findById(id) {
-        var wanted = String(id || "")
-        if (!wanted)
-            return null
-        var names = ["aircraft", "earthquakes", "fires", "conflicts", "news", "gdelt", "cameras"]
-        for (var n = 0; n < names.length; n++) {
-            var rows = root.rows(names[n])
-            for (var i = 0; i < rows.length; i++) {
-                if (String(rows[i].id || "") === wanted)
-                    return root.asEvent(rows[i], names[n])
-            }
+    function observationSourceKey(item) {
+        return String(item && (item.source_key || item.provider_id || item.source_url || item.source || item.provider) || "")
+    }
+    function sameObservation(first,second,kind) {
+        var a=root.asEvent(first,kind),b=root.asEvent(second,kind)
+        return !!a && !!b && String(a.id)===String(b.id) && String(a.kind)===String(b.kind)
+            && root.observationSourceKey(a)===root.observationSourceKey(b)
+    }
+    function findById(id,kind,sourceKey) {
+        var wanted=String(id || ""),source=String(sourceKey || ""),matches=[]
+        if(!wanted)return null
+        function consider(row,rowKind) {
+            var event=root.asEvent(row,rowKind)
+            if(String(row.id || "")===wanted && (!kind || String(event.kind)===String(kind))
+                && (!source || root.observationSourceKey(event)===source))matches.push(event)
         }
-        var stream = root.streamRows()
-        for (var s = 0; s < stream.length; s++) {
-            if (String(stream[s].id || "") === wanted)
-                return root.asEvent(stream[s], stream[s].kind)
+        var names=["aircraft","earthquakes","fires","satellites","conflicts","news","gdelt","cameras","buildings"]
+        for(var n=0;n<names.length;n++) {
+            var values=root.rows(names[n]);for(var i=0;i<values.length;i++)consider(values[i],names[n])
         }
-        return null
+        if(matches.length)return matches.length===1 ? matches[0]:null
+        var stream=root.streamRows();for(var s=0;s<stream.length;s++)consider(stream[s],stream[s].kind)
+        return matches.length===1 ? matches[0]:null
     }
 
     function selectEvent(item, fly) {
@@ -366,12 +547,18 @@ Item {
             return
         root.navMode = false
         overviewGlobe.setNavOpen(false)
-        root.selectedEvent = event
-        if (fly && event.lat !== undefined && event.lon !== undefined)
-            overviewGlobe.focusPoint(event.lat, event.lon, event.kind === "aircraft" ? 6.2 : 5.4)
-        overviewGlobe.showPopup(event)
-        if (event.kind === "aircraft")
-            root.enrichFlight(event)
+        // A map feature/pick is a display projection, not an observation.
+        var observed=root.findById(String(event.id || ""),String(event.kind || ""),root.observationSourceKey(event))
+        var previous=root.selectedEvent && String(root.selectedEvent.id)===String(event.id)
+            && String(root.selectedEvent.kind)===String(event.kind) && root.observationSourceKey(root.selectedEvent)===root.observationSourceKey(event) ? root.selectedEvent:event
+        if(!observed && previous===event && event.kind==="aircraft"){
+            previous=Object.assign({},event,{alt_m:null,speed_mps:null,heading:null,on_ground:null,vert_rate_mps:null,squawk:null})
+        }
+        root.selectedEvent=root.selectedObservation(previous,observed,root.payload)
+        if(fly && root.validMapPosition(root.selectedEvent.lat,root.selectedEvent.lon))
+            overviewGlobe.focusPoint(root.selectedEvent.lat,root.selectedEvent.lon,event.kind==="aircraft" ? 6.2:5.4)
+        overviewGlobe.showPopup(root.selectedEvent)
+        if(observed && observed.kind==="aircraft" && !observed.cluster)root.enrichFlight(root.selectedEvent)
         root.saveUi()
     }
 
@@ -384,9 +571,9 @@ Item {
             return
         var raw = root.surfaceHost.osintLookupFlight(
             String(item.callsign || ""),
-            String(item.id || "")
+            String(item.external_id || item.id || "")
         )
-        root.mergeFlight(raw)
+        if(root.selectedEvent && String(root.selectedEvent.kind)==="aircraft" && String(root.selectedEvent.id)===String(item.id))root.mergeFlight(raw)
     }
 
     function mergeFlight(raw) {
@@ -402,14 +589,15 @@ Item {
             return
         var cur = root.selectedEvent
         var sameCall = extra.callsign && String(extra.callsign) === String(cur.callsign || "")
-        var sameIcao = extra.icao24 && String(extra.icao24) === String(cur.id || "")
-        if (!sameCall && !sameIcao)
+        var sameIcao = extra.icao24 && String(extra.icao24) === String(cur.external_id || cur.id || "")
+        if (String(cur.kind || "")!=="aircraft" || (extra.icao24 ? !sameIcao : (!sameCall || String(cur.external_id || cur.id || "")!==String(cur.callsign || ""))))
             return
         root.selectedEvent = root.mergeKeep(cur, extra)
         overviewGlobe.showPopup(root.selectedEvent)
     }
 
     function knots(mps) {
+        if(mps===undefined || mps===null || typeof mps==="boolean" || (typeof mps==="string" && !mps.trim().length))return "—"
         var n = Number(mps)
         if (!isFinite(n))
             return "—"
@@ -435,12 +623,32 @@ Item {
         if (!item)
             return []
         var lines = []
+        var observationLabels={
+            HELD:"Pausad källvy · bevarad observationstid. Andra källor kan uppdateras.",
+            UPDATING:"Uppdaterar valt objekt. Senast kända uppgifter.",
+            MISSING:"Valt objekt saknas i aktuellt urval. Senast kända uppgifter.",
+            STALE:"Källan för valt objekt är föråldrad eller har fel. Senast kända uppgifter.",
+            ERROR:"Uppdateringen av valt objekt misslyckades. Senast kända uppgifter.",
+            UNVERIFIED:"Färskhet för valt objekt är okänd. Senast kända uppgifter."
+        }
+        if(observationLabels[item.observation_state])lines.push(observationLabels[item.observation_state])
+        lines.push("Händelsetid: "+String(item.time || item.published || "okänd"))
+        lines.push("Insamlad: "+String(item.collected_at || "okänd")+" · "+String(item.source_status || "UNKNOWN"))
+        if(item.source_url)lines.push("Källa: "+String(item.source_url))
+        if(item.kind==="buildings") {
+            lines.push("Dataset: "+String(item.dataset_id)+" · version "+String(item.dataset_version)+" · selected time "+String(item.selected_at))
+            lines.push("Footprint only · population, occupancy, business, height, ownership and presence unknown")
+            lines.push("Geometry: "+String(item.status)+" · "+String((item.versions || []).length)+" source versions")
+            ;(item.contributions || []).forEach(function(c){lines.push(String(c.tile_id)+" · "+String(c.source)+" · "+String(c.revision)+" · "+String(c.read_at)+" · "+String(c.freshness)+" · age "+String(c.age_seconds)+"s");lines.push(String(c.dataset.country)+" · "+String(c.dataset.coverage)+" · valid "+String(c.dataset.valid_from)+" → "+String(c.dataset.valid_to)+" · confidence "+String(c.confidence)+" / threshold "+String(c.confidence_threshold)+" · gaps "+(c.dataset.quality_gaps || []).join(", "))})
+        }
+        if(item.kind==="aircraft" || item.kind==="satellites")lines.push("Källrapporterad telemetri/katalog · inte en kamera från objektet.")
+        if(item.kind==="satellites" && !root.validMapPosition(item.lat,item.lon))lines.push("Position och spår saknas i denna orbitala katalogpost.")
         if (item.location_precision === "PLACE_NAME_ESTIMATE")
             lines.push("ESTIMATED PLACE FROM HEADLINE · NOT EXACT EVENT COORDINATES")
         if (item.kind === "conflicts")
             lines.push("REFERENCE LOCATION · NOT A VERIFIED LIVE INCIDENT")
         if (item.kind === "aircraft") {
-            lines.push((item.on_ground ? "GROUND" : "AIRBORNE")
+            lines.push((item.on_ground===true ? "GROUND" : item.on_ground===false ? "AIRBORNE" : "GROUND/AIRBORNE UNKNOWN")
                 + (item.country ? " · " + item.country : ""))
             lines.push(root.flightLevel(item.alt_m)
                 + " · " + root.number(item.alt_m) + " m"
@@ -542,12 +750,12 @@ Item {
             overviewGlobe.applyRoute(routeRaw)
         }
         if (parsed.selected)
-            root.selectedEvent = parsed.selected
+            root.selectedEvent = root.selectedObservation(parsed.selected,null,{})
         if (parsed.navMode) {
             root.navMode = true
             overviewGlobe.setNavOpen(true)
         } else if (parsed.selected) {
-            overviewGlobe.showPopup(parsed.selected)
+            overviewGlobe.showPopup(root.selectedEvent)
         }
     }
 
@@ -709,6 +917,10 @@ Item {
     }
 
     function saveEvidence() {
+        if(root.selectedEvent && root.heldSources[root.selectedEvent.kind]) {
+            root.evidenceNotice="Resume the source view and inspect its current observation before saving."
+            return
+        }
         if (!root.selectedEvent || !root.surfaceHost || !root.surfaceHost.osintRecordEvidence)
             return
         try {
@@ -732,7 +944,9 @@ Item {
         var ageText = age === undefined || age === null ? "age unknown"
             : (Number(age) < 60 ? Math.round(Number(age)) + "s old"
                 : Math.floor(Number(age) / 60) + "m old")
-        return String(source.status || "IDLE") + " · " + String(source.count || 0)
+        var held=root.heldSources[String(source.id || "")]
+        return (held ? "HELD VIEW · collector " : "")
+            + String(source.status || "IDLE") + " · " + String(source.count || 0)
             + " rows · " + (source.status === "REFERENCE" ? "reference layer" : ageText)
     }
 
@@ -861,7 +1075,9 @@ Item {
         anchors.fill: parent
         z: 0
         points: root.mapPoints()
-        catalogCounts: root.payload.catalog_counts || root.payload.counts || ({})
+        catalogCounts: root.viewCatalogCounts()
+        buildings: root.payload.local_buildings || ({})
+        sources: root.payload.sources || []
         muted: root.muted
         signalBlue: root.signalBlue
         ledgerGold: root.ledgerGold
@@ -904,7 +1120,7 @@ Item {
             Item {
                 width: navColumn.width
                 height: 30
-                GGText { colorKey: "ui.OsintSurface.1";
+                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.1";
                     anchors.centerIn: parent
                     text: "☰"
                     color: root.ink
@@ -931,7 +1147,7 @@ Item {
                             ? root.selectedPanel
                             : (navHit.containsMouse ? RuntimeTheme.GGTheme.hover : "transparent")
                     }
-                    GGText { colorKey: "ui.OsintSurface.2";
+                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.2";
                         visible: !root.sidebarCollapsed
                         anchors.left: parent.left
                         anchors.leftMargin: 12
@@ -941,7 +1157,7 @@ Item {
                         font.family: "monospace"
                         font.pixelSize: 14
                     }
-                    GGText { colorKey: "ui.OsintSurface.3";
+                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.3";
                         visible: !root.sidebarCollapsed
                         anchors.left: parent.left
                         anchors.leftMargin: 38
@@ -956,7 +1172,7 @@ Item {
                         style: Text.Outline
                         styleColor: RuntimeTheme.GGTheme.canvas
                     }
-                    GGText { colorKey: "ui.OsintSurface.4";
+                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.4";
                         visible: root.sidebarCollapsed
                         anchors.centerIn: parent
                         text: root.navIcon(modelData)
@@ -982,7 +1198,7 @@ Item {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: root.sidebarCollapsed ? 50 : 82
-            GGText { colorKey: "ui.OsintSurface.5";
+            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.5";
                 visible: !root.sidebarCollapsed
                 anchors.left: parent.left
                 anchors.leftMargin: 14
@@ -997,7 +1213,7 @@ Item {
                 style: Text.Outline
                 styleColor: RuntimeTheme.GGTheme.canvas
             }
-            GGText { colorKey: "ui.OsintSurface.6";
+            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.6";
                 visible: !root.sidebarCollapsed
                 anchors.left: parent.left
                 anchors.leftMargin: 14
@@ -1010,7 +1226,7 @@ Item {
                 style: Text.Outline
                 styleColor: RuntimeTheme.GGTheme.canvas
             }
-            GGText { colorKey: "ui.OsintSurface.7";
+            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.7";
                 visible: root.sidebarCollapsed
                 anchors.centerIn: parent
                 text: "⌁"
@@ -1052,7 +1268,7 @@ Item {
                     required property var modelData
                     width: Math.max(metricLegend.implicitWidth, metricCount.implicitWidth)
                     height: 44
-                    GGText { colorKey: "ui.OsintSurface.8";
+                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.8";
                         id: metricLegend
                         anchors.top: parent.top
                         text: String(modelData.label)
@@ -1063,7 +1279,7 @@ Item {
                         style: Text.Outline
                         styleColor: RuntimeTheme.GGTheme.canvas
                     }
-                    GGText { colorKey: "ui.OsintSurface.9";
+                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.9";
                         id: metricCount
                         anchors.left: parent.left
                         anchors.bottom: parent.bottom
@@ -1093,8 +1309,8 @@ Item {
                 anchors.fill: parent
                 anchors.margins: 8
                 spacing: 5
-                GGText { colorKey: "ui.OsintSurface.10"; text: "NEARBY · Wi-Fi / Bluetooth"; color: root.ledgerGold; font.family: "monospace"; font.pixelSize: 10 }
-                GGText { colorKey: "ui.OsintSurface.11";
+                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.10"; text: "NEARBY · Wi-Fi / Bluetooth"; color: root.ledgerGold; font.family: "monospace"; font.pixelSize: 10 }
+                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.11";
                     width: parent.width
                     text: !root.nearbyActive ? "Pausad · aktiveras vid NAV-rutt eller zoom ≥15"
                         : root.nearbyPayload.status === "UNAVAILABLE" ? "Sensorkällor är inte tillgängliga"
@@ -1107,11 +1323,10 @@ Item {
                     height: Math.max(0, nearbyCard.height - 78)
                     clip: true
                     model: root.nearbyPayload.rows || []
-                    delegate: GGText { colorKey: "ui.OsintSurface.12";
+                    delegate: GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.12";
                         required property var modelData
                         width: ListView.view.width
                         height: 34
-                        textFormat: Text.PlainText
                         text: String(modelData.name) + "\n" + String(modelData.kind).toUpperCase()
                             + " · " + modelData.signal + " " + modelData.signal_unit + (modelData.connected ? " · ANSLUTEN" : "")
                         color: root.text; font.family: "monospace"; font.pixelSize: 10
@@ -1142,7 +1357,7 @@ Item {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 height: 22
-                GGText { colorKey: "ui.OsintSurface.13";
+                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.13";
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     text: "INTELLIGENCE STREAM"
@@ -1153,7 +1368,7 @@ Item {
                     style: Text.Outline
                     styleColor: RuntimeTheme.GGTheme.canvas
                 }
-                GGText { colorKey: "ui.OsintSurface.14";
+                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.14";
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.fetchBusy ? "FETCHING" : (root.statusText() + "  ↻")
@@ -1187,7 +1402,7 @@ Item {
                         radius: 3
                         color: root.streamMode === modelData ? root.selectedPanel : "#181818cc"
                         border.color: root.streamMode === modelData ? root.ledgerGold : root.frameBorder
-                        GGText { colorKey: "ui.OsintSurface.15";
+                        GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.15";
                             id: filterLabel
                             anchors.centerIn: parent
                             text: modelData
@@ -1203,7 +1418,7 @@ Item {
                     }
                 }
             }
-            GGText { colorKey: "ui.OsintSurface.16";
+            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.16";
                 anchors.top: streamFilters.bottom
                 anchors.topMargin: 16
                 visible: overviewNewsList.count === 0
@@ -1229,11 +1444,11 @@ Item {
                     Rectangle {
                         anchors.fill: parent
                         radius: 3
-                        color: root.selectedEvent && root.selectedEvent.id === modelData.id
+                        color: root.sameObservation(root.selectedEvent,modelData,String(modelData.kind || "news"))
                             ? root.selectedPanel
                             : (newsHit.containsMouse ? RuntimeTheme.GGTheme.hover : "transparent")
                     }
-                    GGText { colorKey: "ui.OsintSurface.17";
+                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.17";
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
@@ -1241,20 +1456,19 @@ Item {
                         anchors.rightMargin: 8
                         anchors.topMargin: 5
                         height: 40
-                        textFormat: Text.PlainText
                         wrapMode: Text.WordWrap
                         maximumLineCount: 2
                         text: String(modelData.title || "UNTITLED")
-                        color: root.selectedEvent && root.selectedEvent.id === modelData.id
+                        color: root.sameObservation(root.selectedEvent,modelData,String(modelData.kind || "news"))
                             ? root.ink : root.text
                         font.family: "monospace"
                         font.pixelSize: 11
-                        font.bold: root.selectedEvent && root.selectedEvent.id === modelData.id
+                        font.bold: root.sameObservation(root.selectedEvent,modelData,String(modelData.kind || "news"))
                         elide: Text.ElideRight
                         style: Text.Outline
                         styleColor: RuntimeTheme.GGTheme.canvas
                     }
-                    GGText { colorKey: "ui.OsintSurface.18";
+                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.18";
                         anchors.left: parent.left
                         anchors.bottom: parent.bottom
                         anchors.leftMargin: 8
@@ -1262,7 +1476,6 @@ Item {
                         anchors.right: parent.right
                         anchors.rightMargin: 8
                         elide: Text.ElideRight
-                        textFormat: Text.PlainText
                         text: String(modelData.source || modelData.kind || "news").toUpperCase()
                             + " · "
                             + root.shortTime(modelData.time || modelData.published)
@@ -1307,7 +1520,7 @@ Item {
                     visible: root.navMode
                     anchors.fill: parent
                     spacing: 5
-                    GGText { colorKey: "ui.OsintSurface.19";
+                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.19";
                         width: parent.width
                         text: root.navMeta !== ""
                             ? root.navMeta
@@ -1317,12 +1530,11 @@ Item {
                         font.family: "monospace"
                         font.pixelSize: 9
                     }
-                    GGText { colorKey: "ui.OsintSurface.20";
+                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.20";
                         width: parent.width
                         text: root.navigationLabel()
                         color: overviewGlobe.positionState.fresh ? root.signalBlue : root.muted
                         font.pixelSize: 11
-                        textFormat: Text.PlainText
                         wrapMode: Text.WordWrap
                     }
                     GgButton { property string uiColorScope: "ui.control.OsintSurface.1";
@@ -1354,7 +1566,7 @@ Item {
                                 border.width: 1
                                 radius: 4
                                 antialiasing: true
-                                GGText { colorKey: "ui.OsintSurface.21";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.21";
                                     anchors.left: parent.left
                                     anchors.leftMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1363,7 +1575,7 @@ Item {
                                     font.family: "monospace"
                                     font.pixelSize: 10
                                 }
-                                GGText { colorKey: "ui.OsintSurface.22";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.22";
                                     anchors.right: parent.right
                                     anchors.rightMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1431,7 +1643,7 @@ Item {
                                 border.width: 1
                                 radius: 4
                                 antialiasing: true
-                                GGText { colorKey: "ui.OsintSurface.23";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.23";
                                     id: navBtnLabel
                                     anchors.centerIn: parent
                                     text: modelData.label
@@ -1473,7 +1685,7 @@ Item {
                         id: detailColumn
                         width: parent.width
                         spacing: 5
-                        GGText { colorKey: "ui.OsintSurface.24";
+                        GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.24";
                             width: parent.width
                             text: root.selectedEvent ? String(root.selectedEvent.title || "") : ""
                             color: root.ink
@@ -1484,7 +1696,7 @@ Item {
                             style: Text.Outline
                             styleColor: RuntimeTheme.GGTheme.canvas
                         }
-                        GGText { colorKey: "ui.OsintSurface.25";
+                        GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.25";
                             width: parent.width
                             text: root.selectedEvent
                                 ? String(root.selectedEvent.source || "")
@@ -1509,7 +1721,7 @@ Item {
                         }
                         Repeater {
                             model: root.eventFacts(root.selectedEvent)
-                            GGText { colorKey: "ui.OsintSurface.26";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.26";
                                 required property string modelData
                                 width: detailColumn.width
                                 text: modelData
@@ -1519,7 +1731,7 @@ Item {
                                 font.pixelSize: 10
                             }
                         }
-                        GGText { colorKey: "ui.OsintSurface.27";
+                        GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.27";
                             width: parent.width
                             visible: root.selectedEvent
                                 && root.selectedEvent.kind !== "aircraft"
@@ -1537,14 +1749,20 @@ Item {
                             text: "COPY ARTICLE URL"
                             onClicked: root.copyText(root.selectedEvent.url)
                         }
+                        GgButton {
+                            objectName:"osintHoldSourceButton"
+                            text:root.selectedEvent && root.heldSources[root.selectedEvent.kind] ? "RESUME SOURCE VIEW" : "HOLD SOURCE VIEW"
+                            enabled:root.selectedEvent && !root.selectedEvent.cluster && ["aircraft","earthquakes","fires","satellites","news","gdelt","cameras"].indexOf(String(root.selectedEvent.kind))>=0
+                            onClicked:root.setSourceHeld(root.selectedEvent.kind,!root.heldSources[root.selectedEvent.kind])
+                        }
                         GgButton { property string uiColorScope: "ui.control.OsintSurface.3";
                             objectName: "osintSaveEvidenceButton"
                             text: "SAVE TO RESEARCH"
-                            enabled: root.selectedEvent && !root.selectedEvent.cluster
+                            enabled: root.selectedEvent && !root.selectedEvent.cluster && !root.heldSources[root.selectedEvent.kind]
                                 && root.surfaceHost && !!root.surfaceHost.osintRecordEvidence
                             onClicked: root.saveEvidence()
                         }
-                        GGText { colorKey: "ui.OsintSurface.28";
+                        GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.28";
                             width: parent.width
                             visible: root.evidenceNotice.length > 0
                             text: root.evidenceNotice
@@ -1575,6 +1793,7 @@ Item {
                             {label: "2D", mode: "mercator"},
                             {label: "TERRAIN", mode: "terrain"},
                             {label: "BUILDINGS", mode: "buildings"},
+                            {label: "LOCAL DATA", mode: "footprints"},
                             {label: "RESET", mode: "reset"},
                             {label: "NAV", mode: "nav"},
                             {label: "POS", mode: "position"},
@@ -1597,7 +1816,7 @@ Item {
                             border.width: 1
                             radius: 4
                             antialiasing: true
-                            GGText { colorKey: "ui.OsintSurface.29";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.29";
                                 id: hudBtnText
                                 anchors.centerIn: parent
                                 text: modelData.label
@@ -1623,6 +1842,7 @@ Item {
                                         overviewGlobe.setTerrain(!(overviewGlobe.savedView && overviewGlobe.savedView.terrainEnabled))
                                     else if (modelData.mode === "buildings")
                                         overviewGlobe.setBuildings(!(overviewGlobe.savedView && overviewGlobe.savedView.buildingsEnabled))
+                                    else if (modelData.mode === "footprints") footprintDialog.open()
                                     else
                                         overviewGlobe.setProjection(modelData.mode)
                                 }
@@ -1630,7 +1850,7 @@ Item {
                         }
                     }
                 }
-                GGText { colorKey: "ui.OsintSurface.30";
+                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.30";
                     width: parent.width
                     text: root.positionLabel()
                     color: overviewGlobe.positionState.fresh ? root.signalBlue : root.muted
@@ -1638,14 +1858,14 @@ Item {
                     font.pixelSize: 10
                     elide: Text.ElideRight
                 }
-                GGText { colorKey: "ui.OsintSurface.31";
+                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.31";
                     text: (overviewGlobe.savedView ? overviewGlobe.savedView.terrainStatus : "TERRAIN OFF")
-                        + (overviewGlobe.savedView && overviewGlobe.savedView.buildingsEnabled ? " · BUILDINGS ≥14" : "")
+                        + " · " + (overviewGlobe.savedView ? String(overviewGlobe.savedView.buildingsStatus || "BUILDINGS UNKNOWN") : "BUILDINGS UNKNOWN")
                     color: root.muted
                     font.family: "monospace"
                     font.pixelSize: 10
                 }
-                GGText { colorKey: "ui.OsintSurface.32";
+                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.32";
                     text: (
                         overviewGlobe.savedView && overviewGlobe.savedView.projection === "mercator"
                             ? "2D MAP"
@@ -1712,14 +1932,14 @@ Item {
                                     required property var modelData
                                     width: parent.width
                                     height: 23
-                                    GGText { colorKey: "ui.OsintSurface.33";
+                                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.33";
                                         anchors.left: parent.left
                                         text: modelData.label
                                         color: root.muted
                                         font.family: "monospace"
                                         font.pixelSize: 10
                                     }
-                                    GGText { colorKey: "ui.OsintSurface.34";
+                                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.34";
                                         anchors.right: parent.right
                                         text: root.number(root.count(modelData.key))
                                         color: root.ink
@@ -1728,7 +1948,7 @@ Item {
                                     }
                                 }
                             }
-                            GGText { colorKey: "ui.OsintSurface.35";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.35";
                                 width: parent.width
                                 text: "MapLibre 3D globe with OpenFreeMap dark tiles, local land fallback, and bounded public feed points."
                                 color: root.muted
@@ -1756,7 +1976,7 @@ Item {
                             leftLegend: "AIRCRAFT"
                             borderColor: root.frameBorder
                             fill: root.panel
-                            GGText { colorKey: "ui.OsintSurface.36";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.36";
                                 anchors.left: parent.left
                                 anchors.leftMargin: 6
                                 anchors.bottom: parent.bottom
@@ -1781,7 +2001,7 @@ Item {
                                 fill: "#192631"
                                 yMax: 0
                             }
-                            GGText { colorKey: "ui.OsintSurface.37";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.37";
                                 anchors.left: parent.left
                                 anchors.leftMargin: 6
                                 anchors.bottom: parent.bottom
@@ -1814,7 +2034,7 @@ Item {
                                     anchors.fill: parent
                                     color: rowHit.containsMouse ? RuntimeTheme.GGTheme.raised : (index % 2 ? "#171717" : "transparent")
                                 }
-                                GGText { colorKey: "ui.OsintSurface.38";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.38";
                                     anchors.left: parent.left
                                     anchors.leftMargin: 6
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1825,7 +2045,7 @@ Item {
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
                                 }
-                                GGText { colorKey: "ui.OsintSurface.39";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.39";
                                     anchors.left: parent.left
                                     anchors.leftMargin: parent.width * 0.25
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1836,7 +2056,7 @@ Item {
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
                                 }
-                                GGText { colorKey: "ui.OsintSurface.40";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.40";
                                     anchors.left: parent.left
                                     anchors.leftMargin: parent.width * 0.48
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1846,7 +2066,7 @@ Item {
                                     font.family: "monospace"
                                     font.pixelSize: 10
                                 }
-                                GGText { colorKey: "ui.OsintSurface.41";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.41";
                                     anchors.right: parent.right
                                     anchors.rightMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1893,7 +2113,7 @@ Item {
                             stroke: root.ledgerGold
                             fill: "#2b2418"
                         }
-                        GGText { colorKey: "ui.OsintSurface.42";
+                        GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.42";
                             id: summaryText
                             anchors.left: parent.left
                             anchors.right: parent.right
@@ -1925,7 +2145,7 @@ Item {
                                     anchors.fill: parent
                                     color: quakeHit.containsMouse ? RuntimeTheme.GGTheme.raised : "transparent"
                                 }
-                                GGText { colorKey: "ui.OsintSurface.43";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.43";
                                     anchors.left: parent.left
                                     anchors.leftMargin: 7
                                     anchors.verticalCenter: parent.verticalCenter
@@ -1934,7 +2154,7 @@ Item {
                                     font.family: "monospace"
                                     font.pixelSize: 12
                                 }
-                                GGText { colorKey: "ui.OsintSurface.44";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.44";
                                     anchors.left: parent.left
                                     anchors.leftMargin: 52
                                     anchors.right: parent.right
@@ -1945,7 +2165,7 @@ Item {
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
                                 }
-                                GGText { colorKey: "ui.OsintSurface.45";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.45";
                                     anchors.right: parent.right
                                     anchors.rightMargin: 7
                                     anchors.bottom: parent.bottom
@@ -1987,7 +2207,7 @@ Item {
                         Column {
                             anchors.fill: parent
                             spacing: 10
-                            GGText { colorKey: "ui.OsintSurface.46";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.46";
                                 text: root.number(root.count("fires"))
                                 color: root.signalRed
                                 font.family: "monospace"
@@ -1999,7 +2219,7 @@ Item {
                                 segments: 22
                                 onColor: root.signalRed
                             }
-                            GGText { colorKey: "ui.OsintSurface.47";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.47";
                                 width: parent.width
                                 text: "Open EONET wildfire and volcano events with coordinates."
                                 color: root.text
@@ -2028,7 +2248,7 @@ Item {
                                     anchors.fill: parent
                                     color: fireHit.containsMouse ? RuntimeTheme.GGTheme.raised : "transparent"
                                 }
-                                GGText { colorKey: "ui.OsintSurface.48";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.48";
                                     anchors.left: parent.left
                                     anchors.leftMargin: 7
                                     anchors.top: parent.top
@@ -2040,7 +2260,7 @@ Item {
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
                                 }
-                                GGText { colorKey: "ui.OsintSurface.49";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.49";
                                     anchors.left: parent.left
                                     anchors.leftMargin: 7
                                     anchors.bottom: parent.bottom
@@ -2083,7 +2303,7 @@ Item {
                             rightLegend: "NOAA SWPC"
                             borderColor: root.frameBorder
                             fill: root.panel
-                            GGText { colorKey: "ui.OsintSurface.50";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.50";
                                 anchors.left: parent.left
                                 anchors.leftMargin: 7
                                 anchors.bottom: parent.bottom
@@ -2093,7 +2313,7 @@ Item {
                                 font.family: "monospace"
                                 font.pixelSize: 22
                             }
-                            GGText { colorKey: "ui.OsintSurface.51";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.51";
                                 anchors.right: parent.right
                                 anchors.rightMargin: 7
                                 anchors.bottom: parent.bottom
@@ -2111,7 +2331,7 @@ Item {
                             rightLegend: "CELESTRAK"
                             borderColor: root.frameBorder
                             fill: root.panel
-                            GGText { colorKey: "ui.OsintSurface.52";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.52";
                                 anchors.left: parent.left
                                 anchors.leftMargin: 7
                                 anchors.bottom: parent.bottom
@@ -2144,7 +2364,7 @@ Item {
                                     anchors.fill: parent
                                     color: satelliteHit.containsMouse ? RuntimeTheme.GGTheme.raised : (index % 2 ? "#171717" : "transparent")
                                 }
-                                GGText { colorKey: "ui.OsintSurface.53";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.53";
                                     anchors.left: parent.left
                                     anchors.leftMargin: 7
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2155,7 +2375,7 @@ Item {
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
                                 }
-                                GGText { colorKey: "ui.OsintSurface.54";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.54";
                                     anchors.right: parent.right
                                     anchors.rightMargin: 7
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2169,7 +2389,7 @@ Item {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.copyText(modelData.name)
+                                    onClicked: {root.page="OVERVIEW";root.selectEvent(root.asEvent(modelData,"satellites"),true)}
                                 }
                             }
                         }
@@ -2201,7 +2421,7 @@ Item {
                                 color: newsPageHit.containsMouse ? RuntimeTheme.GGTheme.raised : "transparent"
                                 radius: 3
                             }
-                            GGText { colorKey: "ui.OsintSurface.55";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.55";
                                 anchors.left: parent.left
                                 anchors.right: riskLabel.left
                                 anchors.top: parent.top
@@ -2214,7 +2434,7 @@ Item {
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
                             }
-                            GGText { colorKey: "ui.OsintSurface.56";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.56";
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
@@ -2227,7 +2447,7 @@ Item {
                                 font.pixelSize: 9
                                 elide: Text.ElideRight
                             }
-                            GGText { colorKey: "ui.OsintSurface.57";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.57";
                                 id: riskLabel
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -2288,7 +2508,7 @@ Item {
                                     radius: 4
                                     color: Number(modelData.severity || 0) >= 4 ? root.signalRed : root.signalViolet
                                 }
-                                GGText { colorKey: "ui.OsintSurface.58";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.58";
                                     anchors.left: parent.left
                                     anchors.leftMargin: 22
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2297,7 +2517,7 @@ Item {
                                     font.family: "monospace"
                                     font.pixelSize: 10
                                 }
-                                GGText { colorKey: "ui.OsintSurface.59";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.59";
                                     anchors.right: parent.right
                                     anchors.rightMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2328,14 +2548,14 @@ Item {
                         Column {
                             anchors.fill: parent
                             spacing: 14
-                            GGText { colorKey: "ui.OsintSurface.60";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.60";
                                 width: parent.width
                                 text: "OSIRIS REFERENCE LAYER"
                                 color: root.signalViolet
                                 font.family: "monospace"
                                 font.pixelSize: 15
                             }
-                            GGText { colorKey: "ui.OsintSurface.61";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.61";
                                 width: parent.width
                                 text: "The locations are a stable orientation layer for the map. They are not presented as a live incident feed and do not replace source verification."
                                 color: root.text
@@ -2347,7 +2567,7 @@ Item {
                                 leftLegend: "SOURCE"
                                 rightLegend: "OSIRIS / README"
                             }
-                            GGText { colorKey: "ui.OsintSurface.62";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.62";
                                 width: parent.width
                                 text: "Use NEWS, USGS, NASA and the source panel for current evidence."
                                 color: root.muted
@@ -2373,7 +2593,7 @@ Item {
                         rightLegend: "SNAPSHOT FEEDS"
                         borderColor: root.frameBorder
                         fill: root.panel
-                        GGText { colorKey: "ui.OsintSurface.63";
+                        GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.63";
                             anchors.left: parent.left
                             anchors.leftMargin: 6
                             anchors.bottom: parent.bottom
@@ -2405,7 +2625,7 @@ Item {
                                     anchors.fill: parent
                                     color: camHit.containsMouse ? RuntimeTheme.GGTheme.raised : (index % 2 ? "#171717" : "transparent")
                                 }
-                                GGText { colorKey: "ui.OsintSurface.64";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.64";
                                     anchors.left: parent.left
                                     anchors.leftMargin: 6
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2416,7 +2636,7 @@ Item {
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
                                 }
-                                GGText { colorKey: "ui.OsintSurface.65";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.65";
                                     anchors.left: parent.left
                                     anchors.leftMargin: parent.width * 0.42
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2425,7 +2645,7 @@ Item {
                                     font.family: "monospace"
                                     font.pixelSize: 10
                                 }
-                                GGText { colorKey: "ui.OsintSurface.66";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.66";
                                     anchors.right: parent.right
                                     anchors.rightMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2495,7 +2715,7 @@ Item {
                                             : (String(modelData.status || "") === "ERROR" ? root.signalRed
                                                 : (String(modelData.status || "") === "IDLE" ? root.muted : root.ledgerGold)))
                                 }
-                                GGText { colorKey: "ui.OsintSurface.67";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.67";
                                     anchors.left: parent.left
                                     anchors.leftMargin: 24
                                     anchors.top: parent.top
@@ -2505,7 +2725,7 @@ Item {
                                     font.family: "monospace"
                                     font.pixelSize: 10
                                 }
-                                GGText { colorKey: "ui.OsintSurface.68";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.68";
                                     anchors.left: parent.left
                                     anchors.leftMargin: 24
                                     anchors.top: parent.top
@@ -2515,7 +2735,7 @@ Item {
                                     font.family: "monospace"
                                     font.pixelSize: 9
                                 }
-                                GGText { colorKey: "ui.OsintSurface.69";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.69";
                                     id: sourceDetail
                                     anchors.left: parent.left
                                     anchors.leftMargin: 24
@@ -2532,7 +2752,7 @@ Item {
                                     font.family: "monospace"
                                     font.pixelSize: 9
                                 }
-                                GGText { colorKey: "ui.OsintSurface.70";
+                                GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.70";
                                     anchors.right: parent.right
                                     anchors.rightMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2571,14 +2791,14 @@ Item {
                         Column {
                             anchors.fill: parent
                             spacing: 14
-                            GGText { colorKey: "ui.OsintSurface.71";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.71";
                                 width: parent.width
                                 text: "PUBLIC READ-ONLY RECON"
                                 color: root.ledgerGreen
                                 font.family: "monospace"
                                 font.pixelSize: 16
                             }
-                            GGText { colorKey: "ui.OsintSurface.72";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.72";
                                 width: parent.width
                                 text: "The native surface implements the observation side of OSIRIS: fixed public feeds, source health, event mapping and copyable references."
                                 color: root.text
@@ -2592,7 +2812,7 @@ Item {
                             }
                             Repeater {
                                 model: root.payload.recon && root.payload.recon.available || []
-                                delegate: GGText { colorKey: "ui.OsintSurface.73";
+                                delegate: GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.73";
                                     required property string modelData
                                     width: parent.width
                                     text: "✓  " + modelData
@@ -2619,7 +2839,7 @@ Item {
                                     required property string modelData
                                     width: parent.width
                                     height: 27
-                                    GGText { colorKey: "ui.OsintSurface.74";
+                                    GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.74";
                                         anchors.left: parent.left
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: "—  " + modelData
@@ -2629,7 +2849,7 @@ Item {
                                     }
                                 }
                             }
-                            GGText { colorKey: "ui.OsintSurface.75";
+                            GGText { textFormat: Text.PlainText; colorKey: "ui.OsintSurface.75";
                                 width: parent.width
                                 text: "Public feeds accept no user-supplied target, URL or credential. Save observations to the shared RESEARCH workspace to investigate and corroborate them."
                                 color: root.ledgerGold

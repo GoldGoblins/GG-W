@@ -29,6 +29,9 @@ class ChatShutdownTests(unittest.TestCase):
         host._startup_chat_restoring = True
         host._startup_chat_blocking = True
         host._tui_focus_terminal = "fixture"
+        host._game_logic_lab = None
+        host._settings_native_invalidated = lambda: None
+        host._gpt_capture_reader = SimpleNamespace(close=lambda: None)
         # Include the producer timers omitted by the old shutdown, plus a
         # nested timer: all belong to this host and must stop before cleanup.
         host._timers = []
@@ -49,6 +52,7 @@ class ChatShutdownTests(unittest.TestCase):
             return run
 
         host._crypto_ui = SimpleNamespace(close=action("crypto"))
+        host._game_cloud_store = SimpleNamespace(close_checkpoint_jobs=action("cloud_checkpoint"))
         host._media_catalog = None
         host.mediaCancelVideoSource = action('media_source')
         host._tmog_sampler = SimpleNamespace(close=action("telemetry"))
@@ -81,6 +85,7 @@ class ChatShutdownTests(unittest.TestCase):
         host, events, action = self.make_host()
         self.run_shutdown(host, action)
         self.assertFalse(host._sessions)
+        self.assertIn('cloud_checkpoint', events)
         self.assertEqual(events[-4:], ["game", "pump", "media_source", "media"])
         self.assertEqual(host._shutdown_errors, ())
         self.assertFalse(host._startup_chat_restoring)
@@ -89,13 +94,14 @@ class ChatShutdownTests(unittest.TestCase):
         self.assertIsNone(host._external_embed)
 
     def test_failed_child_does_not_abandon_remaining_resources(self):
-        host, events, action = self.make_host({"crypto", "guard", "terminal_first", "_media_embed"})
+        host, events, action = self.make_host({"cloud_checkpoint", "crypto", "guard", "terminal_first", "_media_embed"})
         self.run_shutdown(host, action)
         self.assertEqual(events[-4:], ["game", "pump", "media_source", "media"])
         self.assertIn("terminal_second", events)
         self.assertIn("_draw_embed", events)
         self.assertFalse(host._sessions)
         self.assertEqual(host._shutdown_errors, (
+            ("cloud_checkpoint", "RuntimeError"),
             ("crypto", "RuntimeError"), ("storage_guard", "RuntimeError"),
             ("terminal", "RuntimeError"), ("_media_embed", "RuntimeError")))
 

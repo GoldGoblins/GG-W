@@ -115,7 +115,7 @@ def main() -> int:
 
     for marker in (
         "shell=False",
-        "os.O_NOFOLLOW",
+        "secure_open(target, os.O_RDONLY | CLOEXEC | NOFOLLOW)",
         "GIT_OPTIONAL_LOCKS",
         "--network=none",
         "--read-only",
@@ -155,6 +155,25 @@ def main() -> int:
         elif isinstance(node, ast.ImportFrom) and node.module:
             import_roots.add(node.module.split(".", 1)[0])
 
+    # The existing portable runner imports these closed platform adapters;
+    # preserve the no-arbitrary-backend rule after the POSIX flag migration.
+    backend_imports = {}
+    for node in ast.walk(runner_tree):
+        if isinstance(node, ast.Import):
+            require(not any(item.name == "backend" or item.name.startswith("backend.") for item in node.names),
+                    "Unexpected ordinary backend import form")
+        elif isinstance(node, ast.ImportFrom):
+            require(node.level == 0, "Unexpected relative safe-tool runner import")
+            if node.module == "backend" or node.module and node.module.startswith("backend."):
+                backend_imports.setdefault(node.module, set()).update(item.name for item in node.names)
+    require(backend_imports == {
+        "backend.container_platform": {"container_user"},
+        "backend.platform_files": {"CLOEXEC", "NOFOLLOW", "secure_open"},
+        "backend.platform_support": {"executable_path", "host_environment", "private_runtime_root", "workspace_root"},
+        "backend": {"safe_tool_contract"},
+        "backend.platform_process": {"run_bounded"},
+    }, "Unexpected safe-tool runner backend imports")
+
     require(
         import_roots
         <= {
@@ -172,6 +191,7 @@ def main() -> int:
             "pathlib",
             "typing",
             "safe_tool_contract",
+            "backend",
         },
         "Unexpected safe-tool runner imports: "
         + repr(sorted(import_roots)),

@@ -1,0 +1,51 @@
+{
+  "scope": "Owned small CRT endpoint port; not upstream executable, general CPU or LLM benchmark",
+  "native_target_executed": false,
+  "upstream_code_executed": false,
+  "installations": 0,
+  "worker_limits": {
+    "memory_bytes": 536870912,
+    "cpu_seconds": 120.0,
+    "kill_children_on_exit": true
+  },
+  "scratch_cap_bytes": 536870912,
+  "native_bytes": 2048,
+  "qip": {
+    "state": "DONE",
+    "wasm_bytes": 168,
+    "cases": 57,
+    "oracle_errors": 0,
+    "literal_small_step_cases": 16,
+    "three_channel_k_1e15": [
+      728235,
+      531874,
+      490741
+    ],
+    "deterministic": true,
+    "milliseconds": 113.58,
+    "imports": []
+  },
+  "scratch_final_bytes": 394429,
+  "scratch_removed": true,
+  "wall_seconds": 21.488,
+  "schema": "gg.aquarius.crt-endpoint-research.v1",
+  "date": "2026-12-04",
+  "command": ".\\.venv-windows\\Scripts\\python.exe -X utf8 -B knowledge/research/aquarius-crt-endpoint-probe.py",
+  "sourceVersion": "65941f7fe778fb40291dc67916351598b967fa910c0d1818b4eafa78c96382f5",
+  "upstreamReference": "https://github.com/aquariuslab/aquarius/blob/ef8d250d4f5a101c4c975ec099a1dc852d1c06b1/engine/runtime/src/browser/stackedCapacityAbi.ts",
+  "ghidra": {
+    "exit": 0,
+    "trigger": "NONE",
+    "seconds": 20.911,
+    "sandbox": "AppContainer, zero capabilities, no native target execution",
+    "error": null,
+    "observedExpression": "(x % m + ((d % m) * (k % m)) % m) % m, with explicit m==0 guard"
+  },
+  "limits": [
+    "Owned port, not an upstream release or full runtime.",
+    "Native DLL was decompiled, never executed; Wasm was actually executed in QIP.",
+    "Finite arithmetic/input contract; no geometry-codec, full CPU, LLM or energy benchmark.",
+    "Ghidra inferred a wider return type than the Rustu32signature.",
+    "First attempt had a scratch-report key error after analysis; scratch cleaned. One corrected full rerun succeeded."
+  ]
+}

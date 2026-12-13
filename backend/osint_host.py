@@ -10,7 +10,7 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Signal, Slot
 
-from backend import osint_contract, osint_nearby, research_desk
+from backend import osint_contract, osint_nearby, osint_buildings, research_desk
 
 _EMPTY_UI: dict[str, Any] = {
     "page": "OVERVIEW",
@@ -37,6 +37,7 @@ class OsintHost(QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._lock = threading.RLock()
+        self._buildings = osint_buildings.BuildingCatalog()
         self._executor = ThreadPoolExecutor(
             max_workers=2,
             thread_name_prefix="gg-osiris-refresh",
@@ -54,6 +55,24 @@ class OsintHost(QObject):
         self._nearby_at = 0.0
         self._nearby_raw = json.dumps({"status": "PAUSED", "rows": [], "sources": []})
 
+    def _with_buildings(self, payload):
+        with self._lock:
+            buildings = self._buildings.snapshot()
+        return {**payload, "local_buildings": buildings, "buildings": buildings["objects"]}
+
+    @Slot(str, result=str)
+    def command(self, raw: str = "{}") -> str:
+        """Fixed local footprint operations. Input is data, never a path/URL."""
+        try:
+            request = osint_buildings.loads(raw)
+            with self._lock:
+                if self._closed:
+                    raise ValueError("OSINT_CLOSED")
+                value = self._buildings.command(request)
+            return json.dumps({"ok": True, "result": value}, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        except (ValueError, TypeError, RecursionError, OverflowError) as exc:
+            return json.dumps({"ok": False, "error": str(exc)[:180]}, ensure_ascii=False)
+
     @Slot(str, result=str)
     def snapshot(self, page: str = "OVERVIEW") -> str:
         with self._lock:
@@ -61,17 +80,17 @@ class OsintHost(QObject):
                 return self._raw
         try:
             return json.dumps(
-                osint_contract.snapshot(page), separators=(",", ":")
+                self._with_buildings(osint_contract.snapshot(page)), separators=(",", ":")
             )
         except Exception as exc:
             return json.dumps(
-                {
+                self._with_buildings({
                     "schema": osint_contract.SCHEMA,
                     "scope": osint_contract.SAFE_SCOPE,
                     "page": str(page or "OVERVIEW").upper(),
                     "status": "ERROR",
                     "error": type(exc).__name__,
-                },
+                }),
                 separators=(",", ":"),
             )
 
@@ -86,17 +105,17 @@ class OsintHost(QObject):
             view = {}
         try:
             return json.dumps(
-                osint_contract.viewport_snapshot(view), separators=(",", ":")
+                self._with_buildings(osint_contract.viewport_snapshot(view)), separators=(",", ":")
             )
         except Exception as exc:
             return json.dumps(
-                {
+                self._with_buildings({
                     "schema": osint_contract.SCHEMA,
                     "scope": osint_contract.SAFE_SCOPE,
                     "page": "MAP",
                     "status": "ERROR",
                     "error": type(exc).__name__,
-                },
+                }),
                 separators=(",", ":"),
             )
 
@@ -242,7 +261,7 @@ class OsintHost(QObject):
         return True
 
     def _publish_partial(self, payload: dict[str, Any]) -> None:
-        raw = json.dumps(payload, separators=(",", ":"))
+        raw = json.dumps(self._with_buildings(payload), separators=(",", ":"))
         with self._lock:
             if self._closed:
                 return
@@ -251,18 +270,18 @@ class OsintHost(QObject):
 
     def _finished(self, future: Future[Any]) -> None:
         try:
-            payload = future.result()
+            payload = self._with_buildings(future.result())
             raw = json.dumps(payload, separators=(",", ":"))
             state = str(payload.get("status") or "READY")
         except Exception as exc:
             raw = json.dumps(
-                {
+                self._with_buildings({
                     "schema": osint_contract.SCHEMA,
                     "scope": osint_contract.SAFE_SCOPE,
                     "status": "ERROR",
                     "fetching": False,
                     "error": type(exc).__name__,
-                },
+                }),
                 separators=(",", ":"),
             )
             state = "ERROR"

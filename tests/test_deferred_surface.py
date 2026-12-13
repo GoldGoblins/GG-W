@@ -37,7 +37,7 @@ class DeferredSurfaceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.app=QGuiApplication.instance() or QGuiApplication([])
 
-    def test_all_eleven_real_surface_types_accept_creation_properties(self):
+    def test_all_real_surface_types_accept_creation_properties(self):
         engine=QQmlEngine();warnings=[]
         engine.warnings.connect(lambda rows:warnings.extend(row.toString() for row in rows))
         component=QQmlComponent(engine)
@@ -45,11 +45,11 @@ class DeferredSurfaceTests(unittest.TestCase):
         self.assertTrue(component.isReady(),[error.toString() for error in component.errors()])
         loader=component.create();self.assertIsNotNone(loader)
         names=('CryptoSurface','MarketplaceSurface','TmogSurface','OsintSurface','MediaSurface','DrawSurface',
-               'GameEngineSurface','NodeSurface','AgentFlowSurface','ResearchSurface','KnowledgeSurface')
+               'GameEngineWorkspace','GameEngineSurface','NodeSurface','AgentFlowSurface','ResearchSurface','KnowledgeSurface')
         for name in names:
             loader.setProperty('active',False)
             properties={'surfaceHost':None,'frameBorder':'#454545','frameRadius':4,'objectName':'probe'+name}
-            if name=='GameEngineSurface':properties['paneLive']=False
+            if name in {'GameEngineWorkspace','GameEngineSurface'}:properties['paneLive']=False
             loader.setProperty('surfaceProperties',properties)
             loader.setProperty('surfaceUrl',QUrl.fromLocalFile(str(PROJECT/'qml/components'/(name+'.qml'))))
             loader.setProperty('active',True);self.app.processEvents()

@@ -1237,24 +1237,30 @@ def _status(controller,account,identifier,*,search_history):
         record['state']=_journal_payment_state(record['state'],submission,record['nonce'])
     location={'block':record['block'],'index':record['index']} if 'block' in record else None
     if location is None and hint is not None:location={'block':hint['block'],'index':hint['index']}
+    from backend.gg_protocol_node import OwnedProtocolNode
+    owned=isinstance(node,OwnedProtocolNode)
     if location is None and not search_history:
         check()
         if record['state'] in ('SIGNED_UNSENT','SIGNED_QUEUED'):return _public(record)
-        from backend.gg_protocol_payment_relay import ensure
-        relay=ensure(controller)
-        discovered=relay.node._call({'method':'account_receipt','document_hash':record['document_hash'],'nonce':record['nonce']})
-        if discovered.get('state')=='RECEIPT_LOCATION':
-            location={'block':discovered.get('block'),'index':discovered.get('index')}
+        if not owned:
+            from backend.gg_protocol_payment_relay import ensure
+            relay=ensure(controller)
+            discovered=relay.node._call({'method':'account_receipt','document_hash':record['document_hash'],'nonce':record['nonce']})
+            if discovered.get('state')=='RECEIPT_LOCATION':
+                location={'block':discovered.get('block'),'index':discovered.get('index')}
     check()
-    if location is None and not search_history:return _public(record)
+    if location is None and not (owned or search_history):return _public(record)
     try:
         if location is None:
             from backend import gg_dagoblin_explorer as explorer
+            # A polling payment can arrive in the newest page after a miss.
+            # Only explicit history searches advance towards older pages.
             result=explorer.query(controller,'transaction',{
-                'transaction_id':identifier,'cursor':record.get('_history_cursor')})
+                'transaction_id':identifier,'cursor':record.get('_history_cursor') if search_history else None})
             check()
             row=result.get('transaction')
             if row is None:
+                if not search_history:return _public(record)
                 cursor=result.get('next_cursor')
                 if result.get('state')=='PARTIAL' and type(cursor) is str:
                     record.update(receipt_search='PARTIAL',_history_cursor=cursor)
@@ -1271,9 +1277,8 @@ def _status(controller,account,identifier,*,search_history):
             location={'block':row['block_hash'],'index':row['index']}
             outcome=row['status'];height=row['certificate_height']
         else:
-            from backend.gg_protocol_node import OwnedProtocolNode
             selector={**location,'transaction_id':identifier}
-            if isinstance(node,OwnedProtocolNode):
+            if owned:
                 _,proof=node.selected_verification('receipt',selector)
             else:
                 packet=node.selected_proof('receipt',selector)

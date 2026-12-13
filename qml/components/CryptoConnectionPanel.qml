@@ -29,7 +29,7 @@ Popup {
     anchors.centerIn: parent
     width: Math.min(520, parent.width-20)
     height: Math.min(530, parent.height-20)
-    modal: true; focus: true
+    modal: true; dim: false; focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     background: Rectangle { color: RuntimeTheme.GGTheme.panel; border.color: "#555047"; radius: 5 }
     contentItem: ScrollView {

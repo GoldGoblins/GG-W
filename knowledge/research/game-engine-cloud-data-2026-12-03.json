@@ -1,0 +1,188 @@
+{
+  "schema": "gg.game-engine.cloud-data.receipt.v1",
+  "date": "2026-12-03",
+  "purpose": "Real framed payloads, reversible cross-cloud programs, durable verified reconstruction and matched native CPU comparison.",
+  "source_sha256": {
+    "qml/components/engine/RelationCloud.html": "5b0ca4e3bbf66b2c57616430f0e54dcd09516d93d3e2ddf0b3080c0fa5b92f1b",
+    "qml/components/engine/RelationCloud.js": "23b6dd57af42de302dd318b8c5fea4f03058f780fbeb8b73c5d3770f13b677fc",
+    "qml/components/engine/RelationCloudWorkbench.js": "a4fbaa7af22bccfc1d2fe8b5a48db6a545011d87c41efb4cedb412b00ae0407b",
+    "qml/components/engine/RelationCloudData.js": "14ce1aa5dc7307746bbdfa53320ffdb7f3a62605ba210e4ac0366154f507ae4c",
+    "qml/components/engine/RelationCloudBench.js": "79c834f2c3c26778488376daaae42382ea29eb9af3031d998f0afb9a63fee74b",
+    "qml/components/engine/RelationCloudMath.js": "02bd18a5551f06944adeecb0c85bfde321dd7c0df30399da4fede139b369d961",
+    "qml/components/engine/RelationCloudMerkle.js": "0e61a8df724a5f5b2d3ad7d2f37a6b59958e0e0b0afff5fa69ae2d99dc198069",
+    "qml/components/GameEngineCloudLab.qml": "4cb05d8c05d6572c2fd8f25da535fde1214102403d74f6049fdfd9094584aba2",
+    "qml/components/GameEngineLogicLab.qml": "f4b5c9c8dd2f33f087f2d4608e17d1f84ccb7f0059a1456fbad6709fbe46bc7e",
+    "backend/game_engine_cloud_store.py": "b8f494a3f07708a7ce9101aa9c33ed9ec5df468432d633eb5195dc6e01e6050d",
+    "backend/chat_surface_host.py": "0ab59b8c0e3d9b3c151f34a67d5f9691a9f5965925703e8d8e1e731974cd43a6",
+    "tests/test_game_engine_cloud_data.py": "a9e241f1371ff737b18f941902e215600e45ec45a55a03b3a924b401809e9d8e",
+    "tests/test_game_engine_cloud_bench.py": "af0359ebfda44d4129fcdae6e418975bc9ec0122c67c27836dccf10082fc19b9",
+    "tests/test_game_engine_cloud_store.py": "ed73b766de8f7525133c4c4ca3fb9b355aa7174d813fea646e6dcd62daf8c31a",
+    "tests/test_game_engine_cloud_ui.py": "fcec3530b3cd2bcda994c2f28498b8488edf8ca72793e5491c8cc5115dfcce3f",
+    "qml/components/engine/RelationCloudArchive.js": "9451e2ef9098672afa9e8627aefe2d935162b156eca878d1f80609c0523cefcd",
+    "tests/test_game_engine_cloud_archive.py": "beaee0ce691665592e86003f37a7f1b40a7a933a9e8fe7a24bce0a7495e0a206",
+    "tests/test_game_engine_cloud_archive_store.py": "8542ba68cef138179fdab3a4fa4446633f34c4bddcc1a0c21299497308f151b7"
+  },
+  "reproduce": ".venv-windows/Scripts/python.exe -B -m unittest tests.test_game_engine_cloud_data tests.test_game_engine_cloud_bench tests.test_game_engine_cloud_archive tests.test_game_engine_cloud_store tests.test_game_engine_cloud_archive_store tests.test_game_engine_cloud_ui",
+  "functionalFixture": {
+    "clouds": 4,
+    "pointsPerCloud": 256,
+    "phaseBits": 6,
+    "textBytes": 32,
+    "binaryBytes": 6,
+    "payloadCapacityPerCloud": 244,
+    "geometricTime": 27.5,
+    "cleanTextRead": "PASS",
+    "cleanBinaryRead": "PASS",
+    "noisyRead": "ERROR",
+    "noPlaintextOnFailure": true,
+    "programSteps": 2,
+    "inverseRestoredRoot": true,
+    "intermediateFraming": "ERROR",
+    "bundleBytes": 41276
+  },
+  "localStore": {
+    "save": "PASS",
+    "freshInstanceLoad": "PASS",
+    "bundleBytes": 41276,
+    "retainedContentNodes": 5,
+    "maxEntries": 32,
+    "maxStoreBytes": 67108864
+  },
+  "cpuBenchmark": {
+    "schema": "gg.relation-cloud.cpu-benchmark.v1",
+    "status": "PASS",
+    "config": {
+      "clouds": 4,
+      "pointsPerCloud": 2048,
+      "phaseBits": 6,
+      "iterations": 32,
+      "trials": 5,
+      "totalPoints": 8192,
+      "source": 0,
+      "target": 1,
+      "activeClouds": 2,
+      "pointUpdatesPerTrial": 131072,
+      "plannedPointUpdates": 1572864,
+      "seed": 20261203
+    },
+    "completedTrials": 5,
+    "warmupTrials": 1,
+    "constructionMs": {
+      "cloud": 3.313299999999998,
+      "packed": 0.375
+    },
+    "pointUpdatesPerTrial": 131072,
+    "cloud": {
+      "median": 13.074700000000007,
+      "min": 12.1755,
+      "max": 13.877199999999903,
+      "samples": [
+        13.074700000000007,
+        12.1755,
+        13.585999999999899,
+        13.877199999999903,
+        12.684900000000084
+      ]
+    },
+    "packed": {
+      "median": 0.3002999999999929,
+      "min": 0.21109999999998763,
+      "max": 0.3683000000000618,
+      "samples": [
+        0.3683000000000618,
+        0.3002999999999929,
+        0.21109999999998763,
+        0.2865999999997939,
+        0.33170000000006894
+      ]
+    },
+    "ratioResolved": true,
+    "cloudToPackedTimeRatio": 43.53879453879559,
+    "correctness": {
+      "intermediateCloudMismatches": 0,
+      "intermediatePackedMismatches": 0,
+      "finalCloudMismatches": 0,
+      "finalPackedMismatches": 0,
+      "unchangedSource": true,
+      "geometryBitErrors": 0,
+      "geometryInvalid": 0,
+      "geometryCheckedBits": 65536,
+      "packedChecksum": 2021349103
+    },
+    "geometryReadbackMs": 10.015099999999961,
+    "storageBytes": {
+      "modelTypedArrays": 155872,
+      "packedUint16": 16384,
+      "packedBitPayload": 8192,
+      "retainedVerificationArrays": 32768
+    },
+    "scopes": {
+      "processor": "CPU JavaScript in the current process; no GPU or energy measurement.",
+      "compute": "Sum of bounded synchronous ADD/SUB batch times. Includes the real cloud API validation and phase/rate cache updates. Excludes construction, warm-up, checks, geometry readback, rendering and event-loop yields.",
+      "baseline": "Packed Uint16 JavaScript, identical source values, point count, modular width and ADD/SUB passes. The packed array has no geometric cache or cloud API validation.",
+      "readback": "Separate no-added-noise Float32 two-observation correctness check at t=17 and dt=0.25; not timed as compute.",
+      "bytes": "Typed-array component payload only. Verification buffers, transient snapshots, JS heap, UI and any GPU copies add further memory."
+    }
+  },
+  "validation": {
+    "dataTests": 9,
+    "benchmarkTests": 4,
+    "storeTests": 10,
+    "qtWebEngineScenarios": 3,
+    "uiScope": "Actual write/read controls; independent geometric decode; Unicode/binary; no old plaintext on corruption; invalid writes preserve root; forward/inverse full-root restoration; WebChannel save and fresh-WebEngine reload; finite CPU benchmark.",
+    "rendering": "SwiftShader function/render checks, not hardware GPU speed.",
+    "mainPatch044": "User screenshot confirms loaded marker and rendered cloud view; no broad interactive acceptance implied.",
+    "mainNewPatch": "Pending ordinary restart.",
+    "targetedRegressionTests": 89,
+    "targetedRegressionCommand": ".venv-windows/Scripts/python.exe -B -m unittest tests.test_game_engine_cloud_math tests.test_game_engine_cloud_merkle tests.test_game_engine_cloud_data tests.test_game_engine_cloud_bench tests.test_game_engine_cloud_archive tests.test_game_engine_cloud_store tests.test_game_engine_cloud_archive_store tests.test_game_engine_cloud_ui tests.test_game_engine_logic_lab tests.test_game_engine_workspace tests.test_deferred_surface tests.test_game_engine_relations tests.test_game_engine_relations_lab tests.test_app_patch",
+    "visualQa": "Actual installed Chrome local HTML inspected at 360/960px: canvas, data/program cards and durable storage controls; no horizontal overflow or blocking readability issue.",
+    "archiveTests": 6,
+    "archiveStoreTests": 8
+  },
+  "limitations": [
+    "Programs use ordinary host JavaScript integer work; no virtual hardware speed multiplication is asserted.",
+    "Operations update the entire coded cloud including payload framing. Intermediate raw registers may not be valid framed text; the inverse restores the frame.",
+    "Only two clouds are active in the arithmetic benchmark, even when four clouds are retained and checked.",
+    "CPU compute timers exclude construction, warm-up, reference checks, geometric readback, yields and rendering; cloud validation/cache updates are included.",
+    "Current cloud implementation is slower than the matched packed Uint16 baseline; this is a working representation, not a proven acceleration.",
+    "CRC32 checks accidental corruption, not authenticity. SHA256 binds retained Merkle records; a root alone cannot restore absent content.",
+    "Typed-array component sizes exclude JS heap, UI inputs/output, inverse schedules, WebEngine and GPU copies."
+  ],
+  "artifacts": {
+    "ownedScratchCleaned": true,
+    "retained": "Only this compact receipt. No profiles, screenshots, payload fixture database or raw stdout retained.",
+    "finalVisualQaReclaimedBytes": 7097893,
+    "archiveFixtureBytesReclaimed": 2012
+  },
+  "compactArchive": {
+    "clouds": 4,
+    "pointsPerCloud": 256,
+    "phaseBits": 6,
+    "seed": 42,
+    "identicalPayloadBytes": 244,
+    "uniqueContents": 1,
+    "fullBytes": 11436,
+    "archiveBytes": 2012,
+    "sameMerkleRoot": true,
+    "allModelBytesEqual": true,
+    "geometricPayloadReadback": "PASS",
+    "workingModelArrayBytes": 19680,
+    "diskMigration": {
+      "fullBytes": 11436,
+      "compactBytes": 2012,
+      "savedBytes": 9424,
+      "freshInstanceLoad": "PASS",
+      "storedSchema": "gg.relation-cloud.archive.v1"
+    },
+    "scope": "Actual serialized/disk bytes only; the working model still expands coordinates and caches.",
+    "legacyCompatibility": "Full v1 bundles still load; exact-identity exceptions such as negative zero retain the original full content node."
+  },
+  "research": [
+    {
+      "source": "https://arxiv.org/pdf/2102.08163",
+      "section": "2",
+      "finding": "The finite Leech shell has structured vector families and a Golay-code construction. Current GG reuse is regenerable geometry plus packed symbols, not an implementation of that lattice or 24D storage."
+    }
+  ],
+  "historicalStatus": "Patch 045 measurement record. Core data/archive/benchmark fixtures remain reproducible, but UI source versions have since changed for the dashboard. Original temporary profiles and screenshots were removed; the complete original execution is not retained."
+}

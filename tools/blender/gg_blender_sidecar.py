@@ -24,6 +24,7 @@ import bpy
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("GG_BLENDER_SIDECAR_PORT", "19876"))
 MAX_CODE = 48 * 1024
+READ_ONLY_CONTRACT = "gg.blender.read-only-limit.v1"
 SCREENSHOT_DEFAULT = Path(tempfile.gettempdir()) / "gg-blender-view.png"
 
 _SERVER: socket.socket | None = None
@@ -138,12 +139,12 @@ def _export_glb(path_value: str) -> dict:
     return _ok(path=str(target), bytes=target.stat().st_size if target.is_file() else 0)
 
 
-def _handle(request: dict) -> dict:
+def _dispatch(request: dict) -> dict:
     cmd = str(request.get("cmd") or "").strip().lower()
     if cmd in {"ping", "status"}:
         return _ok(blender=bpy.app.version_string, port=PORT, pid=os.getpid(),
                    background=bpy.app.background, windows=len(bpy.context.window_manager.windows), protocol=3,
-                   agent_input=bool(bpy.app.use_event_simulate))
+                   agent_input=bool(bpy.app.use_event_simulate), read_only_contract=READ_ONLY_CONTRACT)
     if cmd == "input":
         folder = str(Path(__file__).resolve().parent)
         if folder not in sys.path:
@@ -177,6 +178,31 @@ def _handle(request: dict) -> dict:
             )
     return _err("BLENDER_CMD_UNKNOWN", cmd=cmd)
 
+
+
+def _handle(request: dict) -> dict:
+    # This is an invocation restriction, not an authorization or a global grant.
+    cmd = str(request.get("cmd") or "").strip().lower()
+    if cmd in {"inspect_read_only", "clean_read_only"}:
+        request = dict(request)
+        cmd = cmd.removesuffix("_read_only")
+        request.update(cmd=cmd, read_only=True)
+    read_only = request.get("read_only", False)
+    if type(read_only) is not bool:
+        return _err("BLENDER_BOOLEAN_INVALID")
+    if cmd == "clean" and type(request.get("apply", False)) is not bool:
+        return _err("BLENDER_BOOLEAN_INVALID")
+    if read_only:
+        if cmd not in {"ping", "status", "scene", "inspect", "clean"} or (
+            cmd == "clean" and request.get("apply", False)
+        ):
+            return _err("BLENDER_READ_ONLY_CHANGE_BLOCKED")
+        if cmd in {"inspect", "clean"}:
+            active = bpy.context.view_layer.objects.active
+            mode = str(getattr(bpy.context, "mode", "OBJECT") or "OBJECT")
+            if mode != "OBJECT" or (active is not None and getattr(active, "mode", "OBJECT") != "OBJECT"):
+                return _err("BLENDER_READ_ONLY_OBJECT_MODE_REQUIRED")
+    return _dispatch(request)
 
 def _bind() -> socket.socket | None:
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

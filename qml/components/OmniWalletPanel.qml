@@ -10,6 +10,8 @@ Item {
     property bool embedded:false
     property bool dashboard:false
     property bool compactPopup:false
+    // The persisted Main choice also reaches the CRYPTO and popup instances.
+    readonly property bool reducedMotion: !!root.Window.window && root.Window.window.reducedMotion === true
     property bool showZero:false
     property var state:({})
     property bool showLab:false
@@ -217,7 +219,8 @@ Item {
     }
     function pull(){if(visible && surfaceHost && surfaceHost.omniStatus)apply(surfaceHost.omniStatus())}
     function run(name,args){if(!busy && !approvalPending && surfaceHost && surfaceHost.omniAction)apply(surfaceHost.omniAction(name,JSON.stringify(args || {})))}
-    function choose(row){
+    function choose(row,control){
+        if(!root.visible || !root.enabled || control && (!control.visible || !control.enabled))return
         if(approvalPending){actionOpen=true;detailOpen=false;connectOpen=false;showActivity=false;return}
         if(busy || !row)return
         if(row.scope==="LOCAL_LAB"){
@@ -294,7 +297,13 @@ Item {
                 Action { property string uiColorScope: "ui.control.OmniWalletPanel.7";objectName:root.compactPopup ? "" : "walletReceive";width:Math.max(76,Math.round(110*root.overviewScale));height:Math.round(44*root.overviewScale);font.pixelSize:Math.max(10,Math.round(13*root.overviewScale));text:"↓ Ta emot";visible:!root.showLab && !root.noAccounts;onClicked:root.openActions("receive")}
                 Action { property string uiColorScope: "ui.control.OmniWalletPanel.8";objectName:root.compactPopup ? "" : "walletRefreshOverview";width:Math.max(86,Math.round(120*root.overviewScale));height:Math.round(44*root.overviewScale);font.pixelSize:Math.max(10,Math.round(13*root.overviewScale));text:root.busy ? "Läser…" : "↻ Uppdatera";visible:!root.showLab && !root.noAccounts;enabled:!root.busy && !root.approvalPending && root.scopedAccounts.length>0;tip:"Läs saldon och identitetsbundna priser för valda konton";onClicked:root.refreshOverview()}
                 Label { colorKey: "ui.OmniWalletPanel.7";width:Math.min(Math.max(210,Math.round(285*root.overviewScale)),parent.width);height:root.overviewScale<.85 ? Math.max(18,implicitHeight) : 44;verticalAlignment:Text.AlignVCenter;text:root.showLab ? "GG-labb \u00b7 sessionstillgångar" : (root.summary.account_count || 0)+" konton  │ "+(root.summary.network_count || 0)+" nätverk  │ "+(root.summary.unpriced_count || 0)+" värden saknas";color:RuntimeTheme.GGTheme.muted;font.pixelSize:Math.max(9,Math.round(12*root.overviewScale));wrapMode:Text.WordWrap;elide:Text.ElideNone}
-                BusyIndicator {width:18;height:18;running:root.busy;visible:running}
+                Item {
+                    objectName:"walletBusyStatus";width:18;height:18;visible:root.busy
+                    Accessible.role:Accessible.StaticText
+                    Accessible.name:"Läser"
+                    BusyIndicator {objectName:"walletBusyIndicator";anchors.fill:parent;running:root.busy && !root.reducedMotion;visible:running}
+                    Label {objectName:"walletBusyStatic";anchors.fill:parent;visible:root.reducedMotion;text:"…";color:RuntimeTheme.GGTheme.muted;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter;Accessible.name:"Läser"}
+                }
             }
         }
         Rectangle {width:parent.width;height:1;color:RuntimeTheme.GGTheme.line}
@@ -322,6 +331,7 @@ Item {
         ListView {id:positions;objectName:"walletPositionList";anchors.top:listHead.bottom;anchors.bottom:parent.bottom;width:parent.width;clip:true;spacing:0;model:root.rows;visible:root.listVisible;cacheBuffer:80;ScrollBar.vertical:ScrollBar {}
             delegate:Rectangle {
                 id:position;required property var modelData;required property int index;readonly property var identity:root.assetInfo(modelData);readonly property string accountTarget:modelData.account_id || "";readonly property string assetTarget:modelData.asset_id || "";objectName:"walletAssetRow";width:positions.width;height:root.overviewRowHeight;color:walletMouse.containsMouse ? RuntimeTheme.GGTheme.hover : "transparent"
+                Rectangle {anchors.fill:parent;color:"transparent";border.width:position.activeFocus ? 1 : 0;border.color:RuntimeTheme.GGTheme.muted}
                 Rectangle {anchors.top:parent.top;width:parent.width;height:1;color:RuntimeTheme.GGTheme.line;opacity:.65}
                 AssetIcon { property string uiColorScope: "ui.widget.OmniWalletPanel.AssetIcon.17";x:2;anchors.verticalCenter:parent.verticalCenter;width:root.overviewIconSize;height:width;symbol:position.modelData.symbol || "";assetId:position.modelData.asset_id || "";chainId:position.modelData.chain_id || "";assetNamespace:position.identity.namespace || "";assetReference:position.identity.reference || "";sourceUrl:position.identity.image_url || ""}
                 Column {id:tokenName;z:2;x:root.overviewIconSize+(root.compactPopup ? 9 : Math.round(20*root.overviewScale));anchors.verticalCenter:parent.verticalCenter;width:root.compactPopup ? Math.min(72,Math.max(50,parent.width*.25)) : Math.max(50,parent.width*(root.tableWide ? .27 : root.narrowNameFraction)-x-8);spacing:Math.round(4*root.overviewScale)
@@ -353,11 +363,13 @@ Item {
                 }
                 PriceSparkline { property string uiColorScope: "ui.widget.OmniWalletPanel.PriceSparkline.19";objectName:root.compactPopup ? "walletTokenSparkline" : "tokenSparkline";x:root.compactPopup ? tokenName.x+tokenName.width+8 : parent.width*.78;anchors.verticalCenter:parent.verticalCenter;width:root.compactPopup ? Math.max(0,tokenAmounts.x+tokenAmounts.width-tokenAmounts.textWidth-8-x) : Math.max(30,parent.width*.14);height:root.compactPopup ? 24 : Math.max(20,Math.round(34*root.overviewScale));visible:root.tableWide || root.compactPopup && !root.showLab && available && width>=28;samples:(position.modelData.sparkline || {}).prices || [];periodLabel:(position.modelData.sparkline || {}).period==="OBSERVED" ? "Observerad historik" : "7 dagar";sourceLabel:(position.modelData.sparkline || {}).source || "Prisdata för tillgången";stale:position.modelData.price_state!=="CURRENT"}
                 Label { colorKey: "ui.OmniWalletPanel.23";x:parent.width*.92;height:parent.height;verticalAlignment:Text.AlignVCenter;width:parent.width*.08;visible:root.tableWide;text:Format.percent(position.modelData.change_24h);horizontalAlignment:Text.AlignRight;font.pixelSize:Math.max(10,Math.round(14*root.overviewScale));color:position.modelData.change_24h>0 ? RuntimeTheme.GGTheme.positive : position.modelData.change_24h<0 ? RuntimeTheme.GGTheme.negative : RuntimeTheme.GGTheme.muted}
-                MouseArea {id:walletMouse;anchors.fill:parent;enabled:!root.busy;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:root.choose(position.modelData)}
+                MouseArea {id:walletMouse;anchors.fill:parent;enabled:!root.busy;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:root.choose(position.modelData,position)}
                 ToolTip.visible:walletMouse.containsMouse
                 ToolTip.delay:500
                 ToolTip.text:String(position.modelData.name || position.modelData.symbol)+" · "+root.balanceLabel(position.modelData)+"\n"+Format.exactQuantity(position.modelData.quantity)+" "+String(position.modelData.symbol || "")+"\n"+root.priceProvenance(position.modelData)
-                activeFocusOnTab:true;Accessible.role:Accessible.Button;Accessible.name:modelData.symbol+" \u00b7 "+modelData.network+" \u00b7 "+root.balanceLabel(modelData);Keys.onReturnPressed:root.choose(modelData)
+                activeFocusOnTab:true;Accessible.role:Accessible.Button;Accessible.name:modelData.symbol+" \u00b7 "+modelData.network+" \u00b7 "+root.balanceLabel(modelData);Keys.onReturnPressed:function(event){event.accepted=true;if(!event.isAutoRepeat)root.choose(modelData,position)}
+                Keys.onEnterPressed:function(event){event.accepted=true;if(!event.isAutoRepeat)root.choose(modelData,position)}
+                Keys.onSpacePressed:function(event){event.accepted=true;if(!event.isAutoRepeat)root.choose(modelData,position)}
             }
             Column {anchors.horizontalCenter:parent.horizontalCenter;y:Math.min(50,parent.height/5);width:Math.min(440,parent.width-30);spacing:12;visible:positions.count===0
                 Label { colorKey: "ui.OmniWalletPanel.24";width:parent.width;text:root.noAccounts ? "Dina tillgångar, en samlad översikt." : root.showLab ? "Ingen aktiv labbsession" : "Inga synliga tillgångar";font.pixelSize:16;color:RuntimeTheme.GGTheme.bright;wrapMode:Text.WordWrap;elide:Text.ElideNone}

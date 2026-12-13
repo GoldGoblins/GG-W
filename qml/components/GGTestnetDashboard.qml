@@ -402,7 +402,7 @@ Column { width: (parent ? parent.width : 0); spacing: 2
     }
     Loader { x: root.mainWidth; y: toolbar.height; width: root.railWidth; height: Math.max(0, root.height - y); active: root.railVisible; visible: active; sourceComponent: telemetryComponent }
     Popup {
-        id: factsDrawer; objectName: "testnetFactsDrawer"; x: Math.max(0, root.width - width); y: toolbar.height; width: Math.min(360, root.width); height: Math.max(0, root.height - y); padding: 0; modal: true; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        id: factsDrawer; objectName: "testnetFactsDrawer"; x: Math.max(0, root.width - width); y: toolbar.height; width: Math.min(360, root.width); height: Math.max(0, root.height - y); padding: 0; modal: true; dim: false; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle { color: RuntimeTheme.GGTheme.base; LedgerBorder { property string uiColorScope: "ui.widget.GGTestnetDashboard.LedgerBorder.56"; anchors.fill: parent; color: RuntimeTheme.GGTheme.edge; radius: 0 } }
         contentItem: Item {
             TestAction { property string uiColorScope: "ui.control.GGTestnetDashboard.22"; anchors.right: parent.right; anchors.rightMargin: 8; y: 2; width: 28; text: "×"; enabled: true; tip: "Stäng testnodspanelen"; Accessible.name: tip; onClicked: factsDrawer.close() }
@@ -421,7 +421,7 @@ Column { width: (parent ? parent.width : 0); spacing: 2
         background: Rectangle { color: RuntimeTheme.GGTheme.panel; border.color: RuntimeTheme.GGTheme.edge }
     }
     Popup {
-        id: setupHelp; objectName: "testnetSetupHelp"; x: 8; y: 52; width: Math.min(450, root.width - 16); padding: 16; modal: true; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        id: setupHelp; objectName: "testnetSetupHelp"; x: 8; y: 52; width: Math.min(450, root.width - 16); padding: 16; modal: true; dim: false; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle { color: RuntimeTheme.GGTheme.panel; LedgerBorder { property string uiColorScope: "ui.widget.GGTestnetDashboard.LedgerBorder.64"; anchors.fill: parent; color: RuntimeTheme.GGTheme.edge; radius: 2 } }
         contentItem: Column { width: (parent ? parent.width : 0); spacing: 4
             Label { colorKey: "ui.GGTestnetDashboard.63"; width: (parent ? parent.width : 0); text: "Valfri lokal testmotor"; color: RuntimeTheme.GGTheme.bright; font.pixelSize: 13 }
@@ -434,7 +434,7 @@ Column { width: (parent ? parent.width : 0); spacing: 2
         }
     }
     Popup {
-        id: eventsPopup; objectName: "testnetEventsPopup"; x: 8; y: 8; width: Math.max(0, root.width - 16); height: Math.max(0, root.height - 16); padding: 14; modal: true; focus: true; closePolicy: Popup.CloseOnEscape
+        id: eventsPopup; objectName: "testnetEventsPopup"; x: 8; y: 8; width: Math.max(0, root.width - 16); height: Math.max(0, root.height - 16); padding: 14; modal: true; dim: false; focus: true; closePolicy: Popup.CloseOnEscape
         background: Rectangle { color: RuntimeTheme.GGTheme.base; LedgerBorder { property string uiColorScope: "ui.widget.GGTestnetDashboard.LedgerBorder.67"; anchors.fill: parent; color: RuntimeTheme.GGTheme.edge; radius: 2 } }
         contentItem: Item {
             Label { colorKey: "ui.GGTestnetDashboard.66"; width: (parent ? parent.width : 0) - 40; height: 28; verticalAlignment: Text.AlignVCenter; text: "GG TESTNÄT · HÄNDELSER · " + root.events.length; color: RuntimeTheme.GGTheme.bright }
@@ -452,7 +452,7 @@ Column { width: (parent ? parent.width : 0); spacing: 2
         objectName:"testnetReviewPopup";visible:root.visible&&root.hasReview
         x:Math.max(8,(root.width-width)/2);y:Math.max(8,(root.height-height)/2)
         width:Math.min(540,root.width-16);height:Math.min(root.height-16,reviewContent.implicitHeight+24)
-        padding:12;modal:true;focus:true;closePolicy:Popup.NoAutoClose
+        padding:12;modal:true; dim: false;focus:true;closePolicy:Popup.NoAutoClose
         background:Rectangle{color:RuntimeTheme.GGTheme.panel;LedgerBorder{ property string uiColorScope: "ui.widget.GGTestnetDashboard.LedgerBorder.69";anchors.fill:parent;color:RuntimeTheme.GGTheme.edge;radius:2}}
         contentItem: Column { id:reviewContent; objectName: "testnetReview"; width: (parent ? parent.width : 0); spacing: 4; visible: root.hasReview
                     SectionHead { property string uiColorScope: "ui.widget.GGTestnetDashboard.SectionHead.70"; title: "GRANSKA TESTÖVERFÖRING"; detail: "låst förhandsgranskning" }

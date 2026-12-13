@@ -10,6 +10,8 @@ Item {
     clip: true
     property var points: []
     property var catalogCounts: ({})
+    property var buildings: ({})
+    property var sources: []
     property color muted: RuntimeTheme.GGTheme.dim
     property color signalBlue: RuntimeTheme.GGTheme.blue
     property color ledgerGold: RuntimeTheme.GGTheme.accent
@@ -40,11 +42,13 @@ Item {
         root.setPositionEnabled(root.positionEnabled)
     }
     function push() {
-        if (browser.item && browser.item.ready)
+        if (browser.item && browser.item.ready) {
             browser.item.runJavaScript(
                 "window.setOsintPoints(" + JSON.stringify(root.points || []) + ","
                 + JSON.stringify(root.catalogCounts || {}) + ")"
             )
+            browser.item.runJavaScript("window.setOsintBuildingsData(" + JSON.stringify(root.buildings || {}) + "); window.setOsintSources(" + JSON.stringify(root.sources || []) + ")")
+        }
     }
     function focusPoint(lat, lon, zoom) {
         if (!browser.item || !browser.item.ready)
@@ -118,6 +122,10 @@ Item {
             + ")"
         )
     }
+    function setBackground(mode) {
+        if (browser.item && browser.item.ready)
+            browser.item.runJavaScript("window.setOsintBackground(" + JSON.stringify(mode) + ")")
+    }
     function setTerrain(on) {
         if (browser.item && browser.item.ready) {
             browser.item.runJavaScript("window.setOsintTerrain(" + (on ? "true" : "false") + ")")
@@ -135,6 +143,8 @@ Item {
             browser.item.runJavaScript("window.resetOsintView && window.resetOsintView()")
     }
     onPointsChanged: Qt.callLater(root.push)
+    onBuildingsChanged: Qt.callLater(root.push)
+    onSourcesChanged: Qt.callLater(root.push)
     Rectangle { anchors.fill: parent; color: RuntimeTheme.GGTheme.canvas }
     Loader {
         id: browser

@@ -40,17 +40,23 @@ def citation_text(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
-def _citation(raw: dict, root=None) -> dict:
+def _citation(raw: dict, root=None, *, allow_historical=False) -> dict:
     if not isinstance(raw, dict):
         raise ValueError("CITATION_INVALID")
+    knowledge_atlas._require_native_evidence(raw)
     source_id = _text(raw.get("source_id"), 160)
     page = raw.get("page")
     if type(page) is not int or not 1 <= page <= 1000:
         raise ValueError("CITATION_PAGE_INVALID")
     quote = _text(raw.get("quote"), 4000)
-    source = knowledge_atlas.source_page(source_id, page, root=root)
+    source = knowledge_atlas.source_page(source_id, page, root=root,
+        revision=raw.get("revision") if allow_historical else None)
     if source.get("status") != "PAGE_TEXT":
+        if raw.get("revision") and source.get("reason") == "SOURCE_REVISION_NOT_FOUND":
+            raise ValueError("CITATION_SOURCE_CHANGED")
         raise ValueError("CITATION_SOURCE_NOT_FOUND")
+    if allow_historical and not raw.get("revision") and source.get("has_history"):
+        raise ValueError("CITATION_REVISION_REQUIRED")
     if raw.get("revision") and raw["revision"] != source.get("revision"):
         raise ValueError("CITATION_SOURCE_CHANGED")
     if citation_text(quote) not in citation_text(source.get("text", "")):
@@ -148,7 +154,7 @@ def publish(payload: dict, *, root=None) -> dict:
                 raise ValueError("CITATION_LIST_INVALID")
             if not illustrative and not citations:
                 raise ValueError("SOURCED_HOTSPOT_NEEDS_CITATION")
-            checked = [_citation(citation, root) for citation in citations]
+            checked = [_citation(citation, root, allow_historical=True) for citation in citations]
             hotspot = {"id": key, "label": label, "x": x, "y": y,
                        "summary": _text(row.get("summary"), 2000), "citations": checked,
                        "node_id": checked[0]["source_id"] if checked else ""}
@@ -163,7 +169,7 @@ def publish(payload: dict, *, root=None) -> dict:
         timeline = None
         if "timeline" in payload:
             timeline = knowledge_timeline.validate(payload["timeline"], hotspot_ids=used,
-                illustrative=illustrative, citation_check=lambda row: _citation(row, root))
+                illustrative=illustrative, citation_check=lambda row: _citation(row, root, allow_historical=True))
         folder = _root(root) / "scenes"
         folder.mkdir(parents=True, exist_ok=True)
         image_bytes = image_path.read_bytes()
@@ -192,6 +198,7 @@ def read(scene_id: str, *, root=None) -> dict:
             raise ValueError("SCENE_INVALID")
         scene = json.loads(path.read_text(encoding="utf-8"))
         stale = False
+        context_pending = False
         citations = []
         if "object" in scene:
             try:
@@ -208,6 +215,7 @@ def read(scene_id: str, *, root=None) -> dict:
                 identity = None
             if identity is not None:
                 hotspot.update(object=identity, object_key=identity["key"])
+        hotspot_citations = {id(citation) for citation in citations}
         if "timeline" in scene:
             scene["timeline"] = knowledge_timeline.validate(scene["timeline"],
                 hotspot_ids={row["id"] for row in scene["hotspots"]},
@@ -217,12 +225,22 @@ def read(scene_id: str, *, root=None) -> dict:
                 citations.extend(indicator["citations"])
         for citation in citations:
             try:
-                _citation(citation, root)
+                impact = knowledge_atlas.citation_impact(citation, root=root)
+                context_pending = context_pending or impact["status"] == "CONTEXT_PENDING"
+                if impact["stale"]:
+                    raise ValueError("CITATION_CONTEXT_CHANGED")
+                if isinstance(citation, dict) and id(citation) in hotspot_citations:
+                    citation["stale"] = False
             except ValueError:
+                if isinstance(citation, dict) and id(citation) in hotspot_citations:
+                    citation["stale"] = True
                 stale = True
         scene["stale"] = stale
+        scene["context_pending"] = context_pending
         if stale:
             scene["notice"] = "Källmaterialet har ändrats. Kontrollera bildens hänvisningar på nytt."
+        if context_pending:
+            scene["notice"] = "Sidkontext kontrolleras i bakgrunden. Använd inte tolkningen innan kontrollen är klar."
         return {"status": "SCENE_READY", "scene": scene}
     except (OSError, ValueError, TypeError, KeyError):
         return {"status": "ERROR", "reason": "SCENE_NOT_FOUND"}

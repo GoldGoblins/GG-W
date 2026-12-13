@@ -9,6 +9,7 @@ Item {
 
     property string modelState: "READY"
     property string engineTarget: "GROK_TUI"
+    readonly property bool gptEngine: root.engineTarget === "GPT_TUI" || root.engineTarget === "FLOW_TUI"
     property string grokWalletJson: "{}"
     property string gptWalletJson: "{}"
     property string liveVisionStatusJson: '{"state":"off"}'
@@ -22,13 +23,24 @@ Item {
     property string activeChatSession: ""
     property string cryptoStatusJson: "{}"
     property var cryptoSnapshot: null
+    signal modelDetailsRequested()
     signal chatSessionChosen(string sessionId, string engine)
     signal cryptoAccountChosen(string pubkey)
 
-    readonly property string modelDetails:
-        "Local model runner is connected.\n"
-        + "Inference stays local with network disabled."
-
+    readonly property var observation: root.wallet.observation || ({})
+    readonly property string modelDetails: {
+        var o=root.observation, now=Date.now()/1000
+        function age(v){return typeof v==="number" ? Math.max(0,Math.floor(now-v))+" s" : "okänd"}
+        return "Motorval: "+root.engineTarget+". Modell: ej observerad.\n"
+            +"Källa: "+(o.source||"ej observerad")+". Kontoåtkomst: ej verifierad.\n"
+            +"Kvotålder: "+age(o.quota_observed_at)+". Abonnemangets slutdatum: okänt.\n"
+            +"Senaste framgång: "+age(o.last_success_at)+". Senaste försök: "+age(o.last_attempt_at)+".\n"
+            +(o.state==="UNAVAILABLE" ? "Källfel: "+(o.error||"SOURCE_UNAVAILABLE")+(o.retained ? ". Äldre observation behållen." : ". Ingen lyckad observation.") : o.state==="EMPTY" ? "Lyckad läsning: tomt resultat." : o.state==="READY" ? "Lyckad lokal läsning." : "Ingen källobservation.")
+            +"\nLokal statistik visar inte behörighet att använda en tjänst."
+    }
+    property real statusNow:Date.now()/1000
+    Timer {interval:1000;repeat:true;running:root.visible;onTriggered:root.statusNow=Date.now()/1000}
+    readonly property bool oldQuota: !!root.observation.quota_observed_at && root.statusNow-root.observation.quota_observed_at>300
     readonly property string bridgeDetails:
         "Skriv vad du vill göra i chatten.\n"
         + "Om uppgiften behöver ett godkännande frågar chatten en gång: "
@@ -52,7 +64,7 @@ Item {
         }
         try {
             var parsed = JSON.parse(
-                root.engineTarget === "GPT_TUI"
+                root.gptEngine
                     ? (root.gptWalletJson || "{}")
                     : (root.grokWalletJson || "{}")
             )
@@ -82,13 +94,76 @@ Item {
         return []
     }
 
+    property bool activityCoverageOpen:false
+    function toggleCoverageInfo(){
+        var window=root.Window.window
+        if(!window||!root.visible||!root.enabled)return
+        if(activityCoveragePopup.visible){activityCoveragePopup.close();return}
+        var at=chatFrame.mapToItem(window.contentItem,0,0)
+        activityCoveragePopup.x=Math.max(0,Math.min(window.width-activityCoveragePopup.width,at.x-activityCoveragePopup.width-8))
+        activityCoveragePopup.y=Math.max(0,Math.min(window.height-activityCoveragePopup.height,at.y))
+        activityCoveragePopup.open()
+    }
+    onVisibleChanged:if(!visible)activityCoveragePopup.close()
+    Popup {
+        id:activityCoveragePopup
+        objectName:"activityCoveragePopup"
+        parent:root.Window.window?root.Window.window.contentItem:root
+        popupType:Popup.Item
+        modal:false;dim:false;focus:false;padding:0
+        closePolicy:Popup.CloseOnEscape
+        width:Math.min(360,Math.max(168,root.Window.window?root.Window.window.width-24:root.width))
+        onOpened:root.activityCoverageOpen=true
+        onClosed:root.activityCoverageOpen=false
+        background:Item {}
+        contentItem:GgFrame {
+            leftLegend:"TÄCKNING";rightLegend:"SESSIONER";compact:true
+            backgroundColor:RuntimeTheme.GGTheme.panel;borderColor:root.frameBorder;radius:root.frameRadius
+            Column {
+                width:parent.width;spacing:8
+                GgButton {
+                    objectName:"activityCoverageFilter";width:parent.width
+                    text:"Motor: "+({ALL:"Alla",GPT:"GPT",GROK:"Grok",LOCAL:"Lokal",UNKNOWN:"Okänd"}[root.activityFilter]||"Alla")
+                    Accessible.name:"Filtrera aktivitetsunderlag efter dokumenterad motor"
+                    onClicked:{var filters=["ALL","GPT","GROK","LOCAL","UNKNOWN"];root.activityFilter=filters[(filters.indexOf(root.activityFilter)+1)%filters.length]}
+                }
+                GGText {
+                    objectName:"activityCoverageCopy";width:parent.width
+                    text:root.activityCoverageText();textFormat:Text.PlainText;wrapMode:Text.Wrap
+                    color:RuntimeTheme.GGTheme.muted;font.pixelSize:11
+                }
+            }
+        }
+    }
+
+    property string activityFilter:"ALL"
+    function activityFamily(row) {
+        var engine=String(row.engine||"UNKNOWN")
+        return engine==="GPT_TUI"||engine==="FLOW_TUI" ? "GPT" : engine==="GROK_TUI"||engine==="GROK_WORKER" ? "GROK" : engine==="LOCAL_QWEN" ? "LOCAL" : "UNKNOWN"
+    }
+    function activityModeKnown(row) {
+        var mode=String(row.mode||"UNKNOWN"),family=activityFamily(row)
+        return (family==="GPT" && (mode==="GPT_TUI"||mode==="FLOW_TUI")) || (family==="GROK"&&(mode==="GROK_TUI"||mode==="GROK_WORKER")) || (family==="LOCAL"&&mode==="LOCAL_QWEN")
+    }
+    readonly property var filteredSessions: root.chatSessions.filter(function(row){return root.activityFilter==="ALL"||root.activityFamily(row)===root.activityFilter})
+    readonly property var activityCoverage: {
+        var all=root.chatSessions,chosen=root.filteredSessions
+        function known(rows,mode){return rows.filter(function(row){return mode ? root.activityModeKnown(row) : root.activityFamily(row)!=="UNKNOWN"}).length}
+        return {total:all.length,shown:chosen.length,known_engines:known(chosen,false),known_modes:known(chosen,true),all_engines:known(all,false),all_modes:known(all,true)}
+    }
+    function activityCoverageText() {
+        var c=root.activityCoverage
+        function share(n,total){return n+"/"+total+" ("+(total?Math.round(n*100/total)+" %":"—")+")"}
+        return "Sparade sessioner: "+c.shown+" av "+c.total+".\nMotor känd: "+share(c.known_engines,c.shown)+". Läge känt: "+share(c.known_modes,c.shown)+".\nOfiltrerat: motor "+share(c.all_engines,c.total)+", läge "+share(c.all_modes,c.total)+".\nKälla: lokal sessionskatalog. Körningar, senaste aktivitet och saknade motorer/lägen är ej uppmätta."
+    }
+
     readonly property real limitPercent: {
         var value = root.wallet.limit_percent
         if (value === undefined && root.engineTarget === "GROK_TUI")
             value = root.wallet.weekly_percent
         // Older backend payloads may carry the Codex percentage only as a
         // label. Grok's live_tokens is a token count, never a percentage.
-        if (value === undefined && root.engineTarget === "GPT_TUI"
+        if (value === undefined && root.gptEngine
                 && /^\d+(?:\.\d+)?%$/.test(String(root.wallet.live_label || "")))
             value = Number(String(root.wallet.live_label).slice(0, -1))
         return typeof value === "number" && isFinite(value) && value >= 0 && value <= 100 ? value : NaN
@@ -145,7 +220,7 @@ Item {
                 GGText { colorKey: "ui.TelemetryRail.1";
                     width: parent.width
                     text: (
-                        root.engineTarget === "GPT_TUI" ? "GPTUI" :
+                        root.gptEngine ? "GPTUI" :
                         root.engineTarget === "GROK_TUI"
                             ? "GROK TUI"
                             : (
@@ -164,7 +239,7 @@ Item {
                 Column {
                     width: parent.width
                     spacing: 2
-                    visible: root.engineTarget === "GROK_TUI" || root.engineTarget === "GPT_TUI"
+                    visible: root.engineTarget === "GROK_TUI" || root.gptEngine
                     objectName: "grokWallet"
 
                     GGText { colorKey: "ui.TelemetryRail.2";
@@ -254,7 +329,7 @@ Item {
 
             GGText { colorKey: "ui.TelemetryRail.10";
                 width: parent.width
-                text: "CHAT → MODEL\nCONNECTED\nLOGIN / 2FA VIA WEB"
+                text: "CHAT → MOTOR\n" + root.bridgeState + "\nÅTKOMST EJ VERIFIERAD"
                 color: RuntimeTheme.GGTheme.text
                 wrapMode: Text.WordWrap
                 font.family: "monospace"
@@ -299,6 +374,31 @@ Item {
         )
         leftLegend: "CHATS"
         rightLegend: "MEMORY"
+        topRightReserved:18
+        topGaps: [{start:coverageInfoToggle.x,end:coverageInfoToggle.x+coverageInfoToggle.width}]
+        GGText {
+            id:coverageInfoToggle
+            parent:chatFrame
+            objectName:"activityCoverageInfoToggle"
+            x:parent.width-20;y:-8;width:16;height:16
+            text:"i";textFormat:Text.PlainText
+            color:RuntimeTheme.GGTheme.muted;font.family:"monospace";font.pixelSize:12
+            horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
+            activeFocusOnTab:visible&&enabled
+            Accessible.role:Accessible.Button
+            Accessible.name:"Visa aktivitetsunderlag"
+            Accessible.checkable:true
+            Accessible.checked:root.activityCoverageOpen
+            Accessible.onPressAction:root.toggleCoverageInfo()
+            Accessible.onToggleAction:root.toggleCoverageInfo()
+            Keys.onPressed:function(event){
+                if(!event.isAutoRepeat&&(event.key===Qt.Key_Return||event.key===Qt.Key_Enter||event.key===Qt.Key_Space)){
+                    root.toggleCoverageInfo();event.accepted=true
+                }
+            }
+            Rectangle {anchors.fill:parent;color:"transparent";border.width:parent.activeFocus?1:0;border.color:RuntimeTheme.GGTheme.dim;radius:2}
+            MouseArea {anchors.fill:parent;acceptedButtons:Qt.LeftButton;cursorShape:Qt.PointingHandCursor;onClicked:root.toggleCoverageInfo()}
+        }
         backgroundColor: RuntimeTheme.GGTheme.panel
         borderColor: root.frameBorder
         radius: root.frameRadius
@@ -306,6 +406,7 @@ Item {
 
         Flickable {
             id: chatFlick
+            objectName:"telemetrySessionViewport"
             width: parent.width
             height: Math.max(48, chatFrame.height - 28)
             clip: true
@@ -334,6 +435,7 @@ Item {
 
                     delegate: Rectangle {
                         required property var modelData
+                        objectName:"telemetrySessionRow"
                         width: chatColumn.width
                         height: 18
                         color: chatMouse.containsMouse ? "#242424" : "transparent"
@@ -354,11 +456,13 @@ Item {
 
                         MouseArea {
                             id: chatMouse
+                            objectName:"telemetrySessionHit"
+                            enabled:root.activityFamily(modelData)!=="UNKNOWN"
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.chatSessionChosen(
                                 String(modelData.session_id),
-                                String(modelData.engine || "GROK_TUI")
+                                String(modelData.engine || "UNKNOWN")
                             )
                         }
                     }

@@ -1,0 +1,6 @@
+<!doctype html><html lang="sv"><meta charset="utf-8"><title>Länkar till GG RESEARCH</title><link rel="stylesheet" href="popup.css"><body>
+<strong>GG RESEARCH · sidlänkar</strong><p>Välj ett avgränsat sidområde. Granska länkarna före export.</p>
+<label>Område <select id="mode"><option value="VIEWPORT">Aktuellt visningsfönster</option><option value="SELECTION">Markerat sidområde</option><option value="REGION">Ett CSS-område</option></select></label>
+<label>CSS-område (första träffen) <input id="region" maxlength="200" placeholder="#artikellista"></label><label><input id="mark" type="checkbox">Markera funna länkar med kontur</label>
+<button id="collect">Läs länkreferenser</button><div id="links"></div><button id="export" disabled>Exportera valda till GG</button><p id="notice" role="status" aria-live="polite"></p>
+<script src="collector.js"></script><script src="popup.js"></script></body></html>

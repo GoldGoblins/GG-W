@@ -12,6 +12,7 @@ import threading
 import time
 
 from backend import tmog_contract
+from backend.tmog_observation import ObservationHistory
 
 PAGES = frozenset(("", "SUMMARY", "PERFORMANCE", "PROCESSES", "SYSTEM", "STARTUP",
                    "USERS", "SERVICES", "FREQ", "FLIGHT", "CONNECTIONS", "APPS",
@@ -23,7 +24,13 @@ IDLE_SECONDS = 2.0
 
 class TmogSampler:
     def __init__(self, *, isolate: bool | None = None) -> None:
+        from backend.app_patch import LOADED_PATCH
+        self._loaded_app_patch = LOADED_PATCH.number
+        self._runtime_selection = None
+        self._runtime_selection_revision = 0
         self._lock = threading.Lock()
+        self._observations = ObservationHistory()
+        self._observation_source = "tmog-local:%d:%d" % (os.getpid(), time.monotonic_ns())
         self._stop = threading.Event()
         self._meter_wake = threading.Event()
         self._page_wake = threading.Event()
@@ -85,6 +92,15 @@ class TmogSampler:
             self._start_meters_locked()
             self._meter_wake.set()
 
+    def set_runtime_selection(self, selection):
+        from backend.runtime_environment import validate_selection
+        selected=validate_selection(selection)
+        with self._lock:
+            self._runtime_selection=selected
+            self._runtime_selection_revision+=1
+            self._pages.pop('SYSTEM',None)
+            self._page_wake.set()
+
     def pulse(self) -> str:
         with self._lock:
             if not self._stop.is_set():
@@ -124,15 +140,18 @@ class TmogSampler:
                 continue
             try:
                 live = self._collect("pulse")
-                raw = json.dumps(live, separators=(",", ":"))
             except Exception as exc:
                 with self._lock:
                     live = dict(self._live)
                 live["error"] = type(exc).__name__
-                raw = json.dumps(live, separators=(",", ":"))
             with self._lock:
                 if self._stop.is_set():
                     break
+                if isinstance(live.get("sampled_at"), dict):
+                    live = dict(live, observation_source=self._observation_source)
+                    live["observations"] = self._observations.add(live)
+                live["published_wall_ms"] = time.time()*1000
+                raw = json.dumps(live, separators=(",", ":"))
                 self._live, self._pulse_raw = live, raw
             # Python's high-resolution sleep avoids Windows Event.wait()
             # rounding a 16.7 ms period up to roughly 31 ms.
@@ -141,14 +160,19 @@ class TmogSampler:
 
     def _inventory(self) -> None:
         previous_page = None
+        previous_selection_revision = None
         next_sample = 0.0
         while not self._stop.is_set():
             now = time.monotonic()
             with self._lock:
                 page = self._page
+                selected = self._runtime_selection
+                selection_revision = self._runtime_selection_revision
                 active = now - self._page_requested < IDLE_SECONDS
                 live = dict(self._live)
-            if not active or (page == previous_page and now < next_sample):
+                histories = self._observations.snapshot() if live.get("observations") else {}
+            if not active or (page == previous_page and now < next_sample
+                    and (page!='SYSTEM' or selection_revision==previous_selection_revision)):
                 self._page_wake.wait(0.25 if not active else
                                      min(0.25, max(0.001, next_sample - now)))
                 self._page_wake.clear()
@@ -157,7 +181,25 @@ class TmogSampler:
                 self._stop.wait(FRAME_SECONDS)
                 continue
             try:
-                data = self._collect("snapshot", page=page, live=live)
+                # Preserve the existing64KiB worker request contract: all new
+                # presentation metadata/history is attached after its response.
+                public_keys=("observations","observation_source","published_wall_ms","disks","disk_observation")
+                request_live={key:value for key,value in live.items() if key not in public_keys}
+                data = self._collect("snapshot", page=page, live=request_live)
+                if page == 'SYSTEM':
+                    from backend.runtime_environment import read_bounded, unavailable
+                    try:
+                        if self._isolate:
+                            runtime = self._workers['snapshot'].request('runtime_environment', timeout=4.0,
+                                loaded_app_patch=self._loaded_app_patch, application_pid=os.getpid(),selection=selected)
+                        else:
+                            runtime = read_bounded(loaded_app_patch=self._loaded_app_patch,selection=selected)
+                    except (OSError, ValueError, RuntimeError):
+                        runtime = unavailable(loaded_app_patch=self._loaded_app_patch)
+                    data = dict(data, runtime_environment=runtime)
+                data=dict(data, **{key:live[key] for key in public_keys if key in live})
+                if histories:
+                    data["reading_history"]=histories
                 raw = json.dumps(data, separators=(",", ":"))
             except Exception as exc:
                 raw = json.dumps({"schema": tmog_contract.SCHEMA,
@@ -166,8 +208,11 @@ class TmogSampler:
             with self._lock:
                 if self._stop.is_set():
                     break
+                if page=='SYSTEM' and selection_revision!=self._runtime_selection_revision:
+                    continue
                 self._pages[page] = raw
             previous_page = page
+            previous_selection_revision = selection_revision
             next_sample = time.monotonic() + PAGE_SECONDS
         self._close_worker("snapshot")
 
@@ -178,9 +223,10 @@ class TmogSampler:
         with self._lock:
             workers = list(self._workers.values())
         for worker in workers:
-            # Each fixed telemetry worker has no descendants. Terminate only
-            # that child here; its IO lane reaps it and closes pipes off-UI.
+            # Remember owned redirector/adapter descendants before stopping
+            # this child; its IO lane awaits terminality and closes off-UI.
             try:
+                worker.prepare_stop()
                 worker.process.terminate()
             except OSError:
                 pass

@@ -182,6 +182,36 @@ class PaymentNonceCancellationVisibilityTests(unittest.TestCase):
         self.ensure.assert_not_called()
         self.assertEqual(self.account.batch_count(),3)
 
+    def test_owned_status_rechecks_newest_receipt_page_without_starting_light(self):
+        from backend import gg_dagoblin_explorer as explorer,gg_protocol_node
+
+        self.registry_receipt=None
+        self.record['_history_cursor']='r:41'
+        row={key:self.record[key] for key in ('transaction_id','sender','recipient','amount_atomic')}
+        row.update(verification='SDK_VERIFIED_RECEIPT',certificate_height=6,
+            block_hash='b'*64,index=7,status='APPLIED')
+        with (
+            patch.object(gg_protocol_node,'OwnedProtocolNode',type(self.node)),
+            patch.object(self.account,'payment_submission_status',return_value={'state':'ATTEMPTED'}),
+            patch.object(explorer,'query',side_effect=[
+                {'state':'PARTIAL','next_cursor':'r:96'},
+                {'transaction':row},
+            ]) as lookup,
+        ):
+            pending=self.status()
+            self.assertFalse(pending['payments_executed_asserted'])
+            self.assertNotIn('receipt',pending)
+            self.assertEqual(self.record['_history_cursor'],'r:41')
+            applied=self.status()
+        self.assertEqual([call.args[2] for call in lookup.call_args_list],
+                         [{'transaction_id':self.identifier,'cursor':None}]*2)
+        self.assertEqual(applied['state'],'APPLIED')
+        self.assertEqual(applied['receipt'],{'receipt_outcome':'APPLIED','certificate_height':6})
+        self.assertNotIn('_history_cursor',self.record)
+        self.ensure.assert_not_called()
+        self.discovery.assert_not_called()
+        self.assertEqual(self.account.batch_count(),3)
+
     def test_closed_wallet_reads_exact_original_and_retained_receipt_without_a_key(self):
         from backend import gg_dagoblin_explorer as explorer
 

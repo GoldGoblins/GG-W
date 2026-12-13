@@ -1,5 +1,6 @@
 """Exercise the real SQLite queue, including more than ten thousand jobs."""
 import concurrent.futures
+import sqlite3
 import threading
 import tempfile
 import time
@@ -118,7 +119,7 @@ class FlowStoreTests(unittest.TestCase):
         self.store.control(run, 'resume')
         job = self.store.claim(run, 'x')[0]
         self.store.control(run, 'pause')
-        self.assertTrue(self.store.complete(job['id'], job['lease'], {}))
+        self.assertTrue(self.store.complete(job['id'], job['lease'], {'ok': True, 'output': 'Accepted paused result'}))
         self.assertEqual(self.store.claim(run, 'x'), [])
         other = FlowStore(self.store.path)
         try:
@@ -313,6 +314,77 @@ class FlowStoreTests(unittest.TestCase):
             self.assertEqual(self.store.job(planner_id)['state'], 'RUNNING')
             self.assertTrue(self.store.commit_plan(planner_id, planner['lease'], {},
                 [dict(key='different-after-restart', prompt='new provider proposal')], {}, {}))
+
+    def test_concurrent_same_plan_preserves_known_jobs_results_and_scope(self):
+        run = self.run_id(max_calls=50)
+        known = dict(key='known', prompt='already accepted evidence')
+        known_id, planner_id = self.store.add_jobs(run, [known,
+            dict(key='plan', role='planner', prompt='plan', depends_on=['known'])])
+        self.store.control(run, 'resume')
+        accepted = self.store.claim(run, 'owned-source')[0]
+        self.assertEqual(accepted['id'], known_id)
+        self.assertTrue(self.store.complete(known_id, accepted['lease'],
+            {'ok': True, 'output': {'summary': 'Keep this accepted result'}}))
+        before_known = self.store.job(known_id)
+        before_scope = self.store.run(run)['scope']
+        planner = self.store.claim(run, 'owned-source')[0]
+        self.assertEqual(planner['id'], planner_id)
+        proposals = [known, *[dict(key=f'part-{n}', prompt='bounded work',
+                                  depends_on=['plan']) for n in range(8)]]
+        result = {'ok': True, 'output': {'summary': 'One accepted plan'}}
+        policy = dict(provider='codex', model='fixture')
+        barrier = threading.Barrier(4)
+
+        def materialize(_):
+            connection = FlowStore(self.store.path)
+            try:
+                barrier.wait(timeout=5)
+                return connection.commit_plan(planner_id, planner['lease'], result,
+                                              proposals, policy, policy)
+            finally:
+                connection.close()
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            outcomes = list(pool.map(materialize, range(4)))
+        self.assertEqual(outcomes.count(True), 1)
+        self.assertEqual(outcomes.count(False), 3)
+        self.assertEqual(self.store.job(known_id), before_known)
+        self.assertEqual(self.store.run(run)['scope'], before_scope)
+        self.assertEqual(self.store.job(planner_id)['result'], result)
+        jobs = self.store.snapshot(run, limit=200)['jobs']
+        self.assertEqual(len(jobs), len({job['key'] for job in jobs}))
+        self.assertEqual(sum(job['role'] == 'worker' for job in jobs), 9)
+        self.assertEqual(sum(job['role'] == 'integrator' for job in jobs), 1)
+        self.assertEqual(self.store.snapshot(run)['run']['calls'], 2)
+        self.assertEqual(self.store.db.execute('PRAGMA foreign_key_check').fetchall(), [])
+        self.budget.check_budget()
+
+    def test_sqlite_insert_failure_rolls_back_partial_plan_and_preserves_known_jobs(self):
+        run = self.run_id(max_calls=20)
+        known_id, planner_id = self.store.add_jobs(run, [
+            dict(key='known', prompt='accepted source'),
+            dict(key='plan', role='planner', prompt='plan', depends_on=['known'])])
+        self.store.control(run, 'resume')
+        accepted = self.store.claim(run, 'owned-source')[0]
+        self.assertTrue(self.store.complete(known_id, accepted['lease'], {'ok': True, 'output': 'Keep'}))
+        planner = self.store.claim(run, 'owned-source')[0]
+        before = self.store.snapshot(run)
+        proposals = [dict(key='first', prompt='new', depends_on=['plan']),
+                     dict(key='second', prompt='new', depends_on=['first'])]
+        self.store.db.execute("""CREATE TRIGGER owned_materialization_fault BEFORE INSERT ON jobs
+            WHEN NEW.key='second' BEGIN SELECT RAISE(ABORT,'owned insertion fault'); END""")
+        try:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, 'owned insertion fault'):
+                self.store.commit_plan(planner_id, planner['lease'], {'ok': True, 'output': {'jobs': proposals}}, proposals, {}, {})
+        finally:
+            self.store.db.execute('DROP TRIGGER owned_materialization_fault')
+        self.assertEqual(self.store.snapshot(run), before)
+        self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM dependencies').fetchone()[0], 1)
+        self.assertEqual(self.store.db.execute('SELECT COUNT(*) FROM flow_review_frontier').fetchone()[0], 0)
+        self.assertEqual(self.store.db.execute('PRAGMA foreign_key_check').fetchall(), [])
+        self.assertTrue(self.store.commit_plan(planner_id, planner['lease'], {'ok': True, 'output': {'jobs': proposals}}, proposals, {}, {}))
+        self.assertEqual(self.store.snapshot(run)['counts']['ready'], 1)
+        self.budget.check_budget()
 
 
 if __name__ == '__main__':

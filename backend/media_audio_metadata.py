@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import struct
 import time
+import uuid
 
 VERSION = 1
 MAX_TAG_BYTES = 512 * 1024
@@ -15,6 +16,31 @@ MAX_VALUE_BYTES = 8192
 MAX_FRAMES = 256
 MAX_CACHE_BYTES = 32 * 1024 * 1024
 FIELDS = ("title", "artist", "album", "genre", "track")
+PROVENANCE_FIELDS = (*FIELDS, "source_ref", "license", "seed", "prompt", "workflow")
+MAX_REVISION_BYTES = 256 * 1024 * 1024
+MAX_REVISION_SECONDS = 2.0
+
+
+def _declared_data(value):
+    """Bounded JSON declarations. No workflow import, evaluation or execution."""
+    if not isinstance(value, dict):raise ValueError('MEDIA_METADATA_OBJECT_REQUIRED')
+    def bounded(item, depth=0):
+        if depth>16:raise ValueError('MEDIA_METADATA_DEPTH')
+        if isinstance(item,dict):
+            if len(item)>256:raise ValueError('MEDIA_METADATA_FIELDS')
+            return {str(k)[:512]:bounded(v,depth+1) for k,v in item.items()}
+        if isinstance(item,list):
+            if len(item)>256:raise ValueError('MEDIA_METADATA_FIELDS')
+            return [bounded(v,depth+1) for v in item]
+        if isinstance(item,str):return item[:MAX_VALUE_BYTES]
+        if item is None or type(item) in (bool,int):return item
+        if type(item) is float and abs(item)<=1e308:return item
+        raise ValueError('MEDIA_METADATA_VALUE')
+    result=bounded({k:v for k,v in value.items() if k in PROVENANCE_FIELDS})
+    for key in ('title','artist','album','genre','source_ref','license','prompt'):
+        if key in result and not isinstance(result[key],str):result.pop(key)
+    if 'seed' in result and type(result['seed']) not in (str,int):result.pop('seed')
+    return result
 
 
 def _text(value):
@@ -64,7 +90,8 @@ def _id3(reader, result, start=0):
         reader.seek(reader.tell() - 4 + max(4, length))
     names = {"TIT2": "title", "TT2": "title", "TPE1": "artist", "TP1": "artist",
              "TALB": "album", "TAL": "album", "TCON": "genre", "TCO": "genre",
-             "TRCK": "track", "TRK": "track", "TPE2": "album_artist", "TP2": "album_artist"}
+             "TRCK": "track", "TRK": "track", "TPE2": "album_artist", "TP2": "album_artist",
+             "TCOP": "license", "TSRC": "source_ref"}
     for _ in range(MAX_FRAMES):
         width = 6 if version == 2 else 10
         if reader.tell() + width > end or reader.remaining < width:
@@ -114,7 +141,8 @@ def _vorbis(data, result):
     count = min(MAX_FRAMES, int.from_bytes(data[position:position + 4], "little"))
     position += 4
     names = {"TITLE": "title", "ARTIST": "artist", "ALBUMARTIST": "album_artist",
-             "ALBUM": "album", "GENRE": "genre", "TRACKNUMBER": "track"}
+             "ALBUM": "album", "GENRE": "genre", "TRACKNUMBER": "track",
+             "LICENSE": "license", "COPYRIGHT": "license", "SOURCE": "source_ref", "PROMPT": "prompt", "SEED": "seed"}
     for _ in range(count):
         if position + 4 > len(data):
             break
@@ -194,7 +222,8 @@ def _mp4(reader, result):
 
 def _riff(reader, result):
     position = 12
-    names = {b"INAM": "title", b"IART": "artist", b"IPRD": "album", b"IGNR": "genre", b"ITRK": "track"}
+    names = {b"INAM": "title", b"IART": "artist", b"IPRD": "album", b"IGNR": "genre", b"ITRK": "track",
+             b"ICOP": "license", b"ISRC": "source_ref"}
     for _ in range(MAX_FRAMES):
         reader.seek(position)
         header = reader.read(8)
@@ -204,6 +233,9 @@ def _riff(reader, result):
         end = position + 8 + size
         if end > reader.size:
             return
+        if header[:4] == b"GGMD" and size <= MAX_TAG_BYTES and size <= reader.remaining:
+            try:result.update(_declared_data(json.loads(reader.read(size).decode('utf-8'))))
+            except (ValueError,UnicodeError,RecursionError):pass
         if header[:4] == b"LIST" and reader.read(4) == b"INFO":
             while reader.tell() + 8 <= end:
                 frame = reader.read(8)
@@ -219,7 +251,7 @@ def _riff(reader, result):
         position = end + size % 2
 
 
-def read_audio_metadata(path: Path, *, size=None):
+def read_audio_metadata(path: Path, *, size=None, include_provenance=False):
     """Read tags through fixed byte/frame budgets; never starts a decoder."""
     path = Path(path)
     result = {}
@@ -246,6 +278,7 @@ def read_audio_metadata(path: Path, *, size=None):
             _id3v1(reader, result)
     except (OSError, ValueError, UnicodeError, struct.error):
         pass
+    embedded = _declared_data(result)
     stem = re.sub(r"^\s*\d{1,3}\s*[.)_-]\s*", "", path.stem).strip()
     split = re.split(r"\s+[-–—]\s+", stem, maxsplit=1)
     if len(split) == 2 and all(part.strip() for part in split):
@@ -257,7 +290,8 @@ def read_audio_metadata(path: Path, *, size=None):
     result["genre"] = _text(result.get("genre"))
     track = re.match(r"\d{1,5}", str(result.get("track") or ""))
     result["track"] = int(track[0]) if track else 0
-    return {field: result[field] for field in FIELDS}
+    display = {field: result[field] for field in FIELDS}
+    return dict(display=display,embedded=embedded) if include_provenance else display
 
 
 class AudioMetadataCache:
@@ -272,6 +306,11 @@ class AudioMetadataCache:
                     self.previous = saved["items"]
         except (OSError, ValueError, TypeError):
             pass
+        self.by_native={tuple(v['native_identity']):v for v in self.previous.values() if v.get('native_identity')}
+        self.by_revision={}
+        for value in self.previous.values():
+            data=value.get('inspection',{});revision=data.get('file_revision',{}).get('sha256')
+            if revision:self.by_revision.setdefault(revision,set()).add(data['object_id'])
 
     def get(self, path: Path, stat):
         key = hashlib.sha256(os.path.normcase(str(path)).encode("utf-8")).hexdigest()
@@ -284,6 +323,97 @@ class AudioMetadataCache:
             metadata = read_audio_metadata(path, size=stat.st_size)
         self.current[key] = dict(fingerprint=fingerprint, metadata=metadata)
         return metadata
+
+    def known(self, path: Path):
+        key=hashlib.sha256(os.path.normcase(str(Path(path))).encode('utf-8')).hexdigest()
+        return key in self.previous
+
+    def inspect(self, path: Path, *, force=False, object_id_hint=None, prior_inspection=None):
+        """Reread selected bytes explicitly; file identity is not a content hash."""
+        path=Path(path);key=hashlib.sha256(os.path.normcase(str(path)).encode('utf-8')).hexdigest()
+        previous=self.previous.get(key,{})
+        try:stat=path.stat()
+        except OSError:
+            saved=previous.get('inspection',{})
+            return dict(saved,source_status='MISSING',file_revision=dict(state='MISSING',sha256=None,
+                last_known_sha256=saved.get('file_revision',{}).get('sha256')),metadata_scope='LAST_KNOWN_DECLARATIONS')
+        native=[stat.st_dev,stat.st_ino,getattr(stat,'st_birthtime_ns',None)];fingerprint=[stat.st_mtime_ns,stat.st_size]
+        replaced=previous.get('inspection') if previous.get('native_identity') and previous['native_identity']!=native else None
+        if replaced:previous={};object_id_hint=None
+        prior=previous
+        if not prior.get('inspection'):
+            prior=self.by_native.get(tuple(native),prior) if native[1] else prior
+        saved=prior.get('inspection',{});object_id=saved.get('object_id')
+        if not object_id:
+            # A path hint cannot prove a particular physical occurrence after
+            # a cache miss. Equal bytes/titles cannot provide that proof either.
+            object_id=('local:'+hashlib.sha256(json.dumps(native,separators=(',',':')).encode()).hexdigest()
+                if native[1] else 'local:unknown-native:'+uuid.uuid4().hex)
+        if not saved and isinstance(prior_inspection,dict) and prior_inspection.get('object_id')==object_id:
+            # The index can preserve an already accepted occurrence's earlier
+            # declarations if the private parse cache was absent or unreadable.
+            saved=prior_inspection
+        cache_hit=not force and previous.get('fingerprint')==fingerprint and bool(previous.get('inspection'))
+        if cache_hit:
+            data=dict(previous['inspection']);data['metadata_read']='CACHED_STAT_HINT'
+        else:
+            parsed=read_audio_metadata(path,size=stat.st_size,include_provenance=True)
+            revision=dict(state='UNKNOWN',sha256=None,bytes_read=0,limit_bytes=MAX_REVISION_BYTES,limit_seconds=MAX_REVISION_SECONDS)
+            started=time.monotonic();digest=hashlib.sha256()
+            if stat.st_size<=MAX_REVISION_BYTES:
+                try:
+                    with path.open('rb') as stream:
+                        while True:
+                            if time.monotonic()-started>MAX_REVISION_SECONDS:break
+                            block=stream.read(min(65536,MAX_REVISION_BYTES+1-revision['bytes_read']))
+                            if not block:
+                                after=path.stat()
+                                if (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns)==(stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns):
+                                    revision.update(state='EMPTY_FILE_OBSERVED' if stat.st_size==0 else 'FULL_FILE_OBSERVED',sha256=digest.hexdigest())
+                                break
+                            revision['bytes_read']+=len(block);digest.update(block)
+                            if revision['bytes_read']>MAX_REVISION_BYTES:break
+                except OSError:pass
+            data=dict(object_id=object_id,embedded=parsed['embedded'],display=parsed['display'],file_revision=revision,
+                previous_file_revision=saved.get('file_revision'),metadata_read='EXPLICIT_REREAD' if force else 'READ',
+                metadata_scope='UNVERIFIED_FILE_DECLARATIONS',origin_verified=False,workflow_execution='NEVER')
+        sidecar=path.with_name(path.name+'.json');side=dict(state='MISSING',declared={},sha256=None)
+        try:
+            if sidecar.is_symlink() or sidecar.resolve().parent!=path.resolve().parent:side['state']='PATH_DENIED'
+            elif sidecar.exists():
+                if sidecar.stat().st_size>MAX_TAG_BYTES:side['state']='TOO_LARGE'
+                else:
+                    with sidecar.open('rb') as stream:raw=stream.read(MAX_TAG_BYTES+1)
+                    if len(raw)>MAX_TAG_BYTES:side['state']='TOO_LARGE'
+                    else:side.update(state='READ',declared=_declared_data(json.loads(raw.decode('utf-8-sig'))),sha256=hashlib.sha256(raw).hexdigest())
+        except (OSError,ValueError,UnicodeError,RecursionError):side['state']='INVALID'
+        data['sidecar']=side;data['source_status']='EMPTY' if stat.st_size==0 else 'PRESENT'
+        data['native_identity_state']='OBSERVED_FILE_ID' if native[1] else 'UNKNOWN'
+        data['object_status']='MOVED_NATIVE_IDENTITY' if prior is not previous and saved else 'KNOWN'
+        if replaced:
+            data['object_status']='REPLACED_NATIVE_OCCURRENCE'
+            data['replaced_occurrence']=dict(object_id=replaced['object_id'],file_revision=replaced.get('file_revision'),
+                embedded=replaced.get('embedded'),sidecar=replaced.get('sidecar'),origin_verified=False)
+        history=list(saved.get('revision_history',[]))
+        changed=saved and (saved.get('file_revision')!=data['file_revision'] or saved.get('sidecar',{}).get('sha256')!=side['sha256'])
+        # Compare byte revisions, not read counters/limit settings, when keeping
+        # an older declaration. Histories are bounded and never executable.
+        changed=bool(changed and (saved.get('file_revision',{}).get('sha256')!=data['file_revision'].get('sha256')
+            or saved.get('file_revision',{}).get('state')!=data['file_revision'].get('state')
+            or saved.get('sidecar',{}).get('sha256')!=side['sha256']))
+        if changed:history.append(dict(file_revision=saved.get('file_revision'),embedded=saved.get('embedded'),sidecar=saved.get('sidecar'),origin_verified=False))
+        data['revision_history']=history[-4:]
+        data['revision_history_truncated']=bool(saved.get('revision_history_truncated') or len(history)>4)
+        data['previous_source_key']=next((k for k,v in self.previous.items() if v is prior),None) if data['object_status']=='MOVED_NATIVE_IDENTITY' else None
+        data['declared']=dict(data['embedded'],**side['declared']);data['field_sources']={k:'SIDECAR' if k in side['declared'] else 'EMBEDDED' for k in data['declared']}
+        revision=data['file_revision'].get('sha256')
+        data['duplicate_object_ids']=sorted(self.by_revision.get(revision,set())-{object_id})[:16] if revision else []
+        data['duplicate_scope']='LAST_OBSERVED_FULL_REVISION_ONLY'
+        if data['duplicate_object_ids']:data['object_status']='DUPLICATE_BYTES_DISTINCT_OBJECT'
+        self.current[key]=dict(fingerprint=fingerprint,native_identity=native,metadata=data['display'],inspection=data)
+        self.by_native.setdefault(tuple(native),self.current[key])
+        if revision:self.by_revision.setdefault(revision,set()).add(object_id)
+        return data
 
     def save(self, *, complete=True):
         items = self.current if complete else dict(self.previous, **self.current)

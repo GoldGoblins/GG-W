@@ -276,12 +276,19 @@ class FlowAssistantTests(unittest.TestCase):
                 cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **background_options())
             children.append(process)
             deadline = time.monotonic() + 12
-            while process.poll() is None and time.monotonic() < deadline:
+            out = err = None
+            while time.monotonic() < deadline:
                 app.processEvents()
-                time.sleep(.005)
-            if process.poll() is None:
+                # Drain Windows stdout/stderr while Qt handles IPC. Waiting
+                # for exit first deadlocks when the status exceeds pipe size.
+                try:
+                    out, err = process.communicate(timeout=min(.02,max(.001,deadline-time.monotonic())))
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+            if out is None:
                 process.kill()
-            out, err = process.communicate(timeout=3)
+                out, err = process.communicate(timeout=3)
             self.assertEqual(process.returncode, 0, 'CLI fixture failed')
             self.assertEqual(err, b'')
             self.assertNotIn(server.client_id.encode(), out)

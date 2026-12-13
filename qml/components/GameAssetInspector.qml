@@ -43,6 +43,9 @@ Column {
     spacing: 9
     objectName: "gameAssetInspector"
 
+    function knownCount(value) {
+        return typeof value === "number" && isFinite(value) && value>=0 ? String(value) : "okänt"
+    }
     function command(value) { return controller.assetEdit(value) }
     function chooseTextureUv() {
         var maps=material.maps || [],name="TEXCOORD_0"
@@ -135,11 +138,11 @@ Column {
         width:parent.width;spacing:8;visible:!!panel.selected.key
         GGText { colorKey: "ui.GameAssetInspector.6";width:parent.width;wrapMode:Text.Wrap;color:panel.controller.ledgerGold;font.bold:true;font.pixelSize:13
             text:panel.selected.name || "Asset"}
-        GGText { colorKey: "ui.GameAssetInspector.7";width:parent.width;wrapMode:Text.Wrap;color:panel.controller.muted;font.pixelSize:11
+        GGText { colorKey: "ui.GameAssetInspector.7";objectName:"gameAssetInformation";width:parent.width;wrapMode:Text.Wrap;color:panel.controller.muted;font.pixelSize:11
             text:(panel.selected.scope==="INSTANCE" ? "Detta objekt" : "Asset i biblioteket — alla objekt som använder den")
-                +"\n"+String(panel.detail.format || "")+" · "+String(panel.detail.vertices || "–")+" vertices · "
-                +String(panel.detail.triangles || "–")+" trianglar"
-                +"\n"+String(panel.detail.joints || 0)+" ben · "+String((panel.detail.clips || []).length)+" animationer"
+                +"\n"+String(panel.detail.format || "")+" · "+panel.knownCount(panel.detail.vertices)+" vertices · "
+                +panel.knownCount(panel.detail.triangles)+" trianglar"
+                +"\n"+panel.knownCount(panel.detail.joints)+" ben · "+panel.knownCount(Array.isArray(panel.detail.clips) ? panel.detail.clips.length : undefined)+" animationer"
                 +(panel.detail.message ? "\n"+panel.detail.message : "")}
         Row {
             spacing:4

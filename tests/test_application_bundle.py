@@ -19,6 +19,19 @@ spec.loader.exec_module(catalog)
 
 
 class BundleTests(unittest.TestCase):
+    def test_native_causal_runtime_and_its_relative_imports_are_distributed(self):
+        import re
+        selected = set(catalog.selected_paths())
+        runtime = PROJECT / 'native/cloud-causal/worker.mjs'
+        for path in (runtime, runtime.with_name('bridge.js'), runtime.with_name('causal.c')):
+            self.assertIn(path.relative_to(PROJECT).as_posix(), selected)
+            for relative in re.findall(r"from\s+['\"]([^'\"]+)['\"]", path.read_text(encoding='utf-8')):
+                if relative.startswith('.'):
+                    dependency = (path.parent / relative).resolve()
+                    self.assertTrue(dependency.is_relative_to(PROJECT))
+                    self.assertTrue(dependency.is_file())
+                    self.assertIn(dependency.relative_to(PROJECT).as_posix(), selected)
+
     def test_private_data_and_game_content_are_outside_source(self):
         for name in (".env", "config/auth.json", "sessions/history.jsonl", "native/engine/target/release/data.json", "qml/assets/authored/hero.glb", "qml/game/Main.qml", "private.key", "weights.gguf", "state.sqlite", ".runtime/test-state/example.json", ".venv/Lib/settings.json"):
             self.assertFalse(catalog.permitted(name), name)

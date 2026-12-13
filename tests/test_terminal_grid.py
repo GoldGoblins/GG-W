@@ -61,16 +61,37 @@ def main() -> int:
         Qt.MouseButton.RightButton,
         Qt.KeyboardModifier.NoModifier,
     )
-    if not grid._show_selection_menu(menu_event):
-        raise AssertionError("right-click did not open selection menu")
-    app.processEvents()
-    grid._context_menu.actions()[0].trigger()
-    if clipboard.text() != "hello":
-        raise AssertionError("context-menu Copy did not copy selection")
-    grid._context_menu.close()
+    # This standalone Python item has no QML owner/scene. Never create an
+    # independent native popup; the real scene-backed Copy path has its own
+    # actual-QML regression in test_terminal_selection_menu.py.
+    if grid._show_selection_menu(menu_event):
+        raise AssertionError("standalone grid created a menu without a QML scene")
+    if grid._context_menu_error != "TERMINAL_SELECTION_MENU_NO_QML_SCENE":
+        raise AssertionError("missing QML context did not have a stable reason")
+    if grid._context_menu is not None:
+        raise AssertionError("standalone selection created a native popup")
+    grid._vt.mouse_mode = 1000
+    grid.mousePressEvent(menu_event)
+    release_event = QMouseEvent(
+        QEvent.Type.MouseButtonRelease,
+        QPointF(20, 20), QPointF(20, 20), QPointF(20, 20),
+        Qt.MouseButton.RightButton, Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    grid.mouseReleaseEvent(release_event)
+    if copy_commands:
+        raise AssertionError("unavailable local selection menu sent a PTY press or release")
+    if grid._selection_context_click:
+        raise AssertionError("local right-click latch survived its matching release")
     grid._selection_anchor = None
     grid._selection_cursor = None
     grid._selection_moved = False
+    grid.mousePressEvent(menu_event)
+    grid.mouseReleaseEvent(release_event)
+    if len(copy_commands) != 2:
+        raise AssertionError("ordinary TUI right-click lost its paired press/release")
+    copy_commands.clear()
+    grid._vt.mouse_mode = 0
     if grid._map_key(copy_event) != "":
         raise AssertionError("Ctrl+C without selection still maps to a CLI interrupt")
     grid.keyPressEvent(copy_event)
@@ -87,6 +108,8 @@ def main() -> int:
     grid._selection_moved = True
     grid._snap = {"history": grid._vt.history, "buf": grid._vt.buf}
     grid.reset_terminal()
+    if grid._selection_context_click:
+        raise AssertionError("terminal reset retained a local context gesture")
     if grid.vt().display().strip() or grid.vt().history:
         raise AssertionError("terminal reset retained old session output")
     if grid._view_offset != 0 or grid._snap is not None:

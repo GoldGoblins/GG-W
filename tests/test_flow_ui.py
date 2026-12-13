@@ -331,6 +331,10 @@ class FlowUiTests(unittest.TestCase):
                 calls.append(("status",))
                 return "{}"
 
+            def select_for_read(self, run_id, client_id):
+                calls.append(("select_for_read", (run_id, client_id), {}))
+                return "{}"
+
             def request(self, method, *args, **kwargs):
                 calls.append((method, args, kwargs))
                 return "{}"
@@ -344,6 +348,9 @@ class FlowUiTests(unittest.TestCase):
 
         recorder = Recorder()
         host = SimpleNamespace(_flow_ui=recorder)
+        detail_records=[]
+        host._record_settings_flow_detail=lambda job_id,raw:detail_records.append((job_id,raw))
+        host._ensure_flow_operator = lambda: SimpleNamespace(client_id="fixture-read-client")
         host._flow_ui_bridge = lambda: ChatSurfaceHost._flow_ui_bridge(host)
         for name, expected in (("flowTuiStart", "start"), ("flowTuiPause", "pause"),
                                ("flowTuiResume", "resume"), ("flowTuiStop", "stop"),
@@ -366,8 +373,9 @@ class FlowUiTests(unittest.TestCase):
         self.assertEqual(calls[-1], ("jobs", (), {"after": "50", "limit": 50, "state": "READY"}))
         ChatSurfaceHost.flowTuiJobDetail(host, "job")
         self.assertEqual(calls[-1], ("detail", ("job",), {}))
+        self.assertEqual(detail_records,[("job","{}")])
         ChatSurfaceHost.flowTuiSelectRun(host, "run")
-        self.assertEqual(calls[-1], ("select_run", ("run",), {}))
+        self.assertEqual(calls[-1], ("select_for_read", ("run", "fixture-read-client"), {}))
         ingress = []
         host._tui_chat_line_handler = lambda terminal, line: ingress.append((terminal, line)) or True
         ChatSurfaceHost.flowTuiSubmit(host, "ja")

@@ -7,13 +7,14 @@ import QtQuick.Controls
 
 Item {
     id: root
+    readonly property bool narrow: width < 440
 
     property bool showDemoFixtures: false
     property bool showProductSourceTabs: false
     signal demoVisibilityChangedByUser(bool value)
     signal productSourceTabsChangedByUser(bool value)
 
-    implicitHeight: 196
+    implicitHeight: root.narrow ? Math.max(196, body.implicitHeight + 34) : 196
 
     GgFrame { property string uiColorScope: "ui.widget.SettingsDeveloperModule.GgFrame.1";
         anchors.fill: parent
@@ -24,6 +25,7 @@ Item {
     }
 
     Column {
+        id: body
         anchors.fill: parent
         anchors.leftMargin: 14
         anchors.rightMargin: 14
@@ -34,13 +36,11 @@ Item {
         GgSwitch { property string uiColorScope: "ui.widget.SettingsDeveloperModule.GgSwitch.2";
             id: demoSwitch
             width: parent.width
+            wrapText: root.narrow
             text: "Show DEMO / SAMPLE fixtures"
             checked: root.showDemoFixtures
 
-            onToggled:
-                root.demoVisibilityChangedByUser(
-                    demoSwitch.checked
-                )
+            onToggled: function(checked) { root.demoVisibilityChangedByUser(checked) }
         }
 
         GGText { colorKey: "ui.SettingsDeveloperModule.1";
@@ -55,13 +55,11 @@ Item {
         GgSwitch { property string uiColorScope: "ui.widget.SettingsDeveloperModule.GgSwitch.3";
             id: productSourceSwitch
             width: parent.width
+            wrapText: root.narrow
             text: "Show product source files"
             checked: root.showProductSourceTabs
 
-            onToggled:
-                root.productSourceTabsChangedByUser(
-                    productSourceSwitch.checked
-                )
+            onToggled: function(checked) { root.productSourceTabsChangedByUser(checked) }
         }
 
         GGText { colorKey: "ui.SettingsDeveloperModule.2";

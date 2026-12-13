@@ -75,6 +75,28 @@ Both `frame` and `clip` accept `--region X Y WIDTH HEIGHT` on Windows. These
 are physical pixels of the selected target, selected from an inspected full frame.
 GG-window images return `image_to_window` mapping directly to GG's logical
 client coordinates for its existing yellow pointer and virtual keyboard.
+Use `gg-eyes.cmd frame --window-title "EXACT TITLE"` (or the same option on
+`clip`) for a separate GG-owned Windows dialog. The title must match one
+visible, unminimized window in the verified GG main process and its ownership
+chain. The capture stays in RAM and does not focus the window. No match,
+ambiguity, ownership loss or window replacement fails without screen fallback.
+Returned `window_role` distinguishes `main` and `dialog`; a dialog's
+`image_to_window.window_title` is the exact selector for
+`gg-desk.cmd --window-title "EXACT TITLE" snapshot`, `find`, or ordinary input.
+Use the default gg-desk target for the main window. Named dialog input needs
+a normally restarted desktop with the v2 window-command reader; an older
+desktop rejects this schema rather than applying the input to its main window.
+The dialog must be a GG-owned Qt Quick dialog; native non-Qt windows are
+unsupported. Re-observe after state changes and use the returned mapping for
+that dialog. Default main-window capture and input remain unchanged.
+For GG's Qt folder picker, `gg-desk.cmd --window-title "EXACT TITLE" key Ctrl+L`
+opens its path editor. `key Ctrl+A`, then `key Backspace`, clears the selected
+path; `type --x X --y Y "PATH"` types at the observed field coordinates.
+`key Enter` follows the edited path before the normal Open/Cancel choice.
+These two shortcut keys are dialog-only v3 commands and require a normally
+restarted desktop with the matching reader. Older readers reject them before
+input; they do not become main-window shortcuts. Typing retains the existing
+focus, window, sensitive-field and active-task checks.
 Capture does not activate GG or move the physical mouse. Keep `gg-desk` input
 inside GG; use `gg-web` for its embedded page content. A minimized, replaced
 or ambiguous GG window fails clearly. Native embedded-child coverage must be

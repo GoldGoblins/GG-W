@@ -18,6 +18,7 @@ Item {
     property int catalogRevision: -1
     property string lastPlayUrl: ""
     property string playerError: ""
+    property string playerFailureCode: ""
     property bool playerReady: false
     property string pendingPlayId: ""
     property bool searchBusy: false
@@ -33,6 +34,7 @@ Item {
     property bool playerResolving: false
     property int playerResolveTicket: 0
     property int playerGeneration: -1
+    property real playerResumePosition: 0
     property real playerStartedAt: 0
     property real playerLastFrameAt: 0
     property real playerStableSince: 0
@@ -875,11 +877,17 @@ Item {
     }
 
     function itemDetail(row) {
+        if (row.id && String(row.id) === String(root.now.id)) row = root.now
         var type = root.contentType(row)
         if (String(row.kind || "") === "MUSIC") {
             var musicParts = [row.media === "file" || row.local === true ? "LOKAL" : "ONLINE",
                 String(row.artist || "Okänd artist")]
             if (row.album) musicParts.push(String(row.album))
+            if (row.source_ref) musicParts.push("Källa: " + String(row.source_ref))
+            if (row.license) musicParts.push("Licens: " + String(row.license))
+            if (["MISSING","REPLACED"].indexOf(row.local_source_state) >= 0) musicParts.push("Ursprunglig fil saknas eller är ersatt")
+            else if (row.local_source_state === "EMPTY") musicParts.push("Filen är tom")
+            else if (row.playback_route) musicParts.push(root.playbackStatus(row))
             return musicParts.join(" · ")
         }
         if (String(row.kind || "") === "RADIO") {
@@ -924,6 +932,11 @@ Item {
     }
 
     function availabilityDetail(row) {
+        if (row.local_source_state === "MISSING") return "Källfilen saknas. Metadata är senast kända deklarationer."
+        if (row.local_source_state === "REPLACED") return "En annan fil har ersatt platsen. Den äldre förekomstens metadata är bevarad."
+        if (row.local_source_state === "EMPTY") return "Filen är tom. Tidigare medierevision gäller inte filens aktuella bytes."
+        if (row.requires_account === true) return "Källan anger kontokrav. Uppspelningen är inte provad."
+        if (row.playback_route && row.playback_route.kind === "ADAPTER") return "Via " + row.playback_route.adapter + " · " + row.playback_route.state
         if (row.media === "file" || row.local === true)
             return "Lokal fil · spelas direkt från datorn."
         if (row.availability === "failed")
@@ -1261,6 +1274,30 @@ Item {
             root.refresh()
     }
 
+    function metadataSummary(row) {
+        row = row || ({})
+        var metadata = row.metadata || ({})
+        var route = row.playback_route || ({})
+        var parts = [root.rowTitle(row), "Källa: " + String(row.source_ref || "Ej angiven"),
+            "Licens: " + String(row.license || "Ej angiven")]
+        if (route.kind) parts.push(String(route.kind) + " · " + root.playbackStatus(row))
+        else if (row.local_source_state) parts.push(String(row.local_source_state))
+        if (metadata.file_revision) parts.push("Filrevision: " + String(metadata.file_revision.state))
+        if (metadata.metadata_scope) parts.push("Metadata är deklarationer; ursprung ej verifierat")
+        return parts.join("\n")
+    }
+
+    function playbackStatus(row) {
+        var route = (row || {}).playback_route || ({})
+        if (route.kind === "ACCOUNT_REQUIRED") return "ACCOUNT_REQUIRED · " + String(route.state || "NOT_ATTEMPTED")
+        if (route.error_code && String(route.error_code).indexOf("MEDIA_ADAPTER_") === 0) return String(route.error_code)
+        if (["ADAPTER_TIMEOUT","ADAPTER_UNAVAILABLE"].indexOf(String(route.state || "")) >= 0) return String(route.state)
+        if (String((row || {}).id || "") === String(root.now.id || "") && root.qmlVideo && root.playerFailureCode)
+            return root.playerFailureCode
+        if (route.output_state === "DISCONNECTED") return "OUTPUT_DISCONNECTED"
+        return String(route.decoder_state || route.state || "Ej provad")
+    }
+
     function playbackIndex() {
         var identifier = String(root.now.id || "")
         for (var i = 0; i < root.catalogModel.count; ++i)
@@ -1529,6 +1566,7 @@ Item {
         if (root.playerResolving)
             root.cancelPlayerResolution()
         root.playerError = ""
+        root.playerFailureCode = ""
         // Loading a manifest is not success: replenish the retry budget
         // only after 30 seconds of continuous decoded video.
         if (stamp - root.playerStableSince >= 30000)
@@ -1556,7 +1594,13 @@ Item {
         if (holePlayer.error !== MediaPlayer.NoError
             || status === MediaPlayer.InvalidMedia || status === MediaPlayer.EndOfMedia
             || idle >= (loading ? 30000 : 15000))
+        {
+            if (holePlayer.error === MediaPlayer.NoError) {
+                root.playerFailureCode = "TIMEOUT"
+                root.playerError = "Tidsgränsen för mediesvaret passerades."
+            }
             root.schedulePlayerRetry()
+        }
     }
 
     function loadPlayerSource(url) {
@@ -1580,8 +1624,13 @@ Item {
             return
         if ((holePlayer.mediaStatus === MediaPlayer.LoadedMedia
                 || holePlayer.mediaStatus === MediaPlayer.BufferedMedia)
-            && holePlayer.playbackState !== MediaPlayer.PlayingState)
+            && holePlayer.playbackState !== MediaPlayer.PlayingState) {
+            if (!root.liveVideo && root.playerResumePosition > 0) {
+                holePlayer.position = holePlayer.duration > 0 ? Math.min(root.playerResumePosition, holePlayer.duration) : root.playerResumePosition
+                root.playerResumePosition = 0
+            }
             holePlayer.play()
+        }
     }
 
     function retryPlayer() {
@@ -1626,6 +1675,8 @@ Item {
             root.cancelPlayerResolution()
             root.lastPlayUrl = url
             root.playerGeneration = generation
+            root.playerFailureCode = ""
+            root.playerResumePosition = root.liveVideo ? 0 : Math.max(0,Number(root.status.position || 0))*1000
             root.playerRetryCount = 0
             root.playerRetryExhausted = false
             root.playerEnded = false
@@ -1838,7 +1889,7 @@ Item {
         height: Math.min(580, root.height - 16)
         padding: 16
         focus: true
-        modal: true
+        modal: true; dim: false
         background: Rectangle { color: "#191919"; radius: 6; border.color: "#686057" }
         contentItem: Column {
             id: discoveryContent
@@ -1952,7 +2003,7 @@ Item {
         height: Math.min(root.height - 16, diagnosticContent.implicitHeight + 32)
         padding: 16
         focus: true
-        modal: true
+        modal: true; dim: false
         background: Rectangle { color: "#191919"; radius: 6; border.color: "#686057" }
         contentItem: Column {
             id: diagnosticContent
@@ -2906,7 +2957,8 @@ Item {
                             if (root.playerResetting)
                                 return
                             // Decoder messages can contain signed stream URLs.
-                            root.playerError = "Kunde inte spela upp sändningen."
+                            root.playerFailureCode = "DECODER_ERROR"
+                            root.playerError = "Avkodaren kunde inte spela upp källan."
                             if (!root.liveVideo && root.surfaceHost && root.surfaceHost.mediaReportSourceFailure)
                                 root.surfaceHost.mediaReportSourceFailure(String(root.now.id || ""), root.playerGeneration)
                             root.reportPlayerState()
@@ -3117,6 +3169,20 @@ Item {
                         horizontalAlignment: Text.AlignHCenter
                         font.family: "monospace"
                         font.pixelSize: 12
+                    }
+                    GGText {
+                        objectName: "workspaceMediaProvenance"
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.margins: 8
+                        width: Math.min(parent.width - 16, 440)
+                        text: root.now.id ? root.metadataSummary(root.now) : ""
+                        textFormat: Text.PlainText
+                        visible: text.length > 0 && !root.videoFullscreen
+                        color: RuntimeTheme.GGTheme.bright
+                        wrapMode: Text.WrapAnywhere
+                        font.pixelSize: 11
+                        z: 3
                     }
                 }
             }

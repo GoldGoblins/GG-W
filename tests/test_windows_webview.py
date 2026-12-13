@@ -15,8 +15,25 @@ sys.path.insert(0, str(ROOT))
 @unittest.skipUnless(os.name == "nt", "Native Windows browser integration")
 class WindowsWebViewTests(unittest.TestCase):
     def test_native_web_pane_decodes_progressive_and_streamed_video(self):
+        self._run_probe("--native-probe", "NATIVE_WEB_VIDEO_TEST=PASS")
+
+    def test_native_popup_returns_to_original_tab(self):
+        from backend.windows_webview import available
+        if not available():
+            self.skipTest("Native filtered Windows browser is unavailable")
+        self._run_probe("--popup-probe", "NATIVE_WEB_POPUP_TEST=PASS")
+
+    def test_native_site_preview_scrolls_and_navigates_without_blocking_qt(self):
+        from backend.windows_webview import available
+        if not available():
+            self.skipTest("Native filtered Windows browser is unavailable")
+        self._run_probe("--site-preview-probe", "NATIVE_SITE_PREVIEW_TEST=PASS")
+
+    def _run_probe(self, mode, marker):
         from backend.platform_process import run_bounded
-        with tempfile.TemporaryDirectory(prefix="gg-native-browser-", ignore_cleanup_errors=True) as temporary:
+        from backend.test_artifact_budget import ArtifactBudget
+        with ArtifactBudget(Path(tempfile.gettempdir())) as budget:
+            temporary = str(budget.path)
             env = {"GG_DESKTOP_STATE_ROOT": str(Path(temporary) / "state"),
                    "GG_DESKTOP_DATA_ROOT": str(Path(temporary) / "data"),
                    "GG_USER_CODEX_HOME": str(Path(temporary) / "codex"),
@@ -28,15 +45,18 @@ class WindowsWebViewTests(unittest.TestCase):
                 env["GG_WEBVIEW_LIBRARY"] = str(LIBRARY_PATH)
                 env["GG_WEB_BLOCKER_PATH"] = str(extension_directory())
             code, out, err, reason = run_bounded(
-                [sys.executable, "-X", "utf8", "-B", str(Path(__file__).resolve()), "--native-probe"],
+                [sys.executable, "-X", "utf8", "-B", str(Path(__file__).resolve()), mode],
                 cwd=ROOT, env=env, timeout=45, max_output_bytes=128*1024)
             details = (out + b"\n" + err).decode("utf-8", "replace")
             self.assertEqual(reason, "NONE", details)
             self.assertEqual(code, 0, details)
-            self.assertIn("NATIVE_WEB_VIDEO_TEST=PASS", details)
+            self.assertIn(marker, details)
+            budget.check_budget()
+            if mode == '--site-preview-probe':
+                print(next(line for line in details.splitlines() if marker in line), flush=True)
 
 
-def native_probe():
+def native_probe(*, popup_only=False, site_preview_only=False):
     import http.server
     import shutil
     import subprocess
@@ -74,6 +94,13 @@ def native_probe():
                 return
             if path == "/clip.mp4":
                 data, mime = media, "video/mp4"
+            elif path in {"/site-one", "/site-two"}:
+                data = ("<!doctype html><title>" + path + "</title>"
+                        "<style>body{height:4000px;background:linear-gradient(#eeddbb,#574b3e)}"
+                        "#moving{position:fixed;top:25px;animation:move 1s linear infinite alternate}"
+                        "@keyframes move{to{transform:translateX(300px)}}</style>"
+                        "<h1>SITE preview</h1><p id=moving>Animated local page</p>").encode()
+                mime = "text/html"
             elif path == "/second":
                 data, mime = b"<title>Second page</title><p>SECOND PAGE</p>", "text/html"
             else:
@@ -101,7 +128,7 @@ def native_probe():
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     initialize_native_webview()
-    from PySide6.QtCore import QCoreApplication, QEvent, QUrl
+    from PySide6.QtCore import QCoreApplication, QEvent, QTimer, QUrl
     from PySide6.QtQml import QQmlComponent, QQmlEngine
     from PySide6.QtQuick import QQuickItem
     from PySide6.QtWidgets import QApplication
@@ -125,6 +152,9 @@ ApplicationWindow {
     property bool settingsOpen: false
     property bool commandPaletteOpen: false
     property bool shellLoading: false
+    property bool sitePreviewFixture: false
+    property bool sitePreviewArmed: false
+    property url siteStartUrl: "about:blank"
     property real deskX: 180
     property real deskY: 150
     property alias pane: browserPane
@@ -143,7 +173,9 @@ ApplicationWindow {
         id: browserPane; anchors.fill: parent
         anchors.leftMargin: 180; anchors.rightMargin: 100
         anchors.topMargin: 40; anchors.bottomMargin: 80
-        wantEngine: true; pageUrl: "about:blank"
+        siteOnly: fixtureWindow.sitePreviewFixture
+        wantEngine: !fixtureWindow.sitePreviewFixture || fixtureWindow.sitePreviewArmed
+        pageUrl: fixtureWindow.sitePreviewFixture ? fixtureWindow.siteStartUrl : "about:blank"
     }
     TextArea {
         objectName: "fixtureChat"
@@ -152,11 +184,13 @@ ApplicationWindow {
         placeholderText: "Chat while video is playing"
     }
 }''', QUrl.fromLocalFile(str(ROOT / ".runtime/windows-port/native-fixture.qml")))
-    window = component.createWithInitialProperties({"surfaceHost": host})
+    window = component.createWithInitialProperties({"surfaceHost": host,
+        "sitePreviewFixture": site_preview_only,
+        "siteStartUrl": QUrl.fromLocalFile(str(fixture_root / 'unloaded.html'))})
     assert window is not None, [error.toString() for error in component.errors()]
     host._qml_root = window
     pane = window.findChild(QQuickItem, "webPane")
-    if os.environ.get("GG_WEB_BLOCKER_PATH"):
+    if os.environ.get("GG_WEB_BLOCKER_PATH") and not site_preview_only:
         assert pane.property("blockerAvailable"), "The video regression must use the filtered native engine"
     js_pane = engine.newQObject(pane)
 
@@ -185,6 +219,47 @@ ApplicationWindow {
 
     results = {}
     try:
+        if site_preview_only:
+            # A stopped/file preview retains its Qt fallback without creating it.
+            assert not pane.property('engineArmed') and not pane.property('useNativeBrowser')
+            local = f'http://127.0.0.1:{servers[0].server_port}'
+            window.setProperty('siteStartUrl', QUrl(local + '/site-one'))
+            assert pane.property('useNativeBrowser')
+            allowed = js_pane.property('hrefAllowed')
+            for url, expected in ((local + '/site-two', True),
+                                  ('http://localhost:8765/', True),
+                                  ('https://example.invalid/', False),
+                                  ('file:///not-a-preview.html', False)):
+                answer = allowed.callWithInstance(js_pane, [engine.toScriptValue(url)])
+                assert not answer.isError() and answer.toBool() is expected, url
+            window.setProperty('sitePreviewArmed', True)
+            wait(lambda: pane.property('loadState') == 'PASS')
+            assert pane.property('blockerAvailable') and pane.property('useNativeBrowser')
+            ticks = []
+            timer = QTimer()
+            timer.setInterval(10)
+            timer.timeout.connect(lambda: ticks.append(time.monotonic()))
+            timer.start()
+            try:
+                for path in ('/site-two', '/site-one', '/site-two'):
+                    window.setProperty('siteStartUrl', QUrl(local + path))
+                    pump(.05)
+                    wait(lambda: pane.property('loadState') == 'PASS')
+                    assert evaluate('document.title') == path
+                    for y in (1800, 0, 2500, 0):
+                        actual = evaluate(f'window.scrollTo(0,{y});window.scrollY')
+                        assert actual == y, (path, y, actual)
+                        pump(.1)
+            finally:
+                timer.stop()
+            gaps = [b-a for a, b in zip(ticks, ticks[1:])]
+            assert len(ticks) >= 40 and gaps and max(gaps) < .5, (len(ticks), max(gaps, default=0))
+            results = {'navigations': 3, 'scrolls': 12, 'heartbeats': len(ticks),
+                       'max_heartbeat_gap_ms': round(max(gaps)*1000, 2),
+                       'native_site_renderer': True, 'external_navigation': 'BLOCKED',
+                       'file_preview_fallback': 'PRESERVED'}
+            print('NATIVE_SITE_PREVIEW_TEST=PASS', json.dumps(results), flush=True)
+            return
         wait(lambda: pane.property("loadState") == "PASS")
         capabilities = evaluate('''JSON.stringify({
             h264: document.createElement('video').canPlayType('video/mp4;codecs="avc1.42E01E"'),
@@ -216,7 +291,7 @@ ApplicationWindow {
         window.requestActivate()
         pump(0.1)
         from PySide6.QtCore import QPointF
-        if pane.property("blockerAvailable"):
+        if pane.property("blockerAvailable") and not popup_only:
             # QTest.keyClick targets Qt directly and misses an HWND focus trap.
             # Send real Windows input to this isolated fixture instead.
             import ctypes
@@ -400,6 +475,32 @@ ApplicationWindow {
         wait(lambda: bar.property("text") == second + "?redirected=1")
         wait(lambda: evaluate("location.href") == bar.property("text"))
         results["workspace_address"] = "PASS"
+        if popup_only:
+            assert pane.property("blockerAvailable")
+            wait(lambda: pane.property("blockerReady"))
+            opener = pane
+            opener_origin = urls[0].rsplit("/", 1)[0]
+            popup_url = urls[2].rsplit("/", 1)[0] + "/second"
+            popup_origin = popup_url.rsplit("/", 1)[0]
+            assert evaluate(
+                "window.popupReply=null;addEventListener('message',e=>{"
+                "if(e.origin===" + json.dumps(popup_origin) + ")popupReply=e.data});"
+                "const popup=window.open('','gg-popup-fixture');"
+                "if(popup)popup.location=" + json.dumps(popup_url) + ";Boolean(popup)")
+            wait(lambda: workspace.property("liveWebPane") not in (None, opener))
+            pane = workspace.property("liveWebPane")
+            js_pane = engine.newQObject(pane)
+            wait(lambda: pane.property("loadState") == "PASS")
+            assert evaluate("location.href") == popup_url
+            assert evaluate("Boolean(window.opener)")
+            assert evaluate("opener.postMessage('popup returned'," + json.dumps(opener_origin) + ");true")
+            evaluate("setTimeout(()=>window.close(),100);true")
+            wait(lambda: workspace.property("liveWebPane") == opener)
+            pane = opener
+            js_pane = engine.newQObject(pane)
+            assert evaluate("window.popupReply") == "popup returned"
+            print("NATIVE_WEB_POPUP_TEST=PASS", flush=True)
+            return
         if pane.property("blockerAvailable"):
             from PySide6.QtCore import QPoint
             wait(lambda: pane.property("blockerReady"))
@@ -465,5 +566,9 @@ ApplicationWindow {
 if __name__ == "__main__":
     if "--native-probe" in sys.argv:
         native_probe()
+    elif "--popup-probe" in sys.argv:
+        native_probe(popup_only=True)
+    elif "--site-preview-probe" in sys.argv:
+        native_probe(site_preview_only=True)
     else:
         unittest.main()

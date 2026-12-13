@@ -52,6 +52,11 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(manifest['upstream_source_repository'],'https://github.com/GoldGoblins/GG')
                     self.assertEqual(entries['GG-TERMINAL/install.py'],entries['GG-TERMINAL/support/gg-cli/install.py'])
                     self.assertEqual(entries['GG-TERMINAL/README.md'],entries['GG-TERMINAL/support/gg-cli/repository-README.md'])
+                    self.assertIn('GG-TERMINAL/backend/action_task_continuity.py',entries)
+                    redactor=entries['GG-TERMINAL/backend/research_workbench.py']
+                    self.assertNotIn(b'research_desk',redactor)
+                    self.assertNotIn('GG-TERMINAL/backend/research_desk.py',entries)
+                    self.assertIn(b'def _redact(text):',redactor)
                     for wrapper in ('windows.cmd','linux.sh','termux.sh'):
                         self.assertEqual(entries['GG-TERMINAL/install/'+wrapper],entries['GG-TERMINAL/support/gg-cli/install/'+wrapper])
                     for name,raw in entries.items():

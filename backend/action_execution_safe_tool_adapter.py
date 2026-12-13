@@ -294,6 +294,7 @@ def submit_eligible_tool(
         pending["status"] = "EXECUTION_START_FAILED"
         pending["execution_receipt"] = {
             "schema": "gg.action-execution-result.v1",
+            "permission_evidence": tool_contract.permission_evidence(),
             "result": "ACTION_NOT_EXECUTED",
             "reason_code": "SAFE_TOOL_PROCESS_START_FAILED",
             "eligibility_binding_sha256": eligibility_binding,
@@ -412,6 +413,8 @@ def eligible_tool_finished(
         pending_id
     )
 
+    permission_snapshot = tool_contract.permission_evidence()
+
     try:
         if pending is None:
             raise RuntimeError(
@@ -423,6 +426,7 @@ def eligible_tool_finished(
             pending["status"] = "EXECUTION_STOPPED"
             pending["execution_receipt"] = {
                 "schema": "gg.action-execution-result.v1",
+                "permission_evidence": tool_contract.permission_evidence(),
                 "result": "ACTION_STOPPED",
                 "reason_code": "USER_STOP",
                 "eligibility_binding_sha256": str(
@@ -493,6 +497,7 @@ def eligible_tool_finished(
             pending["status"] = "EXECUTION_FAILED"
             pending["execution_receipt"] = {
                 "schema": "gg.action-execution-result.v1",
+                "permission_evidence": tool_contract.permission_evidence(),
                 "result": "ACTION_EXECUTION_FAILED",
                 "reason_code": reason,
                 "eligibility_binding_sha256": str(
@@ -616,6 +621,8 @@ def eligible_tool_finished(
             )
         )
 
+        permission_snapshot = tool_contract.permission_evidence(validated)
+
         if validated["status"] != "PASS":
             raise RuntimeError(
                 "D68 Safe Tool response not PASS"
@@ -660,6 +667,7 @@ def eligible_tool_finished(
             "schema": "gg.action-execution-result.v1",
             "result": "ACTION_EXECUTED",
             "reason_code": "SAFE_TOOL_RESPONSE_PASS",
+            "permission_evidence": copy.deepcopy(permission_snapshot),
             "eligibility_binding_sha256": str(
                 state["eligibility_binding_sha256"]
             ),
@@ -802,6 +810,7 @@ def eligible_tool_finished(
                 pending["status"] = "EXECUTION_FAILED"
                 pending["execution_receipt"] = {
                     "schema": "gg.action-execution-result.v1",
+                    "permission_evidence": copy.deepcopy(permission_snapshot),
                     "result": "ACTION_EXECUTION_FAILED",
                     "reason_code": (
                         type(exc).__name__

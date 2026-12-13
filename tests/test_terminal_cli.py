@@ -4,10 +4,11 @@ Services in this file are deterministic fixtures; no wallet database, live node,
 external RPC, approval store or remembered user state is opened.
 """
 from copy import deepcopy
-from contextlib import redirect_stderr,redirect_stdout
+from contextlib import ExitStack,redirect_stderr,redirect_stdout
 import asyncio
 import io
 import json
+import os
 from pathlib import Path
 import signal
 import sqlite3
@@ -18,6 +19,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from backend.test_artifact_budget import ArtifactBudget
 from backend.terminal_cli import (TerminalApp,TerminalModel,cell_width,clip,main,
                                   parse_command,public_value,safe_text,selected_transfer_review,public_transfer_review,
                                   _light_profile_status,foreground_session,foreground_summary,show_start_status)
@@ -316,7 +318,7 @@ class PureTerminalTests(unittest.TestCase):
         with patch.object(service,'close',side_effect=ValueError('PRIVATE fixture')),redirect_stdout(stream):
             code=main(['--json','--once'],service_factory=lambda:service)
         self.assertEqual(code,1)
-        self.assertEqual(json.loads(stream.getvalue().splitlines()[-1])['error'],'TERMINAL_OPERATION_FAILED')
+        self.assertEqual(json.loads(stream.getvalue())['error'],'TERMINAL_OPERATION_FAILED')
         self.assertNotIn('PRIVATE',stream.getvalue())
 
     def test_foreground_account_profile_opens_only_for_observation_without_signing(self):
@@ -467,6 +469,120 @@ class PureTerminalTests(unittest.TestCase):
         self.assertIn('Den gemensamma starttiden passerade.',heading)
         self.assertNotIn('STARTFEL',heading)
 
+
+    def test_json_help_uses_shared_help_without_service_database_or_network(self):
+        import socket
+        from backend import terminal_service
+        with tempfile.TemporaryDirectory(prefix='gg-cli-help-') as temporary:
+            with ArtifactBudget(Path(temporary)) as budget, ExitStack() as guards:
+                guards.enter_context(patch.dict(os.environ,{
+                    'GG_TERMINAL_STATE_ROOT':str(budget.path/'state'),
+                    'GG_TERMINAL_DATA_ROOT':str(budget.path/'data')}))
+                for target in ('backend.terminal_service.TerminalService',
+                               'backend.terminal_service.assets.bootstrap',
+                               'backend.terminal_service.assets.db',
+                               'sqlite3.connect','socket.socket','subprocess.Popen',
+                               'getpass.getpass','builtins.input'):
+                    guards.enter_context(patch(target,side_effect=AssertionError('HELP_EFFECT: '+target)))
+                shared=terminal_service.command_help()
+                for argv in (['--json','--command','help'],
+                             ['--json','--command',':help'],
+                             ['--json','--command',' help {} '],
+                             ['--json','--once','--command','help','--args',' {} ']):
+                    with self.subTest(argv=argv):
+                        out=io.StringIO();err=io.StringIO()
+                        with redirect_stdout(out),redirect_stderr(err):
+                            code=main(argv,lambda:self.fail('HELP_SERVICE_FACTORY'))
+                        self.assertEqual((code,err.getvalue()),(0,''))
+                        self.assertEqual(json.loads(out.getvalue()),shared)
+                        self.assertEqual(out.getvalue(),json.dumps(public_value(shared),ensure_ascii=False,allow_nan=False)+'\n')
+                self.assertEqual(list(budget.path.iterdir()),[])
+                budget.check_budget()
+
+    def test_service_help_and_json_cli_share_live_command_table_and_independent_results(self):
+        from backend import terminal_service
+        # Call the real dispatch help branch without the unrelated constructor.
+        service=object.__new__(terminal_service.TerminalService)
+        service._lock=threading.RLock();service._closed=False;service._closing=False
+        commands=dict(terminal_service.COMMANDS,**{'owned.help_probe':{'z','a'}})
+        with patch.object(terminal_service,'COMMANDS',commands):
+            first=service.dispatch('help',{})
+            out=io.StringIO()
+            with redirect_stdout(out):code=main(['--json','--command','help'],lambda:self.fail('HELP_SERVICE_FACTORY'))
+            self.assertEqual(code,0);self.assertEqual(json.loads(out.getvalue()),first)
+            self.assertEqual(first['commands']['owned.help_probe'],['a','z'])
+            first['commands']['owned.help_probe'].append('owned later result change')
+            self.assertEqual(service.dispatch('help',{})['commands']['owned.help_probe'],['a','z'])
+            self.assertEqual(commands['owned.help_probe'],{'a','z'})
+            with self.assertRaisesRegex(ValueError,'TERMINAL_COMMAND_ARGUMENTS'):
+                service.dispatch('help',{'unexpected':'owned'})
+
+    def test_json_help_keeps_argument_and_mode_errors_before_service(self):
+        cases=[
+            (['--command','help unexpected=1'],'TERMINAL_COMMAND_ARGUMENTS'),
+            (['--command','help','--args','{"unexpected":1}'],'TERMINAL_COMMAND_ARGUMENTS'),
+            (['--command','help','--args','{"x":1,"x":2}'],'TERMINAL_DUPLICATE_ARGUMENT'),
+            (['--command','help','--args','{"password":"owned-only"}'],'TERMINAL_SECRET_REQUIRES_INTERACTIVE_INPUT'),
+            (['--command','help','--duration-seconds','1'],'TERMINAL_FOREGROUND_DURATION_LIMIT'),
+            (['--command','help','--foreground'],'TERMINAL_FOREGROUND_LOCAL_START_REQUIRED'),
+            (['--command','help','--interactive'],'TERMINAL_INTERACTIVE_START_REQUIRED'),
+            (['--command','help','--check'],'TERMINAL_CHECK_READ_ONLY_REQUIRED'),
+        ]
+        for argv,error in cases:
+            with self.subTest(argv=argv):
+                out=io.StringIO();err=io.StringIO()
+                with redirect_stdout(out),redirect_stderr(err):
+                    code=main(['--json',*argv],lambda:self.fail('INVALID_HELP_SERVICE_FACTORY'))
+                self.assertEqual((code,err.getvalue()),(1,''))
+                self.assertEqual(json.loads(out.getvalue()),{'status':'ERROR','error':error})
+
+    def test_json_help_fast_path_does_not_change_activity_status_or_text_help(self):
+        for argv,command in ((['--json','--command','activity'],'activity'),
+                             (['--json','--command','status'],'status'),
+                             (['--once','--command','help'],'help')):
+            with self.subTest(argv=argv):
+                service=FakeService();out=io.StringIO()
+                with redirect_stdout(out):code=main(argv,lambda:service)
+                self.assertEqual(code,0)
+                self.assertEqual(service.calls,[(command,{})]);self.assertEqual(service.closed,1)
+                if command=='help':self.assertEqual(json.loads(out.getvalue()),service.dispatch('help',{}))
+
+    def test_fresh_launcher_json_help_has_no_writes_database_network_or_service(self):
+        from backend import terminal_service
+        project=Path(__file__).resolve().parents[1]
+        script=r"""
+import os,runpy,sys
+from unittest.mock import patch
+def reject_effect(event,args):
+    if event=='open':
+        flags=args[2]
+        if type(flags) is int and flags & (os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_TRUNC|os.O_APPEND):
+            raise AssertionError('HELP_WRITE_OPEN')
+    if event in {'os.mkdir','os.remove','os.rename','os.rmdir','os.link','os.symlink',
+                 'sqlite3.connect','socket.__new__','socket.connect','socket.bind','subprocess.Popen'}:
+        raise AssertionError('HELP_EFFECT: '+event)
+sys.addaudithook(reject_effect)
+sys.argv=[sys.argv[1],'--json','--command','help']
+with patch('backend.terminal_service.TerminalService',side_effect=AssertionError('HELP_SERVICE_INIT')):
+    runpy.run_path(sys.argv[0],run_name='__main__')
+"""
+        with tempfile.TemporaryDirectory(prefix='gg-cli-help-launcher-') as temporary:
+            with ArtifactBudget(Path(temporary)) as budget:
+                env=dict(os.environ)
+                for name in ('GG_TERMINAL_STATE_ROOT','GG_TERMINAL_DATA_ROOT','GG_DESKTOP_STATE_ROOT',
+                             'GG_DESKTOP_DATA_ROOT','GG_DATA_HOME','GG_USER_HOME','GG_RUNTIME_DIR',
+                             'GG_LONG_MEMORY_ROOT','GG_RESEARCH_DESK_ROOT','LOCALAPPDATA',
+                             'XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME'):
+                    env[name]=str(budget.path/name)
+                env.update(PYTHONDONTWRITEBYTECODE='1',TEMP=str(budget.path),TMP=str(budget.path))
+                result=subprocess.run([sys.executable,'-X','utf8','-B','-c',script,str(project/'gg-cli.py')],
+                    cwd=project,env=env,capture_output=True,text=True,encoding='utf-8',timeout=20)
+                self.assertEqual(result.returncode,0,result.stderr[-2000:])
+                self.assertEqual(result.stderr,'')
+                self.assertEqual(json.loads(result.stdout),public_value(terminal_service.command_help()))
+                self.assertEqual(list(budget.path.iterdir()),[])
+                budget.check_budget()
+
     def test_json_cli_routes_actual_dispatch_returns_result_and_closes(self):
         service=FakeService();stdout=io.StringIO()
         with redirect_stdout(stdout):
@@ -507,6 +623,145 @@ class PureTerminalTests(unittest.TestCase):
         script="import sys; import backend.terminal_cli; assert not any(k.startswith(('PySide6','PyQt','solders','prompt_toolkit')) for k in sys.modules)"
         result=subprocess.run([sys.executable,'-c',script],cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,timeout=10)
         self.assertEqual(0,result.returncode,result.stderr)
+
+
+class CliOutputContractTests(unittest.TestCase):
+    def setUp(self):
+        temporary=tempfile.TemporaryDirectory(prefix='gg-cli-output-')
+        self.addCleanup(temporary.cleanup)
+        self.budget=ArtifactBudget(Path(temporary.name))
+        self.budget.__enter__()
+        self.addCleanup(self.budget.__exit__,None,None,None)
+
+    def capture(self,args,service):
+        out=io.StringIO();err=io.StringIO()
+        with redirect_stdout(out),redirect_stderr(err):
+            code=main(args,lambda:service)
+        self.budget.check_budget()
+        return code,out.getvalue(),err.getvalue()
+
+    def test_observed_normal_and_error_output_contracts(self):
+        service=FakeService()
+        with patch.object(service,'snapshot',return_value={
+                'state':'OK','message':'Björkstol','quantity':'1.000001'}):
+            self.assertEqual(self.capture(['--json','--once'],service),(
+                0,'{"state": "OK", "message": "Björkstol", "quantity": "1.000001"}\n',''))
+        self.assertEqual(service.closed,1)
+        for args,expected in (
+            (['--json','--once'],(1,'{"status": "ERROR", "error": "GG_FIXTURE_DISPATCH_FAILED"}\n','')),
+            (['--once'],(1,'','GG: GG_FIXTURE_DISPATCH_FAILED\n')),
+        ):
+            with self.subTest(args=args):
+                service=FakeService()
+                with patch.object(service,'snapshot',side_effect=ValueError('GG_FIXTURE_DISPATCH_FAILED')):
+                    self.assertEqual(self.capture(args,service),expected)
+                self.assertEqual(service.closed,1)
+
+    def test_json_success_is_published_only_after_successful_cleanup(self):
+        service=FakeService();out=io.StringIO();observed=[]
+        def close():
+            observed.append(out.getvalue())
+            service.closed+=1
+        with redirect_stdout(out),patch.object(service,'close',side_effect=close):
+            code=main(['--json','--once'],lambda:service)
+        self.assertEqual((code,observed,service.closed),(0,[''],1))
+        self.assertEqual(json.loads(out.getvalue()),public_value(fixture()))
+
+    def test_primary_json_failure_retains_sanitized_cleanup_failure_in_one_document(self):
+        service=FakeService()
+        with patch.object(service,'snapshot',side_effect=ValueError('GG_FIXTURE_DISPATCH_FAILED')),\
+             patch.object(service,'close',side_effect=OSError(5,'PRIVATE synthetic cleanup')) as close:
+            code,out,err=self.capture(['--json','--once'],service)
+        self.assertEqual((code,err),(1,''));close.assert_called_once()
+        self.assertEqual(json.loads(out),{
+            'status':'ERROR','error':'GG_FIXTURE_DISPATCH_FAILED',
+            'cleanup_error':{'status':'ERROR','error':'TERMINAL_OPERATION_FAILED',
+                             'causes':[{'type':'OSError','errno':5}]}})
+        self.assertNotIn('PRIVATE',out)
+
+    def test_operation_interrupts_keep_130_when_cleanup_also_fails(self):
+        for interruption in (KeyboardInterrupt,EOFError):
+            for json_output in (False,True):
+                for close_fails in (False,True):
+                    with self.subTest(interruption=interruption.__name__,json=json_output,close_fails=close_fails):
+                        service=FakeService();args=['--once']+(['--json'] if json_output else [])
+                        cleanup=ValueError('PRIVATE synthetic cleanup') if close_fails else None
+                        with patch.object(service,'snapshot',side_effect=interruption),\
+                             patch.object(service,'close',side_effect=cleanup) as close:
+                            code,out,err=self.capture(args,service)
+                        self.assertEqual(code,130);close.assert_called_once()
+                        self.assertNotIn('PRIVATE',out+err)
+                        if close_fails and json_output:
+                            self.assertEqual(json.loads(out)['error'],'TERMINAL_OPERATION_FAILED')
+                            self.assertEqual(err,'')
+                        elif close_fails:
+                            self.assertEqual((out,err),('','GG: TERMINAL_OPERATION_FAILED\n'))
+                        else:self.assertEqual((out,err),('',''))
+
+    def test_cleanup_interrupts_are_130_and_never_publish_json_success(self):
+        for interruption in (KeyboardInterrupt,EOFError):
+            with self.subTest(interruption=interruption.__name__):
+                service=FakeService()
+                with patch.object(service,'close',side_effect=interruption) as close:
+                    self.assertEqual(self.capture(['--json','--once'],service),(130,'',''))
+                close.assert_called_once()
+
+    def test_text_cleanup_failure_keeps_observed_frame_and_error_channels(self):
+        service=FakeService()
+        with patch.object(service,'close',side_effect=ValueError('PRIVATE synthetic cleanup')) as close:
+            code,out,err=self.capture(['--once','--width','40','--height','24'],service)
+        self.assertEqual((code,err),(1,'GG: TERMINAL_OPERATION_FAILED\n'));close.assert_called_once()
+        self.assertEqual(out,'\n'.join(TerminalModel(state=public_value(fixture()),
+            notice='Lokal status · --command help visar kommandon').frame(40,24))+'\n')
+        self.assertTrue(all(cell_width(line)<=40 for line in out.splitlines()))
+
+    def test_foreground_json_progress_stays_live_and_cancellation_keeps_130(self):
+        class FlushedBuffer(io.StringIO):
+            def __init__(self):
+                super().__init__();self.flushed=[]
+            def flush(self):self.flushed.append(self.getvalue())
+        for close_fails in (False,True):
+            with self.subTest(close_fails=close_fails):
+                service=FakeService();out=FlushedBuffer();err=io.StringIO();seen=[]
+                def foreground(*args,**kwargs):
+                    self.assertTrue(out.flushed,'Initial foreground result was not flushed before following')
+                    seen.append(json.loads(out.flushed[-1])['command'])
+                    print('{"state":"FIXTURE_PROGRESS"}')
+                    raise KeyboardInterrupt
+                cleanup=ValueError('PRIVATE synthetic cleanup') if close_fails else None
+                with redirect_stdout(out),redirect_stderr(err),\
+                     patch('backend.terminal_cli.foreground_session',side_effect=foreground),\
+                     patch.object(service,'close',side_effect=cleanup) as close:
+                    code=main(['--json','--foreground','--command','network.start'],lambda:service)
+                self.assertEqual((code,seen,err.getvalue()),(130,['network.start'],''));close.assert_called_once()
+                rows=[json.loads(line) for line in out.getvalue().splitlines()]
+                self.assertEqual(len(rows),3 if close_fails else 2)
+                self.assertEqual(rows[1],{'state':'FIXTURE_PROGRESS'})
+                self.assertNotIn('PRIVATE',out.getvalue())
+
+    def test_foreground_initial_json_arrives_on_buffered_pipe_before_follow(self):
+        service=FakeService();err=io.StringIO();received=[];arrived=threading.Event()
+        read_fd,write_fd=os.pipe()
+        with os.fdopen(read_fd,'rb',buffering=0) as reader,\
+             os.fdopen(write_fd,'w',encoding='utf-8',buffering=8192,newline='') as out:
+            def receive():
+                received.append(reader.readline())
+                arrived.set()
+            thread=threading.Thread(target=receive)
+            thread.start()
+            def foreground(*args,**kwargs):
+                self.assertTrue(arrived.wait(2),'Buffered pipe did not receive the initial result before follow')
+                raise KeyboardInterrupt
+            try:
+                with redirect_stdout(out),redirect_stderr(err),\
+                     patch('backend.terminal_cli.foreground_session',side_effect=foreground):
+                    code=main(['--json','--foreground','--command','network.start'],lambda:service)
+            finally:
+                out.close()
+                thread.join(3)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual((code,service.closed,err.getvalue()),(130,1,''))
+        self.assertEqual(json.loads(received[0]),{'state':'OK','command':'network.start','args':{}})
 
 
 class NativeTerminalTests(unittest.IsolatedAsyncioTestCase):
@@ -986,27 +1241,25 @@ class NativeTerminalTests(unittest.IsolatedAsyncioTestCase):
 
 
 async def render_terminal_previews(directory):
-    """Explicit development helper: replay actual VT100 output through pyte.
+    """Replay real VT100 output with GG's installed MiniVt for visual QA.
 
-    pyte/Pillow are preview tools, not runtime terminal dependencies. Fixtures
-    are marked as such in the terminal. Normal unit runs never write artifacts.
+    Call from an owned TemporaryDirectory/ArtifactBudget and inspect before
+    cleanup. Only synthetic PNGs are written; no raw output is retained.
+    Normal unit runs never call this explicit development helper.
     """
-    import pyte
+    from backend.mini_vt import MiniVt,rgb_of,BOLD,DIM,INVERSE,HIDDEN,UNDERLINE,STRIKE
     from PIL import Image,ImageDraw,ImageFont
+    import math
     from prompt_toolkit.input.defaults import create_pipe_input
     from prompt_toolkit.output.vt100 import Vt100_Output
     from prompt_toolkit.data_structures import Size
     directory=Path(directory);directory.mkdir(parents=True,exist_ok=True)
-    palette={'default':'#d8d9d5','black':'#101110','white':'#d8d9d5','brown':'#c6ac6d',
-             'brightwhite':'#eeeae0','brightblack':'#454743','green':'#83bb97','red':'#ce7d78'}
-    def color(value,default):
-        if value in palette:return palette[value] if value!='default' else default
-        if len(value)==6 and all(c in '0123456789abcdefABCDEF' for c in value):return '#'+value
-        return default
     font=ImageFont.truetype('C:/Windows/Fonts/consola.ttf',14)
     bold=ImageFont.truetype('C:/Windows/Fonts/consolab.ttf',14)
+    symbols=ImageFont.truetype('C:/Windows/Fonts/seguisym.ttf',14)
     paths=[]
-    for width,height,view in [(40,24,0),(120,40,0),(120,40,1),(120,40,2)]:
+    for width,height in ((40,24),(80,30),(120,40)):
+      for view in range(3):
         stream=io.StringIO()
         output=Vt100_Output(stream,lambda:Size(rows=height,columns=width),term='xterm-256color',enable_cpr=False,enable_bell=False)
         with create_pipe_input() as pipe:
@@ -1015,24 +1268,42 @@ async def render_terminal_previews(directory):
             try:
                 async with asyncio.timeout(5):
                     while app.model.busy or not app.model.state:await asyncio.sleep(.01)
+                rendered=app.render_count
                 app._view(view);app.model.notice='VISUELLT TEST · syntetiska data';app.application.invalidate()
-                await asyncio.sleep(.10)
-                native_stream=stream.getvalue()
-                screen=pyte.Screen(width,height);pyte.Stream(screen).feed(native_stream)
+                async with asyncio.timeout(5):
+                    while app.render_count<=rendered:await asyncio.sleep(.01)
+                screen=MiniVt(height,width);screen.feed(stream.getvalue())
+                text=screen.display()
+                expected=('[WALLET]','[MP]','[NÄTVERK]')[view]
+                assert expected in text,(width,height,view,'selected view missing')
+                assert 'VISUELLT TEST' in text,(width,height,view,'fixture label missing')
+                assert all(len(row)==width for row in screen.buf)
+                assert all(sum(cell_width(cell[0]) for cell in row)<=width for row in screen.buf)
                 cell_w=9;cell_h=19
                 image=Image.new('RGB',(width*cell_w,height*cell_h),'#101110');draw=ImageDraw.Draw(image)
-                for y in range(height):
-                    for x in range(width):
-                        cell=screen.buffer[y][x]
-                        fg=color(cell.fg,'#d8d9d5');bg=color(cell.bg,'#101110')
-                        if cell.reverse:fg,bg=bg,fg
+                for y,row in enumerate(screen.buf):
+                    for x,(_,fg_code,bg_code,flags) in enumerate(row):
+                        bg=rgb_of(fg_code) if flags&INVERSE else rgb_of(bg_code,False)
                         draw.rectangle((x*cell_w,y*cell_h,(x+1)*cell_w-1,(y+1)*cell_h-1),fill=bg)
-                        draw.text((x*cell_w,y*cell_h),cell.data,font=bold if cell.bold else font,fill=fg)
+                for y,row in enumerate(screen.buf):
+                    for x,(data,fg_code,bg_code,flags) in enumerate(row):
+                        fg,bg=rgb_of(fg_code),rgb_of(bg_code,False)
+                        if flags&INVERSE:fg,bg=bg,fg
+                        if flags&DIM:fg=tuple((front+back)//2 for front,back in zip(fg,bg))
+                        if flags&HIDDEN:fg=bg
+                        if any(ord(ch)==0x25b0 or 0x2800<=ord(ch)<=0x28ff for ch in data):
+                            # Consolas lacks these meter glyphs. Keep symbol
+                            # fallback inside its terminal cell instead of tofu.
+                            size=(max(cell_w,math.ceil(symbols.getlength(data))),max(cell_h,symbols.getbbox(data)[3]))
+                            tile=Image.new('RGBA',size,(0,0,0,0))
+                            ImageDraw.Draw(tile).text((0,0),data,font=symbols,fill=fg)
+                            tile=tile.resize((cell_w,cell_h),Image.Resampling.LANCZOS)
+                            image.paste(tile,(x*cell_w,y*cell_h),tile)
+                        else:draw.text((x*cell_w,y*cell_h),data,font=bold if flags&BOLD else font,fill=fg)
+                        if flags&UNDERLINE:draw.line((x*cell_w,(y+1)*cell_h-2,(x+1)*cell_w-1,(y+1)*cell_h-2),fill=fg)
+                        if flags&STRIKE:draw.line((x*cell_w,y*cell_h+cell_h//2,(x+1)*cell_w-1,y*cell_h+cell_h//2),fill=fg)
                 stem='gg-terminal-'+('wallet','marketplace','network')[view]+'-'+str(width)+'x'+str(height)
-                png=directory/(stem+'.png');image.save(png)
-                (directory/(stem+'.ansi')).write_text(native_stream,encoding='utf-8')
-                (directory/(stem+'.txt')).write_text('\n'.join(screen.display),encoding='utf-8')
-                paths.append(str(png))
+                png=directory/(stem+'.png');image.save(png);paths.append(str(png))
             finally:
                 pipe.send_text('q');await asyncio.wait_for(task,5)
     return paths

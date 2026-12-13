@@ -177,6 +177,11 @@ Item {
 
     FileDialog {
         id: artifactDialog
+        objectName: "researchArtifactDialog"
+        options: FileDialog.DontUseNativeDialog
+        popupType: Popup.Item
+        modality: Qt.NonModal
+        parentWindow: root.Window.window
         title: "SELECT LOCAL ARTIFACT"
         fileMode: FileDialog.OpenFile
         nameFilters: ["Programs and source (*.wasm *.so *.exe *.dll *.bin *.js *.mjs *.cjs *.ts *.tsx *.jsx *.php *.py *.qml *.asar)", "All files (*)"]
@@ -184,11 +189,21 @@ Item {
     }
     FolderDialog {
         id: projectDialog
+        objectName: "researchProjectDialog"
+        options: FolderDialog.DontUseNativeDialog
+        popupType: Popup.Item
+        modality: Qt.NonModal
+        parentWindow: root.Window.window
         title: "SELECT SOURCE PROJECT"
         onAccepted: { root.targetPath = String(selectedFolder); root.notice = "Project selected. Use analyze for JavaScript/TypeScript or php_analyze for PHP source inventory." }
     }
     FileDialog {
         id: reportDialog
+        objectName: "researchReportDialog"
+        options: FileDialog.DontUseNativeDialog
+        popupType: Popup.Item
+        modality: Qt.NonModal
+        parentWindow: root.Window.window
         title: "IMPORT LOCAL ANALYSIS REPORT"
         fileMode: FileDialog.OpenFile
         nameFilters: ["JSON analysis (*.json)"]
@@ -251,7 +266,7 @@ Item {
                 }
             }
         }
-        GGText { colorKey: "ui.ResearchReverseSurface.3"; Layout.fillWidth: true; text: root.notice; textFormat: Text.PlainText;
+        GGText { objectName: "reverseNotice"; colorKey: "ui.ResearchReverseSurface.3"; Layout.fillWidth: true; text: root.notice; textFormat: Text.PlainText;
             color: root.report.status === "ERROR" ? RuntimeTheme.GGTheme.negative : RuntimeTheme.GGTheme.muted;
             font.family: "monospace"; font.pixelSize: 11; wrapMode: Text.WordWrap }
         GGText { colorKey: "ui.ResearchReverseSurface.4"; Layout.fillWidth: true; text: root.phpReview || operationPicker.currentText === "php_analyze" || root.targetPath.toLowerCase().endsWith(".php")
@@ -267,27 +282,54 @@ Item {
                 Layout.fillHeight: true
                 leftLegend: "OBSERVATIONS / SOURCE LOCATIONS"
                 ScrollView {
-                    id: observations
+                    id: observations; objectName: "reverseObservationsScrollView"
                     anchors.fill: parent; anchors.margins: 10
                     clip: true
                     contentWidth: availableWidth
+                    contentHeight: observationsColumn.implicitHeight
+                    activeFocusOnTab: true
+                    focusPolicy: Qt.StrongFocus
+                    Keys.onPressed: function(event) {
+                        if (!contentItem || contentItem.contentY === undefined) return
+                        var maximum = Math.max(0, contentHeight - availableHeight)
+                        var next = contentItem.contentY
+                        if (event.key === Qt.Key_PageDown) next += availableHeight
+                        else if (event.key === Qt.Key_PageUp) next -= availableHeight
+                        else if (event.key === Qt.Key_Home) next = 0
+                        else if (event.key === Qt.Key_End) next = maximum
+                        else return
+                        contentItem.contentY = Math.max(0, Math.min(maximum, next))
+                        event.accepted = true
+                    }
+                    ScrollBar.vertical: GgScrollBar {
+                        objectName: "reverseObservationsScrollBar"; keepVisible: true
+                        parent: observations
+                        x: observations.mirrored ? 0 : observations.width - width
+                        y: observations.topPadding
+                        height: observations.availableHeight
+                        active: observations.ScrollBar.horizontal.active
+                        focusPolicy: Qt.StrongFocus
+                        z: 1
+                    }
                     Column {
+                        id: observationsColumn
+
                         width: observations.availableWidth
                         spacing: 10
-                        GGText { colorKey: "ui.ResearchReverseSurface.5"; width: parent.width; text: root.selected
+                        GGText { objectName: "reverseSourceInfo"; colorKey: "ui.ResearchReverseSurface.5"; width: parent.width; text: root.selected
                                 ? String(root.report.name) + " · " + String(root.report.format) + " · " + String(root.report.bytes) + " bytes\n" + String(root.report.path)
                                 : "Inspect a program, source file or WASM component. Strings show their byte offsets. Import Ghidra or REA JSON to bring deeper analysis into the same evidence workflow.";
                             color: RuntimeTheme.GGTheme.text; font.family: "monospace"; font.pixelSize: 12;
                             textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere }
-                        GGText { colorKey: "ui.ResearchReverseSurface.6"; width: parent.width; text: (root.report.facts || []).join("\n");
+                        GGText { objectName: "reverseSourceFacts"; colorKey: "ui.ResearchReverseSurface.6"; width: parent.width; text: (root.report.facts || []).join("\n");
                             color: RuntimeTheme.GGTheme.positive; font.family: "monospace"; font.pixelSize: 12;
                             textFormat: Text.PlainText; wrapMode: Text.WordWrap }
                         GGText { colorKey: "ui.ResearchReverseSurface.7"; visible: root.selected; width: parent.width;
                             text: "Static observations · verify behavioral conclusions";
                             color: RuntimeTheme.GGTheme.accent; font.family: "monospace"; font.pixelSize: 11; wrapMode: Text.WordWrap }
-                        GgButton { property string uiColorScope: "ui.control.ResearchReverseSurface.10"; visible: root.selected; text: root.showLimits ? "HIDE ANALYSIS COVERAGE" : "ANALYSIS COVERAGE";
+                        GgButton { objectName: "reverseCoverageToggle"; property string uiColorScope: "ui.control.ResearchReverseSurface.10"; visible: root.selected; text: root.showLimits ? "HIDE ANALYSIS COVERAGE" : "ANALYSIS COVERAGE";
                             onClicked: root.showLimits = !root.showLimits }
-                        GGText { colorKey: "ui.ResearchReverseSurface.8"; visible: root.showLimits; width: parent.width; text: (root.report.limits || []).join("\n");
+                        GGText { objectName: "reverseCoverageText"; colorKey: "ui.ResearchReverseSurface.8"; visible: root.showLimits; width: parent.width; text: (root.report.limits || []).join("\n");
                             color: RuntimeTheme.GGTheme.accent; font.family: "monospace"; font.pixelSize: 11;
                             textFormat: Text.PlainText; wrapMode: Text.WordWrap }
                         TextArea {
@@ -354,19 +396,52 @@ Item {
                 Layout.preferredWidth: Math.min(320, root.width * 0.38)
                 Layout.fillHeight: true
                 leftLegend: "FINDING / REUSABLE LESSON"
+                ScrollView {
+                    id: findingScroll; objectName: "reverseFindingScrollView"
+                    anchors.fill: parent; anchors.margins: 10
+                    clip: true
+                    contentWidth: availableWidth
+                    contentHeight: findingForm.height
+                    activeFocusOnTab: true
+                    focusPolicy: Qt.StrongFocus
+                    Keys.onPressed: function(event) {
+                        if (!contentItem || contentItem.contentY === undefined) return
+                        var maximum = Math.max(0, contentHeight - availableHeight)
+                        var next = contentItem.contentY
+                        if (event.key === Qt.Key_PageDown) next += availableHeight
+                        else if (event.key === Qt.Key_PageUp) next -= availableHeight
+                        else if (event.key === Qt.Key_Home) next = 0
+                        else if (event.key === Qt.Key_End) next = maximum
+                        else return
+                        contentItem.contentY = Math.max(0, Math.min(maximum, next))
+                        event.accepted = true
+                    }
+                    ScrollBar.vertical: GgScrollBar {
+                        objectName: "reverseFindingScrollBar"; keepVisible: true
+                        parent: findingScroll
+                        x: findingScroll.mirrored ? 0 : findingScroll.width - width
+                        y: findingScroll.topPadding
+                        height: findingScroll.availableHeight
+                        active: findingScroll.ScrollBar.horizontal.active
+                        focusPolicy: Qt.StrongFocus
+                        z: 1
+                    }
                 ColumnLayout {
-                    anchors.fill: parent; anchors.margins: 10; spacing: 8
+                    id: findingForm
+                    width: findingScroll.availableWidth
+                    height: implicitHeight
+                    spacing: 8
                     GgField { property string uiColorScope: "ui.widget.ResearchReverseSurface.GgField.15"; id: findingTitle; objectName: "reverseFindingTitle";
-                        Layout.fillWidth: true; placeholderText: "Finding title" }
+                        Layout.fillWidth: true; Layout.minimumWidth: 0; placeholderText: "Finding title" }
                     TextArea { id: findingText; objectName: "reverseFindingText";
-                        Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 70
+                        Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredHeight: 70; Layout.minimumHeight: 70
                         placeholderText: "Your conclusion and the observations supporting it"
                         color: RuntimeTheme.GGTheme.bright; placeholderTextColor: RuntimeTheme.GGTheme.dim; font.family: "monospace"; font.pixelSize: 11
                         wrapMode: TextArea.Wrap; selectByMouse: true
                         background: Rectangle { color: RuntimeTheme.GGTheme.canvas; border.color: RuntimeTheme.GGTheme.edge }
                     }
                     TextArea { id: lessonText; objectName: "reverseLessonText";
-                        Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 70
+                        Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredHeight: 70; Layout.minimumHeight: 70
                     placeholderText: "Optional reusable method: one step per line"
                         color: RuntimeTheme.GGTheme.bright; placeholderTextColor: RuntimeTheme.GGTheme.dim; font.family: "monospace"; font.pixelSize: 11
                         wrapMode: TextArea.Wrap; selectByMouse: true
@@ -374,9 +449,10 @@ Item {
                     }
                     GGText { colorKey: "ui.ResearchReverseSurface.11"; Layout.fillWidth: true; text: "Findings retain their source. Lessons remain proposed until independently tested.";
                         color: RuntimeTheme.GGTheme.dim; font.family: "monospace"; font.pixelSize: 10; wrapMode: Text.WordWrap }
-                    GgButton { property string uiColorScope: "ui.control.ResearchReverseSurface.12"; text: "SAVE FINDING + LESSON"; Layout.fillWidth: true;
+                    GgButton { objectName: "reverseSaveFinding"; property string uiColorScope: "ui.control.ResearchReverseSurface.12"; text: "SAVE FINDING + LESSON"; wrapText: true; Layout.fillWidth: true; Layout.minimumWidth: 0;
                         enabled: root.selected && findingTitle.text.trim().length > 0 && findingText.text.trim().length > 0
                         onClicked: root.saveFinding() }
+                }
                 }
             }
         }

@@ -163,6 +163,17 @@ def workspace_surface_spec(workspace_object_id: str) -> dict[str, str] | None:
     spec = GROK_WORKSPACE_ALLOWLIST.get(object_id)
     if spec is not None:
         return spec
+    if object_id.startswith("ws.vault.file."):
+        serial = object_id[len("ws.vault.file."):]
+        if serial and serial[0] in "123456789" and all(char in "0123456789" for char in serial):
+            # A dynamic Datavalv tab identifies UI state, never a trusted file path.
+            return {
+                "title": "Datavalv " + serial,
+                "object_type": "CODE_FILE",
+                "provenance": "REAL_UI_STATE",
+                "relative_path": "",
+            }
+        return None
     for prefix, object_type, title in _SPAWNED_PREFIXES:
         if not object_id.startswith(prefix):
             continue

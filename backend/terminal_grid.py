@@ -6,11 +6,13 @@ from collections import OrderedDict
 
 from PySide6.QtCore import (
     QObject,
+    QMetaObject,
     QRect,
     QRectF,
     Qt,
     QThread,
     QTimer,
+    QUrl,
     Signal,
     Slot,
 )
@@ -23,7 +25,6 @@ from PySide6.QtGui import (
     QPainter,
 )
 from PySide6.QtQuick import QQuickItem, QQuickPaintedItem
-from PySide6.QtWidgets import QMenu
 
 from backend.mini_vt import (
     BOLD,
@@ -250,8 +251,11 @@ class TerminalGrid(QQuickPaintedItem):
         self._selecting = False
         self._selection_moved = False
         self._selection_passthrough_click = False
+        self._selection_context_click = False
         self._context_menu_open = False
-        self._context_menu: QMenu | None = None
+        self._context_menu: QObject | None = None
+        self._context_menu_component: QObject | None = None
+        self._context_menu_error = ""
         self._view_offset = 0
         # Chat CLIs redraw/replay their transcript on terminal resize. Keep
         # their character grid for the session and fit its presentation into
@@ -329,6 +333,9 @@ class TerminalGrid(QQuickPaintedItem):
         self._selecting = False
         self._selection_moved = False
         self._selection_passthrough_click = False
+        self._selection_context_click = False
+        if self._context_menu is not None:
+            QMetaObject.invokeMethod(self._context_menu, "close")
         self._cursor_on = True
         if self._thread is not None and self._thread.isRunning():
             self._reset.emit(self._snapshot_generation)
@@ -337,14 +344,16 @@ class TerminalGrid(QQuickPaintedItem):
 
     def _stop_worker(self) -> None:
         thread = self._thread
-        if thread is None:
-            return
-        self._window_mode_timer.stop()
+        self._selection_context_click = False
         if self._context_menu is not None:
-            self._context_menu.close()
+            QMetaObject.invokeMethod(self._context_menu, "close")
             self._context_menu.deleteLater()
             self._context_menu = None
             self._context_menu_open = False
+        self._context_menu_component = None
+        if thread is None:
+            return
+        self._window_mode_timer.stop()
         self._thread = None
         # Disconnect queued deliveries before stopping the worker.  During
         # application shutdown a queued snapshot can otherwise target a
@@ -696,16 +705,56 @@ class TerminalGrid(QQuickPaintedItem):
     def _show_selection_menu(self, event) -> bool:
         if self._selection_bounds() is None:
             return False
+        # A Python-created grid inherits the existing QML host's context; it
+        # must never start another engine or fall back to a native OS popup.
+        from PySide6.QtQml import QQmlComponent, qmlContext
+        from backend.application_paths import PROJECT_ROOT
+        context, current = None, self
+        for _ in range(64):
+            if current is None:
+                break
+            context = qmlContext(current)
+            if context is not None:
+                break
+            current = current.parentItem()
+        if context is None or self.window() is None:
+            self._context_menu_error = "TERMINAL_SELECTION_MENU_NO_QML_SCENE"
+            return False
         menu = self._context_menu
         if menu is None:
-            menu = QMenu()
-            action = menu.addAction("Copy")
-            action.triggered.connect(self._copy_selection)
-            menu.aboutToHide.connect(self._context_menu_hidden)
+            component = QQmlComponent(context.engine())
+            component.setData(b'''import QtQuick
+import QtQuick.Controls
+Menu {
+    id: menu
+    popupType: Popup.Item
+    readonly property int scenePopupType: popupType
+    modal: false
+    dim: false
+    signal copyRequested()
+    MenuItem { text: "Copy"; onTriggered: menu.copyRequested() }
+}''', QUrl.fromLocalFile(str(PROJECT_ROOT / "qml/TerminalSelectionMenu.qml")))
+            menu = component.create(context)
+            if menu is None or menu.property("scenePopupType") != 0:
+                if menu is not None:
+                    menu.deleteLater()
+                component.deleteLater()
+                self._context_menu_error = "TERMINAL_SELECTION_MENU_UNAVAILABLE"
+                return False
+            component.setParent(self)
+            menu.setParent(self)
+            menu.setProperty("parent", self)
+            menu.copyRequested.connect(self._copy_selection)
+            menu.closed.connect(self._context_menu_hidden)
+            self._context_menu_component = component
             self._context_menu = menu
-        self._context_menu_open = True
-        menu.popup(event.globalPosition().toPoint())
-        return True
+        point = event.position()
+        menu.setProperty("x", point.x())
+        menu.setProperty("y", point.y())
+        self._context_menu_error = ""
+        QMetaObject.invokeMethod(menu, "open")
+        self._context_menu_open = bool(menu.property("visible"))
+        return self._context_menu_open
 
     def _schedule(self) -> None:
         self._touch()
@@ -1051,12 +1100,14 @@ class TerminalGrid(QQuickPaintedItem):
 
     def mousePressEvent(self, event) -> None:
         self.forceActiveFocus()
-        if (
-            event.button() == Qt.MouseButton.RightButton
-            and self._show_selection_menu(event)
-        ):
-            event.accept()
-            return
+        if event.button() == Qt.MouseButton.RightButton:
+            # The entire selected-text gesture is local, even when no scene
+            # menu can open or the menu closes before the button is released.
+            self._selection_context_click = self._selection_bounds() is not None
+            if self._selection_context_click:
+                self._show_selection_menu(event)
+                event.accept()
+                return
         shift_select = bool(
             event.modifiers() & Qt.KeyboardModifier.ShiftModifier
         )
@@ -1087,8 +1138,9 @@ class TerminalGrid(QQuickPaintedItem):
     def mouseReleaseEvent(self, event) -> None:
         if (
             event.button() == Qt.MouseButton.RightButton
-            and self._context_menu_open
+            and self._selection_context_click
         ):
+            self._selection_context_click = False
             event.accept()
             return
         if (
@@ -1268,6 +1320,10 @@ class TerminalGrid(QQuickPaintedItem):
             return "\r"
         if key == Qt.Key.Key_Backspace:
             return "\x7f"
+        # Qt platforms can deliver Shift+Tab as Key_Backtab rather than
+        # Key_Tab with Shift; keep both on the native terminal input path.
+        if key == Qt.Key.Key_Backtab:
+            return "\x1b[Z"
         if key == Qt.Key.Key_Tab:
             return "\x1b[Z" if shift else "\t"
         if key == Qt.Key.Key_Escape:

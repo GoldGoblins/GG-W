@@ -9,6 +9,25 @@ Item {
     clip: true
 
     property url imageSource: ""
+    property bool pdfPaper: false
+    property var selectionRects: []
+    property var pendingPosition:null
+    property int zoomSerial:0
+    signal transformMeasured(real elapsed)
+    signal regionSelected(var rect)
+    property real regionX:0
+    property real regionY:0
+    property var regionDraft:null
+    property bool regionDragging:false
+    function capturePosition(){return {zoom:root.zoom,x:Math.max(0,Math.min(1,viewport.contentX/Math.max(1,viewport.contentWidth-viewport.width))),y:Math.max(0,Math.min(1,viewport.contentY/Math.max(1,viewport.contentHeight-viewport.height)))}}
+    function restorePosition(value){root.pendingPosition=value;Qt.callLater(function(){if(root && root.imageReady)root.applyPosition()})}
+    function applyPosition(){
+        var value=root.pendingPosition
+        if(!value)return
+        root.pendingPosition=null;root.zoom=Math.max(1,Math.min(8,Number(value.zoom || 1)))
+        Qt.callLater(function(){if(!root || !viewport)return;viewport.contentX=Number(value.x || 0)*Math.max(0,viewport.contentWidth-viewport.width);viewport.contentY=Number(value.y || 0)*Math.max(0,viewport.contentHeight-viewport.height)})
+    }
+    onImageReadyChanged:if(imageReady)root.applyPosition()
     property var hotspots: []
     property string selectedHotspotId: ""
     property real zoom: 1
@@ -27,14 +46,17 @@ Item {
     }
 
     function zoomAt(factor, x, y) {
+        var started=Date.now(),serial=++root.zoomSerial
         var nx = raster.width > 0 ? (viewport.contentX + x - raster.x) / raster.width : 0.5
         var ny = raster.height > 0 ? (viewport.contentY + y - raster.y) / raster.height : 0.5
         root.zoom = Math.max(1, Math.min(8, root.zoom * factor))
         Qt.callLater(function() {
+            if(!root || serial!==root.zoomSerial)return
             viewport.contentX = Math.max(0, Math.min(viewport.contentWidth - viewport.width,
                 raster.x + nx * raster.width - x))
             viewport.contentY = Math.max(0, Math.min(viewport.contentHeight - viewport.height,
                 raster.y + ny * raster.height - y))
+            root.transformMeasured(Date.now()-started)
         })
     }
 
@@ -91,6 +113,43 @@ Item {
             mipmap: true
             fillMode: Image.PreserveAspectFit
 
+            // Qt PDF rasters retain alpha. White paper belongs to this view,
+            // below its ink; originals and cached/OCR raster bytes stay exact.
+            Rectangle {
+                objectName:"knowledgePdfPaper"
+                anchors.fill:parent;z:-1;color:"white"
+                visible:root.pdfPaper && root.imageReady
+            }
+            Repeater {
+                model:root.selectionRects
+                delegate:Rectangle {
+                    required property var modelData
+                    objectName:"knowledgeSourceRegion"
+                    x:Number(modelData[0])*raster.width;y:Number(modelData[1])*raster.height
+                    width:Number(modelData[2])*raster.width;height:Number(modelData[3])*raster.height
+                    color:"#35c8a97e";border.color:RuntimeTheme.GGTheme.accent;border.width:1
+                }
+            }
+            Rectangle {
+                visible:root.regionDragging && !!root.regionDraft
+                x:root.regionDraft?root.regionDraft[0]*raster.width:0;y:root.regionDraft?root.regionDraft[1]*raster.height:0
+                width:root.regionDraft?root.regionDraft[2]*raster.width:0;height:root.regionDraft?root.regionDraft[3]*raster.height:0
+                color:"#35c8a97e";border.color:RuntimeTheme.GGTheme.accent
+            }
+            MouseArea {
+                anchors.fill:parent;acceptedButtons:Qt.LeftButton;propagateComposedEvents:true
+                onPressed:function(mouse){
+                    if(!(mouse.modifiers & Qt.ShiftModifier)){mouse.accepted=false;return}
+                    root.regionX=mouse.x/raster.width;root.regionY=mouse.y/raster.height;root.regionDragging=true
+                }
+                onPositionChanged:function(mouse){
+                    if(!root.regionDragging)return
+                    var x=Math.max(0,Math.min(1,mouse.x/raster.width)),y=Math.max(0,Math.min(1,mouse.y/raster.height))
+                    root.regionDraft=[Math.min(root.regionX,x),Math.min(root.regionY,y),Math.abs(x-root.regionX),Math.abs(y-root.regionY)]
+                }
+                onReleased:{if(root.regionDragging && root.regionDraft && root.regionDraft[2]>0.001 && root.regionDraft[3]>0.001)root.regionSelected(root.regionDraft);root.regionDragging=false;root.regionDraft=null}
+                onCanceled:{root.regionDragging=false;root.regionDraft=null}
+            }
             Repeater {
                 model: root.annotationsVisible && root.imageReady ? root.hotspots : []
                 delegate: Item {

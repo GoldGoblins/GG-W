@@ -560,9 +560,12 @@ def _checked_runtime_root(root: Path) -> Path:
     return root.resolve(strict=True)
 
 
-def _active_runtime_record(root: Path, payload: dict[str, Any]) -> dict[str, Any] | None:
+def _active_runtime_record(root: Path, payload: dict[str, Any], *, read_only=False, observation=None) -> dict[str, Any] | None:
     store = live_mandate_store.MandateStore(root)
-    record = store.get(str(payload["request_capture_sha256"]))
+    record = (store._latest(str(payload["request_capture_sha256"]), max_entries=256, max_bytes=65536) if read_only
+              else store.get(str(payload["request_capture_sha256"])))
+    if observation is not None and record is not None:
+        observation["lifecycle"] = record["status"]
     if record is None or record.get("status") != "APPROVED":
         return None
     for key in ("approval_scope_revision", "task_id", "target_object_id", "target_source_revision"):
@@ -632,6 +635,62 @@ def revoke_blocked_runtime_scope(store: live_mandate_store.MandateStore, ledger:
     return True
 
 
+def _runtime_eligible_context(*, store_root=None, host="", read_only=False, observation=None):
+    """One shared native predicate; observer mode suppresses store initialization."""
+    root = _checked_runtime_root(Path(store_root) if store_root is not None else DEFAULT_MANDATE_ROOT)
+    payload = _runtime_payload(root)
+    if payload is None:
+        if observation is not None: observation["binding_status"] = "NO_RUNTIME_BINDING"
+        return None
+    current_host = str(host or "").strip().lower().strip(".")
+    allowed_hosts = list(payload["allowed_hosts"])
+    if current_host and (
+        not allowed_hosts
+        or not any(current_host == allowed or current_host.endswith("." + allowed)
+            for allowed in allowed_hosts)
+    ):
+        if observation is not None: observation["binding_status"] = "HOST_NOT_ALLOWED"
+        return None
+    record = _active_runtime_record(root, payload, read_only=read_only, observation=observation)
+    if record is None:
+        if observation is not None: observation["binding_status"] = "RECORD_UNAVAILABLE"
+        return None
+    # Custom stores (wallet/FLOW fixtures and separate owned operations)
+    # retain their own lifecycle; the desktop store always uses its ledger,
+    # including when the caller explicitly supplied that same root.
+    default_root = Path(DEFAULT_MANDATE_ROOT).absolute()
+    if any(is_link(path) for path in (default_root, *default_root.parents)):
+        return None
+    if root == default_root.resolve():
+        action = _default_runtime_action(record)
+        if _action_blocked(action):
+            if observation is not None:
+                observation["binding_status"] = "RESTART_BLOCKED" if action["action_replay_state"] == "RESTART_BLOCKED" else "ACTION_BLOCKED"
+            return None
+    return record, payload
+
+
+
+def runtime_permission_status(*, store_root: Path | None = None, host: str = "") -> dict[str, Any]:
+    """Informational snapshot of native binding eligibility; never a token.
+
+    The runtime binding is not proof of this UI's current request/session.
+    No effect is evaluated, approved, executed, consumed or refreshed here.
+    """
+    observation = {"lifecycle": "UNKNOWN", "binding_status": "UNKNOWN"}
+    try:
+        context = _runtime_eligible_context(store_root=store_root, host=host,
+            read_only=True, observation=observation)
+        if context is not None:
+            observation["binding_status"] = "ELIGIBLE"
+    except (OSError, ValueError, TaskScopedActionGrantError):
+        observation["binding_status"] = "UNAVAILABLE"
+    return {"schema": "gg.native-permission-observation.v1", **observation,
+        "scope": "NATIVE_RUNTIME_BINDING", "current_request": "UNKNOWN",
+        "effect_evaluation": "NOT_EVALUATED", "read_authority": "UNKNOWN",
+        "change_authority": "UNKNOWN", "action_authority": "NONE"}
+
+
 def runtime_authorize_effect(
     effect: str,
     *,
@@ -640,30 +699,10 @@ def runtime_authorize_effect(
 ) -> dict[str, Any] | None:
     """Resolve an effect token without exposing approval syntax to the user."""
     try:
-        root = _checked_runtime_root(Path(store_root) if store_root is not None else DEFAULT_MANDATE_ROOT)
-        payload = _runtime_payload(root)
-        if payload is None:
+        context = _runtime_eligible_context(store_root=store_root, host=host)
+        if context is None:
             return None
-        current_host = str(host or "").strip().lower().strip(".")
-        allowed_hosts = list(payload["allowed_hosts"])
-        if current_host and (
-            not allowed_hosts
-            or not any(current_host == allowed or current_host.endswith("." + allowed)
-                for allowed in allowed_hosts)
-        ):
-            return None
-        record = _active_runtime_record(root, payload)
-        if record is None:
-            return None
-        # Custom stores (wallet/FLOW fixtures and separate owned operations)
-        # retain their own lifecycle; the desktop store always uses its ledger,
-        # including when the caller explicitly supplied that same root.
-        default_root = Path(DEFAULT_MANDATE_ROOT).absolute()
-        if any(is_link(path) for path in (default_root, *default_root.parents)):
-            return None
-        if root == default_root.resolve():
-            if _action_blocked(_default_runtime_action(record)):
-                return None
+        record, payload = context
         grant = issue_from_approved_record(record)
         return authorize_effect(
             grant,

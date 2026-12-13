@@ -7,6 +7,7 @@ import QtQuick.Controls
 
 Item {
     id: root
+    readonly property bool narrow: width < 440
 
     property bool layoutLocked: true
     property string editorMode: "NORMAL"
@@ -33,12 +34,49 @@ Item {
         }
     }
 
+    Flickable {
+        id: narrowFlick
+        objectName: "settingsNarrowScroll"
+        anchors.fill: parent
+        clip: root.narrow
+        interactive: root.narrow
+        onInteractiveChanged: {
+            if (!interactive) contentY = 0
+            else Qt.callLater(function() {
+                if (root.Window.window) narrowFlick.revealFocus(root.Window.window.activeFocusItem)
+            })
+        }
+        contentWidth: width
+        contentHeight: body.implicitHeight + 20
+        flickableDirection: Flickable.VerticalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: GgScrollBar { visible: root.narrow && narrowFlick.contentHeight > narrowFlick.height }
+        function revealFocus(item) {
+            if (!root.narrow || !item) return
+            var ancestor = item
+            while (ancestor && ancestor !== body) ancestor = ancestor.parent
+            if (!ancestor) return
+            var position = item.mapToItem(body, 0, 0)
+            var next = contentY
+            if (position.y < next) next = position.y
+            else if (position.y + item.height > next + height)
+                next = position.y + item.height - height
+            contentY = Math.max(0, Math.min(Math.max(0, contentHeight - height), next))
+        }
+        Connections {
+            target: root.Window.window
+            function onActiveFocusItemChanged() {
+                narrowFlick.revealFocus(root.Window.window.activeFocusItem)
+            }
+        }
     Column {
         id: body
         width: parent.width
         spacing: 8
 
         GGText { colorKey: "ui.VisualEditorModule.1";
+            width: root.narrow ? parent.width : implicitWidth
+            wrapMode: root.narrow ? Text.Wrap : Text.NoWrap
             text: "EDITOR · LOCK / SOURCE"
             color: RuntimeTheme.GGTheme.bright
             font.family: "monospace"
@@ -46,8 +84,11 @@ Item {
             font.bold: true
         }
 
-        Row {
-            spacing: 7
+        Grid {
+            width: parent.width
+            columns: root.narrow ? 1 : 3
+            columnSpacing: 7
+            rowSpacing: root.narrow ? 8 : 0
 
             GgButton { property string uiColorScope: "ui.control.VisualEditorModule.1";
                 text: root.layoutLocked ? "UNLOCK LAYOUT" : "LOCK LAYOUT"
@@ -89,6 +130,8 @@ Item {
         }
 
         GGText { colorKey: "ui.VisualEditorModule.3";
+            width: root.narrow ? parent.width : implicitWidth
+            wrapMode: root.narrow ? Text.Wrap : Text.NoWrap
             text: "SELECT SURFACE · " + (root.selectedSurface.length
                 ? root.selectedSurface
                 : "none")
@@ -107,6 +150,8 @@ Item {
                 delegate: GgButton { property string uiColorScope: "ui.control.VisualEditorModule.4";
                     required property var modelData
                     text: String(modelData.title || modelData.id || "SURFACE")
+                    width: root.narrow ? Math.min(implicitWidth, body.width) : implicitWidth
+                    wrapText: root.narrow
                     checkable: true
                     checked: root.selectedSurface === String(modelData.id || "")
                     onClicked: root.surfaceRequested(String(modelData.id || ""))
@@ -114,9 +159,13 @@ Item {
             }
         }
 
-        Row {
+        Grid {
+            objectName: "settingsSourcePathRow"
+            verticalItemAlignment: root.narrow ? Grid.AlignTop : Grid.AlignVCenter
+            columns: root.narrow ? 1 : 2
+            rowSpacing: root.narrow ? 8 : 0
+            columnSpacing: 8
             width: parent.width
-            spacing: 8
 
             GGText { colorKey: "ui.VisualEditorModule.4";
                 text: root.sourcePath.length
@@ -126,8 +175,7 @@ Item {
                 font.family: "monospace"
                 font.pixelSize: 10
                 elide: Text.ElideMiddle
-                width: Math.max(80, parent.width - 160)
-                anchors.verticalCenter: parent.verticalCenter
+                width: root.narrow ? parent.width : Math.max(80, parent.width - 160)
             }
 
             GgButton { property string uiColorScope: "ui.control.VisualEditorModule.5";
@@ -168,8 +216,12 @@ Item {
             }
         }
 
-        Row {
-            spacing: 8
+        Grid {
+            width: parent.width
+            columns: root.narrow ? 1 : 2
+            columnSpacing: 8
+            rowSpacing: root.narrow ? 8 : 0
+            verticalItemAlignment: root.narrow ? Grid.AlignTop : Grid.AlignVCenter
 
             GgButton { property string uiColorScope: "ui.control.VisualEditorModule.6";
                 text: "SAVE BUFFER"
@@ -179,6 +231,8 @@ Item {
             }
 
             GGText { colorKey: "ui.VisualEditorModule.5";
+                width: root.narrow ? parent.width : implicitWidth
+                wrapMode: root.narrow ? Text.Wrap : Text.NoWrap
                 text: root.sourceStatus.length
                     ? root.sourceStatus
                     : "profile-local buffer · canonical write authority: NONE"
@@ -187,8 +241,8 @@ Item {
                     : RuntimeTheme.GGTheme.dim
                 font.family: "monospace"
                 font.pixelSize: 10
-                anchors.verticalCenter: parent.verticalCenter
             }
         }
+    }
     }
 }

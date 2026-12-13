@@ -19,6 +19,7 @@ from PIL import Image
 from PySide6.QtGui import QGuiApplication
 from backend import knowledge_atlas as atlas, knowledge_scenes as scenes
 from backend.knowledge_host import KnowledgeHost
+from backend.test_artifact_budget import ArtifactBudget
 
 APP = QGuiApplication.instance() or QGuiApplication([])
 
@@ -34,7 +35,9 @@ def events_until(predicate, seconds=5):
 class SceneTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="gg-scene-test-")
-        self.folder = Path(self.temporary.name)
+        self.budget = ArtifactBudget(Path(self.temporary.name))
+        self.budget.__enter__()
+        self.folder = self.budget.path
         self.root = self.folder / "store"
         self.source = self.folder / "motor.txt"
         self.source.write_text("The rotor moves inside the housing.\nThe bearing supports the shaft.", encoding="utf-8")
@@ -49,7 +52,10 @@ class SceneTests(unittest.TestCase):
                                        "quote": "The rotor moves inside the housing."}]}]}
 
     def tearDown(self):
-        self.temporary.cleanup()
+        try:
+            self.budget.__exit__(None, None, None)
+        finally:
+            self.temporary.cleanup()
 
     def test_scene_validates_quote_and_keeps_immutable_raster(self):
         result = scenes.publish(self.payload, root=self.root)
@@ -73,7 +79,34 @@ class SceneTests(unittest.TestCase):
         published = scenes.publish(self.payload, root=self.root)
         self.source.write_text(self.source.read_text(encoding="utf-8") + "\nRevised context.", encoding="utf-8")
         atlas.import_paths([self.source], root=self.root)
-        self.assertTrue(scenes.read(published["scene_id"], root=self.root)["scene"]["stale"])
+        changed = scenes.read(published["scene_id"], root=self.root)["scene"]
+        self.assertTrue(changed["stale"])
+        self.assertTrue(changed["hotspots"][0]["citations"][0]["stale"])
+
+    def test_reimported_citation_keeps_saved_context_and_requires_explicit_new_read(self):
+        published = scenes.publish(self.payload, root=self.root)
+        saved_scene = scenes.read(published["scene_id"], root=self.root)["scene"]
+        saved = saved_scene["hotspots"][0]["citations"][0]["revision"]
+        self.source.write_text(self.source.read_text(encoding="utf-8") + "\nNew context.", encoding="utf-8")
+        atlas.import_paths([self.source], root=self.root)
+        current = atlas.source_page(self.source_id, root=self.root)["revision"]
+        citation = self.payload["hotspots"][0]["citations"][0]
+        self.assertEqual(scenes.publish(self.payload, root=self.root)["reason"], "CITATION_REVISION_REQUIRED")
+        citation["revision"] = saved
+        reimported = scenes.publish(self.payload, root=self.root)
+        self.assertEqual(reimported["status"], "SCENE_PUBLISHED")
+        old = scenes.read(reimported["scene_id"], root=self.root)["scene"]
+        self.assertTrue(old["stale"])
+        self.assertEqual(old["hotspots"][0]["citations"][0]["revision"], saved)
+        citation["revision"] = current
+        new = scenes.publish(self.payload, root=self.root)
+        self.assertEqual(new["status"], "SCENE_PUBLISHED")
+        self.assertFalse(scenes.read(new["scene_id"], root=self.root)["scene"]["stale"])
+
+    def test_unknown_saved_revision_never_uses_matching_current_quote(self):
+        self.payload["hotspots"][0]["citations"][0]["revision"] = "a" * 64
+        self.assertEqual(scenes.publish(self.payload, root=self.root)["reason"], "CITATION_SOURCE_CHANGED")
+        self.assertEqual(scenes.list_scenes(root=self.root), [])
 
     def test_illustrative_scene_has_explicit_flag_and_bounded_coordinates(self):
         self.payload["illustrative"] = True

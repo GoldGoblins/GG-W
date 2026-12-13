@@ -12,7 +12,7 @@ Dialog {
     objectName:"gameItemBindingDialog"
     parent:game
     visible:!!question
-    modal:true;focus:true;closePolicy:Popup.NoAutoClose
+    modal:true; dim: false;focus:true;closePolicy:Popup.NoAutoClose
     title:"Bind föremålet till karaktären?"
     width:Math.min(440,game.width-24)
     height:Math.min(220,game.height-24)

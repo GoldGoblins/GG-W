@@ -1,0 +1,592 @@
+{
+  "schema": "gg.geometric-teacher-seed.v1",
+  "sources": [
+    {
+      "id": "qwen4-public-api",
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "modelUrl": "https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8",
+      "deploymentUrl": "https://huggingface.co/spaces/akhaliq/Qwen4-35B-A3B-Studio",
+      "sourceCodeUrl": "https://huggingface.co/spaces/akhaliq/Qwen4-35B-A3B-Studio/blob/main/app.py",
+      "deploymentAttestation": {
+        "level": "public-source-declared",
+        "independentlyVerifiedRemoteWeights": false,
+        "commitPinnedBeforeCall": false
+      },
+      "generation": {
+        "requestPrompt": "Answer these short training tasks. Cardinal directions use n,e,s,w; language tasks ask for the first letter; not/and/or use binary 0/1; f:m2,a3 means force=mass times acceleration. Return only one JSON array of 24 single-character lowercase-or-digit answers in the same order. No reasoning or explanations. Tasks: [\"n turn right\", \"e turn right\", \"s turn right\", \"w turn right\", \"n turn left\", \"e turn left\", \"s turn left\", \"w turn left\", \"7%3\", \"8//3\", \"9%4\", \"5//2\", \"cat starts\", \"dog starts\", \"sun starts\", \"moon starts\", \"not 0\", \"not 1\", \"1 and 0\", \"1 or 0\", \"x=2;x+=3;x\", \"x=7;x-=3;x\", \"f:m2,a3\", \"f:m3,a2\"]",
+        "responseText": "[\"e\",\"s\",\"w\",\"n\",\"w\",\"n\",\"e\",\"s\",\"1\",\"2\",\"1\",\"2\",\"c\",\"d\",\"s\",\"m\",\"1\",\"0\",\"0\",\"1\",\"5\",\"4\",\"6\",\"6\"]",
+        "parameters": {
+          "temperature": 0,
+          "effort": "off"
+        },
+        "completed": true,
+        "truncated": false,
+        "seconds": 39.595,
+        "receivedSseBytes": 11484,
+        "remoteEventIdRetained": false,
+        "batchIdScope": "local-content-identifier-not-remote-event-id"
+      },
+      "licenseScope": "Open model Apache-2.0; root-authored questions and actual public-demo generated labels."
+    },
+    {
+      "id": "deepseek-v3-smolagents",
+      "teacher": "DeepSeek-V3-0324",
+      "modelUrl": "https://huggingface.co/deepseek-ai/DeepSeek-V3-0324",
+      "dataset": "HuggingFaceTB/smoltalk2",
+      "config": "SFT",
+      "split": "smolagents_toolcalling_traces_think",
+      "datasetRevision": "fc6cc2103c066455aade5d7fbb346039ae36ca5e",
+      "revisionScope": "Revision supplied by current README response; viewer rows are not commit-attested and are bound by per-document hashes.",
+      "datasetCardUrl": "https://huggingface.co/datasets/HuggingFaceTB/smoltalk2/blob/fc6cc2103c066455aade5d7fbb346039ae36ca5e/README.md",
+      "viewerUrl": "https://datasets-server.huggingface.co/rows?dataset=HuggingFaceTB%2Fsmoltalk2&config=SFT&split=smolagents_toolcalling_traces_think&offset=0&length=32",
+      "license": "Apache-2.0",
+      "licenseScope": "Specific new smolagents-toolcalling-traces subdataset, not the mixed dataset as a whole.",
+      "licenseEvidence": "All the new datasets (aya_dataset-Qwen3-32B, multi-turn-reasoning-if, smolagents-toolcalling-traces, smoltalk-everyday-convs-reasoning-Qwen3-32B, smoltalk-multilingual8-Qwen3-32B, smoltalk-systemchats-Qwen3-32B, table-gpt-Qwen3-32B, tulu_3_8b_pref_mix_qwen3_32b_qwen3_06b_think) are licensed under Apache 2.0. For the existing public datasets, please refer to the original dataset for the license."
+    }
+  ],
+  "train": [
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "n turn right",
+      "taskIndex": 0,
+      "studentPrefix": "n turn right",
+      "input": "@r:n turn right=",
+      "target": "e"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "s turn right",
+      "taskIndex": 2,
+      "studentPrefix": "s turn right",
+      "input": "@r:s turn right=",
+      "target": "w"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "n turn left",
+      "taskIndex": 4,
+      "studentPrefix": "n turn left",
+      "input": "@r:n turn left=",
+      "target": "w"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "s turn left",
+      "taskIndex": 6,
+      "studentPrefix": "s turn left",
+      "input": "@r:s turn left=",
+      "target": "e"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "7%3",
+      "taskIndex": 8,
+      "studentPrefix": " 7%3",
+      "input": "@r: 7%3=",
+      "target": "1"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "9%4",
+      "taskIndex": 10,
+      "studentPrefix": " 9%4",
+      "input": "@r: 9%4=",
+      "target": "1"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "cat starts",
+      "taskIndex": 12,
+      "studentPrefix": "cat starts",
+      "input": "@r:cat starts=",
+      "target": "c"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "sun starts",
+      "taskIndex": 14,
+      "studentPrefix": "sun starts",
+      "input": "@r:sun starts=",
+      "target": "s"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "not 0",
+      "taskIndex": 16,
+      "studentPrefix": "not 0",
+      "input": "@r:not 0=",
+      "target": "1"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "1 and 0",
+      "taskIndex": 18,
+      "studentPrefix": "1 and 0",
+      "input": "@r:1 and 0=",
+      "target": "0"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "x=2;x+=3;x",
+      "taskIndex": 20,
+      "studentPrefix": "x=2;x+=3;x",
+      "input": "@r:x=2;x+=3;x=",
+      "target": "5"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "f:m2,a3",
+      "taskIndex": 22,
+      "studentPrefix": "f:m2,a3",
+      "input": "@r:f:m2,a3=",
+      "target": "6"
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-0",
+      "sourceRow": 0,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": " 'final_answer',",
+      "input": "@r: 'final_answer',=",
+      "target": " ",
+      "promptHash": "b7437a08b23685ed624d4ce1e1de0e00be9cbc109812c497ea7fc5d395c6e504",
+      "responseHash": "28443503ffa05fa385ced9a84f035f5d0fb814a8f8c3bd36f7c559d8a2c1c553",
+      "documentHash": "28443503ffa05fa385ced9a84f035f5d0fb814a8f8c3bd36f7c559d8a2c1c553",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 20,
+        "rawResponseOffset": 133
+      }
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-1",
+      "sourceRow": 1,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": "'final_answer', ",
+      "input": "@r:'final_answer', =",
+      "target": "'",
+      "promptHash": "503fbcfbcab45f5776bf93eab29568de22be65d8532a17f0603095dc5bb9ff0a",
+      "responseHash": "de3daed54f8857e685b63bd5963251bad692d04bbcc7bc4cb3227d37b53deb50",
+      "documentHash": "de3daed54f8857e685b63bd5963251bad692d04bbcc7bc4cb3227d37b53deb50",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 21,
+        "rawResponseOffset": 249
+      }
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-2",
+      "sourceRow": 2,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": "final_answer', '",
+      "input": "@r:final_answer', '=",
+      "target": "a",
+      "promptHash": "9b882fa4d25aea808ca8b84ef4aae6252b0c59a5e8358618d8639d4fd7996c22",
+      "responseHash": "e12b07f57d912eceea13c0f64b1db9ab88b674a2d466d4c313b6d15fd6c7fc84",
+      "documentHash": "e12b07f57d912eceea13c0f64b1db9ab88b674a2d466d4c313b6d15fd6c7fc84",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 22,
+        "rawResponseOffset": 267
+      }
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-3",
+      "sourceRow": 3,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": "inal_answer', 'a",
+      "input": "@r:inal_answer', 'a=",
+      "target": "r",
+      "promptHash": "fc845ddb271624bc550165b66e9afba5ab7082a6cd7c99cb7a914416129f7d1a",
+      "responseHash": "3ebd060fc955e2f743b59b6645775be661880555281c8a39928d28b2c7ba2b68",
+      "documentHash": "3ebd060fc955e2f743b59b6645775be661880555281c8a39928d28b2c7ba2b68",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 23,
+        "rawResponseOffset": 225
+      }
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-4",
+      "sourceRow": 4,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": "nal_answer', 'ar",
+      "input": "@r:nal_answer', 'ar=",
+      "target": "g",
+      "promptHash": "1e02f3d8d0efa8d1e7d5eeb821c335ae785ac0d1b5855f016fd9479248e0d304",
+      "responseHash": "193d43d3226cc9b003f3d61ad5ee2e2642c3f4c89765d1adfb9eba3af6e7b826",
+      "documentHash": "193d43d3226cc9b003f3d61ad5ee2e2642c3f4c89765d1adfb9eba3af6e7b826",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 24,
+        "rawResponseOffset": 273
+      }
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-5",
+      "sourceRow": 5,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": "al_answer', 'arg",
+      "input": "@r:al_answer', 'arg=",
+      "target": "u",
+      "promptHash": "8b3c46486476041a2db1385a784344bbbf421d596200de1ebfcaae4b49f460bd",
+      "responseHash": "9f1887a8418bf67c7f120eea8aa3ffe0d0b029c1f5d722b4bf79881f40a2195b",
+      "documentHash": "9f1887a8418bf67c7f120eea8aa3ffe0d0b029c1f5d722b4bf79881f40a2195b",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 25,
+        "rawResponseOffset": 211
+      }
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-6",
+      "sourceRow": 6,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": "l_answer', 'argu",
+      "input": "@r:l_answer', 'argu=",
+      "target": "m",
+      "promptHash": "9d1017228d518f2d20af29f4e52a5cf675be34b72472a12be77cb70f50bed793",
+      "responseHash": "fdce37525beb2f4908b55f7b282afa06464ad583f55874245f8ded573412c43e",
+      "documentHash": "fdce37525beb2f4908b55f7b282afa06464ad583f55874245f8ded573412c43e",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 26,
+        "rawResponseOffset": 180
+      }
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-7",
+      "sourceRow": 7,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": "_answer', 'argum",
+      "input": "@r:_answer', 'argum=",
+      "target": "e",
+      "promptHash": "26b2af89c92050e5cea69c9d07e1b34f7369f3f4079a0f00f9c4ea6e1e1b4af1",
+      "responseHash": "567d212bcab4fe4e328fb1746c65cb12068ee350fe60f5f89c97c9253846cb26",
+      "documentHash": "567d212bcab4fe4e328fb1746c65cb12068ee350fe60f5f89c97c9253846cb26",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 27,
+        "rawResponseOffset": 232
+      }
+    }
+  ],
+  "holdout": [
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "e turn right",
+      "taskIndex": 1,
+      "studentPrefix": "e turn right",
+      "input": "@r:e turn right=",
+      "target": "s"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "w turn right",
+      "taskIndex": 3,
+      "studentPrefix": "w turn right",
+      "input": "@r:w turn right=",
+      "target": "n"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "e turn left",
+      "taskIndex": 5,
+      "studentPrefix": "e turn left",
+      "input": "@r:e turn left=",
+      "target": "n"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "w turn left",
+      "taskIndex": 7,
+      "studentPrefix": "w turn left",
+      "input": "@r:w turn left=",
+      "target": "s"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "8//3",
+      "taskIndex": 9,
+      "studentPrefix": "8//3",
+      "input": "@r:8//3=",
+      "target": "2"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "5//2",
+      "taskIndex": 11,
+      "studentPrefix": "5//2",
+      "input": "@r:5//2=",
+      "target": "2"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "dog starts",
+      "taskIndex": 13,
+      "studentPrefix": "dog starts",
+      "input": "@r:dog starts=",
+      "target": "d"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "moon starts",
+      "taskIndex": 15,
+      "studentPrefix": "moon starts",
+      "input": "@r:moon starts=",
+      "target": "m"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "not 1",
+      "taskIndex": 17,
+      "studentPrefix": "not 1",
+      "input": "@r:not 1=",
+      "target": "0"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "1 or 0",
+      "taskIndex": 19,
+      "studentPrefix": "1 or 0",
+      "input": "@r:1 or 0=",
+      "target": "1"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "x=7;x-=3;x",
+      "taskIndex": 21,
+      "studentPrefix": "x=7;x-=3;x",
+      "input": "@r:x=7;x-=3;x=",
+      "target": "4"
+    },
+    {
+      "teacher": "Qwen/Qwen4-35B-A3B-FP8",
+      "sourceId": "qwen4-public-api",
+      "conversationId": "content-addressed-batch-8f98b55ad2b0afa084f823c07f5e905c7ca2b002571bae069806fe107f26b714",
+      "documentHash": "e1f3073d6264d508a44cbdf5cecc8c661f120bfc9bd02ad2f4a4141ef192f6ee",
+      "format": "short-qa",
+      "question": "f:m3,a2",
+      "taskIndex": 23,
+      "studentPrefix": "f:m3,a2",
+      "input": "@r:f:m3,a2=",
+      "target": "6"
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-8",
+      "sourceRow": 8,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": "answer', 'argume",
+      "input": "@r:answer', 'argume=",
+      "target": "n",
+      "promptHash": "35e8f7edadfb9e12f3d320e81efb8cf683a016904ac7f8e9385b4d2f03ba2b81",
+      "responseHash": "1157aedda538c72a4d42c227d718ae9445961ca194c065400e087c80d86516d0",
+      "documentHash": "1157aedda538c72a4d42c227d718ae9445961ca194c065400e087c80d86516d0",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 28,
+        "rawResponseOffset": 319
+      }
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-9",
+      "sourceRow": 9,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": "nswer', 'argumen",
+      "input": "@r:nswer', 'argumen=",
+      "target": "t",
+      "promptHash": "27cae4c94a130cac621598078d0cf28c0ec0b4c1958931f5b4c929598177ab11",
+      "responseHash": "33d24d7821dbe8fb1fd6fd032d244caf949825db97067a2c2e8f8fb04b80224a",
+      "documentHash": "33d24d7821dbe8fb1fd6fd032d244caf949825db97067a2c2e8f8fb04b80224a",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 29,
+        "rawResponseOffset": 262
+      }
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-10",
+      "sourceRow": 10,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": "swer', 'argument",
+      "input": "@r:swer', 'argument=",
+      "target": "s",
+      "promptHash": "d7816a3d1fa326e340d8c29b349a92eb4c6209e541b28d2d1392d4e558b232b0",
+      "responseHash": "090913d3b9da80fed4735118c2841bb9ed739ec125f55cda24926204c213e968",
+      "documentHash": "090913d3b9da80fed4735118c2841bb9ed739ec125f55cda24926204c213e968",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 30,
+        "rawResponseOffset": 206
+      }
+    },
+    {
+      "teacher": "DeepSeek-V3-0324",
+      "sourceId": "deepseek-v3-smolagents",
+      "conversationId": "dataset-row-11",
+      "sourceRow": 11,
+      "format": "literal-continuation",
+      "contentScope": "assistant structured-tool-call text; data only, not a final QA answer",
+      "studentPrefix": "wer', 'arguments",
+      "input": "@r:wer', 'arguments=",
+      "target": "'",
+      "promptHash": "e7f851c3c3f85b9b210f768d39d19d981a817a518655c246326dd3e69e592ec4",
+      "responseHash": "1099ae650d637f8579895969e465599dccef3f2e95c339cb217d7eea721a590f",
+      "documentHash": "1099ae650d637f8579895969e465599dccef3f2e95c339cb217d7eea721a590f",
+      "extraction": {
+        "prefixBytes": 16,
+        "targetBytes": 1,
+        "finalTextOffset": 31,
+        "rawResponseOffset": 189
+      }
+    }
+  ],
+  "plan": {
+    "qwen": "Even task indices TRAIN, odd HELDOUT; question-heldout in one real shared batch, not conversation-disjoint.",
+    "deepSeek": "First8 eligible structured assistant tool-call documents TRAIN, next4 HELDOUT among rows0..31; literal text only, never executed; no student performance selection.",
+    "scope": "Short teacher-label and continuation seed, not full flagship knowledge or Doom demonstration."
+  },
+  "collection": {
+    "httpRequests": 2,
+    "receivedBytes": 1222328,
+    "seconds": 2.258,
+    "rejectedDeepSeekRows": []
+  },
+  "attribution": "HuggingFaceTB and SmolTalk2 contributors; Qwen and DeepSeek model authors; root-authored Qwen questions.",
+  "apacheLicenseText": "                              Apache License\n                        Version 2.0, January 2004\n                     http://www.apache.org/licenses/\n\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n1. Definitions.\n\n   \"License\" shall mean the terms and conditions for use, reproduction,\n   and distribution as defined by Sections 1 through 9 of this document.\n\n   \"Licensor\" shall mean the copyright owner or entity authorized by\n   the copyright owner that is granting the License.\n\n   \"Legal Entity\" shall mean the union of the acting entity and all\n   other entities that control, are controlled by, or are under common\n   control with that entity. For the purposes of this definition,\n   \"control\" means (i) the power, direct or indirect, to cause the\n   direction or management of such entity, whether by contract or\n   otherwise, or (ii) ownership of fifty percent (50%) or more of the\n   outstanding shares, or (iii) beneficial ownership of such entity.\n\n   \"You\" (or \"Your\") shall mean an individual or Legal Entity\n   exercising permissions granted by this License.\n\n   \"Source\" form shall mean the preferred form for making modifications,\n   including but not limited to software source code, documentation\n   source, and configuration files.\n\n   \"Object\" form shall mean any form resulting from mechanical\n   transformation or translation of a Source form, including but\n   not limited to compiled object code, generated documentation,\n   and conversions to other media types.\n\n   \"Work\" shall mean the work of authorship, whether in Source or\n   Object form, made available under the License, as indicated by a\n   copyright notice that is included in or attached to the work\n   (an example is provided in the Appendix below).\n\n   \"Derivative Works\" shall mean any work, whether in Source or Object\n   form, that is based on (or derived from) the Work and for which the\n   editorial revisions, annotations, elaborations, or other modifications\n   represent, as a whole, an original work of authorship. For the purposes\n   of this License, Derivative Works shall not include works that remain\n   separable from, or merely link (or bind by name) to the interfaces of,\n   the Work and Derivative Works thereof.\n\n   \"Contribution\" shall mean any work of authorship, including\n   the original version of the Work and any modifications or additions\n   to that Work or Derivative Works thereof, that is intentionally\n   submitted to Licensor for inclusion in the Work by the copyright owner\n   or by an individual or Legal Entity authorized to submit on behalf of\n   the copyright owner. For the purposes of this definition, \"submitted\"\n   means any form of electronic, verbal, or written communication sent\n   to the Licensor or its representatives, including but not limited to\n   communication on electronic mailing lists, source code control systems,\n   and issue tracking systems that are managed by, or on behalf of, the\n   Licensor for the purpose of discussing and improving the Work, but\n   excluding communication that is conspicuously marked or otherwise\n   designated in writing by the copyright owner as \"Not a Contribution.\"\n\n   \"Contributor\" shall mean Licensor and any individual or Legal Entity\n   on behalf of whom a Contribution has been received by Licensor and\n   subsequently incorporated within the Work.\n\n2. Grant of Copyright License. Subject to the terms and conditions of\n   this License, each Contributor hereby grants to You a perpetual,\n   worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n   copyright license to reproduce, prepare Derivative Works of,\n   publicly display, publicly perform, sublicense, and distribute the\n   Work and such Derivative Works in Source or Object form.\n\n3. Grant of Patent License. Subject to the terms and conditions of\n   this License, each Contributor hereby grants to You a perpetual,\n   worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n   (except as stated in this section) patent license to make, have made,\n   use, offer to sell, sell, import, and otherwise transfer the Work,\n   where such license applies only to those patent claims licensable\n   by such Contributor that are necessarily infringed by their\n   Contribution(s) alone or by combination of their Contribution(s)\n   with the Work to which such Contribution(s) was submitted. If You\n   institute patent litigation against any entity (including a\n   cross-claim or counterclaim in a lawsuit) alleging that the Work\n   or a Contribution incorporated within the Work constitutes direct\n   or contributory patent infringement, then any patent licenses\n   granted to You under this License for that Work shall terminate\n   as of the date such litigation is filed.\n\n4. Redistribution. You may reproduce and distribute copies of the\n   Work or Derivative Works thereof in any medium, with or without\n   modifications, and in Source or Object form, provided that You\n   meet the following conditions:\n\n   (a) You must give any other recipients of the Work or\n       Derivative Works a copy of this License; and\n\n   (b) You must cause any modified files to carry prominent notices\n       stating that You changed the files; and\n\n   (c) You must retain, in the Source form of any Derivative Works\n       that You distribute, all copyright, patent, trademark, and\n       attribution notices from the Source form of the Work,\n       excluding those notices that do not pertain to any part of\n       the Derivative Works; and\n\n   (d) If the Work includes a \"NOTICE\" text file as part of its\n       distribution, then any Derivative Works that You distribute must\n       include a readable copy of the attribution notices contained\n       within such NOTICE file, excluding those notices that do not\n       pertain to any part of the Derivative Works, in at least one\n       of the following places: within a NOTICE text file distributed\n       as part of the Derivative Works; within the Source form or\n       documentation, if provided along with the Derivative Works; or,\n       within a display generated by the Derivative Works, if and\n       wherever such third-party notices normally appear. The contents\n       of the NOTICE file are for informational purposes only and\n       do not modify the License. You may add Your own attribution\n       notices within Derivative Works that You distribute, alongside\n       or as an addendum to the NOTICE text from the Work, provided\n       that such additional attribution notices cannot be construed\n       as modifying the License.\n\n   You may add Your own copyright statement to Your modifications and\n   may provide additional or different license terms and conditions\n   for use, reproduction, or distribution of Your modifications, or\n   for any such Derivative Works as a whole, provided Your use,\n   reproduction, and distribution of the Work otherwise complies with\n   the conditions stated in this License.\n\n5. Submission of Contributions. Unless You explicitly state otherwise,\n   any Contribution intentionally submitted for inclusion in the Work\n   by You to the Licensor shall be under the terms and conditions of\n   this License, without any additional terms or conditions.\n   Notwithstanding the above, nothing herein shall supersede or modify\n   the terms of any separate license agreement you may have executed\n   with Licensor regarding such Contributions.\n\n6. Trademarks. This License does not grant permission to use the trade\n   names, trademarks, service marks, or product names of the Licensor,\n   except as required for reasonable and customary use in describing the\n   origin of the Work and reproducing the content of the NOTICE file.\n\n7. Disclaimer of Warranty. Unless required by applicable law or\n   agreed to in writing, Licensor provides the Work (and each\n   Contributor provides its Contributions) on an \"AS IS\" BASIS,\n   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or\n   implied, including, without limitation, any warranties or conditions\n   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A\n   PARTICULAR PURPOSE. You are solely responsible for determining the\n   appropriateness of using or redistributing the Work and assume any\n   risks associated with Your exercise of permissions under this License.\n\n8. Limitation of Liability. In no event and under no legal theory,\n   whether in tort (including negligence), contract, or otherwise,\n   unless required by applicable law (such as deliberate and grossly\n   negligent acts) or agreed to in writing, shall any Contributor be\n   liable to You for damages, including any direct, indirect, special,\n   incidental, or consequential damages of any character arising as a\n   result of this License or out of the use or inability to use the\n   Work (including but not limited to damages for loss of goodwill,\n   work stoppage, computer failure or malfunction, or any and all\n   other commercial damages or losses), even if such Contributor\n   has been advised of the possibility of such damages.\n\n9. Accepting Warranty or Additional Liability. While redistributing\n   the Work or Derivative Works thereof, You may choose to offer,\n   and charge a fee for, acceptance of support, warranty, indemnity,\n   or other liability obligations and/or rights consistent with this\n   License. However, in accepting such obligations, You may act only\n   on Your own behalf and on Your sole responsibility, not on behalf\n   of any other Contributor, and only if You agree to indemnify,\n   defend, and hold each Contributor harmless for any liability\n   incurred by, or claims asserted against, such Contributor by reason\n   of your accepting any such warranty or additional liability.\n\nEND OF TERMS AND CONDITIONS\n"
+}

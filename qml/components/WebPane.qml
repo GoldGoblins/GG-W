@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 import "." as RuntimeTheme
 import QtQuick
 import QtQuick.Window
+import QtQuick.Controls
 import QtWebEngine
 import "webCursorPack.js" as Cursors
 
@@ -36,6 +37,115 @@ Item {
     property real agentY: 72
     property bool agentActive: false
 
+    property var pdfDownload:null
+    property string pdfNotice:""
+    property string repositoryNotice:""
+    property string repositoryTicket:""
+    readonly property bool repositoryCaptureAvailable: {
+        var view=root.liveEngine()
+        return !!view && view.repositoryCaptureAvailable === true
+    }
+    function saveRepositorySource() {
+        var view=root.liveEngine()
+        if(!root.repositoryCaptureAvailable || root.repositoryTicket || !view || typeof view.saveRepositorySource!=="function")return false
+        var result=root._parse(view.saveRepositorySource())
+        if(result.status!=="QUEUED" || !result.ticket){root.repositoryNotice="Källidentiteten kunde inte sparas. Kontrollera den öppna reposidan.";return false}
+        root.repositoryTicket=result.ticket;root.repositoryNotice="Sparar den observerade repokällan i RESEARCH…";return true
+    }
+    Timer {
+        interval:150;repeat:true;running:root.repositoryTicket.length>0
+        onTriggered:{
+            var win=root.Window.window,host=win && win.surfaceHost ? win.surfaceHost:null
+            if(!host || !host.researchCommand){root.repositoryTicket="";root.repositoryNotice="RESEARCH är inte tillgängligt.";return}
+            var answer=root._parse(host.researchCommand(JSON.stringify({op:"workbench_result",payload:{ticket:root.repositoryTicket}})))
+            if(answer.status==="RUNNING")return
+            root.repositoryTicket=""
+            var result=answer.result || {},identity=result.identity || {}
+            root.repositoryNotice=result.status==="REPOSITORY_IDENTITY_RECORDED"
+                ? "Sparad repokälla: "+(identity.original_repository || "")+" → "+(identity.canonical_repository || "")+". Granska källkortet i RESEARCH."
+                : "Repokällan kunde inte sparas; ingen ny identitet är verifierad."
+        }
+    }
+    property bool primaryReadingPending:false
+    property string primaryReadingTicket:""
+    property var primaryReadingView:null
+    function savePrimaryReading() {
+        var view=root.liveEngine()
+        if(root.primaryReadingPending || root.primaryReadingTicket || !view || typeof view.saveRepositoryReading!=="function")return false
+        var answer=root._parse(view.saveRepositoryReading())
+        root.primaryReadingView=view
+        root.primaryReadingPending=answer.status==="CAPTURING"
+        root.primaryReadingTicket=answer.status==="QUEUED"?String(answer.ticket || ""):""
+        root.repositoryNotice=root.primaryReadingPending || root.primaryReadingTicket
+            ? "Sparar markerad primärtext från denna läsning…"
+            : "Markera primärtext på den öppna reposidan och försök igen."
+        return root.primaryReadingPending || !!root.primaryReadingTicket
+    }
+    Timer {
+        interval:150;repeat:true;running:root.primaryReadingPending || !!root.primaryReadingTicket
+        onTriggered:{
+            if(!root.primaryReadingView || root.liveEngine()!==root.primaryReadingView) {
+                root.primaryReadingPending=false;root.primaryReadingTicket="";root.primaryReadingView=null
+                root.repositoryNotice="WEB-vyn byttes. Öppna rätt sida och markera igen.";return
+            }
+            if(root.primaryReadingPending) {
+                var view=root.liveEngine(),state=view?root._parse(view.repositoryReadingState):{}
+                if(state.status==="CAPTURING")return
+                root.primaryReadingPending=false
+                if(state.status!=="QUEUED" || !state.ticket){root.repositoryNotice="Läsningen byttes eller markeringen kunde inte sparas. Markera igen i rätt original.";return}
+                root.primaryReadingTicket=String(state.ticket)
+            }
+            var win=root.Window.window,host=win && win.surfaceHost ? win.surfaceHost:null
+            if(!host || !host.researchCommand){root.primaryReadingTicket="";root.repositoryNotice="RESEARCH är inte tillgängligt.";return}
+            var answer=root._parse(host.researchCommand(JSON.stringify({op:"workbench_result",payload:{ticket:root.primaryReadingTicket}})))
+            if(answer.status==="RUNNING")return
+            root.primaryReadingTicket=""
+            root.primaryReadingView=null
+            var result=answer.result || {},reading=result.reading || {}
+            root.repositoryNotice=result.status==="REPOSITORY_PRIMARY_READING_SAVED"
+                ? "Primärläsning sparad: "+(reading.original_url || "")+". Granska exakt text och källpåstående i RESEARCH."
+                : "Primärläsningen kunde inte sparas; markera texten igen."
+        }
+    }
+    function showVerifiedPdf(result){
+        if(!root.pdfDownload || String(result.download_id || (result.receipt || {}).download_id)!==String(root.pdfDownload.download_id))return
+        if(result.status==="WEB_PDF_RECEIPT"){
+            root.pdfDownload=result.receipt;root.pdfNotice="PDF hämtad i WEB. Öppna exakt den kontrollerade lokala filen som en källrevision."
+        }else{root.pdfDownload=null;root.pdfNotice="Den hämtade PDF-filen kunde inte kontrolleras. Hämta den igen från WEB."}
+    }
+    function acceptPdfDownload(receipt) {
+        if(!receipt)return
+        var pdf=String(receipt.mime_type || "").toLowerCase().indexOf("pdf")>=0 || /\.pdf$/i.test(String(receipt.path || "")) || /\.pdf(?:[?#]|$)/i.test(String(receipt.requested_url || receipt.url || ""))
+        if(!pdf)return
+        if(receipt.view_id!==root._pageSession)receipt=Object.assign({},receipt,{download_id:root._pageSession+":"+String(receipt.download_id),view_id:root._pageSession})
+        var win=root.Window.window,host=win && win.surfaceHost ? win.surfaceHost:null
+        if(receipt.state==="completed" && !receipt.stale && host && host.knowledgeWebDownloadReceipt){
+            // A completed Future may deliver its signal inside the slot call.
+            root.pdfDownload=Object.assign({},receipt,{state:"verifying"});root.pdfNotice="Kontrollerar den hämtade PDF-filen i bakgrunden…"
+            var registered=root._parse(host.knowledgeWebDownloadReceipt(JSON.stringify(receipt)))
+            if(registered.status==="WEB_PDF_RECEIPT_PENDING"){
+                root.loadState="PASS";root.loadFailReason="";return
+            }
+            if(registered.status!=="WEB_PDF_RECEIPT"){
+                root.pdfDownload=null;root.pdfNotice="Den hämtade PDF-filen kunde inte kontrolleras. Hämta den igen från WEB.";return
+            }
+            receipt=registered.receipt
+        }
+        root.pdfDownload=receipt
+        if(receipt.state==="completed" && !receipt.stale){root.loadState="PASS";root.loadFailReason=""}
+        root.pdfNotice=receipt.state==="completed" && !receipt.stale
+            ? "PDF hämtad i WEB. Öppna exakt den lokala filen som en källrevision."
+            : "PDF-länken kunde inte hämtas fullständigt. Försök igen från WEB-länken."
+    }
+    function importDownloadedPdf() {
+        var win=root.Window.window,host=win && win.surfaceHost ? win.surfaceHost:null
+        if(!root.pdfDownload || !host || !host.knowledgeWebDownload)return false
+        var started=host.knowledgeWebDownload(JSON.stringify(root.pdfDownload))
+        root.pdfNotice=started?"PDF skickad till KNOWLEDGE.":"PDF kunde inte importeras. Hämta den igen från WEB och kontrollera att filen är en PDF."
+        if(started && win.workspace && win.workspace.setHostKind)win.workspace.setHostKind("KNOWLEDGE")
+        return started
+    }
+
     function syncDesk() {
         var win = Window.window
         if (!win || !win.setDeskCursor || win.deskFromChrome)
@@ -63,12 +173,22 @@ Item {
     signal navigated(string href)
     signal openNewTab(string href)
     signal popupViewReady(var view)
+    signal nativePopupRequested(var opener)
+    signal nativePopupClosed()
+    property var nativePopupOpener: null
     signal titled(string title)
     property var adoptedEngine: null
     readonly property bool useNativeBrowser: {
         var win = Window.window
         var host = win && win.surfaceHost ? win.surfaceHost : null
-        return Qt.platform.os === "windows" && !root.siteOnly
+        var href = String(root.pageUrl || "")
+        // Local HTTP previews use the same Windows compositor as WEB. File
+        // previews retain QtWebEngine; navigation still uses hrefAllowed().
+        var localPreview = href.indexOf("http://127.0.0.1:") === 0
+            || href.indexOf("http://127.0.0.1/") === 0
+            || href.indexOf("http://localhost:") === 0
+            || href.indexOf("http://localhost/") === 0
+        return Qt.platform.os === "windows" && (!root.siteOnly || localPreview)
             && host && host.nativeWebViewReady === true
     }
 
@@ -145,6 +265,12 @@ Item {
     }
 
     Connections {
+        target:{var win=root.Window.window;return win && win.surfaceHost ? win.surfaceHost:null}
+        ignoreUnknownSignals:true
+        function onKnowledgeWebReceiptReady(raw){root.showVerifiedPdf(root._parse(raw))}
+    }
+
+    Connections {
         target: sessionProfile
         function onDownloadRequested(download) {
             var win = root.Window.window
@@ -154,6 +280,17 @@ Item {
                 : ""
             if (directory.length > 0)
                 download.downloadDirectory = directory
+            var initial=String(download.url || ""),ident="qt-"+String(download.id),epoch=root._documentEpoch
+            var completed=false
+            function report() {
+                if(completed || !download.isFinished)return
+                completed=true
+                var state=Number(download.state)===WebEngineDownloadRequest.DownloadCompleted?"completed":"interrupted"
+                root.acceptPdfDownload({state:state,path:String(download.downloadDirectory)+"/"+String(download.downloadFileName),
+                    url:String(download.url || initial),requested_url:initial,source_url:root.currentHref(),mime_type:String(download.mimeType || ""),
+                    received_bytes:Number(download.receivedBytes),total_bytes:Number(download.totalBytes),download_id:ident,generation:epoch,stale:epoch!==root._documentEpoch})
+            }
+            download.isFinishedChanged.connect(report)
             download.accept()
         }
     }
@@ -358,6 +495,7 @@ Item {
     }
 
     function runPageScript(script, done, allowDocumentChange, mutating) {
+        var earlierMutationSubmitted = root._mutationSubmitted
         var guarded = root._guard(done, allowDocumentChange === true)
         function once(raw) {
             if (root._scriptOnce !== once)
@@ -366,6 +504,10 @@ Item {
             scriptWatch.stop()
             var parsed = root._parse(raw)
             if (["DOCUMENT_CHANGED", "OPERATION_REPLACED", "OPERATOR_TIMEOUT"].indexOf(parsed.reason) >= 0) {
+                // This Document guard ran before this script's event. Earlier
+                // submitted mutations still make the overall outcome uncertain.
+                if (mutating === true)
+                    root._mutationSubmitted = earlierMutationSubmitted
                 root.cancelOperator("", parsed.reason)
                 return
             }
@@ -422,7 +564,7 @@ Item {
         root.agentActive = true
         root.adoptDeskPosition()
         var action = String(root._opCmd.action || "")
-        root.operatorLabel = "GROK · " + action
+        root.operatorLabel = "WEB · MOTTAGET · " + action
         root._primeShape(action)
         if (["WAIT", "RELOAD", "BACK", "FORWARD"].indexOf(action) >= 0) {
             root._dispatchOperator()
@@ -584,6 +726,7 @@ Item {
         if (!root.operatorBusy)
             return
         var fn = root._opDone
+        var finishedCommandId = String(root._opCmd.command_id || "")
         root._opDone = null
         var retiredEpoch = root._opEpoch
         var engine = root._opEngine
@@ -611,10 +754,7 @@ Item {
         root._typeSelector = ""
         root._loadDone = null
         root.operatorBusy = false
-        if (ok)
-            root.operatorLabel = "GROK · " + reason
-        else
-            root.operatorLabel = "GROK · " + reason
+        root.operatorLabel = "WEB · " + (uncertain ? "OSÄKERT" : "AVSLUTAT") + " · " + reason
         var doneAction = String((root._opCmd && root._opCmd.action) || "")
         if (!ok && (reason === "MISS" || reason === "PASSWORD" || reason === "ACTION_INVALID"))
             root.agentShape = "not-allowed"
@@ -628,7 +768,7 @@ Item {
             root.agentShape = "default"
         hudFade.restart()
         if (typeof fn === "function") {
-            fn({
+            var receiptRaw = fn({
                 "ok": ok,
                 "reason": reason,
                 "url": url || root.currentHref(),
@@ -638,8 +778,23 @@ Item {
                 "image": root.lastGrab || ""
                 , "completion_uncertain": uncertain
             })
+            root.applyOperatorReceipt(finishedCommandId, receiptRaw, reason)
         }
         root._opQueue = []
+    }
+
+    function applyOperatorReceipt(commandId, receiptRaw, reason) {
+        if (!commandId || root.operatorBusy
+                || String(root._opCmd.command_id || "") !== String(commandId))
+            return
+        var receipt = root._parse(receiptRaw)
+        var sameReceipt = String(receipt.command_id || "") === String(commandId)
+        var phase = sameReceipt ? String(receipt.state || "UNKNOWN") : "UNKNOWN"
+        var label = phase === "UNCERTAIN" || phase === "UNKNOWN" ? "OSÄKERT"
+            : phase === "COMPLETED" ? "AVSLUTAT"
+            : phase === "RECEIVED" ? "MOTTAGET" : phase === "QUEUED" ? "KÖAT" : "OSÄKERT"
+        root.operatorLabel = "WEB · " + label + " · "
+            + String((sameReceipt && receipt.reason_code) || reason)
     }
 
     function _grabView(done) {
@@ -1059,6 +1214,9 @@ Item {
     }
     Component.onDestruction: root.cancelOperator("", "PANE_DESTROYED")
     onLoadStateChanged: {
+        if(root.loadState==="FAIL" && /\.pdf(?:[?#]|$)/i.test(root.currentHref())){
+            root.pdfDownload=null;root.pdfNotice="PDF-länken kunde inte öppnas. Kontrollera adressen eller försök igen i WEB."
+        }
         if (root._needLoading && root.loadState === "LOADING")
             root._needLoading = false
         if (
@@ -1105,6 +1263,9 @@ Item {
         id: engineHost
         objectName: "webEngineHost"
         anchors.fill: parent
+        // Native child windows paint above QML regardless of z. Keep the
+        // existing receipt HUD in app chrome, outside the document window.
+        anchors.bottomMargin: Math.max(root.useNativeBrowser && root.operatorLabel.length > 0 ? 26 : 0,(root.pdfNotice.length ? 52 : 0)+(repositoryFooter.visible?48:0))
 
         Loader {
             id: engineLoader
@@ -1127,6 +1288,8 @@ Item {
             }
             onLoaded: {
                 item.pane = root
+                if (root.nativePopupOpener && item.setPopupOpener)
+                    item.setPopupOpener(root.nativePopupOpener)
                 root.applyPageUrl()
             }
         }
@@ -1200,6 +1363,28 @@ Item {
             root.popupViewReady(popup)
         }
         }
+    }
+
+    Rectangle {
+        objectName:"webKnowledgePdfReceipt";anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:repositoryFooter.visible?repositoryFooter.top:parent.bottom
+        height:52;visible:root.pdfNotice.length>0;color:RuntimeTheme.GGTheme.panel;z:30
+        GGText { anchors.left:parent.left;anchors.leftMargin:12;anchors.right:pdfOpen.left;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter
+            text:root.pdfNotice;color:RuntimeTheme.GGTheme.text;font.pixelSize:11;wrapMode:Text.WordWrap }
+        Button { id:pdfOpen;objectName:"webKnowledgeOpenPdf";anchors.right:parent.right;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter
+            text:"Öppna i KNOWLEDGE";enabled:root.pdfDownload && root.pdfDownload.state==="completed" && !root.pdfDownload.stale
+            onClicked:root.importDownloadedPdf() }
+    }
+
+    Rectangle {
+        id:repositoryFooter;objectName:"webRepositoryReceipt";anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom
+        height:48;visible:root.repositoryCaptureAvailable || !!root.repositoryNotice || !!root.repositoryTicket;color:RuntimeTheme.GGTheme.panel;z:30
+        GGText {anchors.left:parent.left;anchors.leftMargin:12;anchors.right:primaryReadingSave.left;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter
+            text:root.repositoryNotice || "Denna reposidas observerade adresskedja kan sparas som källa. Den visar ingen ny behörighet eller permanent namnändring."
+            color:RuntimeTheme.GGTheme.text;font.pixelSize:11;wrapMode:Text.WordWrap}
+        Button {id:repositorySave;objectName:"webSaveRepositorySource";anchors.right:parent.right;anchors.rightMargin:12;anchors.verticalCenter:parent.verticalCenter
+            text:"Spara repokälla";enabled:root.repositoryCaptureAvailable && !root.repositoryTicket;onClicked:root.saveRepositorySource()}
+        Button {id:primaryReadingSave;objectName:"webSavePrimaryReading";anchors.right:repositorySave.left;anchors.rightMargin:8;anchors.verticalCenter:parent.verticalCenter
+            text:"Spara primärläsning";enabled:root.repositoryCaptureAvailable && !root.primaryReadingPending && !root.primaryReadingTicket;onClicked:root.savePrimaryReading()}
     }
 
     Rectangle {

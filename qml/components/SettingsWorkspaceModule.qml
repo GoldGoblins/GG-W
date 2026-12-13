@@ -8,6 +8,7 @@ import QtQuick.Dialogs
 
 Item {
     id: root
+    readonly property bool narrow: width < 440
 
     property bool showInnerEditorChrome: true
     property string hostKind: "CODE"
@@ -20,7 +21,7 @@ Item {
     signal workspaceFoldersChangedByUser(string foldersJson)
     signal workspaceTrustedChangedByUser(bool value)
 
-    implicitHeight: 430
+    implicitHeight: root.narrow ? Math.max(430, body.implicitHeight + 34) : 430
 
     function folderRows() {
         try {
@@ -82,6 +83,7 @@ Item {
     }
 
     Column {
+        id: body
         anchors.fill: parent
         anchors.leftMargin: 14
         anchors.rightMargin: 14
@@ -96,14 +98,47 @@ Item {
             font.pixelSize: 12
         }
 
-        Row {
-            spacing: 0
-            height: 18
+        Item {
+            objectName: "settingsHostChoices"
+            width: parent.width
+            height: root.narrow ? hostFlow.childrenRect.height : 18
+            Row { id: hostRow; spacing: 0; height: 18 }
+            Flow { id: hostFlow; width: parent.width; spacing: 0 }
 
             Repeater {
+                parent: root.narrow ? hostFlow : hostRow
                 model: ["CODE", "TERMINAL", "WEB", "EXTERNAL", "SITE", "CRYPTO", "TMOG", "OSINT", "KNOWLEDGE", "RESEARCH", "MEDIA", "DRAW", "GAME_ENGINE", "NODES", "FLOW"]
 
                 delegate: GGText { colorKey: "ui.SettingsWorkspaceModule.2";
+                    id: hostChoice
+                    objectName: "settingsHostChoice" + modelData
+                    enabled: root.hostEnabled(modelData)
+                    activeFocusOnTab: enabled && visible
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: modelData === "GAME_ENGINE" ? "GAME ENGINE" : modelData
+                    Accessible.checkable: true
+                    Accessible.checked: root.hostKind === modelData
+                    function activateChoice() {
+                        if (enabled && visible && root.hostEnabled(modelData))
+                            root.hostKindChangedByUser(modelData)
+                    }
+                    Accessible.onPressAction: hostChoice.activateChoice()
+                    Accessible.onToggleAction: hostChoice.activateChoice()
+                    Keys.onPressed: function(event) {
+                        if (!event.isAutoRepeat && (event.key === Qt.Key_Return
+                                || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                            hostChoice.activateChoice()
+                            event.accepted = true
+                        }
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -2
+                        visible: hostChoice.activeFocus
+                        color: "transparent"
+                        border.width: 1
+                        border.color: RuntimeTheme.GGTheme.bright
+                    }
                     required property string modelData
                     required property int index
                     text: (index === 0 ? "" : " | ")
@@ -124,23 +159,29 @@ Item {
                         cursorShape: enabled
                             ? Qt.PointingHandCursor
                             : Qt.ArrowCursor
-                        onClicked: root.hostKindChangedByUser(modelData)
+                        onClicked: {
+                            if (hostChoice.enabled && hostChoice.visible)
+                                hostChoice.forceActiveFocus(Qt.MouseFocusReason)
+                            hostChoice.activateChoice()
+                        }
                     }
                 }
             }
         }
 
-        Row {
-            spacing: 10
+        Grid {
+            width: parent.width
+            columns: root.narrow ? 1 : 2
+            columnSpacing: 10
+            rowSpacing: root.narrow ? 8 : 0
 
             GgCheck { property string uiColorScope: "ui.widget.SettingsWorkspaceModule.GgCheck.2";
                 id: innerChromeBox
+                width: root.narrow ? parent.width : implicitWidth
+                wrapText: root.narrow
                 text: "Show inner CODE frame"
                 checked: root.showInnerEditorChrome
-                onToggled:
-                    root.showInnerEditorChromeChangedByUser(
-                        innerChromeBox.checked
-                    )
+                onToggled: function(checked) { root.showInnerEditorChromeChangedByUser(checked) }
             }
 
             GgButton { property string uiColorScope: "ui.control.SettingsWorkspaceModule.1";
@@ -191,8 +232,11 @@ Item {
             }
         }
 
-        Row {
-            spacing: 8
+        Grid {
+            width: parent.width
+            columns: root.narrow ? 1 : 2
+            columnSpacing: 8
+            rowSpacing: root.narrow ? 8 : 0
 
             GgButton { property string uiColorScope: "ui.control.SettingsWorkspaceModule.3";
                 text: "ADD FOLDER"
@@ -201,11 +245,11 @@ Item {
 
             GgCheck { property string uiColorScope: "ui.widget.SettingsWorkspaceModule.GgCheck.6";
                 id: trustWorkspaceBox
+                width: root.narrow ? parent.width : implicitWidth
+                wrapText: root.narrow
                 text: "Trust workspace"
                 checked: root.workspaceTrusted
-                onToggled: root.workspaceTrustedChangedByUser(
-                    trustWorkspaceBox.checked
-                )
+                onToggled: function(checked) { root.workspaceTrustedChangedByUser(checked) }
             }
         }
 

@@ -45,7 +45,7 @@ def status() -> dict:
 def validate(command: dict) -> dict:
     if not isinstance(command, dict) or command.get("op") not in {"frame", "clip"}:
         raise ValueError("Invalid Windows screen operation")
-    if set(command) - {"op", "seconds", "fps", "age", "region", "target"}:
+    if set(command) - {"op", "seconds", "fps", "age", "region", "target", "window_title"}:
         raise ValueError("Unknown Windows screen parameter")
     seconds = float(command.get("seconds", 2) if command["op"] == "clip" else 0)
     fps = float(command.get("fps", TARGET_FPS))
@@ -61,13 +61,22 @@ def validate(command: dict) -> dict:
     target = command.get("target", "desktop")
     if target not in ("desktop", "screen"):
         raise ValueError("Unknown Windows capture target")
+    title = command.get("window_title")
+    if title is not None:
+        from backend.windows_desktop_capture import _window_title
+        title = _window_title(title)
+        if target != "desktop":
+            raise ValueError("A GG window title requires target=desktop")
     if region is not None:
         if (not isinstance(region, (list, tuple)) or len(region) != 4
                 or any(type(value) is not int for value in region)
                 or min(region[:2]) < 0 or min(region[2:]) <= 0):
             raise ValueError("Invalid screen region")
         region = list(region)
-    return {"op": command["op"], "seconds": seconds, "fps": fps, "region": region,"target":target}
+    result = {"op": command["op"], "seconds": seconds, "fps": fps, "region": region,"target":target}
+    if title is not None:
+        result["window_title"] = title
+    return result
 
 
 def request(op: str, *, timeout: float = 8, **parameters) -> dict:
@@ -147,7 +156,7 @@ def capture(command: dict, *, grab=None, screen_size=None, on_frame=None, cancel
     command = validate(command)
     if command['target']=='desktop' and grab is None:
         from backend.windows_desktop_capture import DesktopGrabber,NoNewDesktopFrame
-        source=DesktopGrabber()
+        source=DesktopGrabber(**({"window_title":command["window_title"]} if "window_title" in command else {}))
         try:
             result=capture(command,grab=source.grab,screen_size=source.size,on_frame=on_frame,
                 cancelled=cancelled,source_metadata=lambda:source.metadata(command['region']),

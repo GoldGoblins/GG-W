@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Data-only GG panel API; one bounded JSON request on stdin."""
+import json
+import sys
+from backend.declarative_panel import MAX_BYTES, SCHEMA, json_command
+
+if __name__ == "__main__":
+    raw=sys.stdin.buffer.read(MAX_BYTES+1)
+    reason="PANEL_BYTE_LIMIT" if len(raw)>MAX_BYTES else ""
+    try:request=raw.decode("utf-8-sig") if not reason else ""
+    except UnicodeError:reason="PANEL_UTF8_REQUIRED"
+    result=json_command(request) if not reason else json.dumps(dict(schema=SCHEMA,status="ERROR_RETAINED",reason=reason,action_authority="NONE",model_calls=0))
+    sys.stdout.buffer.write((result+"\n").encode("utf-8"))

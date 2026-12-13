@@ -77,12 +77,23 @@ def main():
             args = {"assets": [args]}
         operation = {"inspect": "scout_inspect", "annotate": "scout_annotate", "visual": "scout_visual",
                      "verify": "verify_candidate"}.get(command, command.replace("-", "_"))
-        result = game_workflow_jobs.start(operation, args)
-        if not no_wait and result.get("status") == "QUEUED":
-            deadline = time.monotonic() + game_workflow_jobs.TIMEOUT + 10
-            while result.get("status") in game_workflow_jobs.BUSY and time.monotonic() < deadline:
-                time.sleep(0.15)
-                result = game_workflow_jobs.status(result["job_id"])
+        created_job_id = None
+        try:
+            result = game_workflow_jobs.start(operation, args)
+            if isinstance(result, dict) and isinstance(result.get("job_id"), str):
+                created_job_id = result["job_id"]
+            owned_wait = not no_wait and result.get("status") == "QUEUED"
+            if owned_wait:
+                deadline = time.monotonic() + game_workflow_jobs.TIMEOUT + 10
+                while result.get("status") in game_workflow_jobs.BUSY and time.monotonic() < deadline:
+                    time.sleep(0.15)
+                    result = game_workflow_jobs.status(result["job_id"])
+        except (KeyboardInterrupt, EOFError):
+            print(json.dumps({"status": "INTERRUPTED", "reason": "CLI_WAIT_INTERRUPTED",
+                "job_id": created_job_id, "completion_uncertain": True,
+                "worker_cancel_requested": False}, ensure_ascii=False, indent=2))
+            return 130
+        if owned_wait:
             if result.get("status") in game_workflow_jobs.BUSY:
                 game_workflow_jobs.cancel(result["job_id"])
                 result = {"status": "ERROR", "reason": "WORKFLOW_WAIT_TIMEOUT"}

@@ -284,7 +284,7 @@ def read_signals(session: Path) -> dict[str, Any]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeError):
-        return {}
+        return {'_source_unavailable':True}
     return payload if isinstance(payload, dict) else {}
 
 
@@ -396,7 +396,15 @@ def snapshot(
         weekly_n = None
     if weekly_n is not None and not 0 <= weekly_n <= 100:
         weekly_n = None
+    changed=None
+    if session is not None:
+        try:changed=(session/'signals.json').stat().st_mtime
+        except OSError:pass
     return {
+        "source_state": "UNAVAILABLE" if signals.get('_source_unavailable') else "READY" if session is not None else "EMPTY",
+        "source_changed_at":changed,
+        # Combined Grok/PT Y and log records do not establish a quota event time.
+        "quota_observed_at":None,
         "session": str(session) if session is not None else "",
         "context_used": used_n,
         "context_window": window_n,

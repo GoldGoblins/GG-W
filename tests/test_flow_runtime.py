@@ -409,6 +409,49 @@ class FlowRuntimeTests(unittest.TestCase):
         self.assertIn("do not claim exhaustive review", decoded["coverage"])
         self.budget.check_budget()
 
+    def test_missing_plan_prerequisite_survives_reopen_in_existing_job_detail(self):
+        from backend.flow_tui import FlowService
+
+        run = self.store.create_run('Owned plan source, no provider execution', {'max_calls': 10}, {})
+        known_id, planner_id, follower_id = self.store.add_jobs(run, [
+            dict(key='known', prompt='accepted evidence'),
+            dict(key='plan', role='planner', prompt='materialize', depends_on=['known']),
+            dict(key='follow-up', prompt='wait for accepted plan', depends_on=['plan'])])
+        self.store.control(run, 'resume')
+        known = self.store.claim(run, 'owned-source')[0]
+        self.assertTrue(self.store.complete(known_id, known['lease'], {'ok': True, 'output': 'Retain'}))
+        accepted = self.store.job(known_id)
+        planner = self.store.claim(run, 'owned-source')[0]
+        provider = TestProvider(lambda *_: self.fail('No provider may execute in this materialization test'))
+        runtime = self.runtime(provider)
+        runtime._settle(planner, self.store.run(run), {'ok': True, 'output': {'jobs': [
+            {'key': 'join', 'prompt': 'PRIVATE RESULT MUST NOT APPEAR IN THE ERROR',
+             'depends_on': ['missing-evidence']}]}})
+        self.assertEqual(provider.jobs, [])
+        self.assertEqual(self.store.snapshot(run)['run']['state'], 'FAILED')
+        self.assertEqual(self.store.snapshot(run)['counts']['total'], 3)
+        self.assertEqual(self.store.job(known_id), accepted)
+        self.assertEqual(self.store.job(follower_id)['state'], 'BLOCKED')
+        # The normal facade reopens the same durable queue with no provider
+        # registry or execution start. Terminal and workspace use this detail.
+        with_service = FlowService(self.store.path, providers={}, authorization=lambda _: None)
+        try:
+            detail = with_service.detail(planner_id)
+            error = detail['error']
+            self.assertTrue(error.startswith('PLAN_DEPENDENCY_MISSING: '))
+            self.assertEqual(json.loads(error.split(': ', 1)[1]),
+                dict(job='join', prerequisite='missing-evidence', prerequisite_truncated=False))
+            self.assertNotIn('PRIVATE RESULT', error)
+            self.assertEqual(detail['state'], 'FAILED')
+            page = with_service.jobs(limit=50)
+            self.assertEqual(next(job['error'] for job in page['jobs'] if job['id'] == planner_id), error)
+            self.assertEqual(with_service.detail(follower_id)['error'], 'DEPENDENCY_FAILED')
+            self.assertFalse(with_service.runtime.status(run)['execution']['running'])
+            self.assertTrue({'lease', 'scope', 'spec', 'owner'}.isdisjoint(detail))
+        finally:
+            with_service.close()
+        self.budget.check_budget()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

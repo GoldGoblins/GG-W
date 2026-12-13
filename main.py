@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from backend.app_patch import install_qml_patch_context
+
 from backend.application_paths import STATE_ROOT
 from backend.platform_files import (
     NOFOLLOW,
@@ -25,6 +27,7 @@ import hashlib
 import json
 import os
 import sys
+from pathlib import Path
 from collections.abc import Callable
 # EXT hosts Blender as a native child of this window.  That only works when
 # the desktop itself is X11/XWayland, same as a QML pane — not a Tool overlay.
@@ -32,6 +35,8 @@ if sys.platform.startswith("linux"):
     os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 if sys.platform == "win32":
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+from backend.qml_text_menu_policy import configure as configure_text_menu_policy
+configure_text_menu_policy(os.environ, project_root=Path(__file__).resolve().parent, platform=sys.platform)
 os.environ.setdefault(
     "QTWEBENGINE_CHROMIUM_FLAGS",
     "--disable-extensions --disable-background-networking --disable-sync "
@@ -43,7 +48,6 @@ import subprocess
 import shutil
 import time
 import uuid
-from pathlib import Path
 
 _HEADLESS_ENTRY_FLAGS = {
     "--selfdev-controller",
@@ -75,6 +79,7 @@ try:
     from PySide6.QtWidgets import QApplication
     from PySide6.QtQml import QQmlApplicationEngine
     from PySide6.QtQuick import QQuickWindow
+    from backend.qml_root_reference import MainRootReference
 except Exception:
     if __name__ == "__main__":
         print(
@@ -194,6 +199,7 @@ def build_effective_prompt(
             text,
             max_chars=(14_000 if full_context else LOCAL_OMNI_CONTEXT_MAX_CHARS),
             include_registry=full_context,
+            engine_target=engine_target, context_kind="COMPOSER",
         )
     except Exception:
         # The profile package is guidance, not a reason to take ordinary chat
@@ -2333,7 +2339,26 @@ def parse_safe_tool_command(text: str) -> dict[str, object] | None:
     return request
 
 def load_config() -> dict[str, object]:
-    config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    try:
+        text = CONFIG_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise RuntimeError("Startkonfiguration saknas: config/workbench-v1.2.json. Återställ installationsfilen och starta igen.") from exc
+    except (OSError, UnicodeError) as exc:
+        raise RuntimeError("Startkonfigurationen kunde inte läsas. Kontrollera filen config/workbench-v1.2.json och dess läsbehörighet.") from exc
+    try:
+        config = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("Startkonfigurationens JSON är ogiltig: config/workbench-v1.2.json. Återställ installationsfilen och starta igen.") from exc
+    if not isinstance(config, dict):
+        raise RuntimeError("Startkonfigurationen måste vara ett JSON-objekt: config/workbench-v1.2.json.")
+    if not config.get("schema"):
+        raise RuntimeError("Schema saknas i startkonfigurationen. Återställ config/workbench-v1.2.json.")
+    if config["schema"] != "gg.ai-desktop.workbench-config.v1.2":
+        raise RuntimeError("Startkonfigurationens schema stöds inte. Återställ config/workbench-v1.2.json för den här programversionen.")
+    for section in ("integrations", "safety", "live_aid", "control_plane", "safe_tools", "limited_write", "autonomy"):
+        if not isinstance(config.get(section), dict):
+            raise RuntimeError("Startkonfigurationen saknar ett giltigt avsnitt: " + section
+                               + ". Återställ config/workbench-v1.2.json.")
     if PROJECT == REPO_ROOT:
         control = config.get("control_plane", {})
         if control.get("bootstrap_target") == "projects/gg-ai-desktop/main.py":
@@ -2487,19 +2512,19 @@ class LiveAidQtBridge(QObject):
                     "Workspace authoring source is empty."
                 )
 
-            if info.st_size > WORKSPACE_CONTEXT_MAX_BYTES:
+            if info.st_size > self._MAX_BUFFER_BYTES:
                 raise RuntimeError(
                     "Workspace authoring source exceeds read limit."
                 )
 
             with os.fdopen(fd, "rb", closefd=False) as handle:
                 data = handle.read(
-                    WORKSPACE_CONTEXT_MAX_BYTES + 1
+                    self._MAX_BUFFER_BYTES + 1
                 )
         finally:
             os.close(fd)
 
-        if len(data) > WORKSPACE_CONTEXT_MAX_BYTES:
+        if len(data) > self._MAX_BUFFER_BYTES:
             raise RuntimeError(
                 "Workspace authoring source exceeded bounded read."
             )
@@ -5945,6 +5970,8 @@ def _chat_identity_workspace_context(workspace_object_id: str) -> dict[str, obje
 
 
 class ChatBridge(QObject):
+    _root = MainRootReference()
+
     def __init__(
         self,
         root: QObject,
@@ -5986,6 +6013,8 @@ class ChatBridge(QObject):
 
     def initialize_startup_machine_graph(self) -> None:
         self._machine_graph = _build_workbench_machine_graph()
+        from backend import node_flow
+        node_flow.bind_workbench(self)
 
     def initialize_startup_information_state(self) -> None:
         self._resident_information_state = (
@@ -6057,6 +6086,9 @@ class ChatBridge(QObject):
         set_flow_handler = getattr(surface_host, 'set_flow_action_approval_handler', None)
         if callable(set_flow_handler):
             set_flow_handler(self._capture_flow_operation)
+        set_read_context = getattr(surface_host, 'set_flow_read_context_handler', None)
+        if callable(set_read_context):
+            set_read_context(self._current_flow_read_frame)
         set_local_handler = getattr(surface_host, 'set_local_testnet_approval_handler', None)
         if callable(set_local_handler):
             set_local_handler(self._capture_local_testnet_operation)
@@ -6066,6 +6098,12 @@ class ChatBridge(QObject):
         set_local_cancel = getattr(surface_host, 'set_local_testnet_cancel_handler', None)
         if callable(set_local_cancel):
             set_local_cancel(self._cancel_local_testnet_operations)
+        problem = self._resident_chat.startup_problem()
+        if problem:
+            append_log = getattr(self._root, "appendShellLog", None)
+            if callable(append_log):
+                append_log("startup · " + problem)
+            self._append("GG SYSTEM", "MODEL", problem, "@current", "BLOCKED", 24)
 
     def _capture_local_testnet_operation(self, action: str, payment: dict | None = None,
                                         options: dict | None = None) -> None:
@@ -6340,6 +6378,79 @@ class ChatBridge(QObject):
             return "GG: Ja mottaget. Godkännandet behandlas för uppgiften."
         return "GG: Nej mottaget. Uppgiften avvisas."
 
+    def _capture_flow_read_native_turn(self, terminal_id):
+        """Remember native read-task identity only; never text or execution authority."""
+        self._flow_read_native_turn = None
+        transport = getattr(self, '_resident_chat', None)
+        host = getattr(transport, '_surface_host', None)
+        if host is None or host._qml_root is not self._root:
+            return
+        session = getattr(host, '_sessions', {}).get(terminal_id)
+        if not isinstance(session, dict):
+            return
+        process = session.get('proc')
+        if process is None or process.poll() is not None:
+            return
+        engine = normalize_engine_target(self._root.property('engineTarget'))
+        expected = 'ws.tui.grok' if engine == ENGINE_GROK_TUI else 'ws.tui.gpt'
+        if engine not in {ENGINE_GPT_TUI, ENGINE_GROK_TUI, ENGINE_FLOW_TUI} or terminal_id != expected:
+            return
+        chat_session = str(self._root.property('activeChatSession') or '')
+        if not chat_session:
+            return
+        self._flow_read_native_turn = (terminal_id, session, engine, 'read-turn-' + uuid.uuid4().hex, process, chat_session)
+
+    def _current_flow_read_frame(self):
+        """Private native-current-task and real Qt view facts, never wire data."""
+        from PySide6.QtCore import QCoreApplication, QThread
+        from PySide6.QtQuick import QQuickItem, QQuickWindow
+        from PySide6.QtQml import QQmlApplicationEngine
+        from shiboken6 import isValid
+        from backend.flow_read_recovery import NativeReadFrame
+
+        app = QCoreApplication.instance()
+        root = self._root
+        transport = getattr(self, '_resident_chat', None)
+        host = getattr(transport, '_surface_host', None)
+        if (app is None or not isValid(self) or QThread.currentThread() != app.thread()
+                or not isinstance(root, QQuickWindow) or not isValid(root)
+                or not root.isVisible() or host is None or host._qml_root is not root
+                or getattr(transport, '_root', None) is not root):
+            return None
+        engine_owner = getattr(app, '_gg_qml_engine', None)
+        if (not isinstance(engine_owner, QQmlApplicationEngine) or not isValid(engine_owner)
+                or not any(candidate is root for candidate in engine_owner.rootObjects())):
+            return None
+        workspace = root.findChild(QQuickItem, 'workspaceSurface')
+        if workspace is None or not isValid(workspace) or workspace.window() is not root:
+            return None
+        reference = str(workspace.property('currentContextReference') or '')
+        object_id = str(workspace.property('currentObjectId') or '')
+        if reference not in {'@current', '@workspace'} or not object_id:
+            return None
+        engine = normalize_engine_target(root.property('engineTarget'))
+        if engine in {ENGINE_GPT_TUI, ENGINE_GROK_TUI, ENGINE_FLOW_TUI}:
+            native = getattr(self, '_flow_read_native_turn', None)
+            if (not isinstance(native, tuple) or len(native) != 6 or native[2] != engine
+                    or getattr(host, '_sessions', {}).get(native[0]) is not native[1]
+                    or native[1].get('proc') is not native[4] or native[4].poll() is not None
+                    or root.property('activeChatSession') != native[5]):
+                return None
+            request_id = native[3]
+        else:
+            current = getattr(transport, '_grok', None) if engine == 'GROK_WORKER' else transport
+            if current is None or getattr(current, '_root', None) is not root:
+                return None
+            request_id = current.active_request_id()
+            if not request_id:
+                return None
+        session_id = str(getattr(self, '_mandate_session_id', '') or '')
+        if not session_id:
+            return None
+        chat_session = str(root.property('activeChatSession') or '') if engine in {ENGINE_GPT_TUI, ENGINE_GROK_TUI, ENGINE_FLOW_TUI} else ''
+        frame = NativeReadFrame(session_id + ':' + chat_session + ':' + engine, request_id, reference, object_id)
+        return frame if frame.valid() else None
+
     def _handle_tui_chat_line(self, terminal_id: str, text: str) -> bool:
         """Route GPTUI conversation and GPT/Grok task lines into chat.
 
@@ -6361,7 +6472,25 @@ class ChatBridge(QObject):
         if not value:
             return False
 
+        capture_read_turn = getattr(self, '_capture_flow_read_native_turn', None)
+        if callable(capture_read_turn):
+            try:
+                capture_read_turn(terminal_key)
+            except Exception:
+                self._flow_read_native_turn = None
         if self._dispatch_visual_command(value, terminal_id=terminal_key):
+            return True
+
+        if value.partition(" ")[0].lower() == "/criteria":
+            reference, object_id = self._tui_chat_context()
+            try:
+                parsed = control_contract.parse_control_command(value)
+                output = self._control_criteria(parsed["definition"], reference, object_id)
+            except OSError:
+                output = "Kravdata: CRITERIA_STORAGE_FAILED"
+            except (control_contract.ControlContractError, RuntimeError, action_task_continuity.ActionTaskContinuityError) as error:
+                output = "Kravdata: " + str(error)
+            self._show_tui_notice(terminal_key, output)
             return True
 
         chat_approval = parse_chat_approval(value)
@@ -6943,6 +7072,19 @@ class ChatBridge(QObject):
         )
         external = bool(chat_scope.get("external"))
 
+        current_criteria = []
+        for pending in getattr(self, "_pending_mandates", {}).values():
+            if (pending.get("status") not in {"WAITING_APPROVAL", "APPROVED_VALID", "EXECUTION_RUNNING"}
+                    or pending.get("criteria_revalidation_required") or pending.get("user_text") != normalized
+                    or pending.get("workspace_object_id") != object_id
+                    or (pending.get("action_intent") or {}).get("target_source_revision") != source_revision):
+                continue
+            ready = ((pending.get("evaluation_context") or {}).get("source_envelope") or {}).get("ready_core") or {}
+            current_criteria.append({key: copy.deepcopy(ready[key]) for key in ("improvement_criteria", "criteria_from_task") if key in ready})
+        if len(current_criteria) > 1:
+            raise RuntimeError("IMPROVEMENT_CRITERIA_AMBIGUOUS")
+        improvement_metadata = current_criteria[0] if current_criteria else action_task_continuity.selected_improvement_criteria(
+            getattr(self, "_task_ledger", None), goal=normalized, workspace_object_id=object_id)
         action_material = {
             "task_id": task_id,
             "origin_id": origin_id,
@@ -6953,6 +7095,7 @@ class ChatBridge(QObject):
             "risk_floor": risk_class,
             "user_text": normalized,
         }
+        action_material.update(copy.deepcopy(improvement_metadata))
         action_binding = _chat_mandate_sha(action_material)
         state_revision = _chat_mandate_sha(
             {
@@ -7125,6 +7268,7 @@ class ChatBridge(QObject):
         }
         # The assistant may borrow FLOW only from this explicitly approved
         # task. One finite budget is shared by all of its delegations.
+        ready_core.update(copy.deepcopy(improvement_metadata))
         native_flow = False
         try:
             native_flow = normalize_engine_target(self._root.property('engineTarget')) in {ENGINE_GPT_TUI, ENGINE_FLOW_TUI}
@@ -7460,6 +7604,7 @@ class ChatBridge(QObject):
         except Exception as error:
             raise CaptureFailure(error, 'capture.preflight') from None
         self._pending_mandates[pending_id] = pending
+        self._settings_action_begin(pending)
         stage = 'capture.ledger'
         try:
             action_task_continuity.capture_action_task(self._task_ledger, pending)
@@ -7526,6 +7671,37 @@ class ChatBridge(QObject):
             failure = CaptureFailure(error, stage, invalidation_errors)
             pending['capture_failure'] = failure.capture_diagnostic
             raise failure from None
+
+
+    def _settings_action_begin(self, pending):
+        try:
+            host = getattr(getattr(self, "_resident_chat", None), "_surface_host", None)
+            begin = getattr(host, "_begin_settings_native_action", None)
+            if callable(begin):
+                self._settings_status_observer = (pending, begin(self, pending))
+        except Exception:
+            pass
+
+    def _settings_action_observe(self, pending, phase, assessment=None):
+        try:
+            host = getattr(getattr(self, "_resident_chat", None), "_surface_host", None)
+            observe = getattr(host, "_observe_settings_native_action", None)
+            binding = getattr(self, "_settings_status_observer", None)
+            token = binding[1] if binding and binding[0] is pending else None
+            if callable(observe) and token is not None:
+                observe(self, pending, token, phase, assessment)
+        except Exception:
+            pass  # Observation cannot change native approval/effect outcomes.
+
+    def _settings_action_expect_task(self, pending, task_id, *, failed_start_clear=False):
+        try:
+            host = getattr(getattr(self, "_resident_chat", None), "_surface_host", None)
+            expect = getattr(host, "_expect_settings_native_task", None)
+            binding = getattr(self, "_settings_status_observer", None)
+            if callable(expect) and binding and binding[0] is pending and binding[1] is not None:
+                expect(self, pending, binding[1], task_id, failed_start_clear=failed_start_clear)
+        except Exception:
+            pass
 
     def _approve_chat_native_mandate(
         self,
@@ -7637,6 +7813,7 @@ class ChatBridge(QObject):
 
         if callable(persist_action_approval):
             persist_action_approval()
+            self._settings_action_observe(pending, "APPROVED_SCOPE", authorization)
 
         from backend.flow_tui import budget_from_request
         approved_flow_budget = budget_from_request(request)
@@ -7670,6 +7847,7 @@ class ChatBridge(QObject):
             pending['status'] = 'EXECUTION_RUNNING'
             pending['execution_state'] = 'DISPATCHED'
             action_task_continuity.record_action_dispatch(self._task_ledger, pending)
+            self._settings_action_observe(pending, "DISPATCHED")
             self._append('GG DAGOBLIN', 'VALID', 'Godkänt. Den lokala testnätsåtgärden utförs.',
                 context_reference + ' · ' + workspace_object_id, 'RUNNING', 20)
             return
@@ -7687,6 +7865,7 @@ class ChatBridge(QObject):
             pending['status'] = 'EXECUTION_RUNNING'
             pending['execution_state'] = 'DISPATCHED'
             action_task_continuity.record_action_dispatch(self._task_ledger, pending)
+            self._settings_action_observe(pending, "DISPATCHED")
             self._append('GG FLOW', 'VALID', 'Godkänt. FLOW startar den granskade Codex-körningen.',
                 context_reference + ' · ' + workspace_object_id, 'RUNNING', 20)
             return
@@ -7709,6 +7888,7 @@ class ChatBridge(QObject):
             pending['status'] = 'EXECUTION_RUNNING'
             pending['execution_state'] = 'DISPATCHED'
             action_task_continuity.record_action_dispatch(self._task_ledger, pending)
+            self._settings_action_observe(pending, "DISPATCHED")
             self._append('GG MANDATE', 'VALID', 'Godkänt. Den granskade walletåtgärden utförs en gång.',
                 context_reference + ' · ' + workspace_object_id, 'RUNNING', 20)
             return
@@ -7747,6 +7927,7 @@ class ChatBridge(QObject):
         resume_text: str | None = None,
     ) -> None:
         """Continue the approved instruction through the selected chat motor."""
+        action_task_continuity.assert_improvement_dispatch_current(getattr(self, "_task_ledger", None), pending)
         if pending.get('wallet_operation') or pending.get('flow_operation') or pending.get('local_testnet_action') or pending.get('local_testnet_plan'):
             raise RuntimeError('BOUND_OPERATION_REQUIRES_OWN_DISPATCH')
         transport = getattr(self, "_resident_chat", None)
@@ -7793,6 +7974,12 @@ class ChatBridge(QObject):
                 context_reference,
                 workspace_object_id,
             )
+        if resume_text is None and getattr(self, "_task_ledger", None) is not None:
+            record = self._task_ledger.get(action_task_continuity.resident_task_id(pending["action_intent"]))
+            if record is not None:
+                criteria = action_task_continuity.render_improvement_criteria(self._task_ledger, record)
+                if criteria:
+                    prompt += "\n\n" + criteria
         request = contract.validate_request(
             {
                 "schema": contract.REQUEST_SCHEMA,
@@ -7801,6 +7988,7 @@ class ChatBridge(QObject):
                 "prompt": prompt,
             }
         )
+        self._settings_action_expect_task(pending, str(request["request_id"]))
         accepted = submit(
             request,
             context_reference,
@@ -7815,6 +8003,7 @@ class ChatBridge(QObject):
             self._task_ledger,
             pending,
         )
+        self._settings_action_observe(pending, "DISPATCHED")
         self._append(
             "GG MANDATE",
             "DISPATCHED",
@@ -8009,6 +8198,7 @@ class ChatBridge(QObject):
                         ),
                     )
                 persist_action_approval()
+                self._settings_action_observe(pending, "DENIED")
                 self._append(
                     "GG MANDATE",
                     "REJECTED",
@@ -8110,6 +8300,8 @@ class ChatBridge(QObject):
             except Exception:
                 pending["status"] = "BLOCKED_ELIGIBILITY"
                 raise
+
+            self._settings_action_observe(pending, "ASSESSED", execution_eligibility)
 
             if (
                 execution_eligibility.get("result")
@@ -8215,6 +8407,7 @@ class ChatBridge(QObject):
                 workspace_object_id=workspace_object_id,
             )
         except Exception as exc:
+            self._settings_action_observe(pending, "DENIED")
             if pending.get('wallet_operation'):
                 from backend import wallet_approval
                 pending['status'] = 'BLOCKED_STALE'
@@ -8352,6 +8545,12 @@ class ChatBridge(QObject):
                 "utfallet innan du försöker igen om en åtgärd kan ha genomförts. "
                 "Återanvänd godkännandet för säkra omförsök inom uppgiften."
             )
+            if getattr(self, "_task_ledger", None) is not None:
+                record = self._task_ledger.get(action_task_continuity.resident_task_id(pending["action_intent"]))
+                if record is not None:
+                    criteria = action_task_continuity.render_improvement_criteria(self._task_ledger, record)
+                    if criteria:
+                        continuation += "\n\n" + criteria
             if self._active():
                 accepted = self._resident_chat.accept_followup(
                     continuation,
@@ -8575,21 +8774,33 @@ class ChatBridge(QObject):
             **fields,
         )
 
-    def _task_update(self, task_id: str, **fields: object) -> None:
+    def _task_update(self, task_id: str, **fields: object) -> bool:
+        updated = False
         if self._task_ledger is None:
             self._ledger_error = "TASK_LEDGER_UNAVAILABLE"
         else:
             try:
                 self._task_ledger.update(task_id, **fields)
+                updated = True
             except Exception as exc:
                 self._ledger_error = type(exc).__name__ + ":" + str(exc)
 
-        status = fields.get("status")
+        # Replacement can commit even when a later sync fails. Mirror the
+        # ledger's published state, including callers' optimistic cache edits.
+        record = self._task_ledger.get(task_id) if self._task_ledger is not None else None
+        status = record.get("status") if record is not None else None
         if type(status) is str:
             if task_id in self._selfdev_tasks:
                 self._selfdev_tasks[task_id]["status"] = status
             if task_id in self._autonomy_tasks:
                 self._autonomy_tasks[task_id]["status"] = status
+        else:
+            # No record confirms a status; retain the task payload without
+            # exposing an optimistic completion or enabling a later step.
+            for tasks in (self._selfdev_tasks, self._autonomy_tasks):
+                if task_id in tasks:
+                    tasks[task_id].pop("status", None)
+        return updated and record is not None
 
     def _task_log(self, task_id: str, line: str) -> None:
         if self._task_ledger is None:
@@ -8996,13 +9207,67 @@ class ChatBridge(QObject):
             return "/stop " + task_id
         return "NONE"
 
+    def _control_criteria(self, definition, context_reference: str, workspace_object_id: str) -> str:
+        ledger = getattr(self, "_task_ledger", None)
+        if ledger is None:
+            raise RuntimeError("NO_CURRENT_TASK")
+        goal = definition.get("goal") if isinstance(definition, dict) else None
+        matching = [row for row in ledger.all() if row.get("kind") == "ACTION"
+                    and row.get("context_reference") == context_reference
+                    and row.get("workspace_object_id") == workspace_object_id
+                    and row.get("status") not in {"DONE", "STOPPED"}
+                    and (goal is None or row.get("goal") == goal)]
+        pending = getattr(self, "_pending_mandates", {})
+        bound_ids = {action_task_continuity.resident_task_id(value["action_intent"])
+                     for value in pending.values() if isinstance(value.get("action_intent"), dict)
+                     and value.get("context_reference") == context_reference
+                     and value.get("workspace_object_id") == workspace_object_id
+                     and value.get("status") not in {"REJECTED", "SUPERSEDED", "EXPIRED", "BLOCKED_STALE"}}
+        current = [row for row in matching if row["task_id"] in bound_ids]
+        matching = current or matching
+        if len(matching) != 1:
+            raise RuntimeError("NO_CURRENT_TASK" if not matching else "CRITERIA_AMBIGUOUS_CURRENT_TASK")
+        record = matching[0]
+        if definition is None:
+            return "GOAL=" + str(record["goal"]) + "\n" + (action_task_continuity.render_improvement_criteria(ledger, record) or "CRITERIA=NONE")
+        criteria = action_task_continuity.validate_improvement_criteria(definition["criteria"])
+        changed = criteria != action_task_continuity.task_improvement_criteria(ledger, record)
+        if self._active() or record.get("status") in {"RUNNING", "VERIFYING"}:
+            raise RuntimeError("CRITERIA_CURRENT_TASK_BUSY")
+        related = [value for value in pending.values() if isinstance(value.get("action_intent"), dict)
+                   and action_task_continuity.resident_task_id(value["action_intent"]) == record["task_id"]]
+        if any(any(value.get(key) for key in ("wallet_operation", "flow_operation", "local_testnet_action", "local_testnet_plan")) for value in related):
+            raise RuntimeError("CRITERIA_BOUND_OPERATION_REQUIRES_ITS_OWN_STOP")
+        if changed:
+            # Commit definitions before invalidating a previously valid gate.
+            # A publication failure leaves that earlier state retryable.
+            action_task_continuity.record_improvement_criteria(ledger, record, criteria)
+        store = getattr(self, "_live_mandate_store", None)
+        for value in related:
+            if not changed and not value.get("criteria_revalidation_required"):
+                continue
+            value["criteria_revalidation_required"] = True
+            value["status"] = "BLOCKED_STALE"
+            value["operator_ready"] = False
+            if store is not None:
+                try:
+                    approved = store.get(str(value.get("request_capture_sha256") or ""))
+                    if approved is not None and approved.get("status") in {"PENDING", "APPROVED"}:
+                        live_mandate_store.revoke(store, request_capture_sha256=str(value["request_capture_sha256"]),
+                                                   approval_scope_revision=str(value["approval_scope_revision"]))
+                except (OSError, live_mandate_store.LiveMandateStoreError) as error:
+                    raise RuntimeError("CRITERIA_SAVED_APPROVAL_REVOKE_PENDING") from error
+        if not changed:
+            return "CRITERIA=UNCHANGED\nGOAL=" + str(record["goal"])
+        return "Krav sparade för målet. Ny kontext kräver återvalidering; ingen åtgärd startades och tidigare godkännande återanvänds inte.\n" + action_task_continuity.render_improvement_criteria(ledger, ledger.get(str(record["task_id"])))
+
     def _control_status(self, requested_task_id: str) -> str:
         if requested_task_id:
             record = self._task_record(requested_task_id)
             if record is None:
                 return "TASK_NOT_FOUND=" + requested_task_id
             return (
-                control_contract.task_summary(record)
+                control_contract.task_summary(record, ledger=getattr(self, "_task_ledger", None))
                 + "\nNEXT_COMMAND="
                 + self._next_task_step(record)
             )
@@ -9254,6 +9519,8 @@ class ChatBridge(QObject):
                 + task_id
                 + "\nREPLAY=FORBIDDEN"
                 + "\nNEW_TASK_ID=NONE"
+                + ("\n" + action_task_continuity.render_improvement_criteria(self._task_ledger, record)
+                   if getattr(self, "_task_ledger", None) is not None else "")
             )
         status = str(record["status"])
         if status in control_contract.PENDING_STATUSES:
@@ -9409,6 +9676,7 @@ class ChatBridge(QObject):
         task_id = state["task_id"]
         request_path = Path(state["request_path"])
         evidence = Path(state["evidence"])
+        completion_update_attempted = False
         try:
             request = control_contract.validate_apply_request(
                 json.loads(request_path.read_text(encoding="utf-8"))
@@ -9449,7 +9717,20 @@ class ChatBridge(QObject):
                     + str(exc)
                 ) from exc
 
-            self._task_update(task_id, status="DONE", last_reason="APPLIED_VERIFIED")
+            completion_update_attempted = True
+            if not self._task_update(task_id, status="DONE", last_reason="APPLIED_VERIFIED"):
+                record = self._task_record(task_id)
+                actual_status = str(record["status"]) if record is not None else "saknas"
+                self._append(
+                    "GG SYSTEM",
+                    "CONTROL",
+                    "Host-effekten är verifierad, men uppgiftsjournalen rapporterade ett lagringsfel. "
+                    "Registrerad status: " + actual_status + ". Effekten körs inte igen.",
+                    state["context"] + " · " + state["workspace"] + " · " + task_id,
+                    "IDLE",
+                    20,
+                )
+                return
             self._append(
                 "GG CONTROL",
                 "APPLY",
@@ -9464,6 +9745,8 @@ class ChatBridge(QObject):
                 20,
             )
         except Exception as exc:
+            if completion_update_attempted:
+                raise  # Receipt delivery cannot rewrite a verified host effect.
             self._task_update(
                 task_id,
                 status="BLOCKED",
@@ -9512,6 +9795,11 @@ class ChatBridge(QObject):
                 output = self._control_status(str(parsed["task_id"]))
             elif action == "TASKS":
                 output = self._control_tasks()
+            elif action == "CRITERIA":
+                try:
+                    output = self._control_criteria(parsed["definition"], context_reference, workspace_object_id)
+                except OSError:
+                    raise RuntimeError("CRITERIA_STORAGE_FAILED") from None
             elif action == "STOP":
                 self._stop_active(
                     str(parsed["task_id"]),
@@ -11297,6 +11585,7 @@ class ChatBridge(QObject):
         task_id = state["task_id"]
         task = self._autonomy_tasks.get(task_id)
 
+        completion_update_attempted = False
         try:
             if task is None:
                 raise RuntimeError("Autonomy task missing during host verify.")
@@ -11326,11 +11615,24 @@ class ChatBridge(QObject):
             if result["task_id"] != task_id:
                 raise RuntimeError("Host verify task mismatch.")
             task["status"] = "DONE"
-            self._task_update(
+            completion_update_attempted = True
+            if not self._task_update(
                 task_id,
                 status="DONE",
                 last_reason="HOST_EFFECT_VERIFIED",
-            )
+            ):
+                record = self._task_record(task_id)
+                actual_status = str(record["status"]) if record is not None else "saknas"
+                self._append(
+                    "GG SYSTEM",
+                    "AUTONOMY",
+                    "Host-effekten är verifierad, men uppgiftsjournalen rapporterade ett lagringsfel. "
+                    "Registrerad status: " + actual_status + ". Effekten körs inte igen.",
+                    state["context"] + " · " + state["workspace"] + " · " + task_id,
+                    "IDLE",
+                    28,
+                )
+                return
             self._append(
                 "GG AUTONOMY",
                 "DONE",
@@ -11344,6 +11646,8 @@ class ChatBridge(QObject):
                 28,
             )
         except Exception as exc:
+            if completion_update_attempted:
+                raise  # Receipt delivery cannot rewrite a verified host effect.
             if task is not None:
                 task["status"] = "BLOCKED"
             self._task_update(
@@ -11858,6 +12162,8 @@ class ChatBridge(QObject):
         context_reference: str,
         workspace_object_id: str,
     ) -> None:
+        staged_request = (pending.get("execution_eligibility") or {}).get("safe_tool_request") or {}
+        self._settings_action_expect_task(pending, str(staged_request.get("request_id") or ""), failed_start_clear=True)
         result = (
             action_execution_safe_tool_adapter
             .submit_eligible_tool(
@@ -11877,6 +12183,7 @@ class ChatBridge(QObject):
             self._task_ledger,
             pending,
         )
+        self._settings_action_observe(pending, "DISPATCHED")
 
         return result
 
@@ -11899,6 +12206,8 @@ class ChatBridge(QObject):
                 pending_id
             )
 
+        if pending is not None:
+            self._settings_action_expect_task(pending, "")
         result = (
             action_execution_safe_tool_adapter
             .eligible_tool_finished(
@@ -11916,6 +12225,12 @@ class ChatBridge(QObject):
                 self._task_ledger,
                 pending,
             )
+            self._settings_action_observe(pending, "COMPLETED")
+            host = getattr(getattr(self, "_resident_chat", None), "_surface_host", None)
+            publish = getattr(host, "_record_settings_permission_result", None)
+            receipt = pending.get("execution_receipt")
+            if callable(publish) and isinstance(receipt, dict):
+                publish("safe-tools", str(receipt.get("profile") or ""), receipt)
 
         return result
 
@@ -12329,6 +12644,8 @@ class ChatBridge(QObject):
 
 class DesktopStartupCoordinator(QObject):
     """Finish local bridge setup after the desktop loading view is visible."""
+    _root = MainRootReference()
+
 
     def __init__(
         self,
@@ -12377,7 +12694,7 @@ class DesktopStartupCoordinator(QObject):
 
     @Slot()
     def _on_first_frame(self) -> None:
-        if self._first_frame_seen:
+        if self._first_frame_seen or self._root.property("startupFailed"):
             return
         self._first_frame_seen = True
         if self._frame_swapped is not None:
@@ -12395,7 +12712,7 @@ class DesktopStartupCoordinator(QObject):
 
     @Slot()
     def _wait_for_workspace(self) -> None:
-        if self._bridge_setup_scheduled:
+        if self._bridge_setup_scheduled or self._root.property("startupFailed"):
             return
         workspace_surface = self._root.findChild(QObject, "workspaceSurface")
         workspace_ready = bool(self._root.property("_workspaceLoaderReady"))
@@ -12423,6 +12740,8 @@ class DesktopStartupCoordinator(QObject):
 
     @Slot()
     def _initialize_bridges(self) -> None:
+        if self._root.property("startupFailed"):
+            return
         workspace_surface = self._root.findChild(QObject, "workspaceSurface")
         if workspace_surface is None:
             self._bridge_setup_scheduled = False
@@ -12465,7 +12784,10 @@ class DesktopStartupCoordinator(QObject):
         self._require_chat_bridge().initialize_startup_information_state()
 
     def _initialize_task_state(self) -> None:
-        self._require_chat_bridge().initialize_startup_task_state()
+        bridge = self._require_chat_bridge()
+        bridge.initialize_startup_task_state()
+        if bridge._ledger_error:
+            raise RuntimeError("Task ledger initialization failed: " + bridge._ledger_error)
 
     def _initialize_resident_chat(self) -> None:
         self._require_chat_bridge().initialize_startup_resident_chat()
@@ -12510,6 +12832,8 @@ class DesktopStartupCoordinator(QObject):
         self._app._gg_live_aid_bridge = self._live_aid_bridge  # type: ignore[attr-defined]
 
     def _run_startup_step(self) -> None:
+        if self._root.property("startupFailed"):
+            return
         if self._startup_step_index >= len(self._startup_steps):
             self._finish_startup()
             return
@@ -12537,7 +12861,7 @@ class DesktopStartupCoordinator(QObject):
         label: str,
         callback: Callable[[], None],
     ) -> None:
-        if step_index != self._startup_step_index:
+        if step_index != self._startup_step_index or self._root.property("startupFailed"):
             return
         started = time.monotonic()
         try:
@@ -12556,6 +12880,8 @@ class DesktopStartupCoordinator(QObject):
             self._fail(type(exc).__name__ + ": " + str(exc))
             return
 
+        if self._root.property("startupFailed"):
+            return
         elapsed = time.monotonic() - started
         append_log = getattr(self._root, "appendShellLog", None)
         if callable(append_log):
@@ -12585,6 +12911,8 @@ class DesktopStartupCoordinator(QObject):
 
     @Slot()
     def _mark_startup_ready(self) -> None:
+        if self._root.property("startupFailed"):
+            return
         if not self._root.setProperty("startupReady", True):
             self._fail("Main window rejected startup-ready state")
 
@@ -12595,6 +12923,7 @@ class DesktopStartupCoordinator(QObject):
     def _fail(self, reason: str) -> None:
         self._root.setProperty("startupStepBusy", False)
         self._root.setProperty("startupFailed", True)
+        self._root.setProperty("startupReady", False)
         self._set_qml_status("STARTUP FAILED", reason)
         self._root.setProperty("shellLoading", True)
         append_log = getattr(self._root, "appendShellLog", None)
@@ -12831,6 +13160,7 @@ def main() -> int:
     desk_font.setStyleHint(QFont.StyleHint.Monospace)
     app.setFont(desk_font)
     engine = QQmlApplicationEngine()
+    install_qml_patch_context(engine)
     engine.load(QUrl.fromLocalFile(str(QML_PATH)))
     roots = engine.rootObjects()
     if not roots:
@@ -12838,6 +13168,9 @@ def main() -> int:
 
     root = roots[0]
     app._gg_qml_engine = engine  # type: ignore[attr-defined]
+    from backend.qml_root_reference import install_main_root_reference
+
+    install_main_root_reference(app, engine, root)
     from startup import install_shutdown_guard, run_event_loop
 
     install_shutdown_guard(app, root)

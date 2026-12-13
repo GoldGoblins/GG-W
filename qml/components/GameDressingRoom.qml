@@ -10,7 +10,7 @@ Dialog {
     readonly property var state:game.localServiceState.dressup || ({})
     objectName:"gameDressingRoom"
     parent:game;visible:state.open===true
-    modal:true;focus:true;closePolicy:Popup.CloseOnEscape
+    modal:true; dim: false;focus:true;closePolicy:Popup.CloseOnEscape
     title:"GG · Provrum"
     width:Math.min(540,game.width-24);height:Math.min(590,game.height-24)
     x:(game.width-width)/2;y:(game.height-height)/2

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import json
+from contextlib import ExitStack
 from pathlib import Path
 import sys
 import tempfile
@@ -10,10 +11,11 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
+os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
 _HOME = tempfile.TemporaryDirectory(prefix="gg-startup-chat-test-")
 test_root = Path(_HOME.name)
 workspace = test_root / "workspace"
@@ -36,6 +38,10 @@ from PySide6.QtWidgets import QApplication
 from backend.chat_surface_host import ChatSurfaceHost, _STARTUP_CHAT_BLOCK_S
 from backend.terminal_grid import TerminalGrid
 from backend.chat_restore import normalized_display_text
+from backend import chat_surface_host as chat_source
+from backend import chat_sessions
+from backend.platform_process import run_bounded
+from backend.test_artifact_budget import ArtifactBudget
 
 
 def setUpModule():
@@ -44,6 +50,10 @@ def setUpModule():
     telemetry = patch("backend.tmog_sampler.TmogSampler._collect", return_value={"pending": True})
     telemetry.start()
     unittest.addModuleCleanup(telemetry.stop)
+
+
+def tearDownModule():
+    _HOME.cleanup()
 
 
 def application():
@@ -57,6 +67,117 @@ def application():
             QFont.insertSubstitution("monospace", "Consolas")
             app.setFont(QFont("Consolas"))
     return app
+
+
+def destroy_qml_fixture(app, engine, window, host):
+    """Close the window; its isolated Qt process owns the remaining lifetime."""
+    window.close()
+    window.deleteLater()
+    app.processEvents()
+
+
+def startup_main_component(engine, source=None):
+    component = QQmlComponent(engine)
+    if source is None:
+        source = Path(os.environ.get("GG_STARTUP_MAIN_SOURCE", PROJECT / "qml/Main.qml")).read_bytes()
+    component.setData(source, QUrl.fromLocalFile(str(PROJECT / "qml/Main.qml")))
+    return component
+
+
+def run_native_fixture_in_fresh_process(test):
+    """Keep the unchanged native assertions inside one fresh Qt process per case."""
+    import psutil
+    from backend import platform_process
+
+    name = "tests.test_startup_chat_restore." + type(test).__name__ + "." + test._testMethodName
+    if os.environ.get("GG_STARTUP_QT_TEST_CHILD") == name:
+        return False  # Recursion marker only; the complete test body follows.
+    with tempfile.TemporaryDirectory(prefix="gg-startup-qt-child-") as temporary:
+        with ArtifactBudget(Path(temporary)) as budget:
+            runtime = budget.path / "runtime"
+            runtime.mkdir(mode=0o700)
+            environment = {
+                "TEMP": str(budget.path), "TMP": str(budget.path),
+                "GG_RUNTIME_DIR": str(runtime), "GG_STARTUP_QT_TEST_CHILD": name,
+                "GG_DATA_HOME": str(budget.path / "data"),
+                "GG_USER_HOME": str(budget.path / "user"),
+                "GG_DESKTOP_STATE_ROOT": str(budget.path / "state"),
+                "GG_DESKTOP_DATA_ROOT": str(budget.path / "desktop-data"),
+                "GG_USER_CODEX_HOME": str(budget.path / "codex"),
+                "CODEX_HOME": str(budget.path / "codex"),
+                "QT_QPA_PLATFORM": "offscreen", "QT_QUICK_BACKEND": "software",
+                "QT_QUICK_CONTROLS_STYLE": "Basic", "QT_FORCE_STDERR_LOGGING": "1",
+                "PYTHONFAULTHANDLER": "1", "PYTHONDONTWRITEBYTECODE": "1",
+            }
+            source = getattr(test, "qml_source", None)
+            if source is not None:
+                candidate = budget.path / "candidate-Main.qml"
+                candidate.write_bytes(source)
+                environment["GG_STARTUP_MAIN_SOURCE"] = str(candidate)
+            owner = None
+            owner_created = None
+            descendants = {}
+            last_observation = 0.0
+            real_popen = platform_process.subprocess.Popen
+
+            def start_owned(*args, **kwargs):
+                nonlocal owner, owner_created
+                owner = real_popen(*args, **kwargs)
+                try:
+                    owner_created = psutil.Process(owner.pid).create_time()
+                except psutil.NoSuchProcess:
+                    owner_created = None
+                return owner
+
+            def observe_owned_descendants():
+                nonlocal last_observation
+                now = time.monotonic()
+                if owner is None or owner_created is None or now - last_observation < .05:
+                    return False
+                last_observation = now
+                try:
+                    process_owner = psutil.Process(owner.pid)
+                    if process_owner.create_time() != owner_created:
+                        return False
+                    children = process_owner.children(recursive=True)
+                    for process in children:
+                        try:
+                            descendants[process.pid] = process.create_time()
+                        except psutil.NoSuchProcess:
+                            pass
+                except psutil.NoSuchProcess:
+                    pass
+                return False  # Observation never cancels or relaxes a test.
+
+            try:
+                with patch.object(platform_process.subprocess, "Popen", side_effect=start_owned):
+                    code, stdout, stderr, trigger = run_bounded(
+                        [sys.executable, "-X", "utf8", "-B", "-X", "faulthandler",
+                         "-m", "unittest", "-v", name],
+                        cwd=PROJECT, env=environment, timeout=30, max_output_bytes=32768,
+                        cancelled=observe_owned_descendants)
+            finally:
+                # A native crash skips the child's Python finally blocks.
+                # Retire only descendants observed under this exact test owner.
+                for pid, created in reversed(tuple(descendants.items())):
+                    try:
+                        process = psutil.Process(pid)
+                        if process.create_time() != created:
+                            continue
+                        process.terminate()
+                        try:
+                            process.wait(timeout=2)
+                        except psutil.TimeoutExpired:
+                            if process.create_time() == created:
+                                process.kill()
+                                process.wait(timeout=2)
+                    except psutil.NoSuchProcess:
+                        pass
+            detail = stdout.decode("utf-8", "replace") + stderr.decode("utf-8", "replace")
+            test.assertEqual(trigger, "NONE", detail)
+            test.assertEqual(code, 0, detail)
+            test.assertIn("Ran 1 test", detail)
+    return True
 
 
 class StartupChatTests(unittest.TestCase):
@@ -360,11 +481,232 @@ class StartupChatTests(unittest.TestCase):
         self.assertEqual(painter.backgrounds, 1)
 
 
+class SavedChatResumeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = application()
+
+    def setUp(self):
+        self.contexts = ExitStack()
+        self.addCleanup(self.contexts.close)
+        temporary = self.contexts.enter_context(tempfile.TemporaryDirectory(prefix="gg-selected-resume-"))
+        self.budget = self.contexts.enter_context(ArtifactBudget(Path(temporary)))
+        self.home = self.budget.path / "codex"
+        self.sessions = self.home / "sessions"
+        self.sessions.mkdir(parents=True)
+        self.shared = self.budget.path / "shared-sessions"
+        self.shared.mkdir()
+        self.pointer = self.budget.path / "active-session.json"
+        self.sid = "00000000-0000-0000-0000-000000000021"
+        self.contexts.enter_context(patch.object(chat_sessions, "CATALOG_PATH", self.budget.path / "chat-sessions.json"))
+        chat_sessions.remember_session(self.sid, "GPT_TUI")
+        for name, value in (("DESKTOP_CODEX_SESSION_STATE", self.pointer),
+                            ("DESKTOP_CODEX_HOME", self.home),
+                            ("DESKTOP_CODEX_SESSIONS", self.sessions),
+                            ("CODEX_SESSIONS", self.shared)):
+            self.contexts.enter_context(patch.object(chat_source, name, value))
+        chat_source.save_codex_session_id(self.sid, self.pointer)
+        self.original_pointer = self.pointer.read_bytes()
+        self.host = ChatSurfaceHost()
+        self.contexts.callback(self.close_host)
+        self.messages = []
+        self.host._gpt_grid = SimpleNamespace(feed_bytes=self.messages.append)
+        self.host._gpt_size = (80, 24)
+        self.root = QObject()
+        self.root.setProperty("engineTarget", "GPT_TUI")
+        self.host._qml_root = self.root
+        self.host._gpt_codex_home = self.home
+        self.host._gpt_sessions_root = self.sessions
+        self.host._gpt_storage_guard = Mock(poll=lambda: None)
+        self.host._gpt_storage_guard_root = self.sessions
+        self.launch = self.contexts.enter_context(patch.object(
+            chat_source, "_terminal_process", return_value=(Mock(), Mock())))
+        self.contexts.enter_context(patch.object(chat_source, "_open_pty", return_value=(None, None)))
+        self.contexts.enter_context(patch.object(chat_source, "_close_pty_handle"))
+        self.contexts.enter_context(patch.object(chat_source.shutil, "which", return_value=sys.executable))
+        self.contexts.enter_context(patch("backend.platform_support.windows_codex_binary", return_value=sys.executable))
+        self.contexts.enter_context(patch.object(self.host, "_watch_pty", side_effect=lambda identity, proc, master:
+            self.host._sessions.update({identity: {"proc": proc}})))
+        self.contexts.enter_context(patch.object(self.host, "_gptui_developer_instructions", return_value="offline fixture"))
+        self.contexts.enter_context(patch.object(self.host, "_ensure_flow_operator",
+            return_value=SimpleNamespace(endpoint_environment=lambda: {})))
+        self.fresh_home = self.contexts.enter_context(patch.object(
+            self.host, "_ensure_gpt_codex_home", return_value=True))
+        if os.name != "nt":
+            self.contexts.enter_context(patch.object(chat_source.fcntl, "ioctl"))
+            self.contexts.enter_context(patch.object(chat_source.os, "set_blocking"))
+
+    def close_host(self):
+        self.host._sessions.clear()  # This fixture registers only fake PTYs.
+        self.host._gpt_grid = None
+        self.host.shutdown()
+
+    def assert_selected_identity_preserved(self):
+        self.assertEqual(self.host._gpt_session_id, self.sid)
+        self.assertEqual(self.host._gpt_codex_home, self.home)
+        self.assertEqual(self.host._gpt_sessions_root, self.sessions)
+        self.assertEqual(self.pointer.read_bytes(), self.original_pointer)
+        self.launch.assert_not_called()
+        self.fresh_home.assert_not_called()
+        text = b"".join(self.messages).decode("utf-8")
+        self.assertIn("Försök igen.", text)
+        self.assertNotIn(self.sid, text)
+
+    def test_missing_selected_chat_can_resume_when_its_file_returns(self):
+        checked = self.host._check_gpt_resume(self.sid)
+        self.assertEqual(checked, (None, None, False))
+        self.assertFalse(self.host._start_gpt_tui(checked))
+        self.assert_selected_identity_preserved()
+        rollout = self.sessions / "selected.jsonl"
+        rollout.write_text(json.dumps({"payload": {"id": self.sid}}) + "\n", encoding="utf-8")
+        with patch.object(chat_source, "prepare_codex_resume", return_value={"status": "unchanged"}):
+            checked = self.host._check_gpt_resume(self.sid)
+        self.assertTrue(self.host._start_gpt_tui(checked))
+        argv = self.launch.call_args.args[0]
+        self.assertEqual(argv[argv.index("resume") + 1], self.sid)
+        self.assertEqual(self.pointer.read_bytes(), self.original_pointer)
+        self.fresh_home.assert_not_called()
+
+    def test_inconsistent_success_without_location_or_path_cannot_start_fresh(self):
+        for checked in ((None, None, True), ((self.home, self.sessions), None, True)):
+            with self.subTest(checked=checked):
+                self.assertFalse(self.host._start_gpt_tui(checked))
+                self.assert_selected_identity_preserved()
+
+    def test_unreadable_selected_file_can_retry_the_same_session(self):
+        rollout = self.sessions / "selected.jsonl"
+        rollout.write_text(json.dumps({"payload": {"id": self.sid}}) + "\n", encoding="utf-8")
+        with patch.object(self.host, "_gpt_session_location", return_value=(self.home, self.sessions)), \
+             patch.object(chat_source, "codex_session_path", return_value=rollout), \
+             patch.object(chat_source, "prepare_codex_resume", side_effect=[
+                 OSError("offline fixture unavailable"), {"status": "unchanged"}]):
+            failed = self.host._check_gpt_resume(self.sid)
+            self.assertFalse(self.host._start_gpt_tui(failed))
+            self.assert_selected_identity_preserved()
+            checked = self.host._check_gpt_resume(self.sid)
+            self.assertTrue(self.host._start_gpt_tui(checked))
+        argv = self.launch.call_args.args[0]
+        self.assertEqual(argv[argv.index("resume") + 1], self.sid)
+        self.assertEqual(self.host._gpt_session_id, self.sid)
+        self.assertEqual(self.pointer.read_bytes(), self.original_pointer)
+        self.fresh_home.assert_not_called()
+
+    def test_no_selected_session_still_starts_a_new_chat(self):
+        published = []
+        self.host.chatSessionsChanged.connect(published.append)
+        self.host._gpt_session_id = ""
+        chat_source.clear_session_id(self.pointer)
+        with patch.object(self.host, "_check_gpt_resume") as check:
+            self.assertTrue(self.host._start_gpt_tui())
+        check.assert_not_called()
+        self.fresh_home.assert_called_once_with()
+        self.assertNotIn("resume", self.launch.call_args.args[0])
+        self.assertEqual(self.host._gpt_session_id, "")
+        self.assertEqual(published, [])
+
+    def test_successful_resume_publishes_current_chat_without_wallet_or_replay_ready(self):
+        rollout = self.sessions / "selected.jsonl"
+        rollout.write_text(json.dumps({"payload": {"id": self.sid}}) + "\n", encoding="utf-8")
+        self.host._startup_chat_restoring = True
+        self.host._startup_chat_terminal = "ws.tui.gpt"
+        published = []
+        self.host.chatSessionsChanged.connect(published.append)
+        with patch.object(chat_source, "grok_wallet_snapshot", side_effect=AssertionError("Unexpected wallet read")), \
+             patch.object(self.host, "_request_gpt_wallet", side_effect=AssertionError("Unexpected usage polling")):
+            self.assertTrue(self.host._start_gpt_tui(((self.home, self.sessions), rollout, True)))
+        rows = json.loads(published[-1])
+        self.assertTrue(next(row for row in rows if row["session_id"] == self.sid)["current"])
+        self.assertTrue(self.host.startupChatRestoring)
+        self.assertIsNone(self.host._startup_chat_checkpoint)
+        self.host._emit_chat_sessions()
+        self.assertEqual(len(published), 1)
+
+    def test_failed_validation_or_pty_start_never_publishes_current_chat(self):
+        rollout = self.sessions / "selected.jsonl"
+        rollout.write_text(json.dumps({"payload": {"id": self.sid}}) + "\n", encoding="utf-8")
+        published = []
+        self.host.chatSessionsChanged.connect(published.append)
+        self.assertFalse(self.host._start_gpt_tui((None, None, False)))
+        self.launch.side_effect = OSError("offline fixture cannot start")
+        self.assertFalse(self.host._start_gpt_tui(((self.home, self.sessions), rollout, True)))
+        self.assertEqual(published, [])
+        self.assertNotIn("ws.tui.gpt", self.host._sessions)
+        self.assertEqual(self.pointer.read_bytes(), self.original_pointer)
+
+    def test_catalog_io_after_launch_keeps_the_pty_and_wallet_can_retry_publication(self):
+        rollout = self.sessions / "selected.jsonl"
+        rollout.write_text(json.dumps({"payload": {"id": self.sid}}) + "\n", encoding="utf-8")
+        published = []
+        self.host.chatSessionsChanged.connect(published.append)
+        with patch.object(self.host, "_emit_chat_sessions", side_effect=OSError("offline catalog unavailable")):
+            self.assertTrue(self.host._start_gpt_tui(((self.home, self.sessions), rollout, True)))
+            self.assertTrue(self.host._start_gpt_tui())
+        self.assertIn("ws.tui.gpt", self.host._sessions)
+        self.assertEqual(self.launch.call_count, 1)
+        self.assertEqual(published, [])
+        with patch.object(chat_source, "grok_wallet_snapshot", return_value={}), \
+             patch.object(self.host, "_request_gpt_wallet"):
+            self.host._emit_wallet()
+        rows = json.loads(published[-1])
+        self.assertTrue(next(row for row in rows if row["session_id"] == self.sid)["current"])
+
+    def test_chat_publication_preserves_cached_grok_fallback_legacy_filter_and_dedup(self):
+        grok = "00000000-0000-0000-0000-000000000023"
+        legacy = "00000000-0000-0000-0000-000000000024"
+        chat_sessions.remember_session(grok, "GROK_TUI")
+        chat_sessions.remember_session(legacy, "GPT_TUI")
+        self.host._legacy_gpt_session_id = legacy
+        published = []
+        self.host.chatSessionsChanged.connect(published.append)
+        with patch.object(chat_source, "grok_wallet_snapshot", return_value={"session": str(self.home / grok)}), \
+             patch.object(self.host, "_request_gpt_wallet"):
+            self.host._emit_wallet()
+        rows = json.loads(published[-1])
+        self.assertTrue(next(row for row in rows if row["session_id"] == grok)["current"])
+        self.assertNotIn(legacy, [row["session_id"] for row in rows])
+        with patch.object(chat_source, "grok_wallet_snapshot", side_effect=AssertionError("Unexpected wallet read")), \
+             patch.object(self.host, "_request_gpt_wallet", side_effect=AssertionError("Unexpected usage polling")):
+            self.host._emit_chat_sessions()
+        self.assertEqual(len(published), 1)
+
+    def test_later_rollout_adoption_still_publishes_its_current_catalog_row(self):
+        adopted = "00000000-0000-0000-0000-000000000025"
+        self.host._gpt_session_id = ""
+        self.host._sessions["ws.tui.gpt"] = {}
+        published = []
+        self.host.chatSessionsChanged.connect(published.append)
+        with patch.object(chat_source, "grok_wallet_snapshot", return_value={}), \
+             patch.object(self.host, "_request_gpt_wallet"):
+            self.host._adopt_gpt_session(adopted, sessions_root=self.sessions)
+        rows = json.loads(published[-1])
+        self.assertTrue(next(row for row in rows if row["session_id"] == adopted)["current"])
+        self.assertEqual(chat_source.load_codex_session_id(self.pointer), adopted)
+
+    def test_failed_explicit_switch_restores_its_previous_saved_selection(self):
+        previous = "00000000-0000-0000-0000-000000000022"
+        previous_home = self.budget.path / "previous-codex"
+        previous_root = previous_home / "sessions"
+        previous_root.mkdir(parents=True)
+        self.host._gpt_resume_pending = self.sid
+        self.host._gpt_resume_previous = (self.sid, previous, previous_home, previous_root)
+        self.host._finish_gpt_resume(self.sid, (None, None, False))
+        self.assertEqual(self.host._gpt_session_id, previous)
+        self.assertEqual(self.host._gpt_codex_home, previous_home)
+        self.assertEqual(self.host._gpt_sessions_root, previous_root)
+        self.assertEqual(chat_source.load_codex_session_id(self.pointer), previous)
+        self.assertIsNone(self.host._gpt_resume_pending)
+        self.assertIsNone(self.host._gpt_resume_previous)
+        self.launch.assert_not_called()
+        self.fresh_home.assert_not_called()
+
+
 class StartupPtyTests(unittest.TestCase):
     def test_resumed_process_pause_does_not_reveal_older_history(self):
+        if run_native_fixture_in_fresh_process(self):
+            return
         app = application()
         engine = QQmlEngine()
-        component = QQmlComponent(engine, QUrl.fromLocalFile(str(PROJECT / "qml/Main.qml")))
+        component = startup_main_component(engine)
         root = component.create()
         self.assertIsNotNone(root, [error.toString() for error in component.errors()])
         host = ChatSurfaceHost()
@@ -505,20 +847,22 @@ class StartupPtyTests(unittest.TestCase):
             finally:
                 release_validation.set()
                 host.shutdown()
-                root.close()
-                root.deleteLater()
-                app.processEvents()
+                destroy_qml_fixture(app, engine, root, host)
 
 
 class StartupQmlTests(unittest.TestCase):
+    qml_source = None
+
     @unittest.skipUnless(os.name == 'nt', 'Windows ConPTY regression')
     def test_reload_from_crypto_preserves_the_live_terminal_and_reopens_the_workspace(self):
+        if run_native_fixture_in_fresh_process(self):
+            return
         from PySide6.QtQml import QQmlExpression, qmlContext
         from backend.windows_pty import WindowsPty
 
         app = application()
         engine = QQmlEngine()
-        component = QQmlComponent(engine, QUrl.fromLocalFile(str(PROJECT / 'qml/Main.qml')))
+        component = startup_main_component(engine)
         window = component.create()
         self.assertIsNotNone(window, [error.toString() for error in component.errors()])
         host = ChatSurfaceHost()
@@ -590,14 +934,193 @@ class StartupQmlTests(unittest.TestCase):
         finally:
             host.shutdown()
             terminal.close()
-            window.close()
-            window.deleteLater()
-            app.processEvents()
+            destroy_qml_fixture(app, engine, window, host)
 
-    def test_real_shell_opens_before_selected_chat_is_ready(self):
+    def _startup_failure_window(self, transform=None):
         app = application()
         engine = QQmlEngine()
-        component = QQmlComponent(engine, QUrl.fromLocalFile(str(PROJECT / "qml/Main.qml")))
+        source = None
+        if transform is not None:
+            source = transform(Path(os.environ.get("GG_STARTUP_MAIN_SOURCE", PROJECT / "qml/Main.qml")).read_bytes())
+        component = startup_main_component(engine, source)
+        window = component.create()
+        self.assertIsNotNone(window, [error.toString() for error in component.errors()])
+        window.showNormal()
+        return app, engine, component, window
+
+    def _startup_wait(self, app, condition, timeout=15):
+        deadline = time.monotonic() + timeout
+        while not condition() and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.005)
+        self.assertTrue(condition(), "QML startup did not reach the expected state")
+
+    def test_binding_failure_stays_visible_without_false_ready_or_queued_retry(self):
+        if run_native_fixture_in_fresh_process(self):
+            return
+        from startup import FirstFrameBootstrap
+
+        def inject(source):
+            anchor = b"function bindWorkspace(item) {"
+            self.assertEqual(source.count(anchor), 1)
+            source = source.replace(anchor, anchor + b' root.fixtureBindCalls += 1; if (root.fixtureBindCalls === 1) throw new Error("Fixture workspace binding failed");')
+            return source.replace(b"property bool startupFailed: false", b"property int fixtureBindCalls: 0\n    property bool startupFailed: false")
+
+        app, engine, component, window = self._startup_failure_window(inject)
+        with patch("startup.install_shutdown_guard"):
+            bootstrap = FirstFrameBootstrap(window, app, engine)
+        bootstrap._load_backend = Mock()
+        try:
+            bootstrap.start()
+            window.setProperty("startupModulesReady", True)
+            self._startup_wait(app, lambda: window.property("_workspaceLoaderReady") and window.property("_utilityLoaderReady"))
+            self._startup_wait(app, lambda: window.property("startupElapsedSeconds") > 0)
+            window.setProperty("startupReady", True)
+            self.assertTrue(window.property("startupFailed"))
+            self.assertFalse(window.property("startupReady"))
+            self.assertTrue(window.property("shellLoading"))
+            self.assertFalse(window.property("_shellHydrated"))
+            self.assertFalse(window.property("_initialStartupComplete"))
+            diagnostic = window.findChild(QQuickItem, "shellLoadFileLog")
+            self.assertTrue(diagnostic.isVisible())
+            self.assertIn("Fixture workspace binding failed", diagnostic.property("text"))
+            frozen = window.property("startupElapsedSeconds")
+            window.finishShellLoad()
+            window.finishShellLoad()
+            window.loadDesktopShell()
+            QTest.qWait(150)
+            self.assertTrue(window.property("startupFailed"))
+            self.assertFalse(window.property("_shellHydrated"))
+            self.assertEqual(window.property("fixtureBindCalls"), 1)
+            self.assertEqual(window.property("startupElapsedSeconds"), frozen)
+            self.assertIn("Fixture workspace binding failed", window.property("shellLoadCurrent"))
+            self.assertFalse(bootstrap._clock.isActive())
+            label = window.findChild(QQuickItem, "shellLoadPhaseLabel")
+            self.assertIn(" s", label.property("text"))
+            window.beginShellLoad("RELOAD")
+            self.assertFalse(window.property("startupFailed"))
+        finally:
+            bootstrap._cancel()
+            bootstrap.deleteLater()
+            destroy_qml_fixture(app, engine, window, None)
+
+    def _assert_actual_loader_failure(self, method, expected):
+        def inject(source):
+            anchor = ("function " + method + "() {").encode()
+            self.assertEqual(source.count(anchor), 1)
+            return source.replace(anchor, anchor + b' return Qt.resolvedUrl("components/fixture-missing-startup.qml");')
+
+        app, engine, component, window = self._startup_failure_window(inject)
+        try:
+            window.setProperty("startupModulesReady", True)
+            self._startup_wait(app, lambda: bool(window.property("startupFailed")))
+            self.assertTrue(window.property("shellLoading"))
+            self.assertFalse(window.property("startupReady"))
+            self.assertFalse(window.property("_shellHydrated"))
+            self.assertIn(expected, window.property("shellLoadCurrent"))
+            window.finishShellLoad()
+            self.assertTrue(window.property("startupFailed"))
+            diagnostic = window.findChild(QQuickItem, "shellLoadFileLog")
+            self.assertTrue(diagnostic.isVisible())
+            self.assertIn(expected, diagnostic.property("text"))
+        finally:
+            destroy_qml_fixture(app, engine, window, None)
+
+    def test_workspace_loader_error_keeps_failure_overlay_visible(self):
+        if run_native_fixture_in_fresh_process(self):
+            return
+        self._assert_actual_loader_failure("workspaceUrl", "WorkspaceSurface.qml")
+
+    def test_utility_loader_error_is_not_counted_as_ready(self):
+        if run_native_fixture_in_fresh_process(self):
+            return
+        self._assert_actual_loader_failure("utilityUrl", "UtilitySurface.qml")
+
+    def test_floating_panels_coexist_raise_on_click_and_drag_and_close_individually(self):
+        if run_native_fixture_in_fresh_process(self):
+            return
+        app, engine, component, window = self._startup_failure_window()
+        try:
+            window.resize(1280, 800)
+            window.setProperty("startupModulesReady", True)
+            self._startup_wait(app, lambda: window.property("_workspaceLoaderReady") and window.property("_utilityLoaderReady"))
+            window.setProperty("startupReady", True)
+            self._startup_wait(app, lambda: not window.property("shellLoading"))
+
+            def click(item, point=None):
+                self.assertIsNotNone(item)
+                point = point or QPointF(item.width() / 2, item.height() / 2)
+                position = item.mapToScene(point).toPoint()
+                QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, position)
+                app.processEvents()
+
+            click(window.findChild(QQuickItem, "topBarSettingsButton"))
+            click(window.findChild(QQuickItem, "topBarWalletChip"))
+            click(window.findChild(QQuickItem, "topBarCommandPaletteButton"))
+            settings = window.findChild(QQuickItem, "settingsPopup")
+            wallet = window.findChild(QQuickItem, "walletPopup")
+            commands = window.findChild(QQuickItem, "commandPalette")
+            self.assertTrue(all(item.isVisible() for item in (settings, wallet, commands)))
+            window.openSettingsPage("CHAT")
+            self.assertTrue(all(item.isVisible() for item in (settings, wallet, commands)))
+            self.assertGreater(settings.z(), max(wallet.z(), commands.z()))
+            # Expose a piece of each real panel, including both drag grips.
+            settings.setProperty("visualWidth", 250)
+            settings.setProperty("visualHeight", 500)
+            settings.setX(20)
+            settings.setY(90)
+            wallet.setX(890)
+            wallet.setY(90)
+            window.openCommandPalette()
+            query = commands.findChild(QQuickItem, "commandPaletteField")
+            self._startup_wait(app, query.hasActiveFocus)
+            query.setProperty("text", "synthetic query")
+
+            click(settings, QPointF(3, 80))
+            self.assertGreater(settings.z(), max(wallet.z(), commands.z()))
+            self.assertTrue(window.property("commandPaletteOpen"))
+            click(wallet, QPointF(wallet.width() - 3, 100))
+            self.assertGreater(wallet.z(), max(settings.z(), commands.z()))
+            self.assertTrue(window.property("settingsOpen"))
+            click(query, QPointF(query.width() / 2, query.height() / 2))
+            self.assertGreater(commands.z(), max(settings.z(), wallet.z()))
+            self.assertTrue(query.hasActiveFocus())
+            self.assertEqual(query.property("text"), "synthetic query")
+
+            grip = settings.findChild(QQuickItem, "settingsDragBar")
+            start = grip.mapToScene(QPointF(grip.width() / 2, grip.height() / 2)).toPoint()
+            before = (settings.x(), settings.y())
+            QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+            QTest.mouseMove(window, start + QPointF(12, 12).toPoint(), 20)
+            QTest.mouseMove(window, start + QPointF(35, 25).toPoint(), 20)
+            QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, start + QPointF(35, 25).toPoint())
+            app.processEvents()
+            self.assertNotEqual((settings.x(), settings.y()), before)
+            self.assertGreater(settings.z(), max(wallet.z(), commands.z()))
+            self.assertTrue(all(item.isVisible() for item in (settings, wallet, commands)))
+            self.assertLess(max(item.z() for item in (settings, wallet, commands)),
+                            window.findChild(QQuickItem, "shellLoadOverlay").z())
+            QTest.keyClick(window, Qt.Key_Escape)
+            app.processEvents()
+            self.assertFalse(window.property("settingsOpen"))
+            self.assertTrue(window.property("walletOpen"))
+            self.assertTrue(window.property("commandPaletteOpen"))
+            close = wallet.findChild(QQuickItem, "walletCloseButton")
+            click(close, QPointF(close.width() / 2, close.height() / 2))
+            self.assertFalse(window.property("walletOpen"))
+            self.assertTrue(window.property("commandPaletteOpen"))
+            click(query, QPointF(query.width() / 2, query.height() / 2))
+            QTest.keyClick(window, Qt.Key_Escape)
+            self.assertFalse(window.property("commandPaletteOpen"))
+        finally:
+            destroy_qml_fixture(app, engine, window, None)
+
+    def test_real_shell_opens_before_selected_chat_is_ready(self):
+        if run_native_fixture_in_fresh_process(self):
+            return
+        app = application()
+        engine = QQmlEngine()
+        component = startup_main_component(engine)
         window = component.create()
         self.assertIsNotNone(window, [error.toString() for error in component.errors()])
         host = ChatSurfaceHost()
@@ -665,10 +1188,15 @@ class StartupQmlTests(unittest.TestCase):
                 self.assertEqual(startup_rows()["●  Programmoduler"], "#af87ff")
                 self.assertIn("·  Läser in sparade uppgifter", startup_rows())
                 self.assertFalse(diagnostic.property("visible"))
+                window.setProperty("startupElapsedSeconds", 3.5)
+                elapsed = window.findChild(QQuickItem, "shellLoadPercentLabel")
+                self.assertEqual(elapsed.property("text"), str(window.property("shellLoadPercent")) + "% · 3.5 s")
                 window.setProperty("shellLoadCurrent", "Fixture startup failure")
                 window.setProperty("startupFailed", True)
                 self.assertTrue(diagnostic.property("visible"))
                 self.assertEqual(diagnostic.property("text"), "Fixture startup failure")
+                self.assertEqual(window.findChild(QQuickItem, "shellLoadPhaseLabel").property("text"),
+                                 window.property("shellLoadLabel") + " · 3.5 s")
                 window.setProperty("startupFailed", False)
                 window.setProperty("startupModulesReady", True)
                 wait_until(lambda: bool(window.property("_workspaceLoaderReady"))
@@ -703,6 +1231,35 @@ class StartupQmlTests(unittest.TestCase):
                 self.assertFalse(window.property("shellLoading"))
                 self.assertTrue(host.startupChatRestoring)
                 self.assertFalse(grid.isEnabled())
+                selected_chat = "00000000-0000-0000-0000-000000000033"
+                chat_sessions.remember_session(selected_chat, "GPT_TUI")
+                host._gpt_session_id = selected_chat
+                host._wallet_timer.stop()
+                with patch.object(chat_source, "grok_wallet_snapshot", side_effect=AssertionError("Unexpected wallet read")), \
+                     patch.object(host, "_request_gpt_wallet", side_effect=AssertionError("Unexpected usage polling")):
+                    host._emit_chat_sessions()
+                self.assertEqual(window.property("activeChatSession"), selected_chat)
+                rail = next(item for item in window.findChildren(QQuickItem)
+                            if item.property("chatSessionsJson") is not None
+                            and item.property("vaultContainer") is not None)
+                self.assertEqual(rail.property("activeChatSession"), selected_chat)
+                selected_row = next(row for row in json.loads(window.property("chatSessionsJson"))
+                                    if row["session_id"] == selected_chat)
+                self.assertTrue(selected_row["current"])
+
+                def selected_chat_label():
+                    items = [rail]
+                    while items:
+                        item = items.pop()
+                        if item.property("text") == selected_row["label"]:
+                            return item
+                        items.extend(item.childItems())
+                    return None
+
+                wait_until(lambda: selected_chat_label() is not None)
+                self.assertTrue(selected_chat_label().property("font").bold())
+                self.assertTrue(host.startupChatRestoring)
+                self.assertFalse(grid.isEnabled())
                 host._gpt_resume_pending = "selected-session"
                 pane = grid.parentItem()
                 overlay = pane.findChild(QQuickItem, "startupChatOverlay")
@@ -726,11 +1283,11 @@ class StartupQmlTests(unittest.TestCase):
                 wait_until(lambda: not grid.output_pending())
                 capture("startup-ready.png")
         finally:
-            host._sessions.clear()
+            # Keep the real workspace CMD/ConPTY owner until shutdown closes
+            # it; dropping every session here leaves its working directory
+            # locked when the isolated child removes its temporary home.
             host.shutdown()
-            window.close()
-            window.deleteLater()
-            app.processEvents()
+            destroy_qml_fixture(app, engine, window, host)
 
 
 if __name__ == "__main__":

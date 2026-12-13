@@ -3,9 +3,11 @@ pragma ComponentBehavior: Bound
 
 import "." as RuntimeTheme
 import QtQuick
+import QtQuick.Controls
 
 Item {
     id: root
+    readonly property bool narrow: width < 440
 
     property string surfaceRegistryJson: "[]"
     property string selectedSurface: ""
@@ -25,12 +27,49 @@ Item {
         }
     }
 
+    Flickable {
+        id: narrowFlick
+        objectName: "settingsNarrowScroll"
+        anchors.fill: parent
+        clip: root.narrow
+        interactive: root.narrow
+        onInteractiveChanged: {
+            if (!interactive) contentY = 0
+            else Qt.callLater(function() {
+                if (root.Window.window) narrowFlick.revealFocus(root.Window.window.activeFocusItem)
+            })
+        }
+        contentWidth: width
+        contentHeight: body.implicitHeight + 20
+        flickableDirection: Flickable.VerticalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: GgScrollBar { visible: root.narrow && narrowFlick.contentHeight > narrowFlick.height }
+        function revealFocus(item) {
+            if (!root.narrow || !item) return
+            var ancestor = item
+            while (ancestor && ancestor !== body) ancestor = ancestor.parent
+            if (!ancestor) return
+            var position = item.mapToItem(body, 0, 0)
+            var next = contentY
+            if (position.y < next) next = position.y
+            else if (position.y + item.height > next + height)
+                next = position.y + item.height - height
+            contentY = Math.max(0, Math.min(Math.max(0, contentHeight - height), next))
+        }
+        Connections {
+            target: root.Window.window
+            function onActiveFocusItemChanged() {
+                narrowFlick.revealFocus(root.Window.window.activeFocusItem)
+            }
+        }
     Column {
         id: body
         width: parent.width
         spacing: 8
 
         GGText { colorKey: "ui.VisualSurfacesModule.1";
+            width: root.narrow ? parent.width : implicitWidth
+            wrapMode: root.narrow ? Text.Wrap : Text.NoWrap
             text: "SURFACES · MODULE REGISTRY"
             color: RuntimeTheme.GGTheme.bright
             font.family: "monospace"
@@ -58,7 +97,7 @@ Item {
             delegate: Rectangle {
                 required property var modelData
                 width: body.width
-                height: 48
+                height: root.narrow ? Math.max(48, surfaceCopy.implicitHeight + surfaceActions.height + 18) : 48
                 color: root.selectedSurface === String(modelData.id || "")
                     ? RuntimeTheme.GGTheme.raised
                     : RuntimeTheme.GGTheme.panel
@@ -69,12 +108,16 @@ Item {
                 radius: 2
 
                 Column {
+                    id: surfaceCopy
+                    width: root.narrow ? Math.max(0, parent.width - 18) : implicitWidth
+                    y: root.narrow ? 7 : Math.floor((parent.height - height) / 2)
                     anchors.left: parent.left
                     anchors.leftMargin: 9
-                    anchors.verticalCenter: parent.verticalCenter
                     spacing: 2
 
                     GGText { colorKey: "ui.VisualSurfacesModule.3";
+                        width: root.narrow ? parent.width : implicitWidth
+                        wrapMode: root.narrow ? Text.Wrap : Text.NoWrap
                         text: String(modelData.title || modelData.id || "SURFACE")
                         color: RuntimeTheme.GGTheme.bright
                         font.family: "monospace"
@@ -89,14 +132,15 @@ Item {
                         font.family: "monospace"
                         font.pixelSize: 9
                         elide: Text.ElideRight
-                        width: Math.max(80, body.width - 180)
+                        width: root.narrow ? parent.width : Math.max(80, body.width - 180)
                     }
                 }
 
                 Row {
+                    id: surfaceActions
+                    y: root.narrow ? surfaceCopy.y + surfaceCopy.height + 4 : Math.floor((parent.height - height) / 2)
                     anchors.right: parent.right
                     anchors.rightMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
                     spacing: 5
 
                     GgButton { property string uiColorScope: "ui.control.VisualSurfacesModule.1";
@@ -123,6 +167,8 @@ Item {
         }
 
         GGText { colorKey: "ui.VisualSurfacesModule.5";
+            width: root.narrow ? parent.width : implicitWidth
+            wrapMode: root.narrow ? Text.Wrap : Text.NoWrap
             text: root.layoutLocked
                 ? "LAYOUT LOCKED · unlock in EDITOR to move or resize surfaces"
                 : "LAYOUT UNLOCKED · drag the six-dot bars or corner handles"
@@ -130,5 +176,6 @@ Item {
             font.family: "monospace"
             font.pixelSize: 10
         }
+    }
     }
 }

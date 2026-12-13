@@ -288,6 +288,26 @@ def parse_control_command(text: str) -> dict[str, object] | None:
         _no_argument(command, argument)
         return {"action": "TASKS"}
 
+    if command == "/criteria":
+        if not argument:
+            return {"action": "CRITERIA", "definition": None}
+        if len(argument) > 40000:
+            raise ControlContractError("CRITERIA_INPUT_TOO_LARGE")
+        try:
+            definition = json.loads(argument)
+        except (ValueError, TypeError) as error:
+            raise ControlContractError("CRITERIA_JSON_INVALID") from error
+        if not isinstance(definition, dict) or set(definition) != {"goal", "criteria"}:
+            raise ControlContractError("CRITERIA_NEEDS_GOAL_AND_CRITERIA")
+        if not isinstance(definition["goal"], str) or not definition["goal"].strip() or len(definition["goal"]) > 4096:
+            raise ControlContractError("CRITERIA_GOAL_INVALID")
+        from backend.action_task_continuity import validate_improvement_criteria, ActionTaskContinuityError
+        try:
+            definition["criteria"] = validate_improvement_criteria(definition["criteria"])
+        except ActionTaskContinuityError as error:
+            raise ControlContractError(str(error)) from error
+        return {"action": "CRITERIA", "definition": definition}
+
     if command == "/stop":
         if not argument:
             return {"action": "STOP", "task_id": ""}
@@ -379,6 +399,7 @@ def help_text() -> str:
             "/tasks",
             "  Lista task-bundna autonomy/selfdev/bootstrap-arbeten.",
             "/inspect TASK_ID",
+            '/criteria [JSON with goal and criteria] - task data, no execution or approval',
             "  Visa säker taskmetadata och nästa tillåtna steg.",
             "/stop [TASK_ID]",
             "  TERM och därefter KILL vid behov; idempotent utan aktiv task.",
@@ -1172,6 +1193,20 @@ class TaskLedger:
                         "RESTART_BLOCKED",
                 }
 
+                # Copy only task definitions, never approval or effect state.
+                # This also bounds repeated restart-wrapper traversal.
+                from backend.action_task_continuity import improvement_criteria_snapshot, ActionTaskContinuityError
+                try:
+                    criteria_source = improvement_criteria_snapshot(self, record)
+                except (ControlContractError, ActionTaskContinuityError):
+                    # Keep restart blocking even when old source data is lost.
+                    # The previous reference remains for explicit inspection.
+                    criteria_source = {}
+                if "improvement_criteria" in criteria_source:
+                    restart_object["goal"] = record["goal"]
+                    restart_object["improvement_criteria"] = criteria_source["improvement_criteria"]
+                    restart_object["criteria_selected"] = criteria_source.get("criteria_selected") is True
+
                 record["status"] = (
                     "BLOCKED"
                 )
@@ -1354,9 +1389,12 @@ class TaskLedger:
     def _persist(
         self,
         task_id: str,
+        candidate: dict[str, object] | None = None,
     ) -> None:
         record = validate_task_record(
             self.records[task_id]
+            if candidate is None
+            else candidate
         )
 
         data = (
@@ -1417,6 +1455,16 @@ class TaskLedger:
                 path,
             )
 
+            # File replacement commits the new visible record. Publish only
+            # here: a failed write/replace must not make an unfinished task
+            # appear DONE, or make a safe retry append a log twice. Errors
+            # after replacement still propagate, with memory matching disk.
+            self.records[task_id] = record
+            self._next_seq = max(
+                self._next_seq,
+                int(record["created_seq"]) + 1,
+            )
+
             set_private_mode(path, 0o600)
             sync_directory(self.root)
 
@@ -1451,8 +1499,6 @@ class TaskLedger:
             self._next_seq,
         )
 
-        self._next_seq += 1
-
         for key, value in fields.items():
             if (
                 key not in TASK_RECORD_FIELDS
@@ -1473,12 +1519,7 @@ class TaskLedger:
 
             record[key] = value
 
-        self.records[task_id] = (
-            validate_task_record(
-                record
-            )
-        )
-        self._persist(task_id)
+        self._persist(task_id, record)
 
         return dict(
             self.records[task_id]
@@ -1563,12 +1604,7 @@ class TaskLedger:
             + 1
         )
 
-        self.records[task_id] = (
-            validate_task_record(
-                record
-            )
-        )
-        self._persist(task_id)
+        self._persist(task_id, record)
 
         return dict(
             self.records[task_id]
@@ -1606,12 +1642,7 @@ class TaskLedger:
             + 1
         )
 
-        self.records[task_id] = (
-            validate_task_record(
-                record
-            )
-        )
-        self._persist(task_id)
+        self._persist(task_id, record)
 
     def all(
         self,
@@ -1643,7 +1674,7 @@ class TaskLedger:
         )
 
 
-def task_summary(record: dict[str, object]) -> str:
+def task_summary(record: dict[str, object], *, ledger=None) -> str:
     lines = [
         "TASK_ID=" + str(record["task_id"]),
         "KIND=" + str(record["kind"]),
@@ -1660,6 +1691,11 @@ def task_summary(record: dict[str, object]) -> str:
         lines.append("GRANT_SHA256=" + str(record["grant_sha256"]))
     if record["write_proposal_id"]:
         lines.append("WRITE_PROPOSAL_ID=" + str(record["write_proposal_id"]))
+    if ledger is not None and record.get("kind") == "ACTION":
+        from backend.action_task_continuity import render_improvement_criteria
+        criteria = render_improvement_criteria(ledger, record)
+        if criteria:
+            lines.append(criteria)
     return "\n".join(lines)
 
 

@@ -37,6 +37,7 @@ from backend.platform_files import atomic_replace, is_link
 
 SCHEMA_COMMAND = "gg.web-operator-command.v1"
 SCHEMA_RESULT = "gg.web-operator-result.v1"
+SCHEMA_RECEIPT = "gg.web-operator-receipt.v1"
 GENERAL_ACTION_AUTHORITY = "NONE"
 
 
@@ -146,6 +147,81 @@ class WebOperatorError(ValueError):
     pass
 
 
+class WebOperatorTimeout(WebOperatorError):
+    def __init__(self, receipt):
+        super().__init__("OPERATOR_TIMEOUT")
+        self.receipt = receipt
+
+
+
+class WebOperatorInterrupted(KeyboardInterrupt):
+    """Interrupt control flow while retaining one public command observation."""
+    def __init__(self, receipt):
+        super().__init__("CLI_WAIT_INTERRUPTED")
+        self.receipt = receipt
+
+
+def _client_wait_observation(value, command):
+    """Keep exact native outcome facts, without page/input or grant bodies."""
+    if (not isinstance(value, dict) or value.get("schema") != SCHEMA_RECEIPT
+            or value.get("command_id") != command["command_id"]
+            or value.get("action") not in ("", command["action"])
+            or value.get("state") not in {"QUEUED", "RECEIVED", "UNCERTAIN", "COMPLETED", "UNKNOWN"}
+            or value.get("transport_state") not in {"PENDING", "CLAIMED", "COMPLETED", "EXPIRED", "CANCELLED", "REJECTED", "INTERRUPTED", "UNKNOWN"}
+            or any(type(value.get(key)) is not bool for key in
+                ("found", "terminal", "completion_uncertain", "page_observation_required", "observations_available"))
+            or value.get("automatic_replay") is not False
+            or value.get("ok") is not None and type(value["ok"]) is not bool
+            or not isinstance(value.get("reason_code"), str)
+            or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}", value["reason_code"])):
+        return None
+    fields = ("schema", "command_id", "found", "state", "transport_state", "terminal", "action", "ok",
+        "reason_code", "completion_uncertain", "page_observation_required", "automatic_replay", "observations_available")
+    observed = {key: value[key] for key in fields}
+    observed.update(_permission_facts(value))
+    result = value.get("result")
+    observed["result"] = None
+    if result is not None:
+        if (not isinstance(result, dict) or result.get("schema") != SCHEMA_RESULT
+                or result.get("command_id") != command["command_id"]
+                or any(result.get(key) != value[key] for key in
+                    ("action", "ok", "reason_code", "completion_uncertain", "transport_state"))
+                or type(result.get("ok")) is not bool
+                or type(result.get("completion_uncertain")) is not bool
+                or result.get("risk_class") not in {"GREEN", "YELLOW", "RED"}
+                or _permission_facts(result) != _permission_facts(value)):
+            return None
+        observed["result"] = {key: result[key] for key in
+            ("schema", "command_id", "action", "ok", "reason_code", "risk_class", "completion_uncertain", "transport_state")}
+        observed["result"].update(_permission_facts(result))
+    return observed
+
+
+def _client_wait_interrupted(command):
+    observation = None
+    try:
+        # Only this optional interruption read uses the capture interlock.
+        # Normal WEB publication, completion and timeout behavior is unchanged.
+        from backend import sensitive_ui_guard
+        token = sensitive_ui_guard.capture_token()
+        native = command_receipt(command["command_id"], include_result=True)
+        observation = _client_wait_observation(native, command)
+        sensitive_ui_guard.require_capture_allowed(token)
+    except (Exception, KeyboardInterrupt):
+        observation = None
+    definite = (observation is not None and observation["found"] is True
+                and observation["action"] == command["action"]
+                and observation["terminal"] is True and observation["state"] == "COMPLETED"
+                and observation["transport_state"] not in {"PENDING", "CLAIMED", "UNKNOWN"}
+                and observation["completion_uncertain"] is False)
+    return {"schema": "gg.web-client-wait.v1", "status": "INTERRUPTED",
+        "reason_code": "CLI_WAIT_INTERRUPTED", "command_id": command["command_id"],
+        "completion_uncertain": not definite, "additional_cancel_requested": False,
+        "automatic_replay": False, "action_authority": "NONE",
+        "observation_state": "OBSERVED" if observation is not None else "UNKNOWN",
+        "observation": observation}
+
+
 def _validate_task_scoped_authorization(
     value: Any,
 ) -> dict[str, Any] | None:
@@ -253,11 +329,11 @@ def _history_locked():
     return rows[-63:] if isinstance(rows, list) else []
 
 
-def _receipt_locked(command_id, state=None):
+def _receipt_locked(command_id, state=None, *, outcome=None):
     """Permanent consumed IDs, separate from the bounded display history.
 
-    Only an opaque command ID and state are retained, never command text or
-    authorization. Trimming visible history cannot make an effect replayable.
+    Retain an opaque ID, state and bounded outcome facts, never command text,
+    page contents or authorization. History eviction cannot enable replay.
     """
     path = ROOT / RECEIPTS_NAME
     if is_link(path):
@@ -265,14 +341,63 @@ def _receipt_locked(command_id, state=None):
     if not path.exists():
         fd = secure_open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600)
         os.close(fd)
-    with closing(sqlite3.connect(path, timeout=1.0)) as db:
-        db.execute("CREATE TABLE IF NOT EXISTS consumed(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)")
-        previous = db.execute("SELECT state FROM consumed WHERE command_id=?", (command_id,)).fetchone()
-        if state is not None:
-            db.execute("INSERT INTO consumed VALUES(?,?) ON CONFLICT(command_id) DO UPDATE SET state=excluded.state",
-                       (command_id, state))
-        db.commit()
-        return previous[0] if previous else None
+    try:
+        with closing(sqlite3.connect(path, timeout=1.0)) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS consumed(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)")
+            # Keep the original two-column tombstone table compatible with an
+            # older client which is already waiting on this runtime directory.
+            db.execute("CREATE TABLE IF NOT EXISTS outcomes(command_id TEXT PRIMARY KEY,payload TEXT NOT NULL)")
+            previous = db.execute("SELECT state FROM consumed WHERE command_id=?", (command_id,)).fetchone()
+            if state is not None:
+                db.execute("INSERT INTO consumed VALUES(?,?) ON CONFLICT(command_id) DO UPDATE SET state=excluded.state",
+                           (command_id, state))
+                if outcome is not None:
+                    db.execute("INSERT INTO outcomes VALUES(?,?) ON CONFLICT(command_id) DO UPDATE SET payload=excluded.payload",
+                               (command_id, json.dumps(outcome)))
+            db.commit()
+            return previous[0] if previous else None
+    except sqlite3.Error as exc:
+        raise WebOperatorError("RECEIPT_STORAGE_UNAVAILABLE") from exc
+
+
+def _stored_outcome_locked(command_id):
+    _receipt_locked(command_id)
+    try:
+        with closing(sqlite3.connect(ROOT / RECEIPTS_NAME, timeout=1.0)) as db:
+            row = db.execute("SELECT c.state,o.payload FROM consumed c LEFT JOIN outcomes o USING(command_id) WHERE c.command_id=?", (command_id,)).fetchone()
+    except sqlite3.Error as exc:
+        raise WebOperatorError("RECEIPT_STORAGE_UNAVAILABLE") from exc
+    if row is None:
+        return None, None
+    try:
+        value = json.loads(row[1]) if row[1] else None
+    except (ValueError, TypeError):
+        value = None
+    return row[0], value if isinstance(value, dict) else None
+
+
+def _permission_facts(value):
+    """Keep only public evidence; this snapshot cannot authorize an action."""
+    names = ('action_authority', 'general_action_authority', 'scope_authority')
+    values = tuple(value.get(name) for name in names)
+    scoped = (task_scoped_action_grant.ACTION_AUTHORITY,
+              task_scoped_action_grant.GENERAL_ACTION_AUTHORITY,
+              task_scoped_action_grant.SCOPE_AUTHORITY)
+    known = (all(type(item) is str for item in values)
+             and values in (('NONE', 'NONE', 'NONE'), scoped)
+             and value.get('permission_evidence', 'RECORDED') == 'RECORDED')
+    return dict(zip(names, values if known else ('UNKNOWN',) * 3),
+                permission_evidence='RECORDED' if known else 'UNKNOWN')
+
+
+def _outcome_facts(command, result, state):
+    uncertain = result.get("completion_uncertain") is not False
+    return {"action": str(command.get("action") or "")[:20],
+            "risk_class": str(command.get("risk_class") or "GREEN")[:10],
+            "ok": result.get("ok") is True and not uncertain,
+            "reason_code": str(result.get("reason_code") or "FAIL")[:80],
+            "completion_uncertain": uncertain,
+            "transport_state": state, **_permission_facts(command)}
 
 
 def _command_record_locked(name):
@@ -303,17 +428,33 @@ def _terminal_locked(command, state, reason, *, notify=False, result=None):
         # A crash may have occurred between recording the tombstone and
         # publishing the result. Complete cleanup without replaying the effect.
         stored = _read_record(ROOT / RESULT_NAME)
-        if not isinstance(stored, dict) or stored.get("command_id") != command_id:
+        _, facts = _stored_outcome_locked(command_id)
+        facts = _outcome_facts(facts, facts, previous_state) if facts is not None else {}
+        if (not isinstance(stored, dict) or stored.get("command_id") != command_id
+                or not facts or stored.get("transport_state") != previous_state
+                or type(stored.get("completion_uncertain")) is not bool
+                or _outcome_facts(stored, stored, previous_state) != facts):
             _replace_record(ROOT / RESULT_NAME, {
-                **make_result(command, ok=False, reason_code="OPERATOR_INTERRUPTED"),
-                "transport_state": "INTERRUPTED"})
+                **make_result(command, ok=facts.get("ok") is True,
+                    reason_code=str(facts.get("reason_code") or "OPERATOR_INTERRUPTED"),
+                    completion_uncertain=facts.get("completion_uncertain", previous_state != "REJECTED"
+                        and command.get("action") not in {"SNAPSHOT", "WAIT", "MOVE"}) is True),
+                **_permission_facts(facts),
+                "transport_state": previous_state, "observations_available": False})
         for name in (COMMAND_NAME, ACTIVE_NAME):
             path = ROOT / name
             record = _read_record(path)
             if isinstance(record, dict) and record.get("command_id") == command_id:
                 path.unlink(missing_ok=True)
         return False
-    _receipt_locked(command_id, state)
+    active = _read_record(ROOT / ACTIVE_NAME)
+    uncertain = ((isinstance(active, dict) and active.get("command_id") == command_id
+                  or previous_state == "CLAIMED")
+                 and command.get("action") not in {"SNAPSHOT", "WAIT", "MOVE"})
+    value = result if result is not None else make_result(command, ok=False, reason_code=reason,
+                                                         completion_uncertain=uncertain)
+    value = {**value, "transport_state": state}
+    _receipt_locked(command_id, state, outcome=_outcome_facts(command, value, state))
     rows.append({"command_id": command_id, "state": state, "finished_at": time.time()})
     # Persist the tombstone before publishing completion or clearing a claim.
     # Recovery never runs a command whose completion was already recorded.
@@ -324,12 +465,6 @@ def _terminal_locked(command, state, reason, *, notify=False, result=None):
             notices = []
         notices.append({"command_id": command_id, "reason": reason})
         _replace_record(ROOT / CANCEL_NAME, notices[-64:])
-    active = _read_record(ROOT / ACTIVE_NAME)
-    uncertain = (isinstance(active, dict) and active.get("command_id") == command_id
-                 and command.get("action") not in {"SNAPSHOT", "WAIT", "MOVE"})
-    value = result if result is not None else make_result(command, ok=False, reason_code=reason,
-                                                         completion_uncertain=uncertain)
-    value = {**value, "transport_state": state}
     _replace_record(ROOT / RESULT_NAME, value)
     for name in (COMMAND_NAME, ACTIVE_NAME):
         path = ROOT / name
@@ -366,6 +501,81 @@ def cancel(command_id: str, reason: str = "OPERATOR_CANCELLED") -> bool:
             if isinstance(raw, dict) and raw.get("command_id") == command_id:
                 return _terminal_locked(validate_command(raw), "CANCELLED", reason, notify=True)
     return False
+
+
+def command_receipt(command_id: str | None = None, *, include_result: bool = False) -> dict[str, Any]:
+    """Follow an existing command; this never queues or replays an effect.
+
+    A receipt preserves outcome facts after result.json is replaced. Page
+    observations are returned only while that exact result is still present.
+    A separately authorized retry requires a fresh page observation; an
+    uncertain completion stays uncertain. A rejected document guard proves only
+    the rejected event did not run, never that earlier events were undone.
+    """
+    if command_id is not None and (not isinstance(command_id, str)
+            or not command_id.startswith("webop-") or not _SHA_LIKE.fullmatch(command_id)):
+        raise WebOperatorError("COMMAND_ID_INVALID")
+    with _transport_lock():
+        _expire_locked()
+        active = _command_record_locked(ACTIVE_NAME)
+        pending = _command_record_locked(COMMAND_NAME)
+        result = _read_record(ROOT / RESULT_NAME)
+        if command_id is None:
+            latest = next((row for row in (active, pending, result) if isinstance(row, dict) and row.get("command_id")), None)
+            if latest is None:
+                rows = _history_locked()
+                latest = rows[-1] if rows else {}
+            command_id = str(latest.get("command_id") or "")
+        state, facts = _stored_outcome_locked(command_id) if command_id else (None, None)
+        current = next((row for row in (active, pending) if isinstance(row, dict)
+                        and row.get("command_id") == command_id), None)
+        matching = result if isinstance(result, dict) and result.get("command_id") == command_id else None
+        if state not in (None, "CLAIMED") and facts is not None:
+            facts = _outcome_facts(facts, facts, state)
+        if matching is not None:
+            # result.json is only an observation cache. Even a matching ID
+            # cannot override the terminal facts committed with the tombstone.
+            if (state in (None, "CLAIMED") or facts is None
+                    or matching.get("transport_state") != state
+                    or type(matching.get("completion_uncertain")) is not bool
+                    or _outcome_facts(matching, matching, state) != facts):
+                matching = None
+            else:
+                matching = {**matching, **facts}
+        if current is not None and state in (None, "CLAIMED"):
+            received = current is active
+            phase = "RECEIVED" if received else "QUEUED"
+            uncertain = received and current.get("action") not in {"SNAPSHOT", "WAIT", "MOVE"}
+            facts = {"action": current.get("action"), "risk_class": current.get("risk_class"),
+                     "ok": None, "reason_code": "OPERATOR_" + phase, "completion_uncertain": uncertain, **_permission_facts(_authority_fields(current))}
+            state = "CLAIMED" if received else "PENDING"
+            terminal = False
+        elif state is not None:
+            facts = facts or {}
+            uncertain = facts.get("completion_uncertain", state != "REJECTED") is not False
+            if state == "CLAIMED":
+                uncertain = True
+                facts = {**facts, "ok": False, "reason_code": "OPERATOR_INTERRUPTED"}
+            phase = "UNCERTAIN" if uncertain else "COMPLETED"
+            terminal = True
+        else:
+            facts = {"reason_code": "RECEIPT_NOT_FOUND"}
+            uncertain, phase, terminal = True, "UNKNOWN", False
+        value = {"schema": SCHEMA_RECEIPT, "command_id": command_id, "found": state is not None,
+                 "state": phase, "transport_state": state or "UNKNOWN", "terminal": terminal,
+                 "action": str(facts.get("action") or "")[:20],
+                 "ok": facts.get("ok") if not uncertain else False,
+                 "reason_code": str(facts.get("reason_code") or "OPERATOR_INTERRUPTED")[:80],
+                 "completion_uncertain": bool(uncertain), "page_observation_required": bool(uncertain
+                    or terminal and facts.get("ok") is not True),
+                 "automatic_replay": False, "observations_available": matching is not None
+                    and matching.get("observations_available") is not False}
+        value.update(_permission_facts(facts))
+        if include_result:
+            # Authorization cannot become a reusable grant through a lookup.
+            value["result"] = ({**matching, "task_scoped_authorization": None}
+                               if matching is not None else None)
+        return value
 
 
 def _host(url: str) -> str:
@@ -540,10 +750,11 @@ def make_result(
     completion_uncertain: bool = False,
 ) -> dict[str, Any]:
     authority = _authority_fields(command)
+    uncertain = completion_uncertain is not False
     return {
         "schema": SCHEMA_RESULT,
         "command_id": command.get("command_id"),
-        "ok": bool(ok),
+        "ok": bool(ok) and not uncertain,
         "reason_code": str(reason_code),
         "risk_class": command.get("risk_class") or "GREEN",
         "action": command.get("action"),
@@ -556,7 +767,7 @@ def make_result(
         **authority,
         "visible_web_tab": True,
         "visible_cursor": True,
-        "completion_uncertain": bool(completion_uncertain),
+        "completion_uncertain": uncertain,
     }
 
 
@@ -584,7 +795,8 @@ def take_command(*, owner: str | None = None) -> dict[str, Any] | None:
         if not command["expires_at"]:
             command["expires_at"] = time.time() + 120
         claimed = {**command, "transport_state": "CLAIMED", "transport_owner": owner}
-        _receipt_locked(command["command_id"], "CLAIMED")
+        _receipt_locked(command["command_id"], "CLAIMED", outcome=_outcome_facts(command,
+            {"reason_code": "OPERATOR_RECEIVED", "completion_uncertain": command["action"] not in {"SNAPSHOT", "WAIT", "MOVE"}}, "CLAIMED"))
         _replace_record(ROOT / ACTIVE_NAME, claimed)
         path.unlink(missing_ok=True)
         return command
@@ -607,7 +819,7 @@ def write_result(result: dict[str, Any]) -> bool:
             text=str(result.get("text") or ""),
             links=result.get("links") if isinstance(result.get("links"), list) else [],
             image=str(result.get("image") or "")[:4096],
-            completion_uncertain=result.get("completion_uncertain") is True)
+            completion_uncertain=result.get("completion_uncertain") is not False)
         return _terminal_locked(command, "COMPLETED", safe["reason_code"], result=safe)
 
 
@@ -618,28 +830,38 @@ def submit(command: dict[str, Any], *, timeout: float = 25.0) -> dict[str, Any]:
     validated["expires_at"] = time.time() + timeout
     command_path = ROOT / COMMAND_NAME
     result_path = ROOT / RESULT_NAME
-    with _transport_lock():
-        _expire_locked()
-        if command_path.exists() or (ROOT / ACTIVE_NAME).exists():
-            raise WebOperatorError("OPERATOR_BUSY")
-        if _receipt_locked(validated["command_id"]):
-            raise WebOperatorError("COMMAND_ALREADY_FINISHED")
-        result_path.unlink(missing_ok=True)
-        _replace_record(command_path, {**validated, "transport_state": "PENDING"})
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if result_path.is_file():
+    try:
+        with _transport_lock():
+            _expire_locked()
+            if command_path.exists() or (ROOT / ACTIVE_NAME).exists():
+                raise WebOperatorError("OPERATOR_BUSY")
+            if _receipt_locked(validated["command_id"]):
+                raise WebOperatorError("COMMAND_ALREADY_FINISHED")
+            result_path.unlink(missing_ok=True)
+            _replace_record(command_path, {**validated, "transport_state": "PENDING"})
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             try:
-                value = json.loads(result_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                time.sleep(0.05)
-                continue
-            if value.get("command_id") == validated["command_id"]:
-                return value
-        time.sleep(0.05)
-    with _transport_lock():
-        _expire_locked()
-    raise WebOperatorError("OPERATOR_TIMEOUT")
+                receipt = command_receipt(validated["command_id"], include_result=True)
+            except (OSError, WebOperatorError):
+                receipt = None
+            if receipt is not None and receipt["terminal"]:
+                return receipt["result"] if receipt.get("result") is not None else receipt
+            time.sleep(0.05)
+        try:
+            with _transport_lock():
+                _expire_locked()
+            receipt = command_receipt(validated["command_id"], include_result=True)
+        except (OSError, WebOperatorError):
+            # Even a failed receipt read must retain the submitted identity. A
+            # missing acknowledgement is never permission to submit it again.
+            receipt = {"schema": SCHEMA_RECEIPT, "command_id": validated["command_id"],
+                       "state": "UNKNOWN", "ok": False, "terminal": False,
+                       "reason_code": "RECEIPT_UNAVAILABLE", "completion_uncertain": True,
+                       "page_observation_required": True, "automatic_replay": False}
+        raise WebOperatorTimeout(receipt)
+    except (KeyboardInterrupt, EOFError):
+        raise WebOperatorInterrupted(_client_wait_interrupted(validated)) from None
 
 
 def open_url(url: str, *, timeout: float = 40.0) -> dict[str, Any]:
@@ -761,7 +983,7 @@ def select_option(
 
 def _print_result(value: dict[str, Any]) -> int:
     sys.stdout.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
-    return 0 if value.get("ok") else 2
+    return 0 if value.get("ok") and not value.get("completion_uncertain") else 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -779,6 +1001,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Seconds to wait for the visible pane (default per action).",
     )
     sub = parser.add_subparsers(dest="action", required=True)
+    for name in ("status", "result"):
+        lookup = sub.add_parser(name, help="Follow the same receipt without resending; default: latest command")
+        lookup.add_argument("command_id", nargs="?")
     p_open = sub.add_parser("open", help="OPEN url in the WEB tab")
     p_open.add_argument("url")
     sub.add_parser("snapshot", help="SNAPSHOT the visible page")
@@ -818,7 +1043,12 @@ def main(argv: list[str] | None = None) -> int:
     timeout = args.timeout
     action = str(args.action)
     try:
-        if action == "open":
+        if action in {"status", "result"}:
+            result = command_receipt(args.command_id, include_result=action == "result")
+            if action == "status":
+                sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+                return 0 if result["found"] else 2
+        elif action == "open":
             result = open_url(args.url, timeout=timeout or 40.0)
         elif action == "snapshot":
             result = snapshot(timeout=timeout or 25.0)
@@ -878,6 +1108,11 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             raise WebOperatorError("ACTION_INVALID")
+    except WebOperatorInterrupted as exc:
+        _print_result(exc.receipt)
+        return 130
+    except WebOperatorTimeout as exc:
+        return _print_result(exc.receipt)
     except WebOperatorError as exc:
         sys.stderr.write("WEB_OPERATOR " + str(exc) + "\n")
         return 1

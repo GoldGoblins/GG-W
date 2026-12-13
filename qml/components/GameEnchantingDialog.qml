@@ -11,7 +11,7 @@ Dialog {
     objectName:"gameEnchantingDialog"
     parent:game
     visible:cursor.active===true && (cursor.stage==="BIND" || cursor.stage==="REPLACE")
-    modal:true;focus:true;closePolicy:Popup.NoAutoClose
+    modal:true; dim: false;focus:true;closePolicy:Popup.NoAutoClose
     width:Math.min(440,game.width-24);height:Math.min(240,game.height-24)
     x:(game.width-width)/2;y:(game.height-height)/2
     title:cursor.stage==="BIND" ? "Bind föremålet med enchanting?" : "Ersätt föremålets enchant?"

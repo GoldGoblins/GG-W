@@ -127,6 +127,7 @@
       "/status",
       "/tasks",
       "/inspect",
+      "/criteria",
       "/stop",
       "/logs",
       "/diff",

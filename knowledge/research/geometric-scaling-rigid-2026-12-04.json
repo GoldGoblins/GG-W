@@ -1,0 +1,1225 @@
+{
+  "status": "PASS",
+  "schema": "gg.rigid-group.operator-scaling.v1",
+  "runtime": {
+    "node": "v24.20.0",
+    "v8": "13.6.233.17-node.53",
+    "platform": "win32",
+    "architecture": "x64"
+  },
+  "counts": [
+    1024,
+    8192,
+    65536,
+    262144,
+    1048576
+  ],
+  "rows": [
+    {
+      "count": 1024,
+      "clouds": 9,
+      "workload": "fixed-input-moving-poses",
+      "repeats": 13,
+      "warmups": 3,
+      "uniqueMovingPoses": 16,
+      "fullOutputsPerCall": 1024,
+      "generic": {
+        "samples": 13,
+        "medianMs": 0.01670000000000016,
+        "minMs": 0.014200000000002433,
+        "maxMs": 0.38510000000000133
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 0.00840000000000174,
+        "minMs": 0.006099999999996442,
+        "maxMs": 0.10470000000000113
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 0.00730000000000075,
+        "minMs": 0.006399999999999295,
+        "maxMs": 0.24800000000000466
+      },
+      "geometryBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.0002999999999957481,
+        "minMs": 0.00019999999999953388,
+        "maxMs": 0.0016999999999995907
+      },
+      "conventionalBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.00019999999999953388,
+        "minMs": 0.00010000000000331966,
+        "maxMs": 0.002600000000001046
+      },
+      "fixedInputGeometryPrecompute": {
+        "samples": 13,
+        "medianMs": 0.029699999999998283,
+        "minMs": 0.021599999999999397,
+        "maxMs": 0.21770000000000067
+      },
+      "fixedInputConventionalPrecompute": {
+        "samples": 13,
+        "medianMs": 0.029800000000001603,
+        "minMs": 0.007900000000006457,
+        "maxMs": 0.37579999999999814
+      },
+      "commonPoseGeneration": {
+        "samples": 13,
+        "medianMs": 0.014400000000001967,
+        "minMs": 0.007500000000000284,
+        "maxMs": 0.09660000000000224
+      },
+      "commonInputPreparation": {
+        "samples": 13,
+        "medianMs": 0.0004000000000061732,
+        "minMs": 9.999999999621423e-05,
+        "maxMs": 0.0015000000000000568
+      },
+      "geometrySpeedupVsGeneric": 1.9880952380948453,
+      "geometrySpeedupVsGrouped": 0.8690476190475284,
+      "breakEvenPoseCallsFixedInput": 4,
+      "error": {
+        "maxAbsolute": 1.1368683772161603e-13,
+        "maxScaled": 7.517066024915858e-14,
+        "maxRelativeForReferenceAbove1eMinus10": 8.390172031146485e-12,
+        "maxReferenceMagnitude": 63.41758003711154,
+        "absTolerance": 1.1024e-09,
+        "relTolerance": 2e-11,
+        "comparedOutputs": 32768
+      },
+      "memory": {
+        "retainedModelWorldAllThreeOutputsAndTwoCachesBytes": 82536,
+        "maximumArrayPayloadBytes": 134217728,
+        "baseLocalAndInputBytes": 32768,
+        "genericWorldBytes": 24576,
+        "fullOutputBytesPerPath": 8192,
+        "cacheBytesPerPath": 288,
+        "poseBytes": 864,
+        "maximumReturnedMomentBytesForThreePaths": 72,
+        "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 83472
+      },
+      "processBefore": {
+        "rss": 41111552,
+        "heapUsed": 5020168,
+        "arrayBuffers": 227527
+      },
+      "processAfter": {
+        "rss": 44789760,
+        "heapUsed": 5533816,
+        "arrayBuffers": 232423
+      },
+      "derivedCapacity": {
+        "positions": 1024,
+        "operatorRankAtMost": 3,
+        "derivedMatrixElements": 1048576,
+        "hypotheticalDenseFloat64Bytes": 8388608,
+        "denseMatrixMaterialized": false,
+        "calculatedSingleGenericPathTypedBytes": 66464,
+        "calculatedSingleGroupedPathTypedBytes": 42176,
+        "singlePathBytesScope": "Local coordinates, input, one output, group boundaries, current pose, returned moment, plus either generic world factors or one grouped cache; calculated from this fixture, not a separate process peak."
+      }
+    },
+    {
+      "count": 1024,
+      "clouds": 9,
+      "workload": "fresh-input-moving-poses",
+      "repeats": 13,
+      "warmups": 3,
+      "uniqueMovingPoses": 16,
+      "fullOutputsPerCall": 1024,
+      "generic": {
+        "samples": 13,
+        "medianMs": 0.014699999999997715,
+        "minMs": 0.014200000000002433,
+        "maxMs": 0.03719999999999857
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 0.01180000000000092,
+        "minMs": 0.010500000000000398,
+        "maxMs": 0.12530000000000285
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 0.011099999999999,
+        "minMs": 0.010399999999997078,
+        "maxMs": 0.030999999999998806
+      },
+      "geometryBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.005099999999998772,
+        "minMs": 0.004400000000003956,
+        "maxMs": 0.013300000000000978
+      },
+      "conventionalBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.004699999999999704,
+        "minMs": 0.004200000000004422,
+        "maxMs": 0.02449999999999619
+      },
+      "fixedInputGeometryPrecompute": {
+        "samples": 13,
+        "medianMs": 0.029699999999998283,
+        "minMs": 0.021599999999999397,
+        "maxMs": 0.21770000000000067
+      },
+      "fixedInputConventionalPrecompute": {
+        "samples": 13,
+        "medianMs": 0.029800000000001603,
+        "minMs": 0.007900000000006457,
+        "maxMs": 0.37579999999999814
+      },
+      "commonPoseGeneration": {
+        "samples": 13,
+        "medianMs": 0.007999999999995566,
+        "minMs": 0.00730000000000075,
+        "maxMs": 0.13419999999999987
+      },
+      "commonInputPreparation": {
+        "samples": 13,
+        "medianMs": 0.01740000000000208,
+        "minMs": 0.016399999999997306,
+        "maxMs": 0.05740000000000123
+      },
+      "geometrySpeedupVsGeneric": 1.245762711864116,
+      "geometrySpeedupVsGrouped": 0.9406779661015368,
+      "breakEvenPoseCallsFixedInput": null,
+      "error": {
+        "maxAbsolute": 2.5579538487363607e-13,
+        "maxScaled": 8.465339572865224e-14,
+        "maxRelativeForReferenceAbove1eMinus10": 1.796929768652698e-11,
+        "maxReferenceMagnitude": 171.1258319673684,
+        "absTolerance": 1.1024e-09,
+        "relTolerance": 2e-11,
+        "comparedOutputs": 32768
+      },
+      "memory": {
+        "retainedModelWorldAllThreeOutputsAndTwoCachesBytes": 82536,
+        "maximumArrayPayloadBytes": 134217728,
+        "baseLocalAndInputBytes": 32768,
+        "genericWorldBytes": 24576,
+        "fullOutputBytesPerPath": 8192,
+        "cacheBytesPerPath": 288,
+        "poseBytes": 864,
+        "maximumReturnedMomentBytesForThreePaths": 72,
+        "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 84048
+      },
+      "processBefore": {
+        "rss": 41111552,
+        "heapUsed": 5020168,
+        "arrayBuffers": 227527
+      },
+      "processAfter": {
+        "rss": 45674496,
+        "heapUsed": 5976944,
+        "arrayBuffers": 245095
+      },
+      "derivedCapacity": {
+        "positions": 1024,
+        "operatorRankAtMost": 3,
+        "derivedMatrixElements": 1048576,
+        "hypotheticalDenseFloat64Bytes": 8388608,
+        "denseMatrixMaterialized": false,
+        "calculatedSingleGenericPathTypedBytes": 66464,
+        "calculatedSingleGroupedPathTypedBytes": 42176,
+        "singlePathBytesScope": "Local coordinates, input, one output, group boundaries, current pose, returned moment, plus either generic world factors or one grouped cache; calculated from this fixture, not a separate process peak."
+      }
+    },
+    {
+      "count": 8192,
+      "clouds": 9,
+      "workload": "fixed-input-moving-poses",
+      "repeats": 13,
+      "warmups": 3,
+      "uniqueMovingPoses": 16,
+      "fullOutputsPerCall": 8192,
+      "generic": {
+        "samples": 13,
+        "medianMs": 0.09380000000000166,
+        "minMs": 0.09270000000000067,
+        "maxMs": 0.13299999999999557
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 0.026899999999997704,
+        "minMs": 0.026000000000003354,
+        "maxMs": 0.04279999999999973
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 0.027100000000004343,
+        "minMs": 0.026299999999999102,
+        "maxMs": 0.0549000000000035
+      },
+      "geometryBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.00010000000000331966,
+        "minMs": 9.99999999891088e-05,
+        "maxMs": 0.00030000000000995897
+      },
+      "conventionalBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.00019999999999242846,
+        "minMs": 9.99999999891088e-05,
+        "maxMs": 0.0018999999999991246
+      },
+      "fixedInputGeometryPrecompute": {
+        "samples": 13,
+        "medianMs": 0.02410000000000423,
+        "minMs": 0.02389999999999759,
+        "maxMs": 0.056699999999999307
+      },
+      "fixedInputConventionalPrecompute": {
+        "samples": 13,
+        "medianMs": 0.024399999999999977,
+        "minMs": 0.023900000000004695,
+        "maxMs": 0.06450000000000244
+      },
+      "commonPoseGeneration": {
+        "samples": 13,
+        "medianMs": 0.008699999999990382,
+        "minMs": 0.007699999999999818,
+        "maxMs": 0.01310000000000855
+      },
+      "commonInputPreparation": {
+        "samples": 13,
+        "medianMs": 0.00019999999999953388,
+        "minMs": 9.99999999891088e-05,
+        "maxMs": 0.00030000000000285354
+      },
+      "geometrySpeedupVsGeneric": 3.4869888475840023,
+      "geometrySpeedupVsGrouped": 1.0074349442381656,
+      "breakEvenPoseCallsFixedInput": 1,
+      "error": {
+        "maxAbsolute": 8.171241461241152e-13,
+        "maxScaled": 4.210495272966628e-13,
+        "maxRelativeForReferenceAbove1eMinus10": 5.959383283419541e-10,
+        "maxReferenceMagnitude": 55.641647776805726,
+        "absTolerance": 1.8192e-09,
+        "relTolerance": 2e-11,
+        "comparedOutputs": 262144
+      },
+      "memory": {
+        "retainedModelWorldAllThreeOutputsAndTwoCachesBytes": 655976,
+        "maximumArrayPayloadBytes": 134217728,
+        "baseLocalAndInputBytes": 262144,
+        "genericWorldBytes": 196608,
+        "fullOutputBytesPerPath": 65536,
+        "cacheBytesPerPath": 288,
+        "poseBytes": 864,
+        "maximumReturnedMomentBytesForThreePaths": 72,
+        "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 656912
+      },
+      "processBefore": {
+        "rss": 48807936,
+        "heapUsed": 5857240,
+        "arrayBuffers": 886059
+      },
+      "processAfter": {
+        "rss": 49864704,
+        "heapUsed": 5596968,
+        "arrayBuffers": 899019
+      },
+      "derivedCapacity": {
+        "positions": 8192,
+        "operatorRankAtMost": 3,
+        "derivedMatrixElements": 67108864,
+        "hypotheticalDenseFloat64Bytes": 536870912,
+        "denseMatrixMaterialized": false,
+        "calculatedSingleGenericPathTypedBytes": 525216,
+        "calculatedSingleGroupedPathTypedBytes": 328896,
+        "singlePathBytesScope": "Local coordinates, input, one output, group boundaries, current pose, returned moment, plus either generic world factors or one grouped cache; calculated from this fixture, not a separate process peak."
+      }
+    },
+    {
+      "count": 8192,
+      "clouds": 9,
+      "workload": "fresh-input-moving-poses",
+      "repeats": 13,
+      "warmups": 3,
+      "uniqueMovingPoses": 16,
+      "fullOutputsPerCall": 8192,
+      "generic": {
+        "samples": 13,
+        "medianMs": 0.08160000000000878,
+        "minMs": 0.06680000000000064,
+        "maxMs": 0.12250000000000227
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 0.04449999999999932,
+        "minMs": 0.043099999999995475,
+        "maxMs": 0.07410000000000139
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 0.044899999999998386,
+        "minMs": 0.04279999999999973,
+        "maxMs": 0.06419999999999959
+      },
+      "geometryBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.01640000000000441,
+        "minMs": 0.015799999999998704,
+        "maxMs": 0.028300000000001546
+      },
+      "conventionalBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.017199999999988336,
+        "minMs": 0.015600000000006276,
+        "maxMs": 0.027200000000007662
+      },
+      "fixedInputGeometryPrecompute": {
+        "samples": 13,
+        "medianMs": 0.02410000000000423,
+        "minMs": 0.02389999999999759,
+        "maxMs": 0.056699999999999307
+      },
+      "fixedInputConventionalPrecompute": {
+        "samples": 13,
+        "medianMs": 0.024399999999999977,
+        "minMs": 0.023900000000004695,
+        "maxMs": 0.06450000000000244
+      },
+      "commonPoseGeneration": {
+        "samples": 13,
+        "medianMs": 0.008899999999997021,
+        "minMs": 0.005099999999998772,
+        "maxMs": 0.24219999999999686
+      },
+      "commonInputPreparation": {
+        "samples": 13,
+        "medianMs": 0.07510000000000616,
+        "minMs": 0.046800000000004616,
+        "maxMs": 0.24509999999999366
+      },
+      "geometrySpeedupVsGeneric": 1.8337078651687646,
+      "geometrySpeedupVsGrouped": 1.008988764044923,
+      "breakEvenPoseCallsFixedInput": null,
+      "error": {
+        "maxAbsolute": 1.666222715357435e-12,
+        "maxScaled": 1.2221512830474418e-12,
+        "maxRelativeForReferenceAbove1eMinus10": 3.250469394344984e-10,
+        "maxReferenceMagnitude": 429.99763130591737,
+        "absTolerance": 1.8192e-09,
+        "relTolerance": 2e-11,
+        "comparedOutputs": 262144
+      },
+      "memory": {
+        "retainedModelWorldAllThreeOutputsAndTwoCachesBytes": 655976,
+        "maximumArrayPayloadBytes": 134217728,
+        "baseLocalAndInputBytes": 262144,
+        "genericWorldBytes": 196608,
+        "fullOutputBytesPerPath": 65536,
+        "cacheBytesPerPath": 288,
+        "poseBytes": 864,
+        "maximumReturnedMomentBytesForThreePaths": 72,
+        "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 657488
+      },
+      "processBefore": {
+        "rss": 48807936,
+        "heapUsed": 5857240,
+        "arrayBuffers": 886059
+      },
+      "processAfter": {
+        "rss": 51347456,
+        "heapUsed": 5657088,
+        "arrayBuffers": 890955
+      },
+      "derivedCapacity": {
+        "positions": 8192,
+        "operatorRankAtMost": 3,
+        "derivedMatrixElements": 67108864,
+        "hypotheticalDenseFloat64Bytes": 536870912,
+        "denseMatrixMaterialized": false,
+        "calculatedSingleGenericPathTypedBytes": 525216,
+        "calculatedSingleGroupedPathTypedBytes": 328896,
+        "singlePathBytesScope": "Local coordinates, input, one output, group boundaries, current pose, returned moment, plus either generic world factors or one grouped cache; calculated from this fixture, not a separate process peak."
+      }
+    },
+    {
+      "count": 65536,
+      "clouds": 9,
+      "workload": "fixed-input-moving-poses",
+      "repeats": 13,
+      "warmups": 3,
+      "uniqueMovingPoses": 16,
+      "fullOutputsPerCall": 65536,
+      "generic": {
+        "samples": 13,
+        "medianMs": 0.5424000000000007,
+        "minMs": 0.5259999999999962,
+        "maxMs": 0.6000999999999976
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 0.12160000000000082,
+        "minMs": 0.11579999999999302,
+        "maxMs": 0.1618999999999886
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 0.1203000000000003,
+        "minMs": 0.11560000000000059,
+        "maxMs": 0.1483000000000061
+      },
+      "geometryBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.0002000000000066393,
+        "minMs": 9.99999999891088e-05,
+        "maxMs": 0.0007000000000090267
+      },
+      "conventionalBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.00019999999999242846,
+        "minMs": 0.00010000000000331966,
+        "maxMs": 0.00039999999999906777
+      },
+      "fixedInputGeometryPrecompute": {
+        "samples": 13,
+        "medianMs": 0.11180000000000234,
+        "minMs": 0.11140000000000327,
+        "maxMs": 0.11969999999999459
+      },
+      "fixedInputConventionalPrecompute": {
+        "samples": 13,
+        "medianMs": 0.1127999999999929,
+        "minMs": 0.11160000000000991,
+        "maxMs": 0.1600000000000108
+      },
+      "commonPoseGeneration": {
+        "samples": 13,
+        "medianMs": 0.00920000000000698,
+        "minMs": 0.003500000000002501,
+        "maxMs": 0.0502000000000038
+      },
+      "commonInputPreparation": {
+        "samples": 13,
+        "medianMs": 0.00030000000000995897,
+        "minMs": 0.00019999999999242846,
+        "maxMs": 0.001600000000010482
+      },
+      "geometrySpeedupVsGeneric": 4.4605263157894495,
+      "geometrySpeedupVsGrouped": 0.9893092105263116,
+      "breakEvenPoseCallsFixedInput": 1,
+      "error": {
+        "maxAbsolute": 1.1709744285326451e-11,
+        "maxScaled": 7.340494401386659e-12,
+        "maxRelativeForReferenceAbove1eMinus10": 1.8605915064817949e-09,
+        "maxReferenceMagnitude": 841.5018210831718,
+        "absTolerance": 7.553600000000001e-09,
+        "relTolerance": 2e-11,
+        "comparedOutputs": 2097152
+      },
+      "memory": {
+        "retainedModelWorldAllThreeOutputsAndTwoCachesBytes": 5243496,
+        "maximumArrayPayloadBytes": 134217728,
+        "baseLocalAndInputBytes": 2097152,
+        "genericWorldBytes": 1572864,
+        "fullOutputBytesPerPath": 524288,
+        "cacheBytesPerPath": 288,
+        "poseBytes": 864,
+        "maximumReturnedMomentBytesForThreePaths": 72,
+        "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 5244432
+      },
+      "processBefore": {
+        "rss": 51138560,
+        "heapUsed": 5222208,
+        "arrayBuffers": 6047019
+      },
+      "processAfter": {
+        "rss": 52809728,
+        "heapUsed": 5777264,
+        "arrayBuffers": 6060843
+      },
+      "derivedCapacity": {
+        "positions": 65536,
+        "operatorRankAtMost": 3,
+        "derivedMatrixElements": 4294967296,
+        "hypotheticalDenseFloat64Bytes": 34359738368,
+        "denseMatrixMaterialized": false,
+        "calculatedSingleGenericPathTypedBytes": 4195232,
+        "calculatedSingleGroupedPathTypedBytes": 2622656,
+        "singlePathBytesScope": "Local coordinates, input, one output, group boundaries, current pose, returned moment, plus either generic world factors or one grouped cache; calculated from this fixture, not a separate process peak."
+      }
+    },
+    {
+      "count": 65536,
+      "clouds": 9,
+      "workload": "fresh-input-moving-poses",
+      "repeats": 13,
+      "warmups": 3,
+      "uniqueMovingPoses": 16,
+      "fullOutputsPerCall": 65536,
+      "generic": {
+        "samples": 13,
+        "medianMs": 0.5579999999999927,
+        "minMs": 0.5297999999999945,
+        "maxMs": 1.2258999999999958
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 0.2505999999999915,
+        "minMs": 0.23299999999997567,
+        "maxMs": 0.4736999999999796
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 0.2711000000000183,
+        "minMs": 0.2306999999999988,
+        "maxMs": 0.8902999999999963
+      },
+      "geometryBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.133199999999988,
+        "minMs": 0.11760000000001014,
+        "maxMs": 0.25900000000001455
+      },
+      "conventionalBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.12949999999997885,
+        "minMs": 0.11459999999999582,
+        "maxMs": 0.45300000000000296
+      },
+      "fixedInputGeometryPrecompute": {
+        "samples": 13,
+        "medianMs": 0.11180000000000234,
+        "minMs": 0.11140000000000327,
+        "maxMs": 0.11969999999999459
+      },
+      "fixedInputConventionalPrecompute": {
+        "samples": 13,
+        "medianMs": 0.1127999999999929,
+        "minMs": 0.11160000000000991,
+        "maxMs": 0.1600000000000108
+      },
+      "commonPoseGeneration": {
+        "samples": 13,
+        "medianMs": 0.008299999999991314,
+        "minMs": 0.005599999999986949,
+        "maxMs": 0.02750000000000341
+      },
+      "commonInputPreparation": {
+        "samples": 13,
+        "medianMs": 0.5116000000000014,
+        "minMs": 0.38119999999997844,
+        "maxMs": 0.6436999999999955
+      },
+      "geometrySpeedupVsGeneric": 2.2266560255387535,
+      "geometrySpeedupVsGrouped": 1.0818036711892558,
+      "breakEvenPoseCallsFixedInput": null,
+      "error": {
+        "maxAbsolute": 1.3301360013429075e-11,
+        "maxScaled": 7.877657874371434e-12,
+        "maxRelativeForReferenceAbove1eMinus10": 4.052181825947981e-09,
+        "maxReferenceMagnitude": 1409.0252824047552,
+        "absTolerance": 7.553600000000001e-09,
+        "relTolerance": 2e-11,
+        "comparedOutputs": 2097152
+      },
+      "memory": {
+        "retainedModelWorldAllThreeOutputsAndTwoCachesBytes": 5243496,
+        "maximumArrayPayloadBytes": 134217728,
+        "baseLocalAndInputBytes": 2097152,
+        "genericWorldBytes": 1572864,
+        "fullOutputBytesPerPath": 524288,
+        "cacheBytesPerPath": 288,
+        "poseBytes": 864,
+        "maximumReturnedMomentBytesForThreePaths": 72,
+        "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 5245008
+      },
+      "processBefore": {
+        "rss": 51138560,
+        "heapUsed": 5222208,
+        "arrayBuffers": 6047019
+      },
+      "processAfter": {
+        "rss": 52809728,
+        "heapUsed": 5338424,
+        "arrayBuffers": 6046731
+      },
+      "derivedCapacity": {
+        "positions": 65536,
+        "operatorRankAtMost": 3,
+        "derivedMatrixElements": 4294967296,
+        "hypotheticalDenseFloat64Bytes": 34359738368,
+        "denseMatrixMaterialized": false,
+        "calculatedSingleGenericPathTypedBytes": 4195232,
+        "calculatedSingleGroupedPathTypedBytes": 2622656,
+        "singlePathBytesScope": "Local coordinates, input, one output, group boundaries, current pose, returned moment, plus either generic world factors or one grouped cache; calculated from this fixture, not a separate process peak."
+      }
+    },
+    {
+      "count": 262144,
+      "clouds": 9,
+      "workload": "fixed-input-moving-poses",
+      "repeats": 13,
+      "warmups": 3,
+      "uniqueMovingPoses": 16,
+      "fullOutputsPerCall": 262144,
+      "generic": {
+        "samples": 13,
+        "medianMs": 2.5328999999999837,
+        "minMs": 2.2845000000000084,
+        "maxMs": 3.085399999999993
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 0.7058000000000106,
+        "minMs": 0.5948999999999955,
+        "maxMs": 1.0871999999999957
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 0.6607999999999947,
+        "minMs": 0.5193000000000438,
+        "maxMs": 0.8628000000000213
+      },
+      "geometryBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.0006999999999948159,
+        "minMs": 9.999999997489795e-05,
+        "maxMs": 0.003599999999977399
+      },
+      "conventionalBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.0005999999999914962,
+        "minMs": 0.00010000000000331966,
+        "maxMs": 0.0012000000000114142
+      },
+      "fixedInputGeometryPrecompute": {
+        "samples": 13,
+        "medianMs": 0.551400000000001,
+        "minMs": 0.43129999999999313,
+        "maxMs": 0.7614999999999839
+      },
+      "fixedInputConventionalPrecompute": {
+        "samples": 13,
+        "medianMs": 0.4709000000000003,
+        "minMs": 0.4373999999999967,
+        "maxMs": 1.353999999999985
+      },
+      "commonPoseGeneration": {
+        "samples": 13,
+        "medianMs": 0.018899999999973716,
+        "minMs": 0.011900000000025557,
+        "maxMs": 0.022899999999992815
+      },
+      "commonInputPreparation": {
+        "samples": 13,
+        "medianMs": 0.0009000000000014552,
+        "minMs": 0.0006999999999948159,
+        "maxMs": 0.0013000000000147338
+      },
+      "geometrySpeedupVsGeneric": 3.5886936809293646,
+      "geometrySpeedupVsGrouped": 0.9362425616321688,
+      "breakEvenPoseCallsFixedInput": 1,
+      "error": {
+        "maxAbsolute": 2.0804691303055733e-11,
+        "maxScaled": 1.6557142031355735e-11,
+        "maxRelativeForReferenceAbove1eMinus10": 1.5267940655940603e-08,
+        "maxReferenceMagnitude": 932.9443179810448,
+        "absTolerance": 2.72144e-08,
+        "relTolerance": 2e-11,
+        "comparedOutputs": 8388608
+      },
+      "memory": {
+        "retainedModelWorldAllThreeOutputsAndTwoCachesBytes": 20972136,
+        "maximumArrayPayloadBytes": 134217728,
+        "baseLocalAndInputBytes": 8388608,
+        "genericWorldBytes": 6291456,
+        "fullOutputBytesPerPath": 2097152,
+        "cacheBytesPerPath": 288,
+        "poseBytes": 864,
+        "maximumReturnedMomentBytesForThreePaths": 72,
+        "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 20973072
+      },
+      "processBefore": {
+        "rss": 60649472,
+        "heapUsed": 5778424,
+        "arrayBuffers": 26363179
+      },
+      "processAfter": {
+        "rss": 73412608,
+        "heapUsed": 5144328,
+        "arrayBuffers": 26369227
+      },
+      "derivedCapacity": {
+        "positions": 262144,
+        "operatorRankAtMost": 3,
+        "derivedMatrixElements": 68719476736,
+        "hypotheticalDenseFloat64Bytes": 549755813888,
+        "denseMatrixMaterialized": false,
+        "calculatedSingleGenericPathTypedBytes": 16778144,
+        "calculatedSingleGroupedPathTypedBytes": 10486976,
+        "singlePathBytesScope": "Local coordinates, input, one output, group boundaries, current pose, returned moment, plus either generic world factors or one grouped cache; calculated from this fixture, not a separate process peak."
+      }
+    },
+    {
+      "count": 262144,
+      "clouds": 9,
+      "workload": "fresh-input-moving-poses",
+      "repeats": 13,
+      "warmups": 3,
+      "uniqueMovingPoses": 16,
+      "fullOutputsPerCall": 262144,
+      "generic": {
+        "samples": 13,
+        "medianMs": 2.4764999999999873,
+        "minMs": 2.2799999999999727,
+        "maxMs": 3.1468000000000416
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 1.2214999999999918,
+        "minMs": 1.1263999999999896,
+        "maxMs": 1.913499999999999
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 1.1824999999999477,
+        "minMs": 0.9467999999999961,
+        "maxMs": 1.625099999999975
+      },
+      "geometryBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.6988000000000056,
+        "minMs": 0.554300000000012,
+        "maxMs": 1.192799999999977
+      },
+      "conventionalBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.612199999999973,
+        "minMs": 0.48619999999999663,
+        "maxMs": 0.8414999999999964
+      },
+      "fixedInputGeometryPrecompute": {
+        "samples": 13,
+        "medianMs": 0.551400000000001,
+        "minMs": 0.43129999999999313,
+        "maxMs": 0.7614999999999839
+      },
+      "fixedInputConventionalPrecompute": {
+        "samples": 13,
+        "medianMs": 0.4709000000000003,
+        "minMs": 0.4373999999999967,
+        "maxMs": 1.353999999999985
+      },
+      "commonPoseGeneration": {
+        "samples": 13,
+        "medianMs": 0.017600000000015825,
+        "minMs": 0.010500000000035925,
+        "maxMs": 0.06589999999999918
+      },
+      "commonInputPreparation": {
+        "samples": 13,
+        "medianMs": 1.7513999999999896,
+        "minMs": 1.6859000000000037,
+        "maxMs": 2.2414000000000556
+      },
+      "geometrySpeedupVsGeneric": 2.0274252967662743,
+      "geometrySpeedupVsGrouped": 0.9680720425705736,
+      "breakEvenPoseCallsFixedInput": null,
+      "error": {
+        "maxAbsolute": 4.661160346586257e-11,
+        "maxScaled": 3.4150630441678246e-11,
+        "maxRelativeForReferenceAbove1eMinus10": 6.079605193746388e-08,
+        "maxReferenceMagnitude": 2376.2804429488406,
+        "absTolerance": 2.72144e-08,
+        "relTolerance": 2e-11,
+        "comparedOutputs": 8388608
+      },
+      "memory": {
+        "retainedModelWorldAllThreeOutputsAndTwoCachesBytes": 20972136,
+        "maximumArrayPayloadBytes": 134217728,
+        "baseLocalAndInputBytes": 8388608,
+        "genericWorldBytes": 6291456,
+        "fullOutputBytesPerPath": 2097152,
+        "cacheBytesPerPath": 288,
+        "poseBytes": 864,
+        "maximumReturnedMomentBytesForThreePaths": 72,
+        "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 20973648
+      },
+      "processBefore": {
+        "rss": 60649472,
+        "heapUsed": 5778424,
+        "arrayBuffers": 26363179
+      },
+      "processAfter": {
+        "rss": 73416704,
+        "heapUsed": 5531352,
+        "arrayBuffers": 26377579
+      },
+      "derivedCapacity": {
+        "positions": 262144,
+        "operatorRankAtMost": 3,
+        "derivedMatrixElements": 68719476736,
+        "hypotheticalDenseFloat64Bytes": 549755813888,
+        "denseMatrixMaterialized": false,
+        "calculatedSingleGenericPathTypedBytes": 16778144,
+        "calculatedSingleGroupedPathTypedBytes": 10486976,
+        "singlePathBytesScope": "Local coordinates, input, one output, group boundaries, current pose, returned moment, plus either generic world factors or one grouped cache; calculated from this fixture, not a separate process peak."
+      }
+    },
+    {
+      "count": 1048576,
+      "clouds": 9,
+      "workload": "fixed-input-moving-poses",
+      "repeats": 13,
+      "warmups": 3,
+      "uniqueMovingPoses": 16,
+      "fullOutputsPerCall": 1048576,
+      "generic": {
+        "samples": 13,
+        "medianMs": 9.906299999999987,
+        "minMs": 9.512800000000084,
+        "maxMs": 10.490100000000098
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 2.555499999999938,
+        "minMs": 2.3156999999999925,
+        "maxMs": 3.407199999999989
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 2.510599999999954,
+        "minMs": 2.342200000000048,
+        "maxMs": 3.177000000000021
+      },
+      "geometryBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.0008000000000265572,
+        "minMs": 0.00020000000006348273,
+        "maxMs": 0.002299999999991087
+      },
+      "conventionalBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 0.0007000000000516593,
+        "minMs": 0.0001999999999497959,
+        "maxMs": 0.002199999999902502
+      },
+      "fixedInputGeometryPrecompute": {
+        "samples": 13,
+        "medianMs": 2.2822000000001026,
+        "minMs": 2.162200000000098,
+        "maxMs": 3.1073000000000093
+      },
+      "fixedInputConventionalPrecompute": {
+        "samples": 13,
+        "medianMs": 2.5202000000000453,
+        "minMs": 2.167500000000018,
+        "maxMs": 3.117900000000077
+      },
+      "commonPoseGeneration": {
+        "samples": 13,
+        "medianMs": 0.01920000000006894,
+        "minMs": 0.013699999999971624,
+        "maxMs": 0.030700000000024374
+      },
+      "commonInputPreparation": {
+        "samples": 13,
+        "medianMs": 0.0009999999999763531,
+        "minMs": 0.0007999999999128704,
+        "maxMs": 0.0013999999999896318
+      },
+      "geometrySpeedupVsGeneric": 3.8764625317942585,
+      "geometrySpeedupVsGrouped": 0.9824300528272412,
+      "breakEvenPoseCallsFixedInput": 1,
+      "error": {
+        "maxAbsolute": 1.77351466845721e-10,
+        "maxScaled": 1.054831386916286e-10,
+        "maxRelativeForReferenceAbove1eMinus10": 4.983002340137836e-07,
+        "maxReferenceMagnitude": 2701.2736833964573,
+        "absTolerance": 1.058576e-07,
+        "relTolerance": 2e-11,
+        "comparedOutputs": 33554432
+      },
+      "memory": {
+        "retainedModelWorldAllThreeOutputsAndTwoCachesBytes": 83886696,
+        "maximumArrayPayloadBytes": 134217728,
+        "baseLocalAndInputBytes": 33554432,
+        "genericWorldBytes": 25165824,
+        "fullOutputBytesPerPath": 8388608,
+        "cacheBytesPerPath": 288,
+        "poseBytes": 864,
+        "maximumReturnedMomentBytesForThreePaths": 72,
+        "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 83887632
+      },
+      "processBefore": {
+        "rss": 93003776,
+        "heapUsed": 5007416,
+        "arrayBuffers": 96617195
+      },
+      "processAfter": {
+        "rss": 143335424,
+        "heapUsed": 5292952,
+        "arrayBuffers": 96631019
+      },
+      "derivedCapacity": {
+        "positions": 1048576,
+        "operatorRankAtMost": 3,
+        "derivedMatrixElements": 1099511627776,
+        "hypotheticalDenseFloat64Bytes": 8796093022208,
+        "denseMatrixMaterialized": false,
+        "calculatedSingleGenericPathTypedBytes": 67109792,
+        "calculatedSingleGroupedPathTypedBytes": 41944256,
+        "singlePathBytesScope": "Local coordinates, input, one output, group boundaries, current pose, returned moment, plus either generic world factors or one grouped cache; calculated from this fixture, not a separate process peak."
+      }
+    },
+    {
+      "count": 1048576,
+      "clouds": 9,
+      "workload": "fresh-input-moving-poses",
+      "repeats": 13,
+      "warmups": 3,
+      "uniqueMovingPoses": 16,
+      "fullOutputsPerCall": 1048576,
+      "generic": {
+        "samples": 13,
+        "medianMs": 10.34719999999993,
+        "minMs": 9.74519999999984,
+        "maxMs": 11.653900000000021
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 5.345199999999977,
+        "minMs": 4.452800000000025,
+        "maxMs": 7.654599999999846
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 4.953600000000051,
+        "minMs": 4.529099999999971,
+        "maxMs": 6.430100000000039
+      },
+      "geometryBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 2.683999999999969,
+        "minMs": 2.169499999999971,
+        "maxMs": 3.407600000000002
+      },
+      "conventionalBuildWithinCall": {
+        "samples": 13,
+        "medianMs": 2.3933999999999287,
+        "minMs": 2.204300000000103,
+        "maxMs": 3.0426000000002205
+      },
+      "fixedInputGeometryPrecompute": {
+        "samples": 13,
+        "medianMs": 2.2822000000001026,
+        "minMs": 2.162200000000098,
+        "maxMs": 3.1073000000000093
+      },
+      "fixedInputConventionalPrecompute": {
+        "samples": 13,
+        "medianMs": 2.5202000000000453,
+        "minMs": 2.167500000000018,
+        "maxMs": 3.117900000000077
+      },
+      "commonPoseGeneration": {
+        "samples": 13,
+        "medianMs": 0.019199999999955253,
+        "minMs": 0.016499999999950887,
+        "maxMs": 0.08400000000006003
+      },
+      "commonInputPreparation": {
+        "samples": 13,
+        "medianMs": 7.218499999999949,
+        "minMs": 6.751700000000028,
+        "maxMs": 8.253300000000081
+      },
+      "geometrySpeedupVsGeneric": 1.9357928608845272,
+      "geometrySpeedupVsGrouped": 0.926738007932364,
+      "breakEvenPoseCallsFixedInput": null,
+      "error": {
+        "maxAbsolute": 2.2964741219766438e-10,
+        "maxScaled": 1.1390346661491842e-10,
+        "maxRelativeForReferenceAbove1eMinus10": 1.2832187470126206e-06,
+        "maxReferenceMagnitude": 5471.830955872305,
+        "absTolerance": 1.058576e-07,
+        "relTolerance": 2e-11,
+        "comparedOutputs": 33554432
+      },
+      "memory": {
+        "retainedModelWorldAllThreeOutputsAndTwoCachesBytes": 83886696,
+        "maximumArrayPayloadBytes": 134217728,
+        "baseLocalAndInputBytes": 33554432,
+        "genericWorldBytes": 25165824,
+        "fullOutputBytesPerPath": 8388608,
+        "cacheBytesPerPath": 288,
+        "poseBytes": 864,
+        "maximumReturnedMomentBytesForThreePaths": 72,
+        "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 83888208
+      },
+      "processBefore": {
+        "rss": 93003776,
+        "heapUsed": 5007416,
+        "arrayBuffers": 96617195
+      },
+      "processAfter": {
+        "rss": 145448960,
+        "heapUsed": 5746152,
+        "arrayBuffers": 96632171
+      },
+      "derivedCapacity": {
+        "positions": 1048576,
+        "operatorRankAtMost": 3,
+        "derivedMatrixElements": 1099511627776,
+        "hypotheticalDenseFloat64Bytes": 8796093022208,
+        "denseMatrixMaterialized": false,
+        "calculatedSingleGenericPathTypedBytes": 67109792,
+        "calculatedSingleGroupedPathTypedBytes": 41944256,
+        "singlePathBytesScope": "Local coordinates, input, one output, group boundaries, current pose, returned moment, plus either generic world factors or one grouped cache; calculated from this fixture, not a separate process peak."
+      }
+    }
+  ],
+  "reuseRows": [
+    {
+      "count": 1024,
+      "clouds": 1,
+      "pointsPerCloud": 1024,
+      "generic": {
+        "samples": 13,
+        "medianMs": 0.009000000000014552,
+        "minMs": 0.00839999999993779,
+        "maxMs": 0.010800000000017462
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 0.0026000000000294676,
+        "minMs": 0.0022999999998774,
+        "maxMs": 0.023500000000012733
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 0.0027000000000043656,
+        "minMs": 0.002200000000129876,
+        "maxMs": 0.060500000000047294
+      },
+      "maxAbsolute": 2.2737367544323206e-13,
+      "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 82160
+    },
+    {
+      "count": 1024,
+      "clouds": 9,
+      "pointsPerCloud": 113.77777777777777,
+      "generic": {
+        "samples": 13,
+        "medianMs": 0.00909999999998945,
+        "minMs": 0.008900000000039654,
+        "maxMs": 0.01139999999986685
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 0.0029999999999290594,
+        "minMs": 0.0028999999999541615,
+        "maxMs": 0.023300000000062937
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 0.003000000000156433,
+        "minMs": 0.0028999999999541615,
+        "maxMs": 0.0036000000000058208
+      },
+      "maxAbsolute": 1.6342482922482304e-13,
+      "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 83472
+    },
+    {
+      "count": 1024,
+      "clouds": 64,
+      "pointsPerCloud": 16,
+      "generic": {
+        "samples": 13,
+        "medianMs": 0.012899999999945067,
+        "minMs": 0.012899999999945067,
+        "maxMs": 0.01650000000017826
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 0.0072000000000116415,
+        "minMs": 0.007100000000036744,
+        "maxMs": 0.16540000000009059
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 0.0072000000000116415,
+        "minMs": 0.007000000000061846,
+        "maxMs": 0.01089999999999236
+      },
+      "maxAbsolute": 1.6342482922482304e-13,
+      "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 92492
+    },
+    {
+      "count": 1024,
+      "clouds": 1024,
+      "pointsPerCloud": 1,
+      "generic": {
+        "samples": 13,
+        "medianMs": 0.08129999999982829,
+        "minMs": 0.07890000000020336,
+        "maxMs": 0.13370000000008986
+      },
+      "geometry": {
+        "samples": 13,
+        "medianMs": 0.08169999999995525,
+        "minMs": 0.07940000000007785,
+        "maxMs": 0.09960000000000946
+      },
+      "conventionalGrouped": {
+        "samples": 13,
+        "medianMs": 0.0806999999999789,
+        "minMs": 0.07940000000007785,
+        "maxMs": 0.16390000000001237
+      },
+      "maxAbsolute": 7.105427357601002e-14,
+      "maximumEnumeratedBytesIncludingCurrentPoseAndReturnedMoments": 249932
+    }
+  ],
+  "smallOracle": {
+    "status": "PASS",
+    "literalMatricesOnlyUpTo128": true,
+    "posesPerShape": 64,
+    "comparedOutputs": 43008,
+    "maxAbsolute": 4.973799150320701e-14
+  },
+  "limits": {
+    "maximumCount": 1048576,
+    "maximumTypedArrayBytes": 134217728,
+    "maximumProcessRssBytes": 1073741824
+  },
+  "scope": [
+    "CPU Node/V8 research prototype, not a loaded neural/LLM model or current application size limit.",
+    "W is a rank-three Gram operator over rigidly grouped XYZ vectors. Arbitrary learned weights and independent per-point rotations are outside this operator.",
+    "All methods write every one of N outputs for each unique moving pose. Output work remains Omega(N).",
+    "Generic baseline reuses buffers and fuses transformed-factor generation with moment accumulation.",
+    "Geometric and conventional grouped controls receive identical shared-motion information, scalar optimized kernels and valid cached local moments.",
+    "Input, local-coordinate or group changes invalidate caches; private arrays prevent invisible caller mutations.",
+    "Applying distinct moving poses is included. Common pose generation and fresh-input generation are measured separately and excluded equally from the three operator timings. Fixed identical-pose output caches are not benchmarked.",
+    "Float64 arithmetic is reassociated, not bit-identical; preselected absolute/relative tolerances and observed errors are retained.",
+    "All comparisons check every produced scalar, with no dense large-N matrix or expected-output lookup.",
+    "Process RSS and all process ArrayBuffer bytes are sampled and budget checked, not peak-attribution claims. Enumerated payload includes simultaneously retained original and fresh caches, current pose and returned moment arrays; unreachable allocator garbage is visible only in process totals.",
+    "Correctness comparison, memory checks, input and pose generation, JIT warmup and initial problem generation are outside operator timings. Large arrays remain in RAM and are not retained on disk."
+  ],
+  "ownedScratchCleaned": true,
+  "ownedScratchBytesReclaimed": 0,
+  "date": "2026-12-04",
+  "purpose": "Exact rank-three rigid-group operator over up to1,048,576 positions; all outputs and ordinary group-aware control.",
+  "command": ".\\.venv-windows\\Scripts\\python.exe -B -c \"from tests.test_game_engine_cloud_rigid_operator import write_rigid_report; print(write_rigid_report())\"",
+  "sourceVersion": {
+    "tests/fixtures/cloud_rigid_operator.js": "066b9981bef123f91ccdd5577c38a45c438303fa1e3032be896028077c7e1bea",
+    "tests/test_game_engine_cloud_rigid_operator.py": "24ff5233d238cb7517480aa2c23f29af2b17d10a90e7d4e8a0badf11ff5d67f2"
+  },
+  "retention": "Only compact aggregates and reusable source remain. All local points, inputs, transformed factors and outputs stayed in RAM.",
+  "interpretation": {
+    "finding": "Shared rigid-group affine moments reduce work versus rebuilding all transformed factors. The equally informed optimized conventional grouped control obtains the same algorithmic gain. No geometry-exclusive acceleration was established.",
+    "restriction": "This is a new rank-three rigid-group Gram workload, not a drop-in speedup for independent per-point rotations or the existing associative recall/language model. A million positions are not a million independent learned neurons or a full-rank million-by-million weight matrix.",
+    "outputCost": "Every path produces every N output, so per-pose work remains linear in N. Cache construction is linear and is included for every fresh-input call. Input/local/group mutations invalidate private caches.",
+    "timingLimitation": "The first N=1024 row may still include V8 tiering after the three warmup poses. Its timings differ from the later N=1024,G=9 reuse control. Retain the actual first run; do not treat small-N ratios as stable hardware limits.",
+    "commonCosts": "Pose generation and fresh random input generation were measured separately and excluded equally from the three operator timings. Pose application and full output generation are included. Correctness comparisons and memory checks are outside timings.",
+    "memoryScope": "Retained array payload is measured from live buffer ownership; sampled process ArrayBuffer bytes also include allocator garbage. RSS samples include runtime overhead and are not a continuous peak measurement. Hypothetical dense bytes below are calculated, never allocated.",
+    "numerics": "All checked scalars passed the predetermined combined absolute-plus-relative tolerance. Floating-point reassociation is not bitwise exact; tolerances are declared practical thresholds, not a proved worst-case bound."
+  }
+}

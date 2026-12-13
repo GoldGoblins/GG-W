@@ -889,8 +889,9 @@ def _play_libretro(item: dict[str, Any]) -> dict[str, Any]:
 def _play_qml(item: dict[str, Any]) -> dict[str, Any]:
     global _item, _kind, _backend, _paused, _qml_position, _qml_duration
     global _qml_playing, _qml_buffering, _qml_generation
+    resume=_same_file_position(item)
     _halt_audio()
-    _qml_position = 0.0
+    _qml_position = resume
     _qml_duration = 0.0
     _qml_playing = False
     _qml_buffering = True
@@ -915,12 +916,25 @@ def _play_qml(item: dict[str, Any]) -> dict[str, Any]:
 def _play_qt_audio(item: dict[str, Any]) -> dict[str, Any]:
     global _item, _kind, _backend, _paused
     from backend import media_qt_audio
+    resume=_same_file_position(item)
     _halt_audio()
     prefs = save_prefs({"mode": str(item["kind"]), "last_id": item["id"]})
     media_qt_audio.play(str(item["source"]), int(prefs["volume"]),
-                        live=str(item["kind"]) == "RADIO")
+                        live=str(item["kind"]) == "RADIO",resume_position=resume)
     _item, _kind, _backend, _paused = item, "audio", "qt_audio", False
     return status_payload()
+
+
+def _same_file_position(item):
+    previous=_item or {}
+    if (item.get('media')!='file' or previous.get('id')!=item.get('id')
+            or previous.get('file_revision_sha256')!=item.get('file_revision_sha256')):return 0.0
+    if not item.get('file_revision_sha256') and previous.get('source')!=item.get('source'):return 0.0
+    if _backend=='qml':return _qml_position
+    if _backend=='qt_audio':
+        from backend import media_qt_audio
+        return media_qt_audio.status()['position']
+    return 0.0
 
 
 def _play_cliamp(source: str) -> None:
@@ -1066,7 +1080,7 @@ def _emulator_argv(item: dict[str, Any]) -> tuple[list[str], tuple[str, ...]]:
 def ytdlp_resolve(url: str) -> str:
     binary = which_first(("yt-dlp",))
     if not binary:
-        return url
+        raise RuntimeError('MEDIA_ADAPTER_MISSING')
     try:
         raw = subprocess.check_output(
             [binary, "-g", "--no-playlist", "--format", "b/best", url],
@@ -1074,15 +1088,17 @@ def ytdlp_resolve(url: str) -> str:
             env=_spawn_env(),
             stderr=subprocess.DEVNULL,
         )
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        return url
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('MEDIA_ADAPTER_TIMEOUT') from None
+    except (OSError, subprocess.CalledProcessError):
+        raise RuntimeError('MEDIA_ADAPTER_UNAVAILABLE') from None
     line = raw.decode("utf-8", errors="replace").splitlines()
     if not line:
-        return url
+        raise RuntimeError('MEDIA_ADAPTER_EMPTY')
     try:
         return stream_allowed(line[0].strip())
     except ValueError:
-        return url
+        raise RuntimeError('MEDIA_ADAPTER_SOURCE_DENIED') from None
 
 
 def set_mode(mode: str) -> dict[str, Any]:
@@ -1172,6 +1188,17 @@ def play_item(item_id_value: str, drawable_xid: int = 0) -> dict[str, Any]:
     if item is None:
         raise ValueError("MEDIA_ITEM_UNKNOWN")
     item = _resolve_item(item)
+    if item.get('local') and item.get('media')=='file':
+        from backend.media_contract import reread_local_item
+        item=reread_local_item(item)
+    item['catalog_source']=item.get('catalog_source') or item.get('source')
+    item['playback_route']=dict(kind='DIRECT_FILE' if item.get('media')=='file' else 'DIRECT_STREAM',
+        state='SELECTED_NOT_DECODED',adapter=None,account='NOT_DETERMINED',external_verified=False)
+    if item.get('requires_account') is True:
+        item['playback_route'].update(kind='ACCOUNT_REQUIRED',state='NOT_ATTEMPTED',account='REQUIRED_BY_CATALOGUE')
+        stop()
+        _item=item
+        raise RuntimeError('MEDIA_ACCOUNT_REQUIRED')
     kind = str(item["kind"])
     if kind == "FETCH":
         source = str(item["source"])
@@ -1209,7 +1236,16 @@ def play_item(item_id_value: str, drawable_xid: int = 0) -> dict[str, Any]:
         or host.endswith("youtu.be")
         or host.endswith("twitch.tv")
     ):
-        source = ytdlp_resolve(source)
+        item['playback_route'].update(kind='ADAPTER',adapter='yt-dlp',state='RESOLVING')
+        try:source = ytdlp_resolve(source)
+        except (OSError,ValueError,RuntimeError,TimeoutError) as error:
+            code=str(error).split(':',1)[0]
+            item['playback_route']['state']='ADAPTER_TIMEOUT' if code=='MEDIA_ADAPTER_TIMEOUT' else 'ADAPTER_UNAVAILABLE'
+            item['playback_route']['error_code']=code if code.startswith('MEDIA_ADAPTER_') else 'MEDIA_ADAPTER_UNAVAILABLE'
+            stop()
+            _item=item
+            raise
+        item['playback_route']['state']='RESOLVED_NOT_DECODED'
         item["source"] = source
     if _is_video_item(item):
         return _play_qml(item)
@@ -1619,18 +1655,22 @@ def status_payload(live: bool = False, *, pump: bool = False) -> dict[str, Any]:
         eq_bands = normalize_eq(live_state.get("eq_bands"))
         track = live_state.get("track") if isinstance(live_state.get("track"), dict) else {}
         if track:
-            now = {
+            track_path=str(track.get('path') or '')
+            mismatch=bool(now.get('local') and track_path and os.path.normcase(track_path)!=os.path.normcase(str(now.get('source') or '')))
+            now.update({
                 "id": now.get("id") or "",
                 "kind": now.get("kind") or mode,
-                "title": str(track.get("title") or now.get("title") or mode),
+                "title": str((now.get('title') if now.get('local') else track.get("title")) or now.get("title") or mode),
                 "artist": str(track.get("artist") or ""),
                 "album": str(track.get("album") or ""),
-                "source": str(track.get("path") or now.get("source") or ""),
+                "source": str((now.get('source') if mismatch else track.get("path")) or now.get("source") or ""),
                 "media": "stream" if track.get("stream") else now.get("media") or "file",
                 "system": "",
                 "player": "cliamp",
                 "stream": bool(track.get("stream")),
-            }
+            })
+            now['decoder_metadata']={key:track.get(key) for key in ('title','artist','album','path')}
+            now['decoder_source_mismatch']=mismatch
         if playing:
             with _live_lock:
                 held = list(_spectrum)
@@ -1682,6 +1722,10 @@ def status_payload(live: bool = False, *, pump: bool = False) -> dict[str, Any]:
     )
     if _backend == "qt_audio":
         buffering = audio_state["buffering"] and not paused
+    route=dict(now.get('playback_route') or {})
+    route['decoder_state']='SOURCE_MISMATCH' if now.get('decoder_source_mismatch') else 'ERROR' if audio_state.get('error') else 'PLAYING' if playing else 'PAUSED' if paused else 'BUFFERING' if buffering else 'STOPPED'
+    route['output_state']=audio_state.get('output_state','NOT_OBSERVED')
+    now['playback_route']=route
     buffering_item = str((_item or {}).get("id") or "") if buffering else ""
     buffering_source = (
         str((_item or {}).get("source") or "")

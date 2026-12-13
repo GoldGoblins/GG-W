@@ -38,6 +38,7 @@ Item {
     property bool standalonePlayerMode: false
     property bool controlsLocked: false
     signal gameMenuRequested()
+    signal surfaceReleased()
 
     property var surfaceHost: null
     readonly property var nativeScenePresentation: surfaceHost && surfaceHost.gameEnginePresentation
@@ -3165,10 +3166,14 @@ Item {
 
     // The workspace keeps this surface loaded after the first visit.
     // Hidden tabs must still stop the render timers and the host tick.
-    Component.onDestruction: root.suspendRuntime()
+    Component.onDestruction: {
+        try { root.suspendRuntime() }
+        finally { root.surfaceReleased() }
+    }
 
     Shortcut {
         sequence: "F8"
+        enabled: root.paneLive
         context: Qt.ApplicationShortcut
         onActivated: root.togglePresentationMode()
     }
@@ -5526,7 +5531,7 @@ Item {
                                         castsShadows: root.shadowMappingEnabled
                                         receivesShadows: root.shadowMappingEnabled
                                         materials: PrincipledMaterial {
-                                            baseColorMap: wornItem.visual.base_color_map ? tabardTexture : null
+                                            baseColorMap: wornItem.visual.base_color_map && tabardTexture.textureData ? tabardTexture : null
                                             baseColor: String(
                                                 wornItem.visual.base_color
                                                     || modelData.rarity_color

@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "GG RESEARCH länkar",
+  "version": "1.0.0",
+  "description": "Välj sidlänkar och lämna avgränsat material till lokal GG RESEARCH.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "action": {
+    "default_title": "Länkar till GG RESEARCH",
+    "default_popup": "popup.html"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "gg-research-export@goldgoblins.local",
+      "strict_min_version": "109.0"
+    }
+  }
+}

@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 import json
+import math
 import os
 import threading
 import time
@@ -59,6 +60,92 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                     allow_nan=False).encode('utf-8')).hexdigest()
 
+WORK_REPORT_SCHEMA='gg.flow-work-report.v1'
+
+
+def validate_work_report(value):
+    if value is None:return None
+    keys={'owner','work_version','allowed_tools','end_condition','decisions','open_comments'}
+    if not isinstance(value,dict) or set(value)!=keys:
+        raise ValueError('FLOW_WORK_REPORT_INVALID')
+    from backend.research_workbench import _redact
+    def text(v,cap):
+        if not isinstance(v,str) or not v.strip() or len(v)>cap or any(ord(c)<32 for c in v):
+            raise ValueError('FLOW_WORK_REPORT_INVALID')
+        return _redact(v.strip())
+    result={key:text(value[key],128 if key in ('owner','work_version') else 2048)
+            for key in ('owner','work_version','end_condition')}
+    for key in ('allowed_tools','decisions','open_comments'):
+        items=value[key]
+        if not isinstance(items,list) or len(items)>32:raise ValueError('FLOW_WORK_REPORT_INVALID')
+        result[key]=[text(item,96 if key=='allowed_tools' else 2048) for item in items]
+    if len(json.dumps(result,ensure_ascii=False).encode('utf-8'))>16384:
+        raise ValueError('FLOW_WORK_REPORT_LIMIT')
+    return result
+
+
+def work_report_view(store, run, *, approval_required=None):
+    # Metadata describes this saved task; it is not an executable tool grant,
+    # an assertion that tests passed, or proof that the user's goal is met.
+    metadata=validate_work_report(run['scope'].get('work_report'))
+    if metadata is not None:
+        metadata=dict(task_owner=metadata['owner'],**{k:v for k,v in metadata.items() if k!='owner'})
+    with store._lock:
+        counts={row['state']:row['n'] for row in store.db.execute('SELECT state,COUNT(*) n FROM jobs WHERE run_id=? GROUP BY state',(run['id'],))}
+        verified=store.db.execute("""SELECT COUNT(*) FROM dependencies d JOIN jobs j ON j.id=d.dependency_id
+            WHERE j.run_id=? AND j.state='COMPLETED' AND json_valid(d.receipt)
+            AND json_extract(d.receipt,'$.state')='SATISFIED'
+            AND json_extract(d.receipt,'$.evidence_job')=j.id
+            AND json_extract(d.receipt,'$.attempt')=j.attempts""",(run['id'],)).fetchone()[0]
+        rows=store.db.execute("""SELECT id,key,state,attempts,seq FROM jobs WHERE run_id=?
+            AND state IN ('COMPLETED','FAILED','BLOCKED','CANCELLED') ORDER BY seq DESC LIMIT 25""",(run['id'],)).fetchall()
+        latest=store.db.execute("""SELECT e.cursor,j.id,j.key,j.attempts FROM flow_events e JOIN jobs j ON j.id=e.job_id
+            WHERE e.run_id=? AND e.kind IN ('RESULT_ACCEPTED','SOURCE_CACHE_REUSED','SOURCE_RETAINED') ORDER BY e.cursor DESC LIMIT 1""",(run['id'],)).fetchone()
+        latest_verified=store.db.execute("""SELECT e.cursor,j.id,j.key,j.attempts FROM flow_events e JOIN jobs j ON j.id=e.job_id
+            WHERE e.run_id=? AND j.state='COMPLETED' AND e.kind IN ('RESULT_ACCEPTED','SOURCE_CACHE_REUSED','SOURCE_RETAINED')
+            AND EXISTS(SELECT 1 FROM dependencies d WHERE d.dependency_id=j.id AND json_valid(d.receipt)
+                AND json_extract(d.receipt,'$.state')='SATISFIED' AND json_extract(d.receipt,'$.evidence_job')=j.id
+                AND json_extract(d.receipt,'$.attempt')=j.attempts) ORDER BY e.cursor DESC LIMIT 1""",(run['id'],)).fetchone()
+    def evidence(row):
+        return dict(kind='FLOW_SAVED_JOB',job_id=row['id'],key=row['key'],attempt=row['attempts'],
+                    open_with='detail',run_id=run['id']) if row else None
+    pending=sum(counts.get(key,0) for key in ('READY','WAITING','RUNNING'))
+    expired=time.time()>=run['expires']
+    terminal=run['state'] in ('COMPLETED','FAILED','CANCELLED')
+    approval=('NOT_REQUIRED_TERMINAL' if terminal else 'BLOCKED_TIME_BUDGET' if expired and pending else 'WAITING_APPROVAL' if approval_required is True or not run['scope'].get('binding')
+              else 'CURRENTLY_AUTHORIZED' if approval_required is False else 'NOT_REVALIDATED')
+    result=dict(schema=WORK_REPORT_SCHEMA,goal=run['request'],metadata=metadata,
+        metadata_state='SAVED' if metadata else 'UNKNOWN_LEGACY',run_id=run['id'],state=run['state'],
+        completed=counts.get('COMPLETED',0),verified_prerequisites=verified,
+        verification_kind='NATIVE_PREREQUISITE_CONTRACT_ONLY',approval=approval,
+        pending=pending,outside_time_budget=pending if expired else 0,deadline=run['expires'],
+        remaining_goal=run['request'],goal_assessment='NOT_EVALUATED',
+        last_completed_step=evidence(latest),last_verified_step=evidence(latest_verified),
+        evidence=[dict(evidence(row),state=row['state']) for row in rows[:24]],
+        evidence_truncated=len(rows)>24,full_evidence='jobs/detail/events',
+        declared_tools_authority='NONE_REVALIDATE_CURRENT_TASK',action_authority='NONE')
+    from backend.flow_outcomes import work_view,public_projection,full_reference
+    result['outcome']=work_view(store,run)
+    result['remaining_goal']=result['outcome']['remaining_goal']
+    result['goal_assessment']=result['outcome']['goal_assessment']
+    return public_projection(result,lambda path:full_reference(run['id'],source_path=
+        ('request',) if path and path[0] in ('goal','remaining_goal') else ('work_report',*path[1:]) if path and path[0]=='metadata' else ()),byte_limit=384*1024)
+
+
+def job_artifact_receipt(job):
+    result=job.get('result',{})
+    output=result.get('output',{}) if isinstance(result,dict) else {}
+    refs=output.get('artifacts',[]) if isinstance(output,dict) else []
+    if not isinstance(refs,list):refs=[]
+    from backend.research_workbench import _redact
+    refs=[_redact(ref[:1024]) for ref in refs[:64] if isinstance(ref,str)]
+    accepted=job['state']=='COMPLETED' and bool(result)
+    return dict(schema='gg.flow-job-artifacts.v1',job_id=job['id'],attempt=job['attempts'],
+        accepted_result=dict(storage='EXISTING_FLOW_JOB_RESULT',sha256=_digest(result)) if accepted else None,
+        references=[dict(reference=ref,provenance='UNTRUSTED_MODEL_REFERENCE',file_verified=False) for ref in refs],
+        references_truncated=isinstance(output,dict) and isinstance(output.get('artifacts'),list) and len(output['artifacts'])>64,
+        result_file_state='NOT_PUBLISHED',external_files_read=False,action_authority='NONE')
+
 
 class FlowService:
     def __init__(self, path=None, *, providers=None, authorization=None):
@@ -85,6 +172,9 @@ class FlowService:
             self._cleanup_lock = threading.RLock()
             self.runtime = FlowRuntime(self.store, providers, self._allowed,
                                        on_change=self._runtime_changed)
+            from backend.flow_selected_analysis import SelectedAnalysisCache
+            self.analysis_cache = SelectedAnalysisCache(self.store, providers, self.runtime)
+            self.runtime.analysis_cache = self.analysis_cache
             runs = self.store.runs(1)
             if runs:
                 self._selected = runs[0]['id']
@@ -128,11 +218,20 @@ class FlowService:
 
     @staticmethod
     def _target_revision(run):
-        return _digest(dict(request=run['request'], config=run['config'],
-                            plan_digest=run['scope'].get('plan_digest', '')))
+        target = dict(request=run['request'], config=run['config'],
+                      plan_digest=run['scope'].get('plan_digest', ''))
+        if 'work_report' in run['scope']:target['work_report']=validate_work_report(run['scope']['work_report'])
+        if 'outcome_contract' in run['scope']:target['outcome_contract']=run['scope']['outcome_contract']
+        if 'retired_by_revision' in run['scope']:target['retired_by_revision']=run['scope']['retired_by_revision']
+        checkpoint = (run.get('fork') or {}).get('checkpoint')
+        if checkpoint:
+            target['fork_checkpoint'] = checkpoint
+        return _digest(target)
 
     def approval_request(self, run_id=None):
         run = self.store.snapshot(run_id or self._selected)['run']
+        if run.get('fork') and not run['scope'].get('sealed'):
+            raise ValueError('FLOW_FORK_PREPARE_REQUIRED')
         cfg = run['config']
         return dict(summary=('FLOW: ' + run['request'][:1500] +
             '. Codex läser och lämnar förslag. Högst ' + str(cfg['max_calls']) +
@@ -155,13 +254,106 @@ class FlowService:
             scope['store_root'] = str(store_root)
         self.store.bind_scope(run_id, scope)
 
-    @staticmethod
-    def _public_job(job, detail=False):
-        keys = ('id', 'seq', 'key', 'role', 'provider', 'model', 'state', 'attempts', 'error')
+    def _public_job(self, job, detail=False):
+        keys = ('id', 'seq', 'key', 'role', 'provider', 'model', 'state', 'attempts', 'error', 'stage', 'receipt')
         out = {k: job[k] for k in keys if k in job}
+        origin = (job.get('result') or {}).get('flow_origin')
+        if isinstance(origin, dict) and origin.get('kind') == 'SOURCE_CACHE_REUSED': out['data_origin'] = origin
+        out['result_origin'] = self.store.result_origin(job['id'])
+        out['job_receipt']=dict(job['receipt'])
+        with self.store._lock:
+            stale=self.store.db.execute('SELECT body FROM flow_stale_steps WHERE job_id=?',(job['id'],)).fetchone()
+        out['stale']=json.loads(stale['body']) if stale else None
+        if detail:out['job_receipt']['artifacts']=job_artifact_receipt(job)
+        if job.get('error') in ('PROVIDER_UNAVAILABLE','FLOW_PROVIDER_UNAVAILABLE'):
+            out['error_message']='Motorn saknas: '+str(job['provider'])+'. Ingen modellstart kan styrkas.'
         if detail:
             out.update(prompt=job.get('prompt', ''), result=job.get('result', {}))
+            from backend.flow_response_contracts import view
+            out['response_validation']=view(job)
+            from backend.flow_role_inputs import public_view
+            out['role_io']=public_view(self.store,job)
+            from backend.flow_handoff import public_view
+            out['handoff']=public_view(self.store,job)
+            from backend.flow_metrics import job_view
+            out['measurements']=job_view(self.store,job)
+            from backend.flow_outcomes import contribution_view
+            out['contributions']=contribution_view(self.store,job)
+        if detail or job.get('state') in ('WAITING', 'BLOCKED'):
+            out['dependency_status'] = self.store.dependency_status(job['id'])
+        if detail:
+            out['dependencies'] = self._public_dependencies(job['id'])
+            from backend.flow_conditions import public_view
+            out['conditions'] = public_view(self.store, job)
+            out['analysis_cache'] = self.analysis_cache.observe(job['id'])
+            out['history'] = self.store.events(job['run_id'], job_id=job['id'])
+            out['usage'] = self.store.attempt_usage(job['id'])
+            from backend.flow_conditions import model_launch_view
+            out['model_launch']=model_launch_view(self.store,job)
+            out['work_report']=work_report_view(self.store,self.store.run(job['run_id']))
+            out['recovery'] = self._recovery_view(job)
+            if job['role']=='reviewer':out['review_status'] = self._review_status(job)
+        if detail:
+            from backend.flow_outcomes import public_projection,full_reference
+            out=public_projection(out,lambda path:full_reference(job['run_id'],'job',job['id'],path),byte_limit=768*1024)
         return out
+
+    @staticmethod
+    def _review_status(job):
+        state, reason = job['state'], job.get('error', '')
+        output=(job.get('result') or {}).get('output')
+        if isinstance(output,str):
+            try:output=json.loads(output)
+            except ValueError:output=None
+        accepted=state=='COMPLETED' and isinstance(output,dict) and output.get('verdict')=='APPROVE'
+        if accepted:code='ACCEPTED';text='Granskningen är godkänd.'
+        elif state=='CANCELLED':code='CANCELLED';text='Granskningen är avbruten. Sena svar ändrar inte beslutet.'
+        elif reason in ('REVIEW_RESPONSE_MISSING','PROVIDER_RESULT_MISSING_OUTPUT'):
+            code='MISSING';text='Granskningssvar saknas. Underlaget finns kvar; efterföljande steg godkänns inte.'
+        elif 'TIMEOUT' in reason or reason=='LEASE_EXPIRED':
+            code='TIMED_OUT';text='Granskningssvar kom inte inom väntetiden. Underlaget finns kvar.'
+        elif reason=='REVIEW_REJECTED':code='REJECTED';text='Granskaren avvisade underlaget. Motivering finns i historiken.'
+        elif state in ('FAILED','BLOCKED','COMPLETED'):
+            code='UNAVAILABLE';text='Granskningen kunde inte godkännas. Underlaget finns kvar; efterföljande steg spärras.'
+        else:code='WAITING';text='Väntar på granskning. Tidigare underlag bevaras; inget slutligt godkännande finns.'
+        return dict(state=code, explanation=text, reason=FlowStore._history_reason(reason),
+                    result_accepted=accepted, action_authority='NONE')
+
+    def _recovery_view(self, job):
+        now = time.time()
+        running = job['state']=='RUNNING'
+        waiting = running and job['owner'] != self.runtime._owner and job['lease_until']>now
+        pending = running and job['lease_until']<=now
+        remaining = max(0,math.ceil(job['lease_until']-now)) if waiting else 0
+        attempt = job['attempts']
+        retries = self.store.run(job['run_id'])['config']['retries']
+        retry_allowed = attempt<=retries
+        next_attempt = attempt+1 if (waiting or pending or job['state']=='READY') and retry_allowed else None
+        reason = self.store._history_reason(job['error'])
+        if waiting:
+            action='WAIT_PREVIOUS_ATTEMPT';reclaim='PRIOR_LEASE_ACTIVE'
+            explanation='Väntar på tidigare försök '+str(attempt)+' i cirka '+str(remaining)+' s.'
+            explanation += (' Därefter kan försök '+str(next_attempt)+' återtas.' if next_attempt else ' Inga automatiska försök återstår.')
+        elif pending:
+            action='RECLAIM_RETRY' if retry_allowed else 'FINALIZE_EXPIRED';reclaim='LEASE_EXPIRED'
+            explanation=('Tidigare försök '+str(attempt)+' har löpt ut; försök '+str(next_attempt)+' kan återtas.'
+                         if next_attempt else 'Tidigare försök har löpt ut. Inga automatiska försök återstår.')
+        elif job['state']=='READY' and attempt:
+            action='RETRY_READY';reclaim=reason
+            explanation='Försök '+str(next_attempt or attempt+1)+' väntar. Tidigare orsak: '+(reason or 'okänd')+'.'
+        else:
+            action='CURRENT_ATTEMPT' if running else 'SAVED_STATE';reclaim=reason
+            explanation='Sparat läge '+job['state']+' · försök '+str(attempt)+'.'
+        return dict(attempt=attempt,waiting_on_previous_lease=waiting,reclaim_pending=pending,
+            lease_expires_at=job['lease_until'] if running else None,state=job['state'],reason=reason,
+            remaining_wait_s=remaining,next_attempt=next_attempt,reclaim_reason=reclaim,
+            recovery_action=action,explanation=explanation)
+
+    def _public_dependencies(self, job_id, after=0, limit=24, blocking=False):
+        page = self.store.dependencies(job_id, after=after, limit=limit, blocking=blocking)
+        page['jobs'] = [dict(self._public_job(job), requirement=job['requirement'],
+                             verification=job['verification'], satisfied=job['satisfied']) for job in page['jobs']]
+        return page
 
     def _recent(self):
         return [dict(id=r['id'], request=r['request'][:160], state=r['state']) for r in self.store.runs()]
@@ -179,11 +371,21 @@ class FlowService:
         if run['state'] in ('COMPLETED', 'FAILED', 'CANCELLED'):
             self._finish_approval(run)
         public_run = {k: v for k, v in run.items() if k not in ('scope', 'parent_id')}
+        notice = self._notice if selected == self._selected else ''
+        if run['state'] in ('COMPLETED', 'FAILED', 'CANCELLED'):
+            notice = self._control_notice(raw)
         raw.update(schema=SCHEMA, engine=ENGINE, run=public_run, task=public_run,
             ask=run['request'], config=self.config, roles=run['config']['roles'],
             limits={k: run['config'][k] for k in ('max_inflight','max_calls','deadline_s','timeout_s','retries')},
             providers=providers, approval_required=(not self._allowed(run) and run['state'] not in ('COMPLETED','FAILED','CANCELLED')),
-            recent_runs=self._recent(), notice=self._notice)
+            recent_runs=self._recent(), notice=notice)
+        raw['work_report']=work_report_view(self.store,run,approval_required=raw['approval_required'])
+        raw['control_receipt']=self.store.latest_control(run['id'])
+        from backend.flow_metrics import record_status_read,run_view
+        record_status_read(self.store,run['id'],len(raw['jobs']))
+        raw['measurements']=run_view(self.store,run,raw['execution'])
+        raw['fork'] = self.store.fork_origin(run['id'])
+        raw['draft'] = run['reason'] == 'FORK_DRAFT' and not run['scope'].get('sealed')
         raw['assistant_managed'] = run['scope'].get('mode') == 'PARENT_TASK'
         if raw['assistant_managed']:
             parent = self.store.parent(run['scope']['parent_id'])
@@ -197,9 +399,18 @@ class FlowService:
             output = raw['result'].get('output', raw['result'])
             raw['transcript'].append(dict(role='FLOW', kind='RESULT', text=
                 output.get('summary', json.dumps(output, ensure_ascii=False)) if isinstance(output, dict) else str(output)))
-        if self._notice:
-            raw['transcript'].append(dict(role='FLOW', kind='STATUS', text=self._notice))
-        return raw
+        if notice:
+            raw['transcript'].append(dict(role='FLOW', kind='STATUS', text=notice))
+        from backend.flow_outcomes import public_projection,full_reference
+        result_job=self.store.db.execute("SELECT id FROM jobs WHERE run_id=? AND role='integrator' AND state='COMPLETED' ORDER BY seq DESC LIMIT 1",(run['id'],)).fetchone() if raw['result'] else None
+        def reference(path):
+            if path and result_job and (path[0]=='result' or path[0]=='transcript' and len(path)>1 and raw['transcript'][path[1]]['kind']=='RESULT'):
+                return full_reference(run['id'],'job',result_job['id'],('result',))
+            if len(path)>1 and path[0]=='jobs':return full_reference(run['id'],'job',raw['jobs'][path[1]]['id'],path[2:])
+            if len(path)>1 and path[0]=='recent_runs':return full_reference(raw['recent_runs'][path[1]]['id'],source_path=('request',))
+            return full_reference(run['id'],source_path=('request',) if path and (path[0]=='ask' or path[0] in ('run','task') and path[-1]=='request' or path[0]=='transcript') else ())
+        return public_projection(raw,reference,byte_limit=768*1024)
+
 
     def _finish_approval(self, run, persist=True):
         """Close only this completed task's record; never touch another grant."""
@@ -291,14 +502,43 @@ class FlowService:
             return None
         return {k: token[k] for k in fields}
 
+    def assistant_read_view(self, view, payload):
+        """Bounded public SELECT projections; does not settle/authorize/publish."""
+        run_id = payload['run_id']
+        if view in ('detail', 'dependencies'):
+            job = self.store.job(payload['job_id'])
+            if not job or job['run_id'] != run_id:
+                raise ValueError('FLOW_JOB_UNKNOWN')
+            if view == 'detail':
+                return self._public_job(job, True)
+            return self._public_dependencies(job['id'], payload.get('after', 0),
+                payload.get('limit', 24), payload.get('blocking', False))
+        if view == 'events':
+            reader = getattr(self.store, 'events', None)
+            if not callable(reader):
+                raise ValueError('FLOW_READ_VIEW_UNAVAILABLE')
+            return reader(run_id, job_id=payload.get('job_id', ''),
+                after=payload.get('after', 0), limit=payload.get('limit', 50), through=payload.get('through'))
+        if view not in ('snapshot', 'jobs'):
+            raise ValueError('FLOW_READ_VIEW_INVALID')
+        raw = self.store.snapshot(run_id, after=payload.get('after', 0), limit=payload.get('limit', 50))
+        result = dict(jobs=[self._public_job(job) for job in raw['jobs']],
+            next_cursor=raw['next_cursor'], counts=raw['counts'])
+        if view == 'snapshot':
+            result.update(run={key:value for key,value in raw['run'].items() if key not in ('scope','parent_id')},
+                          result=raw['result'])
+        return result
+
     def assistant_command(self, action, payload, expected, *, client_id):
         """An assistant tool controls exact owned runs, never the selected UI row."""
         if not isinstance(payload, dict) or not isinstance(client_id, str) or not client_id:
             raise ValueError('FLOW_OPERATOR_REQUEST_INVALID')
         expected = self._expected_binding(expected)
         if action == 'submit':
-            if set(payload) - {'request', 'jobs', 'budget', 'request_key', 'request_id', 'context'}:
+            if set(payload) - {'request', 'jobs', 'budget', 'request_key', 'request_id', 'context', 'work_report','outcome_contract'}:
                 raise ValueError('FLOW_OPERATOR_REQUEST_INVALID')
+            report=validate_work_report(payload.get('work_report'))
+            if payload.get('outcome_contract') is not None and 'jobs' not in payload:raise ValueError('FLOW_OUTCOME_CONTRACT_REQUIRES_PLAN')
             request = payload.get('request')
             if not isinstance(request, str) or not request.strip() or len(request) > MAX_REQUEST_CHARS:
                 raise ValueError('FLOW_REQUEST_INVALID')
@@ -343,12 +583,12 @@ class FlowService:
             try:
                 self.config = cfg
                 if payload.get('jobs') is not None:
-                    self.import_plan(dict(request=request, jobs=payload['jobs']))
+                    self.import_plan(dict(request=request, jobs=payload['jobs'],work_report=report,outcome_contract=payload.get('outcome_contract')))
                     # Build a sealed review tree before binding its operation.
                     # start currently has no approval and therefore cannot dispatch.
                     self.start()
                 else:
-                    self.submit(request)
+                    self.submit(request,work_report=report)
             finally:
                 self.config = original_config
             run = self.store.run(self._selected)
@@ -369,15 +609,70 @@ class FlowService:
         run = self.store.run(run_id)
         if run['scope'].get('operator_client') != client_id:
             raise ValueError('FLOW_OPERATOR_RUN_NOT_OWNED')
+        if action in ('fork_checkpoint', 'fork'):
+            if expected is not None:
+                raise ValueError('FLOW_FORK_EFFECT_BINDING_NOT_ACCEPTED')
+            if action == 'fork_checkpoint':
+                return dict(status='OK', **self.fork_checkpoint(run_id))
+            checkpoint = payload.get('checkpoint')
+            request_key = payload.get('request_id', '')
+            fingerprint = _digest(dict(action='fork', source_run=run_id, checkpoint=checkpoint))
+            def create_fork():
+                # Ownership, clone, review and retry identity publish together.
+                # Only store operations occur under its owned transaction lock.
+                if self.store.run(run_id)['scope'].get('operator_client') != client_id:
+                    raise ValueError('FLOW_OPERATOR_RUN_NOT_OWNED')
+                if request_key:
+                    found = self.store.find_operator_run(client_id, request_key)
+                    if found:
+                        if found['scope'].get('request_fingerprint') != fingerprint:
+                            raise ValueError('FLOW_IDEMPOTENCY_CONFLICT')
+                        return found['id'], False
+                self._check_fork_current()
+                target = self.store.fork_run(run_id, checkpoint, self.config)
+                self._prepare_run(target)
+                scope = dict(self.store.run(target)['scope'], operator_client=client_id,
+                    request_key=request_key, request_fingerprint=fingerprint)
+                self.store.bind_scope(target, scope)
+                return target, True
+            target, created = self.store._tx(create_fork)
+            if created:
+                self._select_fork(target)
+            return self.status(target)
         if action in ('status', 'result'):
             return self.status(run_id)
+        if action=='outcomes':
+            if expected is not None:raise ValueError('FLOW_READ_EFFECT_BINDING_NOT_ACCEPTED')
+            from backend.flow_outcomes import work_view,read_record
+            if set(payload)-{'run_id','request_id','record','record_id','offset','record_revision'}:raise ValueError('FLOW_OUTCOME_READ_INVALID')
+            if 'record' in payload:return read_record(self.store,run,payload)
+            if set(payload)-{'run_id','request_id'}:raise ValueError('FLOW_OUTCOME_READ_INVALID')
+            return work_view(self.store,run)
+        if action in ('record_outcome','revise_plan'):
+            if expected is not None:raise ValueError('FLOW_READ_EFFECT_BINDING_NOT_ACCEPTED')
+            value={k:v for k,v in payload.items() if k not in ('run_id','request_id')}
+            if action=='record_outcome':return self.record_outcome(dict(value,run_id=run_id),expected_client=client_id)
+            return self.revise_plan(dict(value,run_id=run_id),expected_client=client_id)
+        if action=='decision_prepare':
+            from backend.flow_decisions import prepare
+            if set(payload)-{'run_id','request_id','control_action'}:raise ValueError('FLOW_OPERATOR_REQUEST_INVALID')
+            return dict(schema='gg.flow-control-decision-preparation.v1',decision_document=prepare(self.store,run_id,payload.get('control_action')),
+                new_control=False,action_authority='NONE')
+        if action=='decision_observe':
+            from backend.flow_decisions import observe
+            if set(payload)-{'run_id','request_id','decision_id'}:raise ValueError('FLOW_OPERATOR_REQUEST_INVALID')
+            return observe(self.store,self.runtime,run_id,payload.get('decision_id'))
         if action == 'jobs':
             raw = self.store.snapshot(run_id, after=payload.get('after', 0), limit=payload.get('limit', 50), state=payload.get('state', ''))
             return dict(jobs=[self._public_job(j) for j in raw['jobs']], next_cursor=raw['next_cursor'], counts=raw['counts'])
-        if action == 'detail':
+        if action == 'events':
+            return self.store.events(run_id, job_id=payload.get('job_id', ''), after=payload.get('after', 0), limit=payload.get('limit', 24), through=payload.get('through'))
+        if action in ('detail', 'dependencies'):
             job = self.store.job(payload.get('job_id', ''))
             if not job or job['run_id'] != run_id:
                 raise ValueError('FLOW_JOB_UNKNOWN')
+            if action == 'dependencies':
+                return self._public_dependencies(job['id'], payload.get('after', 0), payload.get('limit', 24), payload.get('blocking', False))
             return self._public_job(job, True)
         if action not in ('pause', 'resume', 'cancel'):
             raise ValueError('FLOW_OPERATOR_ACTION_INVALID')
@@ -386,10 +681,13 @@ class FlowService:
                 raise ValueError('FLOW_PARENT_APPROVAL_REQUIRED')
             self.runtime.resume(run_id)
         elif action == 'pause':
-            self.runtime.pause(run_id)
+            controlled=self.runtime.pause(run_id,decision_file=payload.get('decision_file'))
         else:
-            self.runtime.cancel(run_id)
-        return self.status(run_id)
+            controlled=self.runtime.cancel(run_id,decision_file=payload.get('decision_file'))
+        result=self.status(run_id)
+        if action in ('pause','cancel') and controlled.get('decision_delivery') is not None:
+            result['decision_delivery']=controlled['decision_delivery']
+        return result
 
     @staticmethod
     def _token_for_parent(parent):
@@ -432,27 +730,81 @@ class FlowService:
         self.config = candidate
         return self.status()
 
-    def _new(self, request, pipeline):
+    def _new(self, request, pipeline, work_report=None, outcome_contract=None):
         if self._selected:
             current = self.store.snapshot(self._selected)
             if current['counts']['running'] or current['run']['state'] == 'RUNNING':
                 raise ValueError('FLOW_PAUSE_CURRENT_RUN_FIRST')
-        self._selected = self.store.create_run(request, dict(self.config, pipeline=pipeline), {})
+        scope={}
+        if work_report is not None:scope['work_report']=work_report
+        if outcome_contract is not None:scope['outcome_contract']=outcome_contract
+        self._selected = self.store.create_run(request, dict(self.config, pipeline=pipeline), scope)
         self._notice = ''
         return self._selected
 
-    def submit(self, text):
-        run = self._new(text, True)
+    def fork_checkpoint(self, source_run=None):
+        return self.store.fork_checkpoint(source_run or self._selected)
+
+    def _check_fork_current(self):
+        if self._selected:
+            current = self.store.snapshot(self._selected)
+            if current['counts']['running'] or current['run']['state'] == 'RUNNING':
+                raise ValueError('FLOW_PAUSE_CURRENT_RUN_FIRST')
+
+    def _select_fork(self, target):
+        self._selected, self._notice = target, 'Sparad fork. Underlaget kommer från källkörningen; ny granskning och eget godkännande krävs.'
+
+    def fork_run(self, source_run, checkpoint):
+        self._check_fork_current()
+        # New visible next-run settings, no old approval/budget/transport owner.
+        target = self.store.fork_run(source_run, checkpoint, self.config)
+        self._select_fork(target)
+        return self.status()
+
+    def submit(self, text, *, work_report=None):
+        report=validate_work_report(work_report)
+        run = self._new(text, True,report)
         self.store.add_jobs(run, [dict(key='__planner__', role='planner', prompt=text,
                                      **self.config['roles']['planner'])])
         return self.start()
 
     def import_plan(self, plan):
-        if not isinstance(plan, dict) or set(plan) - {'request', 'jobs'}:
+        if not isinstance(plan, dict) or set(plan) - {'request', 'jobs','work_report','outcome_contract'}:
             raise ValueError('FLOW_PLAN_INVALID')
+        from backend.flow_outcomes import validate_contract
+        outcome_contract=validate_contract(plan.get('outcome_contract'))
+        report=validate_work_report(plan.get('work_report'))
         ordered = self._ordered_jobs(plan.get('jobs', []), allow_existing=False)
-        self._new(plan.get('request', 'Importerad FLOW-plan'), False)
+        self._new(plan.get('request', 'Importerad FLOW-plan'), False,report,outcome_contract)
         return self.add_jobs(ordered)
+
+    def record_outcome(self, payload, *, expected_client=None):
+        from backend.flow_outcomes import record_review
+        if not isinstance(payload,dict):raise ValueError('FLOW_OUTCOME_INVALID')
+        run_id=payload.get('run_id') or self._selected
+        record_review(self.store,run_id,{k:v for k,v in payload.items() if k!='run_id'},expected_client=expected_client)
+        self._notice='Granskningen är sparad som deklarerade uppgifter. Den verifierar varken användaridentitet, uppnått mål eller behörighet.'
+        return self.status(run_id)
+
+    def outcome_record(self,payload):
+        from backend.flow_outcomes import read_record
+        if (not isinstance(payload,dict) or set(payload)-{'run_id','record','record_id','offset','record_revision'}
+                or payload.get('run_id',self._selected)!=self._selected):raise ValueError('FLOW_OUTCOME_READ_INVALID')
+        return read_record(self.store,self.store.run(self._selected),payload)
+
+    def revise_plan(self, payload, *, expected_client=None):
+        from backend.flow_outcomes import revise,validate_contract
+        if not isinstance(payload,dict) or set(payload)-{'run_id','expected_revision','plan'}:raise ValueError('FLOW_PLAN_INVALID')
+        self._check_fork_current()
+        plan=payload.get('plan')
+        if not isinstance(plan,dict) or set(plan)-{'request','jobs','work_report','outcome_contract'}:raise ValueError('FLOW_PLAN_INVALID')
+        ordered=self._ordered_jobs(plan.get('jobs'),allow_existing=False)
+        report=validate_work_report(plan.get('work_report'));contract=validate_contract(plan.get('outcome_contract'))
+        run_id=payload.get('run_id') or self._selected
+        target=revise(self.store,run_id,payload.get('expected_revision'),plan.get('request'),ordered,self.config,report,contract,expected_client=expected_client)
+        self._selected=target
+        self._notice='Ny oauktoriserad planversion. Tidigare analys finns kvar som underlag; aktuell chatbeslutsväg och eget godkännande krävs före körning.'
+        return self.status(target)
 
     def _ordered_jobs(self, jobs, allow_existing=True):
         """Order one received DAG; SQLite remains the unbounded queue."""
@@ -463,6 +815,12 @@ class FlowService:
             if (not isinstance(item, dict) or item.get('role', 'worker') != 'worker' or
                 item.get('provider', 'codex') != 'codex'):
                 raise ValueError('FLOW_WORKER_PLAN_REQUIRED')
+            if 'analysis_inputs' in item:
+                from backend.flow_selected_analysis import validate
+                validate(item['analysis_inputs'], role=item.get('role', 'worker'), stage=item.get('stage', 'analysis'))
+            if 'handoff_contract' in item:
+                from backend.flow_handoff import validate,validate_known_reflection_window
+                validate_known_reflection_window(self.store,validate(item['handoff_contract'],item.get('role','worker')))
             key = item.get('key')
             deps = item.get('depends_on', [])
             if (not isinstance(key, str) or not key or key.startswith('__') or key in by_key or
@@ -511,31 +869,58 @@ class FlowService:
             for offset in range(0, len(ordered), 1024):
                 self.store.add_jobs(self._selected, ordered[offset:offset+1024], prepare_only=True)
         self.store._tx(append)
-        self.store.bind_scope(self._selected, dict(plan_digest=self.store.plan_digest(self._selected)))
+        self.store.bind_scope(self._selected, dict({k:v for k,v in current['scope'].items() if k in ('work_report','outcome_contract','revision_origin','operator_client','retired_by_revision')},plan_digest=self.store.plan_digest(self._selected)))
         self._notice = 'Planen är sparad. Starta när alla jobb har lagts till.'
         return self.status()
+
+    def _prepare_run(self, run_id):
+        run = self.store.run(run_id)
+        if not run['config'].get('pipeline') and not run['scope'].get('sealed'):
+            with self.store._lock:
+                bounded_roles=self.store.db.execute("SELECT 1 FROM jobs WHERE run_id=? AND json_type(spec,'$.role_contract')='object' LIMIT 1",(run_id,)).fetchone() is not None
+            reviewer_contract=({'role_contract':dict(schema='gg.flow-role-contract.v1',mode='READ_ONLY',input_files=[],output_files=[])} if bounded_roles else {})
+            integrator_contract=dict(reviewer_contract)
+            with self.store._lock:
+                counts=self.store.db.execute("SELECT COUNT(*) AS total,COUNT(CASE WHEN json_type(spec,'$.handoff_contract')='object' THEN 1 END) AS bounded,MAX(json_extract(spec,'$.handoff_contract.require_sources')) AS evidence,COUNT(json_extract(spec,'$.handoff_contract.reflection')) AS reflective,COUNT(DISTINCT json_extract(spec,'$.handoff_contract.reflection')) AS reflection_versions FROM jobs WHERE run_id=? AND role='worker'",(run_id,)).fetchone()
+                last=self.store.db.execute("SELECT spec FROM jobs WHERE run_id=? AND role='worker' AND json_type(spec,'$.handoff_contract')='object' ORDER BY seq DESC LIMIT 1",(run_id,)).fetchone()
+            if counts['bounded']:
+                if counts['bounded']!=counts['total']:raise ValueError('HANDOFF_ALL_WORKERS_REQUIRE_CONTRACT')
+                from backend.flow_handoff import SCHEMA
+                handoff=json.loads(last['spec'])['handoff_contract']
+                if counts['reflective'] and (counts['reflective']!=counts['bounded'] or counts['reflection_versions']!=1):
+                    raise ValueError('HANDOFF_REFLECTION_CONTRACT_MISMATCH')
+                base=dict(schema=SCHEMA,sources=[],done_when=handoff['done_when'],
+                    next_action='Granska det versionsbundna underlaget',remaining_work=[],
+                    require_sources=bool(counts['evidence']),require_review=False)
+                if 'reflection' in handoff:base['reflection']=handoff['reflection']
+                reviewer_contract['handoff_contract']=dict(base,kind='REVIEWED_ARTIFACT')
+                integrator_contract['handoff_contract']=dict(base,kind='FINAL',require_review=True,
+                    next_action='Redovisa slutresultat med belägg och kvarvarande arbete')
+            self.store.build_review_tree(run_id,
+                dict(role='reviewer', prompt='Independently review every supplied prerequisite. Return APPROVE or REJECT with concise findings, source references and limitations. Reject insufficient evidence; disclose truncated outputs.', **run['config']['roles']['reviewer'],**reviewer_contract),
+                dict(role='integrator', prompt='Synthesize the approved review tree into one final report or proposed patch. Preserve evidence and limitations; do not claim model review proves tests passed or apply edits.', **run['config']['roles']['integrator'],**integrator_contract))
+            prepared = dict({k:v for k,v in run['scope'].items() if k in ('work_report','outcome_contract','revision_origin','operator_client','retired_by_revision')},plan_digest=self.store.plan_digest(run_id), sealed=True)
+            if run['scope'].get('fork_checkpoint'):
+                prepared['fork_checkpoint'] = run['scope']['fork_checkpoint']
+            self.store.bind_scope(run_id, prepared)
 
     def start(self):
         if not self._selected:
             raise ValueError('FLOW_RUN_REQUIRED')
-        run = self.store.run(self._selected)
-        if not run['config'].get('pipeline') and not run['scope'].get('sealed'):
-            self.store.build_review_tree(self._selected,
-                dict(role='reviewer', prompt='Independently review every supplied prerequisite. Return APPROVE or REJECT with concise findings, source references and limitations. Reject insufficient evidence; disclose truncated outputs.', **run['config']['roles']['reviewer']),
-                dict(role='integrator', prompt='Synthesize the approved review tree into one final report or proposed patch. Preserve evidence and limitations; do not claim model review proves tests passed or apply edits.', **run['config']['roles']['integrator']))
-            self.store.bind_scope(self._selected, dict(plan_digest=self.store.plan_digest(self._selected), sealed=True))
+        self._prepare_run(self._selected)
         result = self.runtime.start(self._selected)
         self._notice = ('Godkänn den här FLOW-uppgiften i chatten för att starta Codex.'
                         if result['execution']['capacity_reason'] == 'AUTHORIZATION_REQUIRED' else '')
         return self.status()
 
     def pause(self):
-        self.runtime.pause(self._selected)
-        self._notice = 'Pausad. Påbörjade jobb får avslutas; nya jobb startas inte.'
+        result = self.runtime.pause(self._selected)
+        self._notice = self._control_notice(result)
         return self.status()
 
     def resume(self):
-        self.runtime.resume(self._selected)
+        result = self.runtime.resume(self._selected)
+        self._notice = self._control_notice(result)
         return self.status()
 
     def rebudget(self, changes):
@@ -550,8 +935,8 @@ class FlowService:
         return self.start()
 
     def stop(self):
-        self.runtime.cancel(self._selected)
-        self._notice = 'Stoppad. Färdiga resultat finns kvar; pågående körningar avbryts.'
+        result = self.runtime.cancel(self._selected)
+        self._notice = self._control_notice(result)
         return self.status()
 
     def reset(self):
@@ -568,6 +953,8 @@ class FlowService:
             if state['counts']['running'] or state['run']['state'] == 'RUNNING':
                 raise ValueError('FLOW_PAUSE_CURRENT_RUN_FIRST')
         self.store.snapshot(run_id)
+        if self._selected != run_id:
+            self._notice = ''
         self._selected = run_id
         return self.status()
 
@@ -584,6 +971,20 @@ class FlowService:
             raise ValueError('FLOW_JOB_UNKNOWN')
         return self._public_job(job, True)
 
+    def events(self, job_id='', after=0, limit=24, through=None):
+        if not self._selected:
+            raise ValueError('FLOW_RUN_REQUIRED')
+        return self.store.events(self._selected, job_id=job_id, after=int(after or 0), limit=limit, through=through)
+
+    def lookup_selected_analysis(self, job_id):
+        return self.analysis_cache.lookup(job_id)
+
+    def dependencies(self, job_id, after=0, limit=24, blocking=False):
+        job = self.store.job(job_id)
+        if not job or job['run_id'] != self._selected:
+            raise ValueError('FLOW_JOB_UNKNOWN')
+        return self._public_dependencies(job_id, after=after, limit=limit, blocking=blocking)
+
     def close(self):
         if not self._closed:
             self.runtime.close()
@@ -594,6 +995,28 @@ class FlowService:
             from backend.platform_support import file_locks
             file_locks.flock(self._leader, file_locks.LOCK_UN)
             self._leader.close()
+
+    @staticmethod
+    def _control_notice(snapshot):
+        state = (snapshot.get("run") or {}).get("state")
+        if state == "COMPLETED":
+            return "Klar. Resultatet finns kvar."
+        if state == "FAILED":
+            return "Misslyckad. Befintliga delresultat finns kvar."
+        if state == "CANCELLED":
+            return "Avbruten. Färdiga delresultat finns kvar."
+        continuation = snapshot.get("continuation") or {}
+        if continuation.get("requires_budget_review"):
+            return "Pausad. Budgeten kräver granskning och återvalidering före fortsättning."
+        if continuation.get("next_action") == "REQUEST_APPROVAL":
+            if (snapshot.get('run') or {}).get('reason')=='AUTHORIZATION_CHANGED':
+                return "Pausad: uppgiften eller dess godkännande har ändrats. Senaste säkra delresultat finns kvar; nytt aktuellt godkännande krävs."
+            return "Pausad. Gällande uppgiftsgodkännande krävs före fortsättning."
+        if state == "PAUSED":
+            return "Pausad. Påbörjade jobb får avslutas; nya jobb startas inte."
+        if state == "RUNNING":
+            return "Körningen fortsätter inom sin gällande budget och behörighet."
+        return ""
 
 
 _SERVICE = None

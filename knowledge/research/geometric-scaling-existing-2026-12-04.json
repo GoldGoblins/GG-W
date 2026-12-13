@@ -1,0 +1,495 @@
+{
+  "schema": "gg.cloud-memory-existing-scaling.v1",
+  "date": "2026-12-04",
+  "purpose": "Test whether warmed existing factor/geometric overhead disappears across current supported pattern lengths, without enlarging application limits.",
+  "command": ".\\.venv-windows\\Scripts\\python.exe -B -c \"from tests.test_game_engine_cloud_memory_benchmark import write_scaling_report; print(write_scaling_report())\"",
+  "measurements": {
+    "status": "PASS",
+    "configuration": {
+      "sizes": [
+        128,
+        256,
+        512,
+        1024,
+        2048
+      ],
+      "timingRepeats": 17,
+      "warmupIterations": 12,
+      "inputCount": 8,
+      "measure": true,
+      "patterns": 32,
+      "sweeps": 8,
+      "seed": 20261204,
+      "inputNoiseFraction": 0.1,
+      "currentApplicationMaximumNeurons": 2048
+    },
+    "rows": [
+      {
+        "neurons": 128,
+        "patterns": 32,
+        "sweeps": 8,
+        "derivedMatrixEntries": 16384,
+        "setup": {
+          "patternGenerationMs": 0.6809999999999974,
+          "factorTrainingMs": 3.1629000000000005,
+          "denseMaterializationMs": 5.223300000000002,
+          "geometrySetupAndAllFactorRoundtripMs": 16.812799999999996
+        },
+        "quality": {
+          "inputs": 8,
+          "exact": 0,
+          "correctSymbols": 943,
+          "totalSymbols": 1024,
+          "algorithmMismatches": 0,
+          "geometricFactorCodesDecoded": 4096,
+          "exactFraction": 0,
+          "symbolFraction": 0.9208984375
+        },
+        "resident": {
+          "factorModelAndStateBytes": 4224,
+          "denseInt8WeightsAndStateBytes": 16512,
+          "geometricDecodedModelCopyBytes": 4224,
+          "geometryTypedBytes": 33512,
+          "geometryBuffers": {
+            "sourceGeometryBytes": 14580,
+            "layoutBytes": 3584,
+            "carrierSnapshotBytes": 7668,
+            "coordinateLayerBytes": 6144,
+            "inverseDirectionBytes": 1536,
+            "time": 0.21875
+          },
+          "harnessPatternCorpusBytes": 4096,
+          "harnessStimuliBytes": 1024
+        },
+        "timings": {
+          "dense": {
+            "medianMs": 0.1633999999999105,
+            "minMs": 0.1546000000003005,
+            "maxMs": 0.365099999999984,
+            "samples": 17
+          },
+          "factor": {
+            "medianMs": 0.35550000000012005,
+            "minMs": 0.29140000000006694,
+            "maxMs": 0.9272999999998319,
+            "samples": 17
+          },
+          "geometry": {
+            "medianMs": 0.49690000000009604,
+            "minMs": 0.41660000000001673,
+            "maxMs": 1.3564000000001215,
+            "samples": 17
+          },
+          "geometryOnly": {
+            "medianMs": 0.16519999999991342,
+            "minMs": 0.14480000000003201,
+            "maxMs": 0.4293000000002394,
+            "samples": 17
+          },
+          "neuralWithinGeometry": {
+            "medianMs": 0.3168000000000575,
+            "minMs": 0.2699999999999818,
+            "maxMs": 0.9598000000000866,
+            "samples": 17
+          }
+        },
+        "geometryToFactorRatio": 1.397749648382358,
+        "denseToFactorRatio": 0.459634317861759
+      },
+      {
+        "neurons": 256,
+        "patterns": 32,
+        "sweeps": 8,
+        "derivedMatrixEntries": 65536,
+        "setup": {
+          "patternGenerationMs": 0.5304000000000002,
+          "factorTrainingMs": 0.8486000000000047,
+          "denseMaterializationMs": 3.0837999999999965,
+          "geometrySetupAndAllFactorRoundtripMs": 10.420500000000004
+        },
+        "quality": {
+          "inputs": 8,
+          "exact": 5,
+          "correctSymbols": 2030,
+          "totalSymbols": 2048,
+          "algorithmMismatches": 0,
+          "geometricFactorCodesDecoded": 8192,
+          "exactFraction": 0.625,
+          "symbolFraction": 0.9912109375
+        },
+        "resident": {
+          "factorModelAndStateBytes": 8448,
+          "denseInt8WeightsAndStateBytes": 65792,
+          "geometricDecodedModelCopyBytes": 8448,
+          "geometryTypedBytes": 44776,
+          "geometryBuffers": {
+            "sourceGeometryBytes": 14580,
+            "layoutBytes": 7168,
+            "carrierSnapshotBytes": 7668,
+            "coordinateLayerBytes": 12288,
+            "inverseDirectionBytes": 3072,
+            "time": 0.21875
+          },
+          "harnessPatternCorpusBytes": 8192,
+          "harnessStimuliBytes": 2048
+        },
+        "timings": {
+          "dense": {
+            "medianMs": 0.5837999999998829,
+            "minMs": 0.5372999999999593,
+            "maxMs": 0.8096999999997934,
+            "samples": 17
+          },
+          "factor": {
+            "medianMs": 0.5857999999998356,
+            "minMs": 0.5378000000000611,
+            "maxMs": 1.2177000000001499,
+            "samples": 17
+          },
+          "geometry": {
+            "medianMs": 0.828899999999976,
+            "minMs": 0.7533999999996013,
+            "maxMs": 2.1199000000001433,
+            "samples": 17
+          },
+          "geometryOnly": {
+            "medianMs": 0.22939999999971405,
+            "minMs": 0.20850000000018554,
+            "maxMs": 0.5678000000002612,
+            "samples": 17
+          },
+          "neuralWithinGeometry": {
+            "medianMs": 0.5915999999997439,
+            "minMs": 0.5419999999999163,
+            "maxMs": 1.549199999999928,
+            "samples": 17
+          }
+        },
+        "geometryToFactorRatio": 1.4149880505295471,
+        "denseToFactorRatio": 0.9965858654831798
+      },
+      {
+        "neurons": 512,
+        "patterns": 32,
+        "sweeps": 8,
+        "derivedMatrixEntries": 262144,
+        "setup": {
+          "patternGenerationMs": 0.9338999999999942,
+          "factorTrainingMs": 1.0967000000000269,
+          "denseMaterializationMs": 12.182999999999993,
+          "geometrySetupAndAllFactorRoundtripMs": 10.225499999999982
+        },
+        "quality": {
+          "inputs": 8,
+          "exact": 8,
+          "correctSymbols": 4096,
+          "totalSymbols": 4096,
+          "algorithmMismatches": 0,
+          "geometricFactorCodesDecoded": 16384,
+          "exactFraction": 1,
+          "symbolFraction": 1
+        },
+        "resident": {
+          "factorModelAndStateBytes": 16896,
+          "denseInt8WeightsAndStateBytes": 262656,
+          "geometricDecodedModelCopyBytes": 16896,
+          "geometryTypedBytes": 67304,
+          "geometryBuffers": {
+            "sourceGeometryBytes": 14580,
+            "layoutBytes": 14336,
+            "carrierSnapshotBytes": 7668,
+            "coordinateLayerBytes": 24576,
+            "inverseDirectionBytes": 6144,
+            "time": 0.21875
+          },
+          "harnessPatternCorpusBytes": 16384,
+          "harnessStimuliBytes": 4096
+        },
+        "timings": {
+          "dense": {
+            "medianMs": 2.173000000000229,
+            "minMs": 2.0846999999998843,
+            "maxMs": 3.5313999999998487,
+            "samples": 17
+          },
+          "factor": {
+            "medianMs": 1.3188999999997577,
+            "minMs": 1.1646999999998116,
+            "maxMs": 2.340099999999893,
+            "samples": 17
+          },
+          "geometry": {
+            "medianMs": 1.8606999999997242,
+            "minMs": 1.5237999999999374,
+            "maxMs": 3.244600000000446,
+            "samples": 17
+          },
+          "geometryOnly": {
+            "medianMs": 0.3688000000001921,
+            "minMs": 0.3382000000001426,
+            "maxMs": 1.0057000000001608,
+            "samples": 17
+          },
+          "neuralWithinGeometry": {
+            "medianMs": 1.3478000000000065,
+            "minMs": 1.1659999999997126,
+            "maxMs": 2.870300000000043,
+            "samples": 17
+          }
+        },
+        "geometryToFactorRatio": 1.4107968761847494,
+        "denseToFactorRatio": 1.6475851088032667
+      },
+      {
+        "neurons": 1024,
+        "patterns": 32,
+        "sweeps": 8,
+        "derivedMatrixEntries": 1048576,
+        "setup": {
+          "patternGenerationMs": 1.5015999999999963,
+          "factorTrainingMs": 2.0785999999999945,
+          "denseMaterializationMs": 48.931299999999965,
+          "geometrySetupAndAllFactorRoundtripMs": 13.057299999999998
+        },
+        "quality": {
+          "inputs": 8,
+          "exact": 8,
+          "correctSymbols": 8192,
+          "totalSymbols": 8192,
+          "algorithmMismatches": 0,
+          "geometricFactorCodesDecoded": 32768,
+          "exactFraction": 1,
+          "symbolFraction": 1
+        },
+        "resident": {
+          "factorModelAndStateBytes": 33792,
+          "denseInt8WeightsAndStateBytes": 1049600,
+          "geometricDecodedModelCopyBytes": 33792,
+          "geometryTypedBytes": 112360,
+          "geometryBuffers": {
+            "sourceGeometryBytes": 14580,
+            "layoutBytes": 28672,
+            "carrierSnapshotBytes": 7668,
+            "coordinateLayerBytes": 49152,
+            "inverseDirectionBytes": 12288,
+            "time": 0.21875
+          },
+          "harnessPatternCorpusBytes": 32768,
+          "harnessStimuliBytes": 8192
+        },
+        "timings": {
+          "dense": {
+            "medianMs": 8.863199999999779,
+            "minMs": 8.213999999999942,
+            "maxMs": 13.309199999999691,
+            "samples": 17
+          },
+          "factor": {
+            "medianMs": 2.7108000000002903,
+            "minMs": 2.3871000000003733,
+            "maxMs": 4.4158000000002176,
+            "samples": 17
+          },
+          "geometry": {
+            "medianMs": 3.6049000000002707,
+            "minMs": 2.9106000000001586,
+            "maxMs": 5.722899999999754,
+            "samples": 17
+          },
+          "geometryOnly": {
+            "medianMs": 0.6505000000006476,
+            "minMs": 0.6039000000000669,
+            "maxMs": 1.4746000000000095,
+            "samples": 17
+          },
+          "neuralWithinGeometry": {
+            "medianMs": 2.8519999999998618,
+            "minMs": 2.2937999999999192,
+            "maxMs": 4.926600000000235,
+            "samples": 17
+          }
+        },
+        "geometryToFactorRatio": 1.329828832816838,
+        "denseToFactorRatio": 3.2695883134125827
+      },
+      {
+        "neurons": 2048,
+        "patterns": 32,
+        "sweeps": 8,
+        "derivedMatrixEntries": 4194304,
+        "setup": {
+          "patternGenerationMs": 2.858699999999999,
+          "factorTrainingMs": 3.5207000000000335,
+          "denseMaterializationMs": 776.9125000000001,
+          "geometrySetupAndAllFactorRoundtripMs": 21.13869999999997
+        },
+        "quality": {
+          "inputs": 8,
+          "exact": 8,
+          "correctSymbols": 16384,
+          "totalSymbols": 16384,
+          "algorithmMismatches": 0,
+          "geometricFactorCodesDecoded": 65536,
+          "exactFraction": 1,
+          "symbolFraction": 1
+        },
+        "resident": {
+          "factorModelAndStateBytes": 67584,
+          "denseInt8WeightsAndStateBytes": 4196352,
+          "geometricDecodedModelCopyBytes": 67584,
+          "geometryTypedBytes": 202472,
+          "geometryBuffers": {
+            "sourceGeometryBytes": 14580,
+            "layoutBytes": 57344,
+            "carrierSnapshotBytes": 7668,
+            "coordinateLayerBytes": 98304,
+            "inverseDirectionBytes": 24576,
+            "time": 0.21875
+          },
+          "harnessPatternCorpusBytes": 65536,
+          "harnessStimuliBytes": 16384
+        },
+        "timings": {
+          "dense": {
+            "medianMs": 37.83080000000018,
+            "minMs": 32.63080000000036,
+            "maxMs": 49.47810000000027,
+            "samples": 17
+          },
+          "factor": {
+            "medianMs": 5.996200000000044,
+            "minMs": 4.66840000000002,
+            "maxMs": 8.186500000000251,
+            "samples": 17
+          },
+          "geometry": {
+            "medianMs": 7.147300000000087,
+            "minMs": 5.903800000000047,
+            "maxMs": 12.239600000000337,
+            "samples": 17
+          },
+          "geometryOnly": {
+            "medianMs": 1.2729000000003907,
+            "minMs": 1.097400000000107,
+            "maxMs": 2.011199999999917,
+            "samples": 17
+          },
+          "neuralWithinGeometry": {
+            "medianMs": 5.868099999999686,
+            "minMs": 4.606099999999969,
+            "maxMs": 10.726900000000114,
+            "samples": 17
+          }
+        },
+        "geometryToFactorRatio": 1.19197158200194,
+        "denseToFactorRatio": 6.309129115106217
+      }
+    ],
+    "descriptiveFits": {
+      "factor": {
+        "interceptMs": -0.1578791666667212,
+        "slopeMsPerPoint": 0.0029628517725135218,
+        "rSquared": 0.9974567202178534,
+        "scope": "Descriptive least-squares line over these measured sizes only; intercept is not an independently measured startup cost and no extrapolation is validated."
+      },
+      "geometryTotal": {
+        "interceptMs": 0.02217499999996697,
+        "slopeMsPerPoint": 0.003484834929435564,
+        "rSquared": 0.9996149683486343,
+        "scope": "Descriptive least-squares line over these measured sizes only; intercept is not an independently measured startup cost and no extrapolation is validated."
+      },
+      "geometryOnly": {
+        "interceptMs": 0.07854999999991241,
+        "slopeMsPerPoint": 0.0005781376008067782,
+        "rSquared": 0.9991290415768359,
+        "scope": "Descriptive least-squares line over these measured sizes only; intercept is not an independently measured startup cost and no extrapolation is validated."
+      }
+    },
+    "processMemory": {
+      "before": {
+        "rss": 38973440,
+        "heapUsed": 5505704,
+        "external": 2097565,
+        "arrayBuffers": 203039
+      },
+      "afterSetup": {
+        "rss": 64094208,
+        "heapUsed": 5497832,
+        "external": 8853728,
+        "arrayBuffers": 6478467
+      },
+      "after": {
+        "rss": 74350592,
+        "heapUsed": 14992344,
+        "external": 8788832,
+        "arrayBuffers": 6851971
+      },
+      "afterGc": {
+        "rss": 72601600,
+        "heapUsed": 5556840,
+        "external": 8788832,
+        "arrayBuffers": 6478851
+      },
+      "gcExposed": true
+    },
+    "enumeratedHarnessResidentBytes": 6471944,
+    "limitations": [
+      "N is pattern/state length in this existing model; increasing it does not add an independent hidden-layer dimension or more than 32 memories.",
+      "No application MAX_NEURONS or request/work limit is changed or bypassed. Sizes beyond 2048 are not tested by this existing path.",
+      "All paths run the same eight sequential sweeps and the same learned matrix. Correctness is equality of algorithm outputs, not a guarantee of recalling every noisy input.",
+      "Same-process Node CPU probe without renderer, browser startup or GPU. Factor timing includes production request preparation/validation and code transport.",
+      "Setup and trained-factor coordinate roundtrip are separate from steady per-query recall. Intercepts of fitted lines are descriptive, not isolated physical fixed costs.",
+      "Exact typed-array resident counts omit objects, temporary allocations and runtime overhead; process snapshots are not model-specific peak RAM."
+    ],
+    "scratchCleaned": true,
+    "scratchBytesReclaimed": 0
+  },
+  "sourceVersion": {
+    "tests/fixtures/cloud_memory_benchmark.js": "229fa80bf0070c82a51081cec5218f5826ccb422b75b0157768628af634bcd49",
+    "tests/test_game_engine_cloud_memory_benchmark.py": "f5779e1174a5ee5095fb7052039d1f38560f73830095881a7dde436f66aa9865",
+    "qml/components/engine/RelationCloudNeural.js": "8814dc9b05cce5d247e3da77f3f7ef5adbef8df687560cfe8f65ed8f32b3f5dc",
+    "qml/components/engine/RelationCloudNeuralView.js": "6bbc89e0ff6f3e12b3cf423412e333fb206470d5f9ac92479c9b7491e2934b08",
+    "qml/components/engine/RelationCloudGeometry.js": "86ea37d08c191e10218aa552564dd8f4d15f35ff46a628da6d9840c37418c913",
+    "qml/components/engine/RelationCloudMath.js": "a698c0334c505fc9e7ffe6b6ddaaf25e34897da61a3f0e60bc8eacc47ccd921a"
+  },
+  "retention": "Only compact aggregates and reusable source remain. Vectors/results were RAM-only and owned scratch was cleaned.",
+  "verification": {
+    "unitCommand": ".\\.venv-windows\\Scripts\\python.exe -B -m unittest tests.test_game_engine_cloud_memory_benchmark",
+    "unitTests": 6,
+    "unitSeconds": 0.73,
+    "correctnessOnlyCommand": ".\\.venv-windows\\Scripts\\python.exe -B -c \"from tests.test_game_engine_cloud_memory_benchmark import run_memory_benchmark; print(run_memory_benchmark('scaling-correctness'))\"",
+    "qualityInputs": 40,
+    "timedPairedInputs": 85,
+    "algorithmMismatches": 0,
+    "allFactorLayersDecodedAtEverySize": true,
+    "applicationSourceChanged": false,
+    "mainRestarted": false
+  },
+  "interpretation": {
+    "geometryToFactorRatioBySize": [
+      {
+        "neurons": 128,
+        "ratio": 1.397749648382358
+      },
+      {
+        "neurons": 256,
+        "ratio": 1.4149880505295471
+      },
+      {
+        "neurons": 512,
+        "ratio": 1.4107968761847494
+      },
+      {
+        "neurons": 1024,
+        "ratio": 1.329828832816838
+      },
+      {
+        "neurons": 2048,
+        "ratio": 1.19197158200194
+      }
+    ],
+    "result": "Relative geometry overhead is smaller at N2048 than at N128, but geometry remains slower than ordinary factors at every supported size. Absolute geometry work grows with N; warmed renderer-free measurements do not show a crossover to a geometry speed benefit.",
+    "largerCodewordsNotHiddenCapacity": "Stored patterns remain32; N increases input/state vector length, not an independent hidden-neuron count.",
+    "scope": "One bounded CPU Node/V8 run; sizes beyond2048, GPU and rendering were not tested."
+  }
+}

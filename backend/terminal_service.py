@@ -44,6 +44,11 @@ COMMANDS.update(lan_dag_runtime.COMMANDS)
 COMMANDS.update(gg_protocol_runtime.COMMANDS)
 
 
+def command_help():
+    """Return current public command data without constructing a service."""
+    return {'commands':{name:sorted(keys) for name,keys in COMMANDS.items()}}
+
+
 class TerminalService:
     def __init__(self,*,confirm=None,secret=None,show_words=None,publish_observation=False):
         self.confirm=confirm
@@ -337,7 +342,7 @@ class TerminalService:
                 or set(args)-set(COMMANDS[command])):raise ValueError('TERMINAL_COMMAND_ARGUMENTS')
             args=dict(args)
             if len(assets.pack(args))>(lan_dag_runtime.MAX_PUBLIC_DOCUMENT+2048 if command=='lan.install' else 16384):raise ValueError('TERMINAL_COMMAND_SIZE')
-            if command=='help':return {'commands':{name:sorted(keys) for name,keys in COMMANDS.items()}}
+            if command=='help':return command_help()
             if command=='status':return self.snapshot()
             if command=='activity':return {'activity':assets.events()}
             if command.startswith('protocol.'):

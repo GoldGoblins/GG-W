@@ -503,7 +503,7 @@ def main() -> int:
         'surfaceUrl: Qt.resolvedUrl("MarketplaceSurface.qml")',
         'surfaceUrl: Qt.resolvedUrl("MediaSurface.qml")',
         'surfaceUrl: Qt.resolvedUrl("DrawSurface.qml")',
-        'surfaceUrl: Qt.resolvedUrl("GameEngineSurface.qml")',
+        'surfaceUrl: Qt.resolvedUrl("GameEngineWorkspace.qml")',
         'surfaceUrl: Qt.resolvedUrl("NodeSurface.qml")',
         "function applyLiveReload()",
         "liveEpoch",
@@ -600,9 +600,10 @@ def main() -> int:
         "WEB pane still lets Chromium load forever without aborting.",
     )
     require(
-        "webTab.holdWebEngine = false" in workspace_surface
-        and "haltEngine" in workspace_surface,
-        "Background WEB tabs still keep extra Chromium engines alive.",
+        "ordinaryWebLiveLimit: 2" in workspace_surface
+        and "slice(0, root.ordinaryWebLiveLimit)" in workspace_surface
+        and "webTab.retainForPopup" in workspace_surface,
+        "WEB lost its bounded current/recent ordinary views or separate popup lifetime.",
     )
     web_cursor = text("qml/components/WebAgentCursor.qml")
     require(

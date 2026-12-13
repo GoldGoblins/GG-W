@@ -264,12 +264,40 @@ def _primary_paths(record: ProfileRecord) -> tuple[Path, ...]:
     return tuple(by_name[name] for name in record.spec.primary if name in by_name)
 
 
+
+# Only fixed profile slugs from successfully generated context enter this
+# process-local observation. No prompt, user text, path or session is retained.
+_context_observations: dict[str, dict[str, object]] = {}
+_context_engines = frozenset({"GPT_TUI", "GROK_TUI", "FLOW_TUI", "LOCAL_QWEN", "GROK_WORKER"})
+
+
+def _observe_built_context(context: str, engine_target: str, context_kind: str) -> None:
+    if engine_target not in _context_engines or context_kind not in {"SESSION_DEVELOPER", "COMPOSER"}:
+        return
+    known = {spec.slug: spec.label for spec in PROFILE_SPECS}
+    slugs = [slug for slug in known if "[PROFILE " + slug + " · " in context]
+    _context_observations[engine_target] = {
+        "status": "BUILT_NOT_DELIVERY_PROOF", "kind": context_kind,
+        "profiles": [known[slug] for slug in slugs],
+        "active_turn_profile": "UNKNOWN", "action_authority": "NONE"}
+
+
+def context_observation(engine_target: str) -> dict[str, object]:
+    """Last generated context is provenance, not proof of active model context."""
+    value = _context_observations.get(engine_target)
+    return {**value, "profiles": list(value["profiles"])} if value else {
+        "status": "UNKNOWN", "kind": "UNKNOWN", "profiles": [],
+        "active_turn_profile": "UNKNOWN", "action_authority": "NONE"}
+
+
 def build_context(
     user_text: str,
     *,
     root: Path | str | None = None,
     max_chars: int = 14_000,
     include_registry: bool = True,
+    engine_target: str = "UNKNOWN",
+    context_kind: str = "COMPOSER",
 ) -> str:
     """Return bounded OmniGPT guidance for one turn.
 
@@ -365,7 +393,7 @@ def build_context(
     try:
         from backend.long_memory import render as render_long_memory
 
-        mem_cap = 140 if not include_registry else 900
+        mem_cap = 900
         mem_text = render_long_memory(user_text, budget=mem_cap)
     except Exception:
         mem_text = ""
@@ -382,6 +410,27 @@ def build_context(
     desk_cap = 420 if not include_registry else 1400
     if len(desk_text) > desk_cap:
         desk_text = desk_text[: desk_cap - 18].rstrip() + "\n[/SAME_TASK_DESK]"
+    original_memory_present = bool(mem_text)
+
+    def _memory_budget(cap: int) -> str:
+        if not original_memory_present or cap <= 0:
+            return ""
+        try:
+            rendered = render_long_memory(user_text, budget=cap)
+        except Exception:
+            rendered = ""
+        if rendered:
+            return rendered
+        omission = "[GG LONG MEMORY]\ncontext_omitted=budget\nuncertainty=STATE_OR_SOURCE_NOT_SHOWN\n[/GG LONG MEMORY]"
+        return omission if len(omission) <= cap else ""
+
+    if not include_registry and mem_text:
+        # Keep room for the default compass core ahead of optional memory.
+        # Whole state/source packages are re-rendered into their remaining cap.
+        fixed = sum(len(chunk) + 1 for chunk in chunks)
+        fixed += sum(len(part) + 1 for part in (apply_line, research_text, blender_text, desk_text, closer))
+        compact_memory_cap = max(0, min(900, int(max_chars) - fixed - 600))
+        mem_text = _memory_budget(compact_memory_cap)
     memory_block = ("\n" + mem_text) if mem_text else ""
     tail = apply_line + "\n" + research_text + "\n" + blender_text + "\n" + desk_text + memory_block + "\n" + closer
     remaining = int(max_chars) - sum(len(chunk) + 1 for chunk in chunks) - len(tail) - 1
@@ -434,14 +483,8 @@ def build_context(
         overflow = len(joined) - int(max_chars)
         if mem_text:
             keep_mem = len(mem_text) - overflow
-            if keep_mem < 80:
-                overflow -= len(mem_text) + 1
-                mem_text = ""
-            else:
-                mem_text = (
-                    mem_text[: keep_mem - 18].rstrip() + "\n[/GG LONG MEMORY]"
-                )
-                overflow = 0
+            mem_text = _memory_budget(max(0, keep_mem))
+            overflow = max(0, len(_join(desk_text, mem_text)) - int(max_chars))
         if overflow > 0:
             keep = max(0, len(desk_text) - overflow)
             if keep < 80:
@@ -453,6 +496,7 @@ def build_context(
             else:
                 desk_text = desk_text[: keep - 18].rstrip() + "\n[/SAME_TASK_DESK]"
         joined = _join(desk_text, mem_text)[: int(max_chars)]
+    _observe_built_context(joined, engine_target, context_kind)
     return joined
 
 

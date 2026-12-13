@@ -61,6 +61,7 @@ Exempel på verktygsanrop, med en körningsreferens som hålls internt:
 .\gg-flow.cmd result <körningsreferens>
 .\gg-flow.cmd jobs <körningsreferens> --after 0 --limit 50
 .\gg-flow.cmd detail <körningsreferens> <jobbreferens>
+.\gg-flow.cmd dependencies <körningsreferens> <jobbreferens> --blocking --limit 24
 .\gg-flow.cmd pause <körningsreferens>
 .\gg-flow.cmd resume <körningsreferens>
 .\gg-flow.cmd cancel <körningsreferens>
@@ -90,6 +91,28 @@ Utelämna `jobs` för automatisk planering. Alla jobb hör till samma uppgift.
 Transporten begränsar ett meddelande till 1 MiB; detta är inte ett totalt
 agenttak. Den underliggande kön och dess sidvisa protokoll beskrivs i
 [FLOW-poolen](flow-pool.md).
+
+`dependencies` visar samma förkrav och direkta blockeringsorsak som FLOW:s
+detaljvy. `--blocking` väljer de förkrav som ännu inte är uppfyllda. Läs
+`next_cursor` och fortsätt med `--after` när sidan är avkortad; blockeringsorsaken
+söks bland samtliga direkta förkrav före sidurvalet. Öppna det blockerande
+jobbets `detail` för att följa kedjan till det underlag som saknas.
+
+Varje nytt beroende kräver ett faktiskt resultat i `output`. Ett lyckat
+providersvar där `output` saknas eller är null blir ett fel, och följdstegen
+släpps inte fram. Ett närvarande falskt värde, noll eller en tom samling är
+fortfarande ett resultat. Befintliga köer med äldre beroendeposter behåller
+sin tidigare lagrade betydelse.
+
+En plan kan precisera underlaget med `prerequisites`, till exempel
+`"prerequisites":{"source":{"description":"Källbelägg","fields":["output.evidence"]}}`.
+Nyckeln måste vara ett namngivet beroende i samma jobb. Granskningssteg kräver
+`APPROVE` innan deras följdsteg kan starta. Krav, verifieringskvitto och direkt
+blockerande jobb sparas tillsammans med kön.
+
+`stage` skiljer `collection`, `analysis`, `decision`, `action` och `verification`.
+Kvittona anger steg, faktisk jobbstatus och försök. En sådan etikett är
+beskrivning av planens arbete och ger ingen rätt att utföra en åtgärd.
 
 ## Godkännande och gemensam budget
 

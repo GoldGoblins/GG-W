@@ -27,7 +27,7 @@ import threading
 import uuid
 from urllib.parse import unquote, urlparse
 
-from backend import qip_lab, research_desk
+from backend import qip_lab, research_desk, research_binary
 from backend.platform_support import local_file_path
 
 SCHEMA = "gg.research-lab.v1"
@@ -158,6 +158,8 @@ def _format(path: Path, data: bytes) -> tuple[str, list[str]]:
                 facts.append(f"PE header at byte {offset}; machine field {struct.unpack_from('<H', data, offset + 4)[0]}")
                 return "PE", facts
         return "DOS / MZ", ["MZ header; no validated PE header in this file"]
+    if data[:4] in (b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca"):
+        return "MACH-O FAT CANDIDATE", ["Universal-binary magic; structure requires bounded validation"]
     if data.startswith(b"\xca\xfe\xba\xbe") and len(data) >= 8:
         architectures = struct.unpack_from(">I", data, 4)[0]
         if 0 < architectures <= 32 and len(data) >= 8 + architectures * 20:
@@ -178,12 +180,27 @@ def _format(path: Path, data: bytes) -> tuple[str, list[str]]:
     return "UNKNOWN", ["No supported file signature; printable bytes are not proof of behavior"]
 
 
-def inspect_file(raw: str) -> dict:
+def inspect_file(raw: str, build_catalog: str = "") -> dict:
     try:
         path, data = _read(raw, MAX_ARTIFACT_BYTES)
         if re.search(rb"-----BEGIN (?:(?:RSA|EC|OPENSSH) )?PRIVATE KEY-----\s+[A-Za-z0-9+/=\r\n]{64,}", data):
             raise ValueError("PRIVATE_KEY_MATERIAL_NOT_ANALYZED")
-        kind, facts = _format(path, data)
+        try:
+            kind, facts = _format(path, data)
+        except (ValueError, UnicodeError) as header_error:
+            kind = 'ELF' if data.startswith(b"\x7fELF") else 'UNKNOWN'
+            facts = ['Format is uncertain: ' + (str(header_error) if isinstance(header_error, ValueError)
+                                               and not isinstance(header_error, UnicodeError) else type(header_error).__name__)]
+        binary = research_binary.inspect_bytes(data, kind, path.name)
+        artifact_digest = hashlib.sha256(data).hexdigest()
+        binary['package'] = research_binary.package_membership(path, artifact_digest, _read, build_catalog)
+        # Snapshot identity refers to the bytes just read consistently, never a later filename lookup.
+        binary['source_snapshot'] = {'sha256': artifact_digest, 'bytes': len(data), 'consistent_read': True}
+        # Symbol names are untrusted text; structured file identities must remain exact.
+        binary['symbols'] = _clean_tree(binary['symbols'])
+        if 'application' in binary['package']:
+            binary['package']['application'] = _redact_text(binary['package']['application'], 120)
+        facts += research_binary.facts(binary)
         strings = []
         for match in re.finditer(rb"[\x20-\x7e]{6,}", data[:SAMPLE_BYTES]):
             strings.append({"offset": match.start(), "text": _redact_text(match.group().decode("ascii"), 160)})
@@ -198,7 +215,7 @@ def inspect_file(raw: str) -> dict:
                   "Headers and strings do not establish runtime behavior or recover source code."]
         return _cache({"status": "INSPECTED", "engine": "Static inspection", "provenance": "LOCAL_STATIC_OBSERVATION",
                        "name": path.name, "path": str(path), "bytes": len(data), "format": kind,
-                       "artifact_sha256": hashlib.sha256(data).hexdigest(), "facts": facts,
+                       "artifact_sha256": artifact_digest, "binary": binary, "facts": facts,
                        "strings": strings, "limits": limits, "wasm": wasm,
                        "summary": f"{kind} · {len(data)} bytes · {len(strings)} sampled strings"})
     except (OSError, ValueError, UnicodeError) as exc:

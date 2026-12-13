@@ -59,7 +59,7 @@
     },
     {
       "name": "node",
-      "required_for": "Node research integrations"
+      "required_for": "Node research integrations and the optional native geometric causal kernel"
     },
     {
       "name": "ssh",
@@ -457,6 +457,33 @@
     "windows_limits": "Verified child-only Job Object: 512 MiB, 300 process CPU seconds, one process, kill on close and parent death",
     "audit": "tmp overridden to patched 0.2.7; upstream Hardhat Zod 3 DoS advisory remains; see support/gg-testnet/README.md"
   },
+  "tool_catalog_tokenizer": {
+    "purpose": "Optional explicitly selected offline raw-JSON token counting; no inference or provider usage claim",
+    "distribution": "tiktoken",
+    "version": "0.14.0",
+    "original_distributor": "OpenAI",
+    "source": "https://pypi.org/project/tiktoken/0.14.0/",
+    "official_metadata": "https://pypi.org/pypi/tiktoken/0.14.0/json",
+    "license": "MIT; installed by original distributor, vendor sources are not copied into GG",
+    "requirements": "requirements-tokenizer.txt",
+    "verified_platform": "CPython3.13 WindowsAMD64; other artifacts remain unsupported until separately verified",
+    "verified_wheel_sha256": "90a762670c7f968184723769a06ed51f5cf5ce5dcd1e30164f25c72d85c2d1f1",
+    "runtime_dependencies_tested": {
+      "regex": "2026.11.30",
+      "requests": "2.34.2",
+      "charset-normalizer": "3.5.3",
+      "idna": "3.20",
+      "urllib3": "2.8.0",
+      "certifi": "2026.11.20"
+    },
+    "encoding": "o200k_base",
+    "vocabulary_original": "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken",
+    "vocabulary_sha256": "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
+    "vocabulary_bytes": 3613922,
+    "vocabulary_location": "Current user's DATA_ROOT/tokenizers/o200k_base.tiktoken; one explicit verified download, not source export",
+    "installation": "Explicit task-approved optional requirements installation and official vocabulary download/hash verification; no startup, catalog or cache-miss network fetch",
+    "missing_behavior": "Unavailable offline counter; catalog remains usable and token requirement remains unverified"
+  },
   "omni_runtime": {
     "crypto_hash": "pycryptodome==3.23.0",
     "address_encoding": "bech32==1.2.0",
@@ -521,5 +548,53 @@
     "recovery": "scrypt-131072-8-1/AES-256-GCM; authenticated public chain/address/path; no machine or GG account binding",
     "secret_ui": "Private local Qt/TTY only; GG image/text capture interlock; no public status, JSON, history or model output",
     "hardware": "Ledger/Tangem/external public watch addresses supported; native device signing not implemented or tested"
+  },
+  "research_report_pdf": {
+    "scope": "Optional local Research experiment report PDF export only; not required for desktop startup, HTML or GUI drafts",
+    "qt_runtime": "Existing PySide6 6.11.2 QtPrintSupport/QTextDocument and installed platform fonts",
+    "distribution": "pymupdf",
+    "installed_version": "2.2",
+    "version_evidence": "importlib.metadata.version('PyMuPDF') in the existing .venv-windows; no install or download",
+    "original_distributor": "Artifex Software / PyMuPDF maintainers",
+    "source": "https://github.com/pymupdf/pymupdf",
+    "documentation": "https://pymupdf.readthedocs.io/",
+    "purpose": "Preserve actual in-file PDF GoTo links from printed source IDs to exact saved source spans after Qt PDF printing",
+    "unavailable": "PDF_UNAVAILABLE when optional print/PyMuPDF support is absent; saved drafts and standalone HTML remain available",
+    "installation": "No startup fetch, dependency installation, package upgrade or system-font change; original external distribution, no vendor source copy"
+  },
+  "pdf_checklist_authoring": {
+    "entry": "tools/research/build_upgrade_checklist.py",
+    "scope": "Optional local PDF authoring tool; not required for desktop startup.",
+    "local_runtime": ".runtime/pdf-authoring-libs",
+    "packages": {
+      "reportlab": "5.1.2",
+      "pypdf": "7.2.0",
+      "Pillow": "13.0.0",
+      "charset-normalizer": "3.5.3"
+    },
+    "distribution": "Original installed Python distributions, relocated once from completed authoring scratch. Runtime packages are excluded from the source export. No new download or installation."
+  },
+  "geometric_doom_guest": {
+    "builder": "tools/build_geometric_doom.py",
+    "runtime": "RV32IM guest executed by coordinate-authoritative GG machine",
+    "puredoom": {
+      "source": "https://github.com/Daivuk/PureDOOM",
+      "commit": "355cfbd16fac119718879239336ee2ea408886bd",
+      "license": "GPL-2.0",
+      "license_file": "qml/components/engine/guest/PureDOOM-LICENSE.txt"
+    },
+    "compiler": {
+      "name": "Zig",
+      "version": "0.13.0",
+      "archive": "https://ziglang.org/download/0.13.0/zig-windows-x86_64-0.13.0.zip",
+      "scope": "Owned temporary build tool; no global installation or retained SDK"
+    },
+    "game_data": {
+      "name": "Doom shareware IWAD",
+      "source": "https://raw.githubusercontent.com/Daivuk/PureDOOM/355cfbd16fac119718879239336ee2ea408886bd/doom1.wad",
+      "bytes": 4196020,
+      "distribution": "Optional verified per-user active asset; not bundled in source or model checkpoint"
+    },
+    "scope": "Pinned guest image and platform source bundled; no startup downloads or guest access to arbitrary host files/network"
   }
 }

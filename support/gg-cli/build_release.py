@@ -14,17 +14,16 @@ gg_opencl_sha256
 gg_dagoblin_explorer gg_dagoblin_history
 crypto_keys crypto_pump_accounts cli_readiness domain_merkle gg_block_graph gg_consensus gg_consensus_membership gg_consensus_profile gg_consensus_node gg_consensus_process gg_native_start gg_native_resources gg_native_stop_control gg_native_pipe_lifecycle gg_native_observer gg_observer_profile gg_observer_node gg_observer_enrollment gg_observer_control gg_native_process_policy gg_posix_native gg_segmented_authority gg_segmented_proof_sync gg_segmented_payloads gg_segmented_submission gg_segmented_production gg_segmented_index_transition gg_network_archive gg_network_transition gg_dag_archive gg_dag_checkpoint gg_dag_execution_policy gg_dag_segmented gg_financial_dag gg_dag_segmented_runtime gg_dag_segmented_session gg_dag_producer_journal gg_dag_producer_archive gg_dag_json gg_dag_order_history gg_dag_payloads gg_dag_proof_sync gg_dag_hardware gg_dag_wire gg_lossless_wire gg_ed25519 gg_lan_admission gg_lan_dag gg_lan_resume gg_lan_test_tokens gg_parallel_dag gg_peer_scan
 gg_financial_session gg_financial_wire gg_financial_authority gg_financial_producer gg_financial_retry gg_financial_proof_sync gg_financial_own_archive gg_financial_archive gg_financial_account gg_protected_journal gg_financial_relay gg_financial_economy gg_financial_protocol gg_financial_pool gg_protocol_node gg_local_history_status gg_protocol_producer gg_protocol_runtime gg_protocol_work_window gg_protocol_operations gg_protocol_operation_submission gg_protocol_setup gg_protocol_provisioning gg_committee_history gg_protocol_transport gg_protocol_light gg_protocol_inbox gg_observer_recovery gg_protected_restore
-gg_node_store gg_node_vault gg_node_device_plan gg_protocol_connections gg_protocol_reconnect gg_protocol_join gg_protocol_host gg_protocol_endpoint gg_protocol_pool_offer gg_protocol_pool_operator gg_pool_operator_menu gg_protocol_participation gg_participation_menu gg_protocol_diagnostics gg_protocol_recipients gg_protocol_payments gg_protocol_payment_relay gg_protocol_wallets gg_protocol_upgrade gg_protocol_governance gg_protocol_wallet_ingress gg_protocol_work_renewal gg_testnet_process gg_testnet_client_session gg_testnet_recovery gg_local_testnet gg_local_testnet_limits gg_local_testnet_process gg_local_testnet_worker gg_local_testnet_storage gg_consensus_wal_archive gg_process_termination kaspa_address live_mandate_store control_plane_contract marketplace_contract network_profiles
+gg_node_store gg_node_vault gg_node_device_plan gg_protocol_connections gg_protocol_reconnect gg_protocol_join gg_protocol_host gg_protocol_endpoint gg_protocol_pool_offer gg_protocol_pool_operator gg_pool_operator_menu gg_protocol_participation gg_participation_menu gg_protocol_diagnostics gg_protocol_recipients gg_protocol_payments gg_protocol_payment_relay gg_protocol_wallets gg_protocol_upgrade gg_protocol_governance gg_protocol_wallet_ingress gg_protocol_work_renewal gg_testnet_process gg_testnet_client_session gg_testnet_recovery gg_local_testnet gg_local_testnet_limits gg_local_testnet_process gg_local_testnet_worker gg_local_testnet_storage gg_consensus_wal_archive gg_process_termination kaspa_address live_mandate_store control_plane_contract action_task_continuity marketplace_contract network_profiles
 gg_desktop_testnet_host lan_dag_runtime local_node_observation marketplace_discovery marketplace_media marketplace_protocols omni_assets
 omni_discovery omni_rpc omni_wallet platform_files platform_process
-platform_support portable_wallet_vault research_desk research_workbench research_lessons research_evidence research_evaluation sensitive_ui_guard
+platform_support portable_wallet_vault research_workbench sensitive_ui_guard
 solana_metadata solana_transfers task_scoped_action_grant terminal_approval
 terminal_cli terminal_menu terminal_service test_artifact_budget token_market_prices wallet_account_roles wallet_approval wallet_mnemonic wallet_vault'''.split())
 # Desktop-only functions are not called by TerminalService. Keeping the shared
 # module does not make those optional branches part of the headless interface.
 OPTIONAL_EDGES = frozenset({('omni_wallet', 'omni_lab'), ('omni_wallet', 'omni_service'),
-                           ('omni_rpc', 'omni_lab'), ('research_workbench', 'research_lab'),
-                           ('research_desk', 'long_memory')})
+                           ('omni_rpc', 'omni_lab')})
 FORBIDDEN = frozenset({'PySide6', 'PyQt5', 'PyQt6', 'webview', 'selenium', 'playwright', 'cefpython3'})
 HELPERS = ('README.md', 'repository-README.md', 'repository.gitignore', 'bootstrap.py', 'install.py', 'build_release.py', 'test_release.py', 'test_install.py', 'test_protocol_cli.py', 'requirements.txt', 'requirements-wallet.txt')
 EXAMPLE_FILES = ('native_payment.py', 'README.md', 'native_payment_vectors.json')
@@ -54,6 +53,16 @@ def imports(tree):
 
 def _reviewed_source(path):
     raw = path.read_bytes()
+    if path.parent.name == 'backend' and path.name == 'research_workbench.py':
+        # omni_assets needs only this pure function. Project its original
+        # definition before the import audit, including on a CLI-only rebuild.
+        source = raw.decode('utf-8-sig')
+        functions = [node for node in ast.parse(source).body
+                     if isinstance(node, ast.FunctionDef) and node.name == '_redact']
+        if len(functions) != 1 or functions[0].decorator_list:
+            raise ValueError('GG_CLI_REDACTOR_INVALID')
+        definition = ast.get_source_segment(source, functions[0])
+        return ('"""Shared text filter for terminal asset labels."""\nimport re\n\n\n' + definition + '\n').encode()
     if path.parent.name == 'backend' and path.name == 'terminal_service.py':
         # Retain public read-only observation while excluding the private
         # Desktop test attestation. The import audit checks the resulting bytes.

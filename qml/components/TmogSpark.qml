@@ -6,6 +6,18 @@ Item {
     id: root
     property var values: []
     property var marks: []
+    property bool gapAware: true
+    function sampleX(index) {
+        var n=root.values.length
+        if(n===1)return root.width
+        return (root.linear?index/(n-1):1-Math.log(n-index)/Math.log(n))*root.width
+    }
+    function indexAtX(x) {
+        var n=root.values.length
+        if(!n)return -1
+        var fraction=root.width>0?Math.max(0,Math.min(1,x/root.width)):0
+        return Math.max(0,Math.min(n-1,Math.round(root.linear?fraction*(n-1):n-Math.exp((1-fraction)*Math.log(n)))))
+    }
     property color stroke: RuntimeTheme.GGTheme.positive
     property string seriesColorKey: ""
     readonly property string resolvedSeriesKey: seriesColorKey || RuntimeTheme.GGColorContext.keyFor(root)
@@ -87,20 +99,21 @@ Item {
             function yAt(val) {
                 return h - ((Number(val || 0) - minv) / (maxv - minv)) * (h - 8) - 4
             }
-            var last = pts.length < 2 ? 2 : pts.length
-            var logSpan = Math.log(1 + last - 1)
-            function xAt(index) {
-                if (pts.length === 1)
-                    return w
-                if (root.linear)
-                    return index / (pts.length - 1) * w
-                // New samples enter at the right with generous spacing, then
-                // compact toward the older left-side history.  This makes
-                // fresh activity immediate without throwing away context.
-                var fraction = logSpan > 0
-                    ? 1 - Math.log(last - index) / logSpan
-                    : index / (last - 1)
-                return fraction * w
+            function xAt(index) {return root.sampleX(index)}
+            if(root.gapAware && pts.some(function(value){return typeof value!=="number" || !isFinite(value)})) {
+                var segments=[],segment=[]
+                for(i=0;i<pts.length;i++){
+                    if(typeof pts[i]==="number" && isFinite(pts[i]))segment.push(i)
+                    else if(segment.length){segments.push(segment);segment=[]}
+                }
+                if(segment.length)segments.push(segment)
+                segments.forEach(function(indices){
+                    ctx.beginPath()
+                    indices.forEach(function(index,position){if(position===0)ctx.moveTo(xAt(index),yAt(pts[index]));else ctx.lineTo(xAt(index),yAt(pts[index]))})
+                    ctx.strokeStyle=root.seriesStroke;ctx.lineWidth=1.6;ctx.stroke()
+                    if(indices.length===1){ctx.beginPath();ctx.arc(xAt(indices[0]),yAt(pts[indices[0]]),1.6,0,Math.PI*2);ctx.fillStyle=root.seriesStroke;ctx.fill()}
+                })
+                return
             }
             function traceHills(startAtBase) {
                 var n = pts.length

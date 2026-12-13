@@ -20,6 +20,35 @@ class TmogWorker(BoundedWorker):
         self._start_worker(
             [str(executable), "-X", "utf8", "-B", "-u", str(Path(__file__).resolve())],
             host_environment({"PYTHONDONTWRITEBYTECODE": "1"}))
+        self._owned_observers = {}
+
+    def prepare_stop(self):
+        """Remember exact descendants before an asynchronous wrapper stop."""
+        import psutil
+        try:
+            for child in psutil.Process(self.process.pid).children(recursive=True):
+                self._owned_observers[(child.pid, child.create_time())] = child
+        except psutil.NoSuchProcess:
+            pass
+
+    def close(self):
+        # Windows venv python.exe can be a redirector. Its wait() alone does
+        # not prove that the real Python observer has reached kernel exit.
+        import psutil
+        if not self.closed:
+            self.prepare_stop()
+        super().close()
+        children = list(self._owned_observers.values())
+        if children:
+            for child in children:
+                try:
+                    if child.is_running(): child.kill()
+                except psutil.NoSuchProcess:
+                    pass
+            _, alive = psutil.wait_procs(children, timeout=1.0)
+            if alive:
+                raise RuntimeError('TELEMETRY_CHILD_NOT_TERMINAL')
+            self._owned_observers.clear()
 
 
 def main():
@@ -39,6 +68,10 @@ def main():
             op = request.get("op")
             if op == "pulse":
                 result = tmog_contract.pulse()
+            elif op == 'runtime_environment':
+                from backend.runtime_environment import snapshot as runtime_snapshot
+                result = runtime_snapshot(loaded_app_patch=request.get('loaded_app_patch'),
+                                          application_pid=request.get('application_pid'),selection=request.get('selection'))
             elif op == "snapshot" and request.get("page") in PAGES:
                 live = request.get("live")
                 if not isinstance(live, dict) or len(live.get("cores") or []) > 32:

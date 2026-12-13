@@ -222,13 +222,22 @@ class MandateStore:
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
         return path
 
-    def _latest(self, request_capture_sha256: str) -> dict[str, Any] | None:
+    def _latest(self, request_capture_sha256: str, *, max_entries=None, max_bytes=None) -> dict[str, Any] | None:
         bucket = self.objects / request_capture_sha256
         if not bucket.is_dir() or bucket.is_symlink():
             return None
+        if max_entries is None:
+            entries = os.listdir(bucket)
+        else:
+            entries = []
+            with os.scandir(bucket) as iterator:
+                for entry in iterator:
+                    if len(entries) >= max_entries:
+                        raise LiveMandateStoreError("OBSERVATION_ENTRY_BUDGET")
+                    entries.append(entry.name)
         names = sorted(
             name
-            for name in os.listdir(bucket)
+            for name in entries
             if name.endswith(".json") and not name.startswith(".")
         )
         if not names:
@@ -236,7 +245,14 @@ class MandateStore:
         path = bucket / names[-1]
         if path.is_symlink() or not path.is_file():
             raise LiveMandateStoreError("RECORD_PATH_INVALID")
-        value = json.loads(path.read_text(encoding="utf-8"))
+        if max_bytes is None:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            with path.open("rb") as handle:
+                raw = handle.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise LiveMandateStoreError("OBSERVATION_BYTE_BUDGET")
+            value = json.loads(raw)
         return validate_record(value)
 
     def _append(self, record: dict[str, Any]) -> dict[str, Any]:

@@ -80,6 +80,20 @@ class ResidentChatError(RuntimeError):
     pass
 
 
+def local_startup_problem() -> str:
+    """File prerequisites only; model and container verification remain at use."""
+    try:
+        if not MODEL_PATH.is_file() or MODEL_PATH.is_symlink():
+            return ("LOCAL QWEN: modellfilen saknas eller är ogiltig. Installera den lokala Qwen-modellen "
+                    "eller välj en annan chattmotor i Settings.")
+        if not Path(PODMAN).is_file() or not os.access(PODMAN, os.X_OK):
+            return ("LOCAL QWEN: körverktyget Podman saknas eller kan inte köras. "
+                    "Installera den lokala modellmiljön eller välj en annan chattmotor i Settings.")
+    except OSError:
+        return "LOCAL QWEN: modellfilen eller körverktyget kunde inte kontrolleras. Kontrollera läsbehörigheten eller välj en annan chattmotor i Settings."
+    return ""
+
+
 def classify_runtime_failure(stdout_text: str, stderr_text: str = "") -> str:
     blob = (stdout_text or "") + "\n" + (stderr_text or "")
     lower = blob.lower()

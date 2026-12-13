@@ -53,7 +53,9 @@ class ModelUsageRuntimeTests(unittest.TestCase):
             runtime.refresh('second', '/owned-fixture')
             self.wait_for(lambda: len(calls) == 3)
             self.app.processEvents()
-            self.assertEqual(len(delivered), 1)
+            self.wait_for(lambda: len(delivered) == 2)
+            self.assertEqual(delivered[-1]["selection"], "second")
+            self.assertGreaterEqual(delivered[-1]["observation"]["last_attempt_at"], delivered[0]["observation"]["last_attempt_at"])
         finally:
             release.set()
             runtime.close()
@@ -64,8 +66,8 @@ class ModelUsageRuntimeTests(unittest.TestCase):
     def test_missing_active_rollout_does_not_read_latest_unrelated_session(self):
         with patch('backend.codex_wallet.session_path', return_value=None), \
              patch('backend.codex_wallet.snapshot', return_value={'limit_percent': None}) as snapshot:
-            self.assertEqual(read_usage('requested-active', '/owned-fixture'), {'limit_percent': None})
-        snapshot.assert_called_once_with(session=None, sessions_root=Path('/owned-fixture'), allow_latest=False)
+            self.assertEqual(read_usage('requested-active', '/owned-fixture'), {'limit_percent': None,'source_state':'UNAVAILABLE','source_error':'SOURCE_MISSING'})
+        snapshot.assert_called_once_with(session=None, sessions_root=Path('/owned-fixture'), allow_latest=False,expected_session_id='requested-active')
 
     def test_real_host_timer_delivers_appended_usage_without_manual_refresh(self):
         with tempfile.TemporaryDirectory(prefix='gg-model-usage-host-') as temporary:

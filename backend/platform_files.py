@@ -218,17 +218,20 @@ def set_private_mode(path, mode):
         kernel.LocalFree(descriptor)
 
 
-def secure_open(path, flags, mode=0o600, *, deny_delete=False):
+def secure_open(path, flags, mode=0o600, *, deny_delete=False, deny_write=False):
     """Open a private no-follow file, optionally retaining its Windows name.
 
     deny_delete opens the original Windows handle without FILE_SHARE_DELETE;
+    deny_write excludes FILE_SHARE_WRITE while a verified native image loads.
     it is unsupported on POSIX, where a held file descriptor does not prevent
     pathname replacement. Existing callers retain their original share mode.
     """
     if type(deny_delete) is not bool:
         raise ValueError("deny_delete must be a boolean")
+    if type(deny_write) is not bool:
+        raise ValueError("deny_write must be a boolean")
     if os.name != "nt":
-        if deny_delete:
+        if deny_delete or deny_write:
             raise NotImplementedError("Delete-denying file ownership requires Windows")
         return os.open(path, flags | NOFOLLOW, mode)
     import ctypes
@@ -258,7 +261,8 @@ def secure_open(path, flags, mode=0o600, *, deny_delete=False):
     descriptor = _private_security_descriptor() if flags & os.O_CREAT and mode & 0o077 == 0 else None
     attributes = _SecurityAttributes(ctypes.sizeof(_SecurityAttributes), descriptor, False) if descriptor else None
     try:
-        handle = create(os.fspath(path), access, 3 if deny_delete else 7, ctypes.byref(attributes) if attributes else None, disposition, 0x00200000, None)
+        sharing=1 | (0 if deny_write else 2) | (0 if deny_delete else 4)
+        handle = create(os.fspath(path), access, sharing, ctypes.byref(attributes) if attributes else None, disposition, 0x00200000, None)
         creation_error = ctypes.get_last_error()
     finally:
         if descriptor:

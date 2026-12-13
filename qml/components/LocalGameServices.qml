@@ -38,7 +38,7 @@ Dialog {
     }
     signal serviceUpdated(var snapshot)
     title: "GG · Världens tjänster"
-    modal: true
+    modal: true; dim: false
     width: Math.min(940, parent ? parent.width - 24 : 940)
     height: Math.min(640, parent ? parent.height - 24 : 640)
     x: parent ? (parent.width - width) / 2 : 0
@@ -1013,7 +1013,7 @@ Dialog {
         id:tabardDesigner
         objectName:"localTabardDesigner"
         parent:panel.parent
-        modal:true;title:"GG · Guildens emblem"
+        modal:true; dim: false;title:"GG · Guildens emblem"
         width:Math.min(780,parent ? parent.width-24 : 780)
         height:Math.min(500,parent ? parent.height-24 : 500)
         palette:panel.palette
@@ -1069,7 +1069,7 @@ Dialog {
         id:forgetSkill
         objectName:"localSkillForgetDialog"
         title:"Glöm "+(panel.skillForgetRequest.name || "yrket")+"?"
-        modal:true
+        modal:true; dim: false
         anchors.centerIn:parent
         standardButtons:Dialog.Yes | Dialog.No
         onOpened:{standardButton(Dialog.Yes).objectName="localSkillForgetConfirm";standardButton(Dialog.Yes).text="Glöm";standardButton(Dialog.No).text="Avbryt"}

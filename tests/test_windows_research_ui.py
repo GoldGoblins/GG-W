@@ -7,13 +7,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from backend.test_artifact_budget import ArtifactBudget
 
 PROJECT = Path(__file__).resolve().parents[1]
 
 
 class ResearchUiTests(unittest.TestCase):
     def test_forms_jobs_and_all_nine_sections(self):
-        with tempfile.TemporaryDirectory(prefix="gg-research-ui-") as raw:
+        with ArtifactBudget(Path(tempfile.gettempdir()).resolve()) as budget:
+            raw=str(budget.path)
             env = os.environ.copy()
             env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software",
                        QT_QUICK_CONTROLS_STYLE="Basic", PYTHONDONTWRITEBYTECODE="1",
@@ -135,6 +137,14 @@ assert pane.property('sourceTitle') == 'Fixture source' and pane.property('sourc
 bridge.fail_op = ''
 click('researchAddSource'); assert len(research_desk.snapshot()['sources']) == 1
 assert window.findChild(QQuickItem,'researchSources').property('count') == 1
+pane.setProperty('sourceTitle','A reference without full text');pane.setProperty('sourceUrl','https://example.org/reference')
+bridge.fail_op='ingest_source';click('researchAddSource')
+assert pane.property('sourceUrl')=='https://example.org/reference' and pane.property('sourceText')==''
+bridge.fail_op='';click('researchAddSource')
+assert pane.property('sourceUrl')=='' and len(research_desk.snapshot()['sources'])==2
+pane.setProperty('sourceUrl','https://example.org/reference');pane.setProperty('sourceText','My separate link review')
+click('researchAddSource')
+assert len(research_desk.snapshot()['sources'])==2 and research_workbench.source_cards('My separate link review')['total']==1
 pane.setProperty('methodName','Inspect then verify'); pane.setProperty('methodSteps','Inspect locations\nCompare independently')
 bridge.fail_op = 'add_method'; click('researchAddMethod')
 assert pane.property('methodName') == 'Inspect then verify' and pane.property('methodSteps') == 'Inspect locations\nCompare independently'
@@ -280,6 +290,7 @@ print('WINDOWS_RESEARCH_UI=PASS')
             result = subprocess.run([sys.executable, "-X", "utf8", "-B", "-c", code],
                                     cwd=PROJECT, env=env, capture_output=True, text=True,
                                     encoding="utf-8", timeout=30)
+            budget.check_budget()
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("WINDOWS_RESEARCH_UI=PASS", result.stdout)
 

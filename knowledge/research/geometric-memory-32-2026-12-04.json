@@ -1,0 +1,3808 @@
+{
+  "schema": "gg.geometric-memory.three-way-evidence.v1",
+  "date": "2026-12-04",
+  "purpose": "User-requested32pattern recall, conventional baseline, physicalmemory/cost and geometric/training stability.",
+  "configuration": {
+    "neurons": 512,
+    "storedPatterns": 32,
+    "sweeps": 8,
+    "recallCases": 1792
+  },
+  "conclusion": "Identical Hebbian recall outputs across dense, ordinaryfactor and geometricfactor paths. Factorization provides measured storage/work benefit; geometry adds coding/readback cost in this experiment.",
+  "scopes": [
+    "32seededmemoriesperfamily,64stimuli percondition; fourfamiliesandsevenconditions.",
+    "CPUNode/V8 comparative timings are not Chrome/WebGL/GPUtimings.",
+    "Typedarray counts are exactpayloads; processRSS/USS include runtimeoverhead and are not per-model RAM.",
+    "Shorttraining/recall OS-memory peaks remain unresolved; actualsampledpoints andtimercadence are explicit.",
+    "NoGPUVRAMinferencefromRSS andnomatchedGPUdensebaseline.",
+    "Rawmodels/frames/profiles/stimuli werecleaned orRAM-only; this iscuratedreport-basedevidencewithreusableharness."
+  ],
+  "recall": {
+    "schema": "gg.cloud-memory-comparison.v1",
+    "date": "2026-12-04",
+    "purpose": "Compare exact 32-pattern recall, independent dense storage and ordinary factors with an extra moving-coordinate representation.",
+    "command": ".\\.venv-windows\\Scripts\\python.exe -B -c \"from tests.test_game_engine_cloud_memory_benchmark import write_memory_report; print(write_memory_report())\"",
+    "correctness": {
+      "status": "PASS",
+      "configuration": {
+        "neurons": 512,
+        "patterns": 32,
+        "sweeps": 8,
+        "replicates": 2,
+        "seed": 20261204
+      },
+      "rows": [
+        {
+          "set": "binary-orthogonal",
+          "corruption": "flip",
+          "fraction": 0,
+          "threshold": 0,
+          "selectedPositions": 0,
+          "changedPositions": 0,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "binary-orthogonal",
+          "corruption": "flip",
+          "fraction": 0.05,
+          "threshold": 0,
+          "selectedPositions": 1600,
+          "changedPositions": 1600,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "binary-orthogonal",
+          "corruption": "flip",
+          "fraction": 0.1,
+          "threshold": 0,
+          "selectedPositions": 3264,
+          "changedPositions": 3264,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "binary-orthogonal",
+          "corruption": "flip",
+          "fraction": 0.2,
+          "threshold": 0,
+          "selectedPositions": 6528,
+          "changedPositions": 6528,
+          "dense": {
+            "exact": 54,
+            "correctSymbols": 32608,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.84375,
+            "symbolFraction": 0.9951171875
+          },
+          "factor": {
+            "exact": 54,
+            "correctSymbols": 32608,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.84375,
+            "symbolFraction": 0.9951171875
+          },
+          "geometry": {
+            "exact": 54,
+            "correctSymbols": 32608,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.84375,
+            "symbolFraction": 0.9951171875
+          }
+        },
+        {
+          "set": "binary-orthogonal",
+          "corruption": "flip",
+          "fraction": 0.3,
+          "threshold": 0,
+          "selectedPositions": 9792,
+          "changedPositions": 9792,
+          "dense": {
+            "exact": 6,
+            "correctSymbols": 31200,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.09375,
+            "symbolFraction": 0.9521484375
+          },
+          "factor": {
+            "exact": 6,
+            "correctSymbols": 31200,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.09375,
+            "symbolFraction": 0.9521484375
+          },
+          "geometry": {
+            "exact": 6,
+            "correctSymbols": 31200,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.09375,
+            "symbolFraction": 0.9521484375
+          }
+        },
+        {
+          "set": "binary-orthogonal",
+          "corruption": "erase",
+          "fraction": 0.25,
+          "threshold": 0,
+          "selectedPositions": 8192,
+          "changedPositions": 8192,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "binary-orthogonal",
+          "corruption": "erase",
+          "fraction": 0.5,
+          "threshold": 0,
+          "selectedPositions": 16384,
+          "changedPositions": 16384,
+          "dense": {
+            "exact": 63,
+            "correctSymbols": 32752,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.984375,
+            "symbolFraction": 0.99951171875
+          },
+          "factor": {
+            "exact": 63,
+            "correctSymbols": 32752,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.984375,
+            "symbolFraction": 0.99951171875
+          },
+          "geometry": {
+            "exact": 63,
+            "correctSymbols": 32752,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.984375,
+            "symbolFraction": 0.99951171875
+          }
+        },
+        {
+          "set": "ternary-common-zero-orthogonal",
+          "corruption": "flip",
+          "fraction": 0,
+          "threshold": 0,
+          "selectedPositions": 0,
+          "changedPositions": 0,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "ternary-common-zero-orthogonal",
+          "corruption": "flip",
+          "fraction": 0.05,
+          "threshold": 0,
+          "selectedPositions": 1600,
+          "changedPositions": 1600,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "ternary-common-zero-orthogonal",
+          "corruption": "flip",
+          "fraction": 0.1,
+          "threshold": 0,
+          "selectedPositions": 3264,
+          "changedPositions": 3264,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "ternary-common-zero-orthogonal",
+          "corruption": "flip",
+          "fraction": 0.2,
+          "threshold": 0,
+          "selectedPositions": 6528,
+          "changedPositions": 6528,
+          "dense": {
+            "exact": 39,
+            "correctSymbols": 32432,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.609375,
+            "symbolFraction": 0.98974609375
+          },
+          "factor": {
+            "exact": 39,
+            "correctSymbols": 32432,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.609375,
+            "symbolFraction": 0.98974609375
+          },
+          "geometry": {
+            "exact": 39,
+            "correctSymbols": 32432,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.609375,
+            "symbolFraction": 0.98974609375
+          }
+        },
+        {
+          "set": "ternary-common-zero-orthogonal",
+          "corruption": "flip",
+          "fraction": 0.3,
+          "threshold": 0,
+          "selectedPositions": 9792,
+          "changedPositions": 9792,
+          "dense": {
+            "exact": 7,
+            "correctSymbols": 31124,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.109375,
+            "symbolFraction": 0.9498291015625
+          },
+          "factor": {
+            "exact": 7,
+            "correctSymbols": 31124,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.109375,
+            "symbolFraction": 0.9498291015625
+          },
+          "geometry": {
+            "exact": 7,
+            "correctSymbols": 31124,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.109375,
+            "symbolFraction": 0.9498291015625
+          }
+        },
+        {
+          "set": "ternary-common-zero-orthogonal",
+          "corruption": "erase",
+          "fraction": 0.25,
+          "threshold": 0,
+          "selectedPositions": 8192,
+          "changedPositions": 6156,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "ternary-common-zero-orthogonal",
+          "corruption": "erase",
+          "fraction": 0.5,
+          "threshold": 0,
+          "selectedPositions": 16384,
+          "changedPositions": 12290,
+          "dense": {
+            "exact": 63,
+            "correctSymbols": 32756,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.984375,
+            "symbolFraction": 0.9996337890625
+          },
+          "factor": {
+            "exact": 63,
+            "correctSymbols": 32756,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.984375,
+            "symbolFraction": 0.9996337890625
+          },
+          "geometry": {
+            "exact": 63,
+            "correctSymbols": 32756,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0.984375,
+            "symbolFraction": 0.9996337890625
+          }
+        },
+        {
+          "set": "binary-random",
+          "corruption": "flip",
+          "fraction": 0,
+          "threshold": 0,
+          "selectedPositions": 0,
+          "changedPositions": 0,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "binary-random",
+          "corruption": "flip",
+          "fraction": 0.05,
+          "threshold": 0,
+          "selectedPositions": 1600,
+          "changedPositions": 1600,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "binary-random",
+          "corruption": "flip",
+          "fraction": 0.1,
+          "threshold": 0,
+          "selectedPositions": 3264,
+          "changedPositions": 3264,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "binary-random",
+          "corruption": "flip",
+          "fraction": 0.2,
+          "threshold": 0,
+          "selectedPositions": 6528,
+          "changedPositions": 6528,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "binary-random",
+          "corruption": "flip",
+          "fraction": 0.3,
+          "threshold": 0,
+          "selectedPositions": 9792,
+          "changedPositions": 9792,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "binary-random",
+          "corruption": "erase",
+          "fraction": 0.25,
+          "threshold": 0,
+          "selectedPositions": 8192,
+          "changedPositions": 8192,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "binary-random",
+          "corruption": "erase",
+          "fraction": 0.5,
+          "threshold": 0,
+          "selectedPositions": 16384,
+          "changedPositions": 16384,
+          "dense": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "factor": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          },
+          "geometry": {
+            "exact": 64,
+            "correctSymbols": 32768,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 1,
+            "symbolFraction": 1
+          }
+        },
+        {
+          "set": "ternary-independent-zero-random",
+          "corruption": "flip",
+          "fraction": 0,
+          "threshold": 64,
+          "selectedPositions": 0,
+          "changedPositions": 0,
+          "dense": {
+            "exact": 0,
+            "correctSymbols": 20624,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.62939453125
+          },
+          "factor": {
+            "exact": 0,
+            "correctSymbols": 20624,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.62939453125
+          },
+          "geometry": {
+            "exact": 0,
+            "correctSymbols": 20624,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.62939453125
+          }
+        },
+        {
+          "set": "ternary-independent-zero-random",
+          "corruption": "flip",
+          "fraction": 0.05,
+          "threshold": 64,
+          "selectedPositions": 1600,
+          "changedPositions": 1600,
+          "dense": {
+            "exact": 0,
+            "correctSymbols": 20405,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.622711181640625
+          },
+          "factor": {
+            "exact": 0,
+            "correctSymbols": 20405,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.622711181640625
+          },
+          "geometry": {
+            "exact": 0,
+            "correctSymbols": 20405,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.622711181640625
+          }
+        },
+        {
+          "set": "ternary-independent-zero-random",
+          "corruption": "flip",
+          "fraction": 0.1,
+          "threshold": 64,
+          "selectedPositions": 3264,
+          "changedPositions": 3264,
+          "dense": {
+            "exact": 0,
+            "correctSymbols": 20399,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.622528076171875
+          },
+          "factor": {
+            "exact": 0,
+            "correctSymbols": 20399,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.622528076171875
+          },
+          "geometry": {
+            "exact": 0,
+            "correctSymbols": 20399,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.622528076171875
+          }
+        },
+        {
+          "set": "ternary-independent-zero-random",
+          "corruption": "flip",
+          "fraction": 0.2,
+          "threshold": 64,
+          "selectedPositions": 6528,
+          "changedPositions": 6528,
+          "dense": {
+            "exact": 0,
+            "correctSymbols": 19981,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.609771728515625
+          },
+          "factor": {
+            "exact": 0,
+            "correctSymbols": 19981,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.609771728515625
+          },
+          "geometry": {
+            "exact": 0,
+            "correctSymbols": 19981,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.609771728515625
+          }
+        },
+        {
+          "set": "ternary-independent-zero-random",
+          "corruption": "flip",
+          "fraction": 0.3,
+          "threshold": 64,
+          "selectedPositions": 9792,
+          "changedPositions": 9792,
+          "dense": {
+            "exact": 0,
+            "correctSymbols": 19183,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.585418701171875
+          },
+          "factor": {
+            "exact": 0,
+            "correctSymbols": 19183,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.585418701171875
+          },
+          "geometry": {
+            "exact": 0,
+            "correctSymbols": 19183,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.585418701171875
+          }
+        },
+        {
+          "set": "ternary-independent-zero-random",
+          "corruption": "erase",
+          "fraction": 0.25,
+          "threshold": 64,
+          "selectedPositions": 8192,
+          "changedPositions": 5532,
+          "dense": {
+            "exact": 0,
+            "correctSymbols": 20458,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.62432861328125
+          },
+          "factor": {
+            "exact": 0,
+            "correctSymbols": 20458,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.62432861328125
+          },
+          "geometry": {
+            "exact": 0,
+            "correctSymbols": 20458,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.62432861328125
+          }
+        },
+        {
+          "set": "ternary-independent-zero-random",
+          "corruption": "erase",
+          "fraction": 0.5,
+          "threshold": 64,
+          "selectedPositions": 16384,
+          "changedPositions": 11034,
+          "dense": {
+            "exact": 0,
+            "correctSymbols": 20270,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.61859130859375
+          },
+          "factor": {
+            "exact": 0,
+            "correctSymbols": 20270,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.61859130859375
+          },
+          "geometry": {
+            "exact": 0,
+            "correctSymbols": 20270,
+            "totalSymbols": 32768,
+            "inputs": 64,
+            "rejected": 0,
+            "exactFraction": 0,
+            "symbolFraction": 0.61859130859375
+          }
+        }
+      ],
+      "sets": [
+        {
+          "kind": "binary-orthogonal",
+          "neurons": 512,
+          "patterns": 32,
+          "threshold": 0,
+          "modelFactorAndStateBytes": 16896,
+          "denseWeightAndStateBytes": 262656,
+          "denseWeightsInt8Bytes": 262144,
+          "symmetryPackedWeightsInt8Bytes": 130816,
+          "geometryBuffers": {
+            "sourceGeometryBytes": 14580,
+            "layoutBytes": 14336,
+            "carrierSnapshotBytes": 7668,
+            "coordinateLayerBytes": 24576,
+            "inverseDirectionBytes": 6144,
+            "time": 13.96875
+          },
+          "geometryExtraTypedBytes": 67304,
+          "geometricDecodedModelCopyBytes": 16896,
+          "geometricExperimentResidentTypedBytes": 101096,
+          "allFactorLayersMaterialized3DBytes": 786432,
+          "productionRecallEnumeratedTransientBytes": 18048,
+          "denseRecallStateScratchBytes": 1024,
+          "sampledPairWeightChecks": 64
+        },
+        {
+          "kind": "ternary-common-zero-orthogonal",
+          "neurons": 512,
+          "patterns": 32,
+          "threshold": 0,
+          "modelFactorAndStateBytes": 16896,
+          "denseWeightAndStateBytes": 262656,
+          "denseWeightsInt8Bytes": 262144,
+          "symmetryPackedWeightsInt8Bytes": 130816,
+          "geometryBuffers": {
+            "sourceGeometryBytes": 14580,
+            "layoutBytes": 14336,
+            "carrierSnapshotBytes": 7668,
+            "coordinateLayerBytes": 24576,
+            "inverseDirectionBytes": 6144,
+            "time": 27.96875
+          },
+          "geometryExtraTypedBytes": 67304,
+          "geometricDecodedModelCopyBytes": 16896,
+          "geometricExperimentResidentTypedBytes": 101096,
+          "allFactorLayersMaterialized3DBytes": 786432,
+          "productionRecallEnumeratedTransientBytes": 18048,
+          "denseRecallStateScratchBytes": 1024,
+          "sampledPairWeightChecks": 64
+        },
+        {
+          "kind": "binary-random",
+          "neurons": 512,
+          "patterns": 32,
+          "threshold": 0,
+          "modelFactorAndStateBytes": 16896,
+          "denseWeightAndStateBytes": 262656,
+          "denseWeightsInt8Bytes": 262144,
+          "symmetryPackedWeightsInt8Bytes": 130816,
+          "geometryBuffers": {
+            "sourceGeometryBytes": 14580,
+            "layoutBytes": 14336,
+            "carrierSnapshotBytes": 7668,
+            "coordinateLayerBytes": 24576,
+            "inverseDirectionBytes": 6144,
+            "time": 9.96875
+          },
+          "geometryExtraTypedBytes": 67304,
+          "geometricDecodedModelCopyBytes": 16896,
+          "geometricExperimentResidentTypedBytes": 101096,
+          "allFactorLayersMaterialized3DBytes": 786432,
+          "productionRecallEnumeratedTransientBytes": 18048,
+          "denseRecallStateScratchBytes": 1024,
+          "sampledPairWeightChecks": 64
+        },
+        {
+          "kind": "ternary-independent-zero-random",
+          "neurons": 512,
+          "patterns": 32,
+          "threshold": 64,
+          "modelFactorAndStateBytes": 16896,
+          "denseWeightAndStateBytes": 262656,
+          "denseWeightsInt8Bytes": 262144,
+          "symmetryPackedWeightsInt8Bytes": 130816,
+          "geometryBuffers": {
+            "sourceGeometryBytes": 14580,
+            "layoutBytes": 14336,
+            "carrierSnapshotBytes": 7668,
+            "coordinateLayerBytes": 24576,
+            "inverseDirectionBytes": 6144,
+            "time": 23.96875
+          },
+          "geometryExtraTypedBytes": 67304,
+          "geometricDecodedModelCopyBytes": 16896,
+          "geometricExperimentResidentTypedBytes": 101096,
+          "allFactorLayersMaterialized3DBytes": 786432,
+          "productionRecallEnumeratedTransientBytes": 18048,
+          "denseRecallStateScratchBytes": 1024,
+          "sampledPairWeightChecks": 64
+        }
+      ],
+      "totalInputs": 1792,
+      "algorithmMismatches": 0,
+      "geometryRejected": 0,
+      "projectedFactorCodes": 65536,
+      "notes": [
+        "32 orthogonal primary memories and random diagnostics are different tasks; do not combine their accuracy.",
+        "No expected prototype or example lookup is supplied during recall; expected patterns score completed outputs only.",
+        "The geometry path decodes all learned factors once after training, then decodes stimulus and output through an actual moving 3D carrier for every recall.",
+        "Factor and dense networks implement the identical Hebbian weight rule. Any factorization benefit is available without geometry.",
+        "Random independently placed zero targets can fail even without corruption under the current ternary threshold rule.",
+        "Typed-array byte counts are exact enumerated storage, not full process RAM, JS object size or GPU/render memory. This Node experiment has no renderer."
+      ],
+      "scratchCleaned": true,
+      "scratchBytesReclaimed": 0
+    },
+    "timing": {
+      "status": "PASS",
+      "configuration": {
+        "neurons": 512,
+        "patterns": 32,
+        "sweeps": 8,
+        "replicates": 2,
+        "seed": 20261204,
+        "timingRepeats": 17
+      },
+      "training": {
+        "factorBatchMs": 4.552199999999999,
+        "denseMaterializeMs": 20.594299999999997,
+        "geometricFactorRoundtripMs": 15.727400000000003,
+        "initialSamplesAreCold": true,
+        "geometrySetupExcludedFromRecall": true,
+        "warmFactor": {
+          "medianMs": 1.096199999999996,
+          "minMs": 1.0260999999999854,
+          "maxMs": 1.5553000000000168,
+          "samples": 7
+        },
+        "warmDenseMaterialization": {
+          "medianMs": 11.984999999999985,
+          "minMs": 11.692599999999999,
+          "maxMs": 12.199400000000011,
+          "samples": 7
+        },
+        "warmGeometricFactorRoundtrip": {
+          "medianMs": 6.937300000000022,
+          "minMs": 6.394599999999997,
+          "maxMs": 8.4696,
+          "samples": 7
+        }
+      },
+      "dense": {
+        "medianMs": 2.154299999999978,
+        "minMs": 1.9770000000000323,
+        "maxMs": 2.397700000000043,
+        "samples": 17
+      },
+      "factor": {
+        "medianMs": 1.373700000000042,
+        "minMs": 1.1548999999999978,
+        "maxMs": 1.603999999999985,
+        "samples": 17
+      },
+      "geometry": {
+        "medianMs": 1.7626000000000204,
+        "minMs": 1.5083000000000197,
+        "maxMs": 2.039199999999994,
+        "samples": 17
+      },
+      "geometryParts": {
+        "motionMs": {
+          "medianMs": 0.0776000000000181,
+          "minMs": 0.06729999999998881,
+          "maxMs": 0.3813000000000102,
+          "samples": 17
+        },
+        "inputProjectionMs": {
+          "medianMs": 0.057599999999979445,
+          "minMs": 0.0543999999999869,
+          "maxMs": 0.296799999999962,
+          "samples": 17
+        },
+        "inputReadbackMs": {
+          "medianMs": 0.08700000000004593,
+          "minMs": 0.08319999999997663,
+          "maxMs": 0.09600000000000364,
+          "samples": 17
+        },
+        "neuralMs": {
+          "medianMs": 1.350500000000011,
+          "minMs": 1.1480999999999995,
+          "maxMs": 1.6823999999999728,
+          "samples": 17
+        },
+        "outputProjectionMs": {
+          "medianMs": 0.057599999999979445,
+          "minMs": 0.052800000000047476,
+          "maxMs": 0.07080000000001974,
+          "samples": 17
+        },
+        "outputReadbackMs": {
+          "medianMs": 0.0858000000000061,
+          "minMs": 0.07979999999997744,
+          "maxMs": 0.09759999999999991,
+          "samples": 17
+        },
+        "geometryMs": {
+          "medianMs": 0.3659999999999286,
+          "minMs": 0.35209999999995034,
+          "maxMs": 0.6732000000000085,
+          "samples": 17
+        }
+      },
+      "processMemory": {
+        "before": {
+          "rss": 51216384,
+          "heapUsed": 5327120,
+          "external": 2639876,
+          "arrayBuffers": 522339
+        },
+        "after": {
+          "rss": 56188928,
+          "heapUsed": 7717760,
+          "external": 2638016,
+          "arrayBuffers": 701155
+        },
+        "afterGc": {
+          "rss": 55173120,
+          "heapUsed": 5354480,
+          "external": 2638016,
+          "arrayBuffers": 539107
+        },
+        "gcExposed": true
+      },
+      "scope": "Same-process CPU Node/V8; 8 full sequential sweeps. Production factor timing includes request creation, validation and packing/decoding. Geometry includes moving-carrier update plus stimulus/output coding/readback and the same factor recall. Renderer/GPU are absent. Process memory is sampled, not an isolated model peak.",
+      "scratchCleaned": true,
+      "scratchBytesReclaimed": 0
+    },
+    "sourceVersionKind": "SHA-256 of exact installed source bytes; this workspace has no git checkout.",
+    "sourceVersion": {
+      "tests/fixtures/cloud_memory_benchmark.js": "cacc8903172ffa469d4855652e09f7dc90e714b4da6ca1c8c543f989bad06397",
+      "tests/test_game_engine_cloud_memory_benchmark.py": "627ba0ef91a141dde11917662857bacc40be5c8266cacbd543807beb29132e16",
+      "qml/components/engine/RelationCloudNeural.js": "8814dc9b05cce5d247e3da77f3f7ef5adbef8df687560cfe8f65ed8f32b3f5dc",
+      "qml/components/engine/RelationCloudNeuralView.js": "6bbc89e0ff6f3e12b3cf423412e333fb206470d5f9ac92479c9b7491e2934b08",
+      "qml/components/engine/RelationCloudGeometry.js": "86ea37d08c191e10218aa552564dd8f4d15f35ff46a628da6d9840c37418c913",
+      "qml/components/engine/RelationCloudMath.js": "a698c0334c505fc9e7ffe6b6ddaaf25e34897da61a3f0e60bc8eacc47ccd921a"
+    },
+    "retention": "Only this compact summary and reusable test source remain. All stimuli, vectors and individual output states were held in RAM; owned scratch was cleaned.",
+    "limitations": [
+      "Correctness cases are seeded finite trials, not a guarantee for every corruption seed.",
+      "Other independently tested seeds can produce wrong attractors at ten percent corruption; report such probes separately.",
+      "The same Hebbian learned matrix is evaluated in all paths. Factorized storage/work gains are not evidence of an advantage from 3D geometry.",
+      "Geometry encodes/reads learned factors and per-query states. Renderer/GPU costs are measured by the separate browser/runtime probe.",
+      "Process memory snapshots are not model-specific peak RAM. Exact typed-array counts omit JavaScript objects and allocator/runtime overhead.",
+      "A conventional symmetry-packed matrix could halve the materialized Int8 weight storage; that alternative is listed but not implemented/timed."
+    ],
+    "knownWrongAttractor": {
+      "patterns": 32,
+      "neurons": 512,
+      "noiseFraction": 0.1,
+      "sweeps": 8,
+      "threshold": 0,
+      "noiseGenerator": "production makeNoisyInput",
+      "failures": [
+        {
+          "pattern": 18,
+          "seed": 20261222,
+          "incorrectSymbols": 12
+        }
+      ],
+      "exact": 31,
+      "algorithmMismatches": 0,
+      "expectedFailureDiagnostic": true,
+      "scratchCleaned": true,
+      "scratchBytesReclaimed": 0
+    },
+    "measuredSourceVersion": {
+      "tests/fixtures/cloud_memory_benchmark.js": "6159c63edebfb9cc92d636071e9c04e3c6568d6251035236f8cbd2aa4f5af377",
+      "tests/test_game_engine_cloud_memory_benchmark.py": "7a85813c42e8c5c0622fa0c50a93d69560dfe7d0496a965c3e77f6bd4e94b682",
+      "qml/components/engine/RelationCloudNeural.js": "8814dc9b05cce5d247e3da77f3f7ef5adbef8df687560cfe8f65ed8f32b3f5dc",
+      "qml/components/engine/RelationCloudNeuralView.js": "6bbc89e0ff6f3e12b3cf423412e333fb206470d5f9ac92479c9b7491e2934b08",
+      "qml/components/engine/RelationCloudGeometry.js": "86ea37d08c191e10218aa552564dd8f4d15f35ff46a628da6d9840c37418c913",
+      "qml/components/engine/RelationCloudMath.js": "a698c0334c505fc9e7ffe6b6ddaaf25e34897da61a3f0e60bc8eacc47ccd921a"
+    },
+    "postMeasurementChanges": "Only a separate known wrong-attractor probe, regression and CLI/report inclusion were added after timing. Main comparison math and production modules are unchanged; measured-source digests are retained.",
+    "unitVerification": {
+      "command": ".\\.venv-windows\\Scripts\\python.exe -B -m unittest tests.test_game_engine_cloud_memory_benchmark",
+      "passed": 4,
+      "seconds": 0.538
+    }
+  },
+  "runtime": {
+    "status": "PASS",
+    "ui": {
+      "trainingWallMs": 16.299999982118607,
+      "recallWallMs": 28.30000001192093,
+      "trainingReceipt": {
+        "operation": "train",
+        "engine": "cpu",
+        "status": "PASS",
+        "factorCount": 32,
+        "neuronUpdates": 0,
+        "factorWrites": 16384,
+        "changes": 0,
+        "energyBefore": 0,
+        "energyAfter": 0,
+        "cpuMs": 1.4000000059604645,
+        "computeWallMs": null,
+        "gpuMs": null,
+        "backendVerifyMs": null,
+        "gpuBufferBytes": null,
+        "modelUploadBytes": 0,
+        "wallMs": 8.5
+      },
+      "recallReceipt": {
+        "operation": "recall",
+        "engine": "cpu",
+        "status": "PASS",
+        "factorCount": 32,
+        "neuronUpdates": 4096,
+        "factorWrites": 0,
+        "changes": 51,
+        "energyBefore": -152704,
+        "energyAfter": -245760,
+        "cpuMs": 4.399999976158142,
+        "computeWallMs": null,
+        "gpuMs": null,
+        "backendVerifyMs": null,
+        "gpuBufferBytes": null,
+        "modelUploadBytes": 0,
+        "wallMs": 20.80000001192093
+      },
+      "scene": {
+        "visible": true,
+        "pointCount": 512,
+        "factorCount": 32,
+        "modelAngleCount": 16896,
+        "layer": -1,
+        "selected": 0,
+        "time": 0,
+        "edgeCount": 15,
+        "edgeLimit": 64,
+        "renderBytes": 15408,
+        "observerBytes": 63744,
+        "scratchBytes": 24576,
+        "carrierBytes": 28404,
+        "modelBytes": 16896
+      },
+      "totalRenderAttributesBytes": 163500,
+      "retainedNeuralTypedBytes": 16896,
+      "legacyDataTypedBytes": 44496,
+      "geometryTypedBytes": 56052,
+      "configuredHeap": {
+        "usedJsHeapBytes": 7137243,
+        "totalJsHeapBytes": 10265103
+      },
+      "trainedHeap": {
+        "usedJsHeapBytes": 6932596,
+        "totalJsHeapBytes": 9930064
+      },
+      "recalledHeap": {
+        "usedJsHeapBytes": 7062880,
+        "totalJsHeapBytes": 9980368
+      },
+      "shortPhaseMemoryLimit": "GC-based JS heap checkpoints are actual before/after snapshots, not total-process peaks or per-model RAM."
+    },
+    "adapter": {
+      "webglVersion": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "renderer": "ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001681) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "timerExtension": true
+    },
+    "componentFrames": 1000,
+    "simulationSeconds": 16.983333333333334,
+    "exactCoordinateMismatches": 0,
+    "finiteGeometry": true,
+    "stableTypedBuffers": true,
+    "memoryFrames": [
+      {
+        "frame": 0,
+        "visible": true,
+        "pointCount": 512,
+        "factorCount": 32,
+        "modelAngleCount": 16896,
+        "layer": -1,
+        "selected": 0,
+        "time": 0.3333333333333333,
+        "edgeCount": 15,
+        "edgeLimit": 64,
+        "renderBytes": 15408,
+        "observerBytes": 63744,
+        "scratchBytes": 24576,
+        "carrierBytes": 28404,
+        "modelBytes": 16896
+      },
+      {
+        "frame": 500,
+        "visible": true,
+        "pointCount": 512,
+        "factorCount": 32,
+        "modelAngleCount": 16896,
+        "layer": -1,
+        "selected": 0,
+        "time": 8.666666666666666,
+        "edgeCount": 15,
+        "edgeLimit": 64,
+        "renderBytes": 15408,
+        "observerBytes": 63744,
+        "scratchBytes": 24576,
+        "carrierBytes": 28404,
+        "modelBytes": 16896
+      },
+      {
+        "frame": 999,
+        "visible": true,
+        "pointCount": 512,
+        "factorCount": 32,
+        "modelAngleCount": 16896,
+        "layer": -1,
+        "selected": 0,
+        "time": 16.983333333333334,
+        "edgeCount": 15,
+        "edgeLimit": 64,
+        "renderBytes": 15408,
+        "observerBytes": 63744,
+        "scratchBytes": 24576,
+        "carrierBytes": 28404,
+        "modelBytes": 16896
+      }
+    ],
+    "retainedViewModelBytes": 16896,
+    "componentRenderBytes": 15408,
+    "componentObserverBytes": 63744,
+    "componentCarrierBytes": 28404,
+    "cpu": {
+      "neural": {
+        "count": 11,
+        "medianMs": 0.7000000178813934,
+        "minMs": 0.5999999940395355,
+        "maxMs": 1.899999976158142,
+        "p95Ms": 1.899999976158142
+      },
+      "geometry": {
+        "count": 1000,
+        "medianMs": 0.4000000059604645,
+        "minMs": 0.19999998807907104,
+        "maxMs": 1.199999988079071,
+        "p95Ms": 0.7000000178813934
+      },
+      "coordinateReadback": {
+        "count": 1000,
+        "medianMs": 0.09999999403953552,
+        "minMs": 0,
+        "maxMs": 0.5999999940395355,
+        "p95Ms": 0.20000001788139343
+      },
+      "renderSubmission": {
+        "count": 1000,
+        "medianMs": 0,
+        "minMs": 0,
+        "maxMs": 0.30000001192092896,
+        "p95Ms": 0.10000002384185791,
+        "interpretation": "Zero-valued durations are unresolved at the roughly0.1ms observed performance.now granularity; they do not mean zero rendering work."
+      }
+    },
+    "renderGpu": {
+      "count": 1000,
+      "medianMs": 0.03332,
+      "minMs": 0.01068,
+      "maxMs": 6.59434,
+      "p95Ms": 2.36533,
+      "scope": "EXT_disjoint_timer_query_webgl2 around actual production-component Three.js renderer.render calls;1000resolvedqueries, no software timing substitution."
+    },
+    "unresolvedRenderQueries": 0,
+    "rendererScope": "Actual production NeuralView in a separate matching-size Three.js component renderer; old Root UI/shell paused. Timed frames are a burst, not measured display FPS.",
+    "memoryScope": "Typed CPU arrays/copies are exact. They are additional to app, browser and driver storage. No GPU VRAM inferred from RSS.",
+    "runtime": "Chrome/158.0.8127.108",
+    "heapBefore": {
+      "usedSize": 3385392,
+      "totalSize": 4194304,
+      "embedderHeapUsedSize": 1968768,
+      "backingStorageSize": 2862470
+    },
+    "heapAfter": {
+      "usedSize": 4264436,
+      "totalSize": 4718592,
+      "embedderHeapUsedSize": 3158464,
+      "backingStorageSize": 3059343
+    },
+    "ownedBrowserProcessMemoryBefore": {
+      "processes": 11,
+      "rssBytes": 654426112,
+      "ussBytes": 210169856,
+      "privateCommittedBytes": 383062016
+    },
+    "ownedBrowserProcessMemoryAfter": {
+      "processes": 11,
+      "rssBytes": 705589248,
+      "ussBytes": 258744320,
+      "privateCommittedBytes": 442175488
+    },
+    "processMemoryScope": "Sum over the owned browser tree, including renderer/GPU process and app/module overhead; RSS can include shared pages. USS is unique resident bytes when available. Not per-model attribution or VRAM.",
+    "nativeGpu": {
+      "training": {
+        "status": "PASS",
+        "adapter": {
+          "vendor": "amd",
+          "architecture": "rdna-2",
+          "fallback": false
+        },
+        "timings": {
+          "adapterMs": 109,
+          "allocationMs": 0.4000000059604645,
+          "compileMs": 149.40000000596046,
+          "uploadMs": 0.7999999821186066,
+          "computeWallMs": 23,
+          "gpuMs": 6.094848,
+          "projectionMs": 3.2000000178813934,
+          "readbackMs": 2.0999999940395355
+        },
+        "backendVerifyMs": 9.940299991285428,
+        "neuralAllocatedBytes": 213124,
+        "factorWrites": 16384
+      },
+      "recallRows": [
+        {
+          "status": "PASS",
+          "adapter": {
+            "vendor": "amd",
+            "architecture": "rdna-2",
+            "fallback": false
+          },
+          "timings": {
+            "adapterMs": 6.700000017881393,
+            "allocationMs": 0,
+            "compileMs": 2.7999999821186066,
+            "uploadMs": 0.30000001192092896,
+            "computeWallMs": 27.099999994039536,
+            "gpuMs": 25.624576,
+            "projectionMs": 3.199999988079071,
+            "readbackMs": 2.4000000059604645
+          },
+          "backendVerifyMs": 52.50210000667721,
+          "neuralAllocatedBytes": 149636,
+          "neuronUpdates": 4096,
+          "factorWrites": 0,
+          "changes": 51,
+          "energyBefore": -152704,
+          "energyAfter": -245760,
+          "deviceReleased": true,
+          "buffersReleased": true,
+          "kernelWallMs": 44.900000005960464
+        },
+        {
+          "status": "PASS",
+          "adapter": {
+            "vendor": "amd",
+            "architecture": "rdna-2",
+            "fallback": false
+          },
+          "timings": {
+            "adapterMs": 7.0999999940395355,
+            "allocationMs": 0.09999999403953552,
+            "compileMs": 3.600000023841858,
+            "uploadMs": 0.29999998211860657,
+            "computeWallMs": 28,
+            "gpuMs": 26.2144,
+            "projectionMs": 2.5999999940395355,
+            "readbackMs": 2
+          },
+          "backendVerifyMs": 63.748300017323345,
+          "neuralAllocatedBytes": 149636,
+          "neuronUpdates": 4096,
+          "factorWrites": 0,
+          "changes": 51,
+          "energyBefore": -152704,
+          "energyAfter": -245760,
+          "deviceReleased": true,
+          "buffersReleased": true,
+          "kernelWallMs": 45.599999994039536
+        },
+        {
+          "status": "PASS",
+          "adapter": {
+            "vendor": "amd",
+            "architecture": "rdna-2",
+            "fallback": false
+          },
+          "timings": {
+            "adapterMs": 6.800000011920929,
+            "allocationMs": 0,
+            "compileMs": 2.5,
+            "uploadMs": 0.29999998211860657,
+            "computeWallMs": 27.200000017881393,
+            "gpuMs": 25.624576,
+            "projectionMs": 2.699999988079071,
+            "readbackMs": 2.4000000059604645
+          },
+          "backendVerifyMs": 65.12590000056662,
+          "neuralAllocatedBytes": 149636,
+          "neuronUpdates": 4096,
+          "factorWrites": 0,
+          "changes": 51,
+          "energyBefore": -152704,
+          "energyAfter": -245760,
+          "deviceReleased": true,
+          "buffersReleased": true,
+          "kernelWallMs": 45.099999994039536
+        },
+        {
+          "status": "PASS",
+          "adapter": {
+            "vendor": "amd",
+            "architecture": "rdna-2",
+            "fallback": false
+          },
+          "timings": {
+            "adapterMs": 6.600000023841858,
+            "allocationMs": 0,
+            "compileMs": 3.199999988079071,
+            "uploadMs": 0.19999998807907104,
+            "computeWallMs": 27.100000023841858,
+            "gpuMs": 25.493504,
+            "projectionMs": 3.9000000059604645,
+            "readbackMs": 1.5
+          },
+          "backendVerifyMs": 35.27439999743365,
+          "neuralAllocatedBytes": 149636,
+          "neuronUpdates": 4096,
+          "factorWrites": 0,
+          "changes": 51,
+          "energyBefore": -152704,
+          "energyAfter": -245760,
+          "deviceReleased": true,
+          "buffersReleased": true,
+          "kernelWallMs": 45.70000001788139
+        },
+        {
+          "status": "PASS",
+          "adapter": {
+            "vendor": "amd",
+            "architecture": "rdna-2",
+            "fallback": false
+          },
+          "timings": {
+            "adapterMs": 7,
+            "allocationMs": 0,
+            "compileMs": 3.5999999940395355,
+            "uploadMs": 0.29999998211860657,
+            "computeWallMs": 27.100000023841858,
+            "gpuMs": 25.427968,
+            "projectionMs": 3.600000023841858,
+            "readbackMs": 2.399999976158142
+          },
+          "backendVerifyMs": 66.51000000420026,
+          "neuralAllocatedBytes": 149636,
+          "neuronUpdates": 4096,
+          "factorWrites": 0,
+          "changes": 51,
+          "energyBefore": -152704,
+          "energyAfter": -245760,
+          "deviceReleased": true,
+          "buffersReleased": true,
+          "kernelWallMs": 46.19999998807907
+        },
+        {
+          "status": "PASS",
+          "adapter": {
+            "vendor": "amd",
+            "architecture": "rdna-2",
+            "fallback": false
+          },
+          "timings": {
+            "adapterMs": 7.0999999940395355,
+            "allocationMs": 0.09999999403953552,
+            "compileMs": 3.5,
+            "uploadMs": 0.20000001788139343,
+            "computeWallMs": 27.299999982118607,
+            "gpuMs": 25.493504,
+            "projectionMs": 2.9000000059604645,
+            "readbackMs": 1.699999988079071
+          },
+          "backendVerifyMs": 64.9359000090044,
+          "neuralAllocatedBytes": 149636,
+          "neuronUpdates": 4096,
+          "factorWrites": 0,
+          "changes": 51,
+          "energyBefore": -152704,
+          "energyAfter": -245760,
+          "deviceReleased": true,
+          "buffersReleased": true,
+          "kernelWallMs": 45.30000001192093
+        }
+      ],
+      "warmupRecallExcluded": 1,
+      "scope": "Production factor kernel on hardware, N512/P32/sweeps8. No matched dense GPU baseline; compute GPU timestamp excludes projection, transfer, CPU auditing and rendering.",
+      "projectionScope": "GPU projectionMs is submit/wait for the normalized angle-to-unit-vector pass plus readback copies; world carrier/reference geometry is the separately timed CPU component."
+    },
+    "ownedBrowserProcessMemoryPeak": {
+      "processes": 11,
+      "rssBytes": 813928448,
+      "ussBytes": 336322560,
+      "privateCommittedBytes": 531427328,
+      "samples": 41,
+      "phases": {
+        "component": {
+          "processes": 11,
+          "rssBytes": 715067392,
+          "ussBytes": 267911168,
+          "privateCommittedBytes": 452530176,
+          "samples": 17
+        },
+        "native-recall": {
+          "processes": 11,
+          "rssBytes": 813928448,
+          "ussBytes": 336322560,
+          "privateCommittedBytes": 531427328,
+          "samples": 16
+        },
+        "native-train": {
+          "processes": 11,
+          "rssBytes": 784850944,
+          "ussBytes": 307130368,
+          "privateCommittedBytes": 506466304,
+          "samples": 6
+        },
+        "setup": {
+          "processes": 11,
+          "rssBytes": 657522688,
+          "ussBytes": 214609920,
+          "privateCommittedBytes": 387551232,
+          "samples": 1
+        },
+        "ui-train": {
+          "processes": 11,
+          "rssBytes": 660353024,
+          "ussBytes": 216403968,
+          "privateCommittedBytes": 389185536,
+          "samples": 1
+        }
+      },
+      "shortUiPhasePeaksResolved": false,
+      "shortPhaseScope": "Training/recall took only milliseconds; sampler includes expensive process-tree USS reads and cannot certify short-phase peaks. Before/after JS heap checkpoints and exact typed allocations are reported separately."
+    },
+    "cleanup": {
+      "scratch_cleaned": true,
+      "scratch_bytes_before_cleanup": 16721248,
+      "browser_stopped": true
+    },
+    "schema": "gg.cloud-memory.runtime-probe.v1",
+    "date": "2026-12-04",
+    "purpose": "Separate actual neural, geometric and rendering cost for32memoriesof512symbols.",
+    "reproduce": ".\\.venv-windows\\Scripts\\python.exe -B -m tests.test_game_engine_cloud_runtime_probe --hardware",
+    "sourceVersion": {
+      "tests/test_game_engine_cloud_runtime_probe.py": "5e2d68564121f262f2fc4d161f28db3b94ffdeb647e2b1c2ff99483358f1afbd",
+      "tests/fixtures/cloud_runtime_probe.js": "952669b56bf14950a0413743bf133fb09cb66bacb26853adefb64fe8ca28d456",
+      "qml/components/engine/RelationCloud.js": "495c74a8c37e49815125dadb760eeb97b31dac998a037c459ea3bc6d24904d2d",
+      "qml/components/engine/RelationCloudNeural.js": "8814dc9b05cce5d247e3da77f3f7ef5adbef8df687560cfe8f65ed8f32b3f5dc",
+      "qml/components/engine/RelationCloudNeuralView.js": "6bbc89e0ff6f3e12b3cf423412e333fb206470d5f9ac92479c9b7491e2934b08",
+      "qml/components/engine/RelationCloudGeometry.js": "86ea37d08c191e10218aa552564dd8f4d15f35ff46a628da6d9840c37418c913",
+      "qml/components/engine/RelationCloudNeuralGPUKernel.js": "5eb31ce478eb60b4580d222934c6f264abf281af3f4d7b9f3897457cc5183e74",
+      "backend/game_engine_cloud_neural.py": "4d7f6ee9ac3855e0bfbda5f7ba5ec3292eb1170917eb1ebc679dbef0ff650f38"
+    },
+    "workUnits": {
+      "neural": "One production reference request,32factors?512states?8sweeps; validation/base64decoding included.",
+      "geometry": "One production NeuralView update for512neurons over9?256carrierpoints.",
+      "coordinateReadback": "One complete inverse read of512displayed coordinates.",
+      "render": "One matching-size component ThreeJSsubmission,512points and15actualnonzeroedges; originalRootUIandshellpaused.",
+      "comparability": "These are separate components/workunits, not additive per-job percentages or a denseGPUcomparison."
+    },
+    "knownCpuArrayAccounting": {
+      "primaryModel": 16896,
+      "additionalViewModelCopy": 16896,
+      "viewRenderAttributes": 15408,
+      "viewObserverLayoutScratch": 63744,
+      "viewCarrierSnapshot": 28404,
+      "neuralAndViewSubtotal": 141348,
+      "legacyDataModel": 44496,
+      "legacyGeometry": 56052,
+      "legacyRenderAttributes": 148092,
+      "knownCpuArrayTotal": 389988,
+      "scope": "OtherRoot/module/JSobjects, inactive language model, temporaryforwardarrays anddriverstorageadditional. NoGPUVRAMassumed."
+    },
+    "fastUiProcessMemory": {
+      "status": "PASS",
+      "ui": {
+        "trainingWallMs": 14.5,
+        "recallWallMs": 12.700000017881393,
+        "trainingModelBytes": 16896,
+        "recallModelBytes": 16896,
+        "trainingCpuMs": 1.0999999940395355,
+        "recallCpuMs": 3.199999988079071,
+        "trainView": {
+          "visible": true,
+          "pointCount": 512,
+          "factorCount": 32,
+          "modelAngleCount": 16896,
+          "layer": 0,
+          "selected": 0,
+          "time": 0,
+          "edgeCount": 0,
+          "edgeLimit": 64,
+          "renderBytes": 15408,
+          "observerBytes": 63744,
+          "scratchBytes": 24576,
+          "carrierBytes": 28404,
+          "modelBytes": 16896
+        },
+        "recallView": {
+          "visible": true,
+          "pointCount": 512,
+          "factorCount": 32,
+          "modelAngleCount": 16896,
+          "layer": -1,
+          "selected": 0,
+          "time": 0,
+          "edgeCount": 15,
+          "edgeLimit": 64,
+          "renderBytes": 15408,
+          "observerBytes": 63744,
+          "scratchBytes": 24576,
+          "carrierBytes": 28404,
+          "modelBytes": 16896
+        }
+      },
+      "phases": {
+        "ui-train": {
+          "samples": 1,
+          "sampledRssMaxBytes": 664526848,
+          "sampledRssMinBytes": 664526848,
+          "maxSampleGapMs": null,
+          "meanSampleGapMs": null,
+          "maxTreeScanMs": 0.14299998292699456,
+          "sampledPeakCadenceResolved": false,
+          "allCachedProcessesObserved": true
+        },
+        "ui-recall": {
+          "samples": 1,
+          "sampledRssMaxBytes": 665808896,
+          "sampledRssMinBytes": 665808896,
+          "maxSampleGapMs": null,
+          "meanSampleGapMs": null,
+          "maxTreeScanMs": 0.24110000231303275,
+          "sampledPeakCadenceResolved": false,
+          "allCachedProcessesObserved": true
+        }
+      },
+      "cachedProcessCount": 11,
+      "ownedProcessTreeUnchanged": true,
+      "before": {
+        "processes": 11,
+        "rssBytes": 668364800,
+        "ussBytes": 232443904,
+        "privateCommittedBytes": 378101760
+      },
+      "after": {
+        "processes": 11,
+        "rssBytes": 668168192,
+        "ussBytes": 229060608,
+        "privateCommittedBytes": 375193600
+      },
+      "scope": "One actual32patternN512UItrainingandone8sweeprecall. FastcachedPIDRSSsampler; sumcaninclude sharedpages. StageboundariesarriveviaCDPbinding. Sampledpeaknotatomicpeak; shortunresolvedcadenceexplicit.",
+      "cleanup": {
+        "scratch_cleaned": true,
+        "scratch_bytes_before_cleanup": 10280093,
+        "browser_stopped": true
+      }
+    },
+    "fastUiMemoryReproduce": ".\\.venv-windows\\Scripts\\python.exe -B -c \"import json; from tests.test_game_engine_cloud_runtime_probe import run_fast_ui_memory_probe; print(json.dumps(run_fast_ui_memory_probe()))\""
+  },
+  "stability": {
+    "status": "PASS",
+    "schema": "gg.cloud-stability-probe.v1",
+    "families": [
+      {
+        "family": "binaryWalsh",
+        "neurons": 512,
+        "patterns": 32,
+        "training": [
+          {
+            "factors": 1,
+            "modelArrayBytes": 1024,
+            "testedPatterns": 1,
+            "exactRecall": 1,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 2,
+            "modelArrayBytes": 1536,
+            "testedPatterns": 2,
+            "exactRecall": 2,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 3,
+            "modelArrayBytes": 2048,
+            "testedPatterns": 3,
+            "exactRecall": 3,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 4,
+            "modelArrayBytes": 2560,
+            "testedPatterns": 4,
+            "exactRecall": 4,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 5,
+            "modelArrayBytes": 3072,
+            "testedPatterns": 5,
+            "exactRecall": 5,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 6,
+            "modelArrayBytes": 3584,
+            "testedPatterns": 6,
+            "exactRecall": 6,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 7,
+            "modelArrayBytes": 4096,
+            "testedPatterns": 7,
+            "exactRecall": 7,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 8,
+            "modelArrayBytes": 4608,
+            "testedPatterns": 8,
+            "exactRecall": 8,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 9,
+            "modelArrayBytes": 5120,
+            "testedPatterns": 9,
+            "exactRecall": 9,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 10,
+            "modelArrayBytes": 5632,
+            "testedPatterns": 10,
+            "exactRecall": 10,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 11,
+            "modelArrayBytes": 6144,
+            "testedPatterns": 11,
+            "exactRecall": 11,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 12,
+            "modelArrayBytes": 6656,
+            "testedPatterns": 12,
+            "exactRecall": 12,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 13,
+            "modelArrayBytes": 7168,
+            "testedPatterns": 13,
+            "exactRecall": 13,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 14,
+            "modelArrayBytes": 7680,
+            "testedPatterns": 14,
+            "exactRecall": 14,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 15,
+            "modelArrayBytes": 8192,
+            "testedPatterns": 15,
+            "exactRecall": 15,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 16,
+            "modelArrayBytes": 8704,
+            "testedPatterns": 16,
+            "exactRecall": 16,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 17,
+            "modelArrayBytes": 9216,
+            "testedPatterns": 17,
+            "exactRecall": 17,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 18,
+            "modelArrayBytes": 9728,
+            "testedPatterns": 18,
+            "exactRecall": 18,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 19,
+            "modelArrayBytes": 10240,
+            "testedPatterns": 19,
+            "exactRecall": 19,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 20,
+            "modelArrayBytes": 10752,
+            "testedPatterns": 20,
+            "exactRecall": 20,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 21,
+            "modelArrayBytes": 11264,
+            "testedPatterns": 21,
+            "exactRecall": 21,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 22,
+            "modelArrayBytes": 11776,
+            "testedPatterns": 22,
+            "exactRecall": 22,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 23,
+            "modelArrayBytes": 12288,
+            "testedPatterns": 23,
+            "exactRecall": 23,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 24,
+            "modelArrayBytes": 12800,
+            "testedPatterns": 24,
+            "exactRecall": 24,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 25,
+            "modelArrayBytes": 13312,
+            "testedPatterns": 25,
+            "exactRecall": 25,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 26,
+            "modelArrayBytes": 13824,
+            "testedPatterns": 26,
+            "exactRecall": 26,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 27,
+            "modelArrayBytes": 14336,
+            "testedPatterns": 27,
+            "exactRecall": 27,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 28,
+            "modelArrayBytes": 14848,
+            "testedPatterns": 28,
+            "exactRecall": 28,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 29,
+            "modelArrayBytes": 15360,
+            "testedPatterns": 29,
+            "exactRecall": 29,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 30,
+            "modelArrayBytes": 15872,
+            "testedPatterns": 30,
+            "exactRecall": 30,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 31,
+            "modelArrayBytes": 16384,
+            "testedPatterns": 31,
+            "exactRecall": 31,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 32,
+            "modelArrayBytes": 16896,
+            "testedPatterns": 32,
+            "exactRecall": 32,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          }
+        ],
+        "motion": {
+          "updates": 1000,
+          "simulationSeconds": 60,
+          "allFactorLayersAtStartAndEnd": true,
+          "decodedSymbols": 544768,
+          "readbackErrors": 0,
+          "maxRadiusDrift": 2.765626321288295e-07,
+          "maxFrameDotError": 1.2964344797694594e-07,
+          "minFrameDeterminant": 0.9999998552546842,
+          "minReferenceArm": 0.18349882326604278,
+          "minOrthogonalFraction": 0.9999999999984347,
+          "reusedCarrierAndProjectionBuffers": true,
+          "geometryStateBytes": 14580,
+          "layoutBytes": 14336,
+          "carrierBytes": 7668,
+          "projectionPositionBytes": 6144,
+          "referenceBytes": 18432,
+          "observerDirectionBytes": 6144,
+          "explicitGeometryArrayBytes": 67304,
+          "benchmarkPatternCorpusBytes": 16384,
+          "geometryByteSamples": [
+            {
+              "step": 1,
+              "carrierBytes": 7668,
+              "projectionBytes": 30720,
+              "nodeProcess": {
+                "rss": 66080768,
+                "heapUsed": 5455520,
+                "heapTotal": 23355392,
+                "external": 2195856,
+                "arrayBuffers": 259555
+              }
+            },
+            {
+              "step": 250,
+              "carrierBytes": 7668,
+              "projectionBytes": 30720,
+              "nodeProcess": {
+                "rss": 65273856,
+                "heapUsed": 5560640,
+                "heapTotal": 24141824,
+                "external": 2197904,
+                "arrayBuffers": 243171
+              }
+            },
+            {
+              "step": 500,
+              "carrierBytes": 7668,
+              "projectionBytes": 30720,
+              "nodeProcess": {
+                "rss": 65101824,
+                "heapUsed": 5609472,
+                "heapTotal": 24141824,
+                "external": 2187152,
+                "arrayBuffers": 242659
+              }
+            },
+            {
+              "step": 750,
+              "carrierBytes": 7668,
+              "projectionBytes": 30720,
+              "nodeProcess": {
+                "rss": 65159168,
+                "heapUsed": 5606504,
+                "heapTotal": 24141824,
+                "external": 2179984,
+                "arrayBuffers": 242659
+              }
+            },
+            {
+              "step": 1000,
+              "carrierBytes": 7668,
+              "projectionBytes": 30720,
+              "nodeProcess": {
+                "rss": 65220608,
+                "heapUsed": 5591392,
+                "heapTotal": 24141824,
+                "external": 2179984,
+                "arrayBuffers": 242659
+              }
+            }
+          ],
+          "processBefore": {
+            "rss": 65531904,
+            "heapUsed": 5483600,
+            "heapTotal": 23617536,
+            "external": 2461584,
+            "arrayBuffers": 259555
+          },
+          "processAfter": {
+            "rss": 65437696,
+            "heapUsed": 5608000,
+            "heapTotal": 24141824,
+            "external": 2471312,
+            "arrayBuffers": 259555
+          }
+        },
+        "recall": {
+          "conditions": [
+            "noise10",
+            "erased25"
+          ],
+          "cases": 64,
+          "exactPatterns": 64,
+          "symbolAccuracy": 1,
+          "sweeps": 8,
+          "energyIncreases": 0,
+          "nontrivialCycles": 0,
+          "fixedPointsReached": 64,
+          "failedCases": [],
+          "sweepPaths": [
+            {
+              "pattern": 0,
+              "kind": "noise10",
+              "energies": [
+                -158848,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760
+              ],
+              "changes": [
+                51,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 8,
+              "kind": "noise10",
+              "energies": [
+                -157568,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760
+              ],
+              "changes": [
+                51,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 16,
+              "kind": "noise10",
+              "energies": [
+                -159360,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760
+              ],
+              "changes": [
+                51,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 24,
+              "kind": "noise10",
+              "energies": [
+                -156288,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760
+              ],
+              "changes": [
+                51,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 0,
+              "kind": "erased25",
+              "energies": [
+                -139456,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760
+              ],
+              "changes": [
+                128,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 8,
+              "kind": "erased25",
+              "energies": [
+                -142080,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760
+              ],
+              "changes": [
+                128,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 16,
+              "kind": "erased25",
+              "energies": [
+                -139840,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760
+              ],
+              "changes": [
+                128,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 24,
+              "kind": "erased25",
+              "energies": [
+                -140672,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760,
+                -245760
+              ],
+              "changes": [
+                128,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            }
+          ]
+        },
+        "modelArrayBytes": 16896
+      },
+      {
+        "family": "ternaryWalshCommonZero25",
+        "neurons": 512,
+        "patterns": 32,
+        "training": [
+          {
+            "factors": 1,
+            "modelArrayBytes": 1024,
+            "testedPatterns": 1,
+            "exactRecall": 1,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 2,
+            "modelArrayBytes": 1536,
+            "testedPatterns": 2,
+            "exactRecall": 2,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 3,
+            "modelArrayBytes": 2048,
+            "testedPatterns": 3,
+            "exactRecall": 3,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 4,
+            "modelArrayBytes": 2560,
+            "testedPatterns": 4,
+            "exactRecall": 4,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 5,
+            "modelArrayBytes": 3072,
+            "testedPatterns": 5,
+            "exactRecall": 5,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 6,
+            "modelArrayBytes": 3584,
+            "testedPatterns": 6,
+            "exactRecall": 6,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 7,
+            "modelArrayBytes": 4096,
+            "testedPatterns": 7,
+            "exactRecall": 7,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 8,
+            "modelArrayBytes": 4608,
+            "testedPatterns": 8,
+            "exactRecall": 8,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 9,
+            "modelArrayBytes": 5120,
+            "testedPatterns": 9,
+            "exactRecall": 9,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 10,
+            "modelArrayBytes": 5632,
+            "testedPatterns": 10,
+            "exactRecall": 10,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 11,
+            "modelArrayBytes": 6144,
+            "testedPatterns": 11,
+            "exactRecall": 11,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 12,
+            "modelArrayBytes": 6656,
+            "testedPatterns": 12,
+            "exactRecall": 12,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 13,
+            "modelArrayBytes": 7168,
+            "testedPatterns": 13,
+            "exactRecall": 13,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 14,
+            "modelArrayBytes": 7680,
+            "testedPatterns": 14,
+            "exactRecall": 14,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 15,
+            "modelArrayBytes": 8192,
+            "testedPatterns": 15,
+            "exactRecall": 15,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 16,
+            "modelArrayBytes": 8704,
+            "testedPatterns": 16,
+            "exactRecall": 16,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 17,
+            "modelArrayBytes": 9216,
+            "testedPatterns": 17,
+            "exactRecall": 17,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 18,
+            "modelArrayBytes": 9728,
+            "testedPatterns": 18,
+            "exactRecall": 18,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 19,
+            "modelArrayBytes": 10240,
+            "testedPatterns": 19,
+            "exactRecall": 19,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 20,
+            "modelArrayBytes": 10752,
+            "testedPatterns": 20,
+            "exactRecall": 20,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 21,
+            "modelArrayBytes": 11264,
+            "testedPatterns": 21,
+            "exactRecall": 21,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 22,
+            "modelArrayBytes": 11776,
+            "testedPatterns": 22,
+            "exactRecall": 22,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 23,
+            "modelArrayBytes": 12288,
+            "testedPatterns": 23,
+            "exactRecall": 23,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 24,
+            "modelArrayBytes": 12800,
+            "testedPatterns": 24,
+            "exactRecall": 24,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 25,
+            "modelArrayBytes": 13312,
+            "testedPatterns": 25,
+            "exactRecall": 25,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 26,
+            "modelArrayBytes": 13824,
+            "testedPatterns": 26,
+            "exactRecall": 26,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 27,
+            "modelArrayBytes": 14336,
+            "testedPatterns": 27,
+            "exactRecall": 27,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 28,
+            "modelArrayBytes": 14848,
+            "testedPatterns": 28,
+            "exactRecall": 28,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 29,
+            "modelArrayBytes": 15360,
+            "testedPatterns": 29,
+            "exactRecall": 29,
+            "exactRecallRate": 1,
+            "symbolErrorRate": 0
+          },
+          {
+            "factors": 30,
+            "modelArrayBytes": 15872,
+            "testedPatterns": 30,
+            "exactRecall": 29,
+            "exactRecallRate": 0.9666666666666667,
+            "symbolErrorRate": 0.00078125
+          },
+          {
+            "factors": 31,
+            "modelArrayBytes": 16384,
+            "testedPatterns": 31,
+            "exactRecall": 30,
+            "exactRecallRate": 0.967741935483871,
+            "symbolErrorRate": 0.0007560483870967742
+          },
+          {
+            "factors": 32,
+            "modelArrayBytes": 16896,
+            "testedPatterns": 32,
+            "exactRecall": 31,
+            "exactRecallRate": 0.96875,
+            "symbolErrorRate": 0.000732421875
+          }
+        ],
+        "motion": {
+          "updates": 1000,
+          "simulationSeconds": 60,
+          "allFactorLayersAtStartAndEnd": true,
+          "decodedSymbols": 544768,
+          "readbackErrors": 0,
+          "maxRadiusDrift": 2.765626321288295e-07,
+          "maxFrameDotError": 1.2964344797694594e-07,
+          "minFrameDeterminant": 0.9999998552546842,
+          "minReferenceArm": 0.18349882326604278,
+          "minOrthogonalFraction": 0.9999999999984347,
+          "reusedCarrierAndProjectionBuffers": true,
+          "geometryStateBytes": 14580,
+          "layoutBytes": 14336,
+          "carrierBytes": 7668,
+          "projectionPositionBytes": 6144,
+          "referenceBytes": 18432,
+          "observerDirectionBytes": 6144,
+          "explicitGeometryArrayBytes": 67304,
+          "benchmarkPatternCorpusBytes": 16384,
+          "geometryByteSamples": [
+            {
+              "step": 1,
+              "carrierBytes": 7668,
+              "projectionBytes": 30720,
+              "nodeProcess": {
+                "rss": 84307968,
+                "heapUsed": 5597512,
+                "heapTotal": 39870464,
+                "external": 2201488,
+                "arrayBuffers": 265187
+              }
+            },
+            {
+              "step": 250,
+              "carrierBytes": 7668,
+              "projectionBytes": 30720,
+              "nodeProcess": {
+                "rss": 83693568,
+                "heapUsed": 5680232,
+                "heapTotal": 40394752,
+                "external": 2208656,
+                "arrayBuffers": 248803
+              }
+            },
+            {
+              "step": 500,
+              "carrierBytes": 7668,
+              "projectionBytes": 30720,
+              "nodeProcess": {
+                "rss": 83296256,
+                "heapUsed": 5671408,
+                "heapTotal": 39870464,
+                "external": 2178448,
+                "arrayBuffers": 242659
+              }
+            },
+            {
+              "step": 750,
+              "carrierBytes": 7668,
+              "projectionBytes": 30720,
+              "nodeProcess": {
+                "rss": 83451904,
+                "heapUsed": 5671240,
+                "heapTotal": 39870464,
+                "external": 2192272,
+                "arrayBuffers": 242659
+              }
+            },
+            {
+              "step": 1000,
+              "carrierBytes": 7668,
+              "projectionBytes": 30720,
+              "nodeProcess": {
+                "rss": 83468288,
+                "heapUsed": 5671440,
+                "heapTotal": 39870464,
+                "external": 2192272,
+                "arrayBuffers": 242659
+              }
+            }
+          ],
+          "processBefore": {
+            "rss": 84987904,
+            "heapUsed": 5591184,
+            "heapTotal": 40919040,
+            "external": 2530424,
+            "arrayBuffers": 447971
+          },
+          "processAfter": {
+            "rss": 84148224,
+            "heapUsed": 5638712,
+            "heapTotal": 40132608,
+            "external": 2845072,
+            "arrayBuffers": 259555
+          }
+        },
+        "recall": {
+          "conditions": [
+            "noise10",
+            "erased25"
+          ],
+          "cases": 64,
+          "exactPatterns": 63,
+          "symbolAccuracy": 0.9996337890625,
+          "sweeps": 8,
+          "energyIncreases": 0,
+          "nontrivialCycles": 0,
+          "fixedPointsReached": 64,
+          "failedCases": [
+            {
+              "pattern": 18,
+              "kind": "noise10",
+              "seed": 20261222,
+              "wrongSymbols": 12
+            }
+          ],
+          "sweepPaths": [
+            {
+              "pattern": 0,
+              "kind": "noise10",
+              "energies": [
+                -85632,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168
+              ],
+              "changes": [
+                51,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 8,
+              "kind": "noise10",
+              "energies": [
+                -86656,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168
+              ],
+              "changes": [
+                51,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 16,
+              "kind": "noise10",
+              "energies": [
+                -90496,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168
+              ],
+              "changes": [
+                51,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 24,
+              "kind": "noise10",
+              "energies": [
+                -89472,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168
+              ],
+              "changes": [
+                51,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 0,
+              "kind": "erased25",
+              "energies": [
+                -75584,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168
+              ],
+              "changes": [
+                98,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 8,
+              "kind": "erased25",
+              "energies": [
+                -72512,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168
+              ],
+              "changes": [
+                104,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 16,
+              "kind": "erased25",
+              "energies": [
+                -68800,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168
+              ],
+              "changes": [
+                110,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            },
+            {
+              "pattern": 24,
+              "kind": "erased25",
+              "energies": [
+                -72512,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168,
+                -135168
+              ],
+              "changes": [
+                101,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "fixedAt": 2,
+              "cycleLength": null
+            }
+          ]
+        },
+        "modelArrayBytes": 16896
+      }
+    ],
+    "language": {
+      "context": 4,
+      "vocabulary": 27,
+      "hiddenBefore": 16,
+      "hiddenAfter": 32,
+      "trainingUpdates": 1500,
+      "trajectory": [
+        {
+          "updates": 1,
+          "minibatchLoss": 3.296122828696402
+        },
+        {
+          "updates": 25,
+          "minibatchLoss": 2.885757426901187
+        },
+        {
+          "updates": 50,
+          "minibatchLoss": 2.6809012777894523
+        },
+        {
+          "updates": 75,
+          "minibatchLoss": 3.264449480459235
+        },
+        {
+          "updates": 100,
+          "minibatchLoss": 2.500538856215533
+        },
+        {
+          "updates": 125,
+          "minibatchLoss": 2.9397697762058033
+        },
+        {
+          "updates": 150,
+          "minibatchLoss": 2.7896576727516127
+        },
+        {
+          "updates": 175,
+          "minibatchLoss": 2.7601211929165346
+        },
+        {
+          "updates": 200,
+          "minibatchLoss": 3.076357445314286
+        },
+        {
+          "updates": 225,
+          "minibatchLoss": 2.9659394348086647
+        },
+        {
+          "updates": 250,
+          "minibatchLoss": 2.5280572629179647
+        },
+        {
+          "updates": 275,
+          "minibatchLoss": 2.744405677317533
+        },
+        {
+          "updates": 300,
+          "minibatchLoss": 2.6524928336817784
+        },
+        {
+          "updates": 325,
+          "minibatchLoss": 2.4706955630512493
+        },
+        {
+          "updates": 350,
+          "minibatchLoss": 2.43444119665514
+        },
+        {
+          "updates": 375,
+          "minibatchLoss": 3.0437660598376293
+        },
+        {
+          "updates": 400,
+          "minibatchLoss": 2.121211856614356
+        },
+        {
+          "updates": 425,
+          "minibatchLoss": 3.0944534039591884
+        },
+        {
+          "updates": 450,
+          "minibatchLoss": 2.85900724108229
+        },
+        {
+          "updates": 475,
+          "minibatchLoss": 3.2044775543596886
+        },
+        {
+          "updates": 500,
+          "minibatchLoss": 2.9113332561755003
+        },
+        {
+          "updates": 525,
+          "minibatchLoss": 2.720186911354897
+        },
+        {
+          "updates": 550,
+          "minibatchLoss": 2.6140945253633747
+        },
+        {
+          "updates": 575,
+          "minibatchLoss": 2.920552999354364
+        },
+        {
+          "updates": 600,
+          "minibatchLoss": 2.605943608878681
+        },
+        {
+          "updates": 625,
+          "minibatchLoss": 2.327586855325281
+        },
+        {
+          "updates": 650,
+          "minibatchLoss": 2.4844895129840885
+        },
+        {
+          "updates": 675,
+          "minibatchLoss": 2.3914613746975317
+        },
+        {
+          "updates": 700,
+          "minibatchLoss": 2.332502696264093
+        },
+        {
+          "updates": 725,
+          "minibatchLoss": 3.1107345891876936
+        },
+        {
+          "updates": 750,
+          "minibatchLoss": 2.763243038419765
+        },
+        {
+          "updates": 775,
+          "minibatchLoss": 2.9430909780254715
+        },
+        {
+          "updates": 800,
+          "minibatchLoss": 2.591915488357621
+        },
+        {
+          "updates": 825,
+          "minibatchLoss": 2.1074692919175986
+        },
+        {
+          "updates": 850,
+          "minibatchLoss": 2.285244542269482
+        },
+        {
+          "updates": 875,
+          "minibatchLoss": 2.3158451535482607
+        },
+        {
+          "updates": 900,
+          "minibatchLoss": 2.5200695077105255
+        },
+        {
+          "updates": 925,
+          "minibatchLoss": 2.4758852047233684
+        },
+        {
+          "updates": 950,
+          "minibatchLoss": 2.2261033555736622
+        },
+        {
+          "updates": 975,
+          "minibatchLoss": 2.753639198247015
+        },
+        {
+          "updates": 1000,
+          "minibatchLoss": 2.2243050313675186
+        },
+        {
+          "updates": 1025,
+          "minibatchLoss": 2.6081170296953795
+        },
+        {
+          "updates": 1050,
+          "minibatchLoss": 2.5337369128796103
+        },
+        {
+          "updates": 1075,
+          "minibatchLoss": 2.8340455369219177
+        },
+        {
+          "updates": 1100,
+          "minibatchLoss": 2.5332497635377536
+        },
+        {
+          "updates": 1125,
+          "minibatchLoss": 2.8068785202384237
+        },
+        {
+          "updates": 1150,
+          "minibatchLoss": 2.2296396570917287
+        },
+        {
+          "updates": 1175,
+          "minibatchLoss": 2.2133314615015474
+        },
+        {
+          "updates": 1200,
+          "minibatchLoss": 2.3950911988702677
+        },
+        {
+          "updates": 1225,
+          "minibatchLoss": 2.6990827042936374
+        },
+        {
+          "updates": 1250,
+          "minibatchLoss": 2.2088054853576997
+        },
+        {
+          "updates": 1275,
+          "minibatchLoss": 2.3439182511775627
+        },
+        {
+          "updates": 1300,
+          "minibatchLoss": 3.242308659076555
+        },
+        {
+          "updates": 1325,
+          "minibatchLoss": 2.3325296975664243
+        },
+        {
+          "updates": 1350,
+          "minibatchLoss": 2.7032248836820365
+        },
+        {
+          "updates": 1375,
+          "minibatchLoss": 2.5276044256529566
+        },
+        {
+          "updates": 1400,
+          "minibatchLoss": 2.5399492846877423
+        },
+        {
+          "updates": 1425,
+          "minibatchLoss": 2.736061486891588
+        },
+        {
+          "updates": 1450,
+          "minibatchLoss": 2.442570139919284
+        },
+        {
+          "updates": 1475,
+          "minibatchLoss": 2.691503721274457
+        },
+        {
+          "updates": 1500,
+          "minibatchLoss": 2.3270510629461216
+        }
+      ],
+      "validationTrajectory": [
+        {
+          "updates": 1,
+          "loss": 3.2887299401399233,
+          "accuracy": 0.10810810810810811
+        },
+        {
+          "updates": 125,
+          "loss": 2.862041368235167,
+          "accuracy": 0.1554054054054054
+        },
+        {
+          "updates": 250,
+          "loss": 2.7980688937176215,
+          "accuracy": 0.1891891891891892
+        },
+        {
+          "updates": 375,
+          "loss": 2.747236846771044,
+          "accuracy": 0.25
+        },
+        {
+          "updates": 500,
+          "loss": 2.701981270718225,
+          "accuracy": 0.22972972972972974
+        },
+        {
+          "updates": 625,
+          "loss": 2.6979849262161038,
+          "accuracy": 0.2635135135135135
+        },
+        {
+          "updates": 750,
+          "loss": 2.660454051923986,
+          "accuracy": 0.25
+        },
+        {
+          "updates": 875,
+          "loss": 2.5886666327460666,
+          "accuracy": 0.27702702702702703
+        },
+        {
+          "updates": 1000,
+          "loss": 2.5641970005245445,
+          "accuracy": 0.2972972972972973
+        },
+        {
+          "updates": 1125,
+          "loss": 2.581617988276564,
+          "accuracy": 0.27702702702702703
+        },
+        {
+          "updates": 1250,
+          "loss": 2.546470695553286,
+          "accuracy": 0.2635135135135135
+        },
+        {
+          "updates": 1375,
+          "loss": 2.5444114723994113,
+          "accuracy": 0.2635135135135135
+        },
+        {
+          "updates": 1500,
+          "loss": 2.5205536036846596,
+          "accuracy": 0.2905405405405405
+        }
+      ],
+      "growthTrajectory": [
+        {
+          "phase": "control",
+          "updates": 1,
+          "minibatchLoss": 2.2635201303008787,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 25,
+          "minibatchLoss": 2.567267640381859,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 50,
+          "minibatchLoss": 2.5786347670632934,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 75,
+          "minibatchLoss": 2.690454124086393,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 100,
+          "minibatchLoss": 2.3979115963839135,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 125,
+          "minibatchLoss": 2.2894323183146663,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 150,
+          "minibatchLoss": 2.216107774690795,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 175,
+          "minibatchLoss": 2.4318696396799924,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 200,
+          "minibatchLoss": 2.5277916563583798,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 225,
+          "minibatchLoss": 2.5388205702636157,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 250,
+          "minibatchLoss": 2.6254432422646237,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 275,
+          "minibatchLoss": 2.3810691754345914,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 300,
+          "minibatchLoss": 2.2558270872533748,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 325,
+          "minibatchLoss": 2.0540621276110933,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 350,
+          "minibatchLoss": 2.403858497412885,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 375,
+          "minibatchLoss": 2.7975366589984714,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 400,
+          "minibatchLoss": 2.3047037525216356,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 425,
+          "minibatchLoss": 2.393784395560596,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 450,
+          "minibatchLoss": 2.3570201030677946,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 475,
+          "minibatchLoss": 2.1712414112194773,
+          "hidden": 16
+        },
+        {
+          "phase": "control",
+          "updates": 500,
+          "minibatchLoss": 2.49838397516635,
+          "hidden": 16
+        },
+        {
+          "phase": "candidate",
+          "updates": 1,
+          "minibatchLoss": 2.2635201303008787,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 25,
+          "minibatchLoss": 2.573789097317156,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 50,
+          "minibatchLoss": 2.6059890598725275,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 75,
+          "minibatchLoss": 2.665321987992194,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 100,
+          "minibatchLoss": 2.393182945061822,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 125,
+          "minibatchLoss": 2.3022866571534433,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 150,
+          "minibatchLoss": 2.2142926967840437,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 175,
+          "minibatchLoss": 2.4363916669581434,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 200,
+          "minibatchLoss": 2.528561060975563,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 225,
+          "minibatchLoss": 2.5443917594202725,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 250,
+          "minibatchLoss": 2.614730079247935,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 275,
+          "minibatchLoss": 2.371413621768592,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 300,
+          "minibatchLoss": 2.238531924489995,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 325,
+          "minibatchLoss": 2.027052183266242,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 350,
+          "minibatchLoss": 2.4016265179617986,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 375,
+          "minibatchLoss": 2.806432720497709,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 400,
+          "minibatchLoss": 2.318609176296326,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 425,
+          "minibatchLoss": 2.376350480779602,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 450,
+          "minibatchLoss": 2.333647567705493,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 475,
+          "minibatchLoss": 2.172289738528263,
+          "hidden": 32
+        },
+        {
+          "phase": "candidate",
+          "updates": 500,
+          "minibatchLoss": 2.4946551837585327,
+          "hidden": 32
+        }
+      ],
+      "initial": {
+        "train": {
+          "loss": 3.301864963567502,
+          "accuracy": 0.03048780487804878,
+          "examples": 656,
+          "unknownTargets": 0
+        },
+        "validation": {
+          "loss": 3.302348884259342,
+          "accuracy": 0.02702702702702703,
+          "examples": 148,
+          "unknownTargets": 0
+        }
+      },
+      "trained": {
+        "train": {
+          "loss": 2.4283835135087055,
+          "accuracy": 0.3003048780487805,
+          "examples": 656,
+          "unknownTargets": 0
+        },
+        "validation": {
+          "loss": 2.5205536036846596,
+          "accuracy": 0.2905405405405405,
+          "examples": 148,
+          "unknownTargets": 0
+        }
+      },
+      "growth": {
+        "accepted": true,
+        "reason": "VALIDATION_IMPROVED",
+        "control": {
+          "loss": 2.4865101125213522,
+          "accuracy": 0.30405405405405406,
+          "examples": 148,
+          "unknownTargets": 0
+        },
+        "candidate": {
+          "loss": 2.48397101180052,
+          "accuracy": 0.30405405405405406,
+          "examples": 148,
+          "unknownTargets": 0
+        },
+        "updates": 1000,
+        "matchedTrainingOrder": true
+      },
+      "finalTest": {
+        "status": "PASS",
+        "complete": true,
+        "loss": 2.511441154070277,
+        "accuracy": 0.30357142857142855,
+        "examples": 112,
+        "totalExamples": 112,
+        "completedExamples": 112,
+        "unknownTargets": 0,
+        "elapsedMs": 1.7145000000000437,
+        "cpuMs": 1.7145000000000437,
+        "yields": 0
+      },
+      "minibatchLossIncreases": 26,
+      "validationLossIncreases": 1,
+      "maxObservedCoefficient": 2.7261624336242676,
+      "maxObservedGeometryRadius": 0.8142850834885196,
+      "activationMin": -0.639733612537384,
+      "activationMax": 0.6450250148773193,
+      "hiddenPositionMinDistanceBefore": 0.2358209005088917,
+      "hiddenPositionMinDistanceAfter": 0.05584748783087045,
+      "allParametersAndActivationsFinite": true,
+      "finalBounds": {
+        "coefficientMax": 3.0355141162872314,
+        "radiusMax": 0.8142850834885196,
+        "activationMin": -0.47580230236053467,
+        "activationMax": 0.3874744772911072,
+        "saturated": 0
+      },
+      "modelBytesBefore": 4364,
+      "modelBytesAfter": 8588,
+      "serializedCheckpointBytes": 9535,
+      "enumeratedTrainWorkBytes": 49432,
+      "enumeratedGrowthWorkBytes": 98584,
+      "processBefore": {
+        "rss": 84344832,
+        "heapUsed": 5697640,
+        "heapTotal": 40132608,
+        "external": 2208868,
+        "arrayBuffers": 273079
+      },
+      "processAfter": {
+        "rss": 87228416,
+        "heapUsed": 6679200,
+        "heapTotal": 41967616,
+        "external": 3054440,
+        "arrayBuffers": 833793
+      },
+      "interpretation": "Stochastic minibatch loss may rise temporarily. Report full validation separately. Bounded parameters and positive frame margins do not establish global convergence.",
+      "builtInStabilizers": {
+        "gradientNormClip": 5,
+        "parameterAbsoluteClip": 16,
+        "learningRateSchedule": "initialRate/(1+0.0002*model.steps)",
+        "ablationTested": false,
+        "claim": "These existing stabilizers were enabled; this probe does not establish they are unnecessary."
+      }
+    },
+    "processStart": {
+      "rss": 40120320,
+      "heapUsed": 4859872,
+      "heapTotal": 7626752,
+      "external": 2096472,
+      "arrayBuffers": 137467
+    },
+    "processEnd": {
+      "rss": 86499328,
+      "heapUsed": 6573128,
+      "heapTotal": 41181184,
+      "external": 2340141,
+      "arrayBuffers": 219350
+    },
+    "scope": "Production CPU learners and moving coordinate codec in owned Node process. No renderer, GPU VRAM, or full-app RAM attribution; no comparative latency claim.",
+    "sourceVersion": {
+      "qml/components/engine/RelationCloudNeural.js": "8814dc9b05cce5d247e3da77f3f7ef5adbef8df687560cfe8f65ed8f32b3f5dc",
+      "qml/components/engine/RelationCloudNeuralView.js": "6bbc89e0ff6f3e12b3cf423412e333fb206470d5f9ac92479c9b7491e2934b08",
+      "qml/components/engine/RelationCloudGeometry.js": "86ea37d08c191e10218aa552564dd8f4d15f35ff46a628da6d9840c37418c913",
+      "qml/components/engine/RelationCloudLanguage.js": "0b6800ae73cd29aff2cdb97720deccfdddb9e107d27e4f8ef82faa5c3ce3d742",
+      "qml/components/engine/RelationCloudModelCodec.js": "a205a1aedf125c3c127d84d01810d2c42a24619f31876bdda193e8d641985d82",
+      "tests/test_game_engine_cloud_stability_probe.py": "f007997e7b6c46f796966602cb8359890cfc3acf15331ae151f9e0299b54c1ad"
+    },
+    "ownedScratchCleaned": true,
+    "purpose": "Stability of incremental32-pattern memory, moving geometric code/readback and learned smallcharacterpredictor; no comparative latencyclaim.",
+    "commands": {
+      "checks": ".\\.venv-windows\\Scripts\\python.exe -B -m unittest tests.test_game_engine_cloud_stability_probe -v",
+      "record": ".\\.venv-windows\\Scripts\\python.exe -B -c \"import json; from tests.test_game_engine_cloud_stability_probe import run_stability_probe; print(json.dumps(run_stability_probe()))\""
+    },
+    "verification": {
+      "harnessStatus": "PASS",
+      "testMethods": 1,
+      "previousBehavioralUnitRunSeconds": 3.882,
+      "finalRunIncludesFailedCaseMetadata": true
+    },
+    "retention": {
+      "rawModelsCorporaFramesProfilesRetained": false,
+      "ownedScratchCleaned": true,
+      "recordOnly": true
+    }
+  },
+  "verification": {
+    "newProbeUnitTests": 5,
+    "newProbeUnitSeconds": 4.51,
+    "applicationFeatureChecks": 303,
+    "allDistinctAffectedChecks": 308,
+    "mainRestarted": false
+  }
+}

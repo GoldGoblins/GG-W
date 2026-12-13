@@ -72,7 +72,7 @@ Item {
     signal actionRequested(string name,var args)
     function invalidateReview(){reviewed=false;reviewedDigest="";reviewedTransferId="";previewSuppressed=true}
     function resetForm(){invalidateReview();internalAccountId="";recipient.text="";amount.text="";watching=false;baselineAtomic=""}
-    function open(mode,account,asset){ownTargetRole="";resetForm();checks=0;requestedTransferId="";preparingIntent=({});accountId=account || (accounts.length===1 ? accounts[0].id : "");assetId=asset || "";actionMode=mode==="internal" ? "internal" : mode==="send" ? "send" : "receive";page=mode==="internal" ? "send" : mode;previewSuppressed=false}
+    function open(mode,account,asset){ownTargetRole="";resetForm();checks=0;requestedTransferId="";preparingIntent=({});accountId=account || (accounts.length===1 ? accounts[0].id : "");assetId=asset || "";actionMode=mode==="internal" ? "internal" : mode==="send" ? "send" : "receive";page=mode==="internal" ? "send" : mode;previewSuppressed=false;if(root.visible && root.enabled && page==="receive" && receiveAddress.visible && receiveAddress.enabled)receiveAddress.forceActiveFocus(Qt.OtherFocusReason)}
     function openOwnMove(role,account,asset){if(["TRADING","STORAGE"].indexOf(role)<0)return;open("internal",account,asset);ownTargetRole=role}
     function setMode(mode){if(editingLocked || !tokenWorkspace)return;ownTargetRole="";resetForm();actionMode=mode;page=mode==="receive" ? "receive" : "send"}
     function roleName(role){return role==="TRADING" ? "Trading" : role==="STORAGE" ? "Förvaring" : "Ej tilldelat"}
@@ -125,29 +125,57 @@ Item {
             GGText { colorKey: "ui.WalletActions.1";id:glyphText;x:20;width:Math.max(0,parent.width-20);height:parent.height;verticalAlignment:Text.AlignVCenter;text:glyphButton.text;font:glyphButton.font;color:glyphButton.enabled ? RuntimeTheme.GGTheme.text : RuntimeTheme.GGTheme.dim;elide:Text.ElideRight;textFormat:Text.PlainText}
         }
     }
-    Flickable {objectName:"walletAccountLane";width:root.accountLaneWidth;height:parent.height;visible:root.accountLaneVisible;clip:true;contentWidth:width;contentHeight:accountBody.height;ScrollBar.vertical:ScrollBar {}
+    Flickable {id:accountLane;objectName:"walletAccountLane";width:root.accountLaneWidth;height:parent.height;visible:root.accountLaneVisible;clip:true;contentWidth:width;contentHeight:accountBody.height;ScrollBar.vertical:ScrollBar {}
+        function revealFocus(item){
+            if(!visible || !enabled || !root.activeView || !item || !item.visible || !item.enabled)return
+            var ancestor=item
+            while(ancestor && ancestor!==accountBody)ancestor=ancestor.parent
+            if(!ancestor)return
+            var position=item.mapToItem(accountBody,0,0)
+            var next=contentY
+            if(position.y<next)next=position.y
+            else if(position.y+item.height>next+height)next=position.y+item.height-height
+            contentY=Math.max(0,Math.min(Math.max(0,contentHeight-height),next))
+        }
+        Connections {target:root.Window.window;function onActiveFocusItemChanged(){if(root.Window.window)accountLane.revealFocus(root.Window.window.activeFocusItem)}}
         Column {id:accountBody;width:parent.width-20;spacing:18
             Label { colorKey: "ui.WalletActions.2";width:parent.width;text:"KONTON / TILLGÅNGAR";color:RuntimeTheme.GGTheme.text;font.pixelSize:13;font.letterSpacing:.6}
             Rectangle {width:parent.width;height:1;color:RuntimeTheme.GGTheme.line}
             Repeater {model:root.accounts.slice().sort(function(a,b){return Number(!!root.keyFor(a.id).pubkey)-Number(!!root.keyFor(b.id).pubkey)})
                 Rectangle {id:accountGroup;required property var modelData;readonly property var key:root.keyFor(modelData.id);readonly property var nativeAsset:root.nativeFor(modelData.chain_id);objectName:"walletAccountGroup";width:parent.width;height:groupBody.height+20;color:"transparent";radius:3;border.color:!!key.pubkey && modelData.id===root.accountId ? RuntimeTheme.GGTheme.accent : "transparent"
                     Column {id:groupBody;x:10;y:10;width:parent.width-20;spacing:0
-                        Item {width:parent.width;height:76
+                        Item {id:accountHeader;objectName:"walletAccountHeader";property string accountTarget:accountGroup.modelData.id;width:parent.width;height:76
+                            enabled:!root.editingLocked && root.page!=="review"
+                            activeFocusOnTab:visible && enabled
+                            Accessible.role:Accessible.Button
+                            Accessible.name:"Välj konto · "+String(accountGroup.modelData.label || "Konto")
+                            Accessible.onPressAction:accountHeader.activateSelection()
+                            function activateSelection(){if(visible && enabled && root.enabled && root.activeView && !root.editingLocked && root.page!=="review")root.accountId=accountGroup.modelData.id}
+                            Keys.onPressed:function(event){if(event.key===Qt.Key_Return || event.key===Qt.Key_Enter || event.key===Qt.Key_Space){event.accepted=true;if(!event.isAutoRepeat)accountHeader.activateSelection()}}
+                            Rectangle {objectName:"walletAccountKeyboardFocus";anchors.fill:parent;color:"transparent";border.width:accountHeader.activeFocus ? 1 : 0;border.color:RuntimeTheme.GGTheme.bright}
                             AssetIcon { property string uiColorScope: "ui.widget.WalletActions.AssetIcon.2";x:4;y:10;width:36;height:36;symbol:accountGroup.key.pubkey ? "GG" : accountGroup.nativeAsset.symbol || "?";assetId:accountGroup.key.pubkey ? "" : accountGroup.nativeAsset.id || "";chainId:accountGroup.modelData.chain_id}
                             Label { colorKey: "ui.WalletActions.3";x:56;y:8;width:parent.width-56;text:accountGroup.modelData.label || "Konto";font.pixelSize:15;color:RuntimeTheme.GGTheme.bright}
                             Label { colorKey: "ui.WalletActions.4";x:56;y:34;width:parent.width-56;text:accountGroup.key.pubkey ? "Krypterad nyckel" : "Bevakningskonto";font.pixelSize:12;color:RuntimeTheme.GGTheme.muted}
                             Label { colorKey: "ui.WalletActions.5";x:56;y:55;width:parent.width-56;text:Format.shortAddress(accountGroup.modelData.address);font.pixelSize:11;color:RuntimeTheme.GGTheme.dim}
-                            MouseArea {anchors.fill:parent;enabled:!root.editingLocked && root.page!=="review";cursorShape:Qt.PointingHandCursor;onClicked:root.accountId=accountGroup.modelData.id}
+                            MouseArea {anchors.fill:parent;enabled:!root.editingLocked && root.page!=="review";cursorShape:Qt.PointingHandCursor;onClicked:accountHeader.activateSelection()}
                         }
                         Rectangle {width:parent.width;height:1;color:RuntimeTheme.GGTheme.line}
                         Repeater {model:(root.wallet.rows || []).filter(function(r){return r.account_id===accountGroup.modelData.id}).sort(function(a,b){var first=root.assetInfo(a).namespace==="native",second=root.assetInfo(b).namespace==="native";return first!==second ? first ? -1 : 1 : String(a.symbol).localeCompare(String(b.symbol))})
                             Item {id:accountAsset;required property var modelData;readonly property var identity:root.assetInfo(modelData);objectName:"walletGroupedAsset";property string accountTarget:modelData.account_id;property string assetTarget:modelData.asset_id;width:parent.width;height:66
+                                enabled:!root.editingLocked && root.page!=="review"
+                                activeFocusOnTab:visible && enabled
+                                Accessible.role:Accessible.Button
+                                Accessible.name:"Välj tillgång · "+String(modelData.symbol || "Tillgång")+" · "+String(accountGroup.modelData.label || "Konto")
+                                Accessible.onPressAction:accountAsset.activateSelection()
+                                function activateSelection(){if(visible && enabled && root.enabled && root.activeView && !root.editingLocked && root.page!=="review")root.selectPosition(modelData)}
+                                Keys.onPressed:function(event){if(event.key===Qt.Key_Return || event.key===Qt.Key_Enter || event.key===Qt.Key_Space){event.accepted=true;if(!event.isAutoRepeat)accountAsset.activateSelection()}}
+                                Rectangle {objectName:"walletAssetKeyboardFocus";anchors.fill:parent;color:"transparent";border.width:accountAsset.activeFocus ? 1 : 0;border.color:RuntimeTheme.GGTheme.bright}
                                 AssetIcon { property string uiColorScope: "ui.widget.WalletActions.AssetIcon.3";x:4;y:15;width:36;height:36;symbol:accountAsset.modelData.symbol;assetId:accountAsset.modelData.asset_id;chainId:accountAsset.modelData.chain_id;assetNamespace:accountAsset.identity.namespace || "";assetReference:accountAsset.identity.reference || ""}
                                 Label { colorKey: "ui.WalletActions.6";x:56;y:18;width:parent.width*.42-56;text:accountAsset.modelData.symbol;font.pixelSize:15;color:root.accountId===accountTarget && root.assetId===assetTarget ? RuntimeTheme.GGTheme.bright : RuntimeTheme.GGTheme.text}
                                 Label { colorKey: "ui.WalletActions.7";x:parent.width*.42;y:15;width:parent.width*.58-6;text:Format.exactQuantity(accountAsset.modelData.quantity);horizontalAlignment:Text.AlignRight;font.pixelSize:14}
                                 Label { colorKey: "ui.WalletActions.8";x:56;y:40;width:parent.width-62;text:accountAsset.modelData.value_usd===null || accountAsset.modelData.value_usd===undefined ? "Ej värderat" : Format.exactMoney(accountAsset.modelData.value_usd);horizontalAlignment:Text.AlignRight;font.pixelSize:12;color:RuntimeTheme.GGTheme.muted}
                                 Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:1;color:RuntimeTheme.GGTheme.line;opacity:.6}
-                                MouseArea {anchors.fill:parent;enabled:!root.editingLocked && root.page!=="review";cursorShape:Qt.PointingHandCursor;onClicked:root.selectPosition(accountAsset.modelData)}
+                                MouseArea {anchors.fill:parent;enabled:!root.editingLocked && root.page!=="review";cursorShape:Qt.PointingHandCursor;onClicked:accountAsset.activateSelection()}
                             }
                         }
                         WalletAction { property string uiColorScope: "ui.control.WalletActions.1";width:parent.width;height:48;text:"＋ Lägg till tillgång";flat:true;horizontalAlignment:Text.AlignLeft;onClicked:root.toolsRequested()}
@@ -223,7 +251,7 @@ Item {
                 WalletAction { property string uiColorScope: "ui.control.WalletActions.16";text:"Säkerhetskopiera först";visible:!!root.localKey.pubkey && !root.localKey.backed_up;onClicked:root.page="backup"}
                 GgFrame { property string uiColorScope: "ui.widget.WalletActions.GgFrame.21";objectName:"walletReceiveAddressBox";width:parent.width;height:54;leftLegend:"MOTTAGNINGSADRESS";rightLegend:String(root.asset.symbol || "");backgroundColor:"transparent";borderColor:RuntimeTheme.GGTheme.edge;radius:1;compact:true
                     Row {width:parent.width;spacing:6
-                        CryptoField { property string uiColorScope: "ui.widget.WalletActions.CryptoField.22";objectName:"walletReceiveAddress";width:Math.max(0,parent.width-copyReceive.width-6);height:28;readOnly:true;selectByMouse:true;text:root.account.address || "";font.pixelSize:11;Accessible.name:"Din fullständiga mottagningsadress"}
+                        CryptoField { property string uiColorScope: "ui.widget.WalletActions.CryptoField.22";id:receiveAddress;objectName:"walletReceiveAddress";width:Math.max(0,parent.width-copyReceive.width-6);height:28;readOnly:true;selectByMouse:true;text:root.account.address || "";font.pixelSize:11;Accessible.name:"Din fullständiga mottagningsadress"}
                         GlyphAction { property string uiColorScope: "ui.control.WalletActions.17";id:copyReceive;objectName:"walletCopyReceive";width:34;height:28;text:"";tip:"Kopiera fullständig mottagningsadress";Accessible.name:tip;enabled:!!root.account.address && (!root.localKey.pubkey || root.localKey.backed_up);onClicked:root.copy(root.account.address)}
                     }
                 }

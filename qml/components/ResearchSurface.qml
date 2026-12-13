@@ -20,7 +20,14 @@ Item {
     property string evidenceClaim: ""
     property string evidenceUrl: ""
     property string sourceTitle: ""
+    property string sourceUrl: ""
     property string sourceText: ""
+    readonly property bool sourceReportInput: {
+        try {
+            var value=JSON.parse(sourceText),schema=value && !Array.isArray(value)?value.schema:null
+            return typeof schema==="string" && (schema==="gg.external-source-report" || schema.indexOf("gg.external-source-report.")===0)
+        } catch(error) {return false}
+    }
     property string methodName: ""
     property string methodTrigger: ""
     property string methodSteps: ""
@@ -43,7 +50,7 @@ Item {
     property string evalScore: ""
     property string notice: "LOCAL · READY"
     property var sqlPreview: ({})
-    readonly property var tabs: ["BACKLOG", "EVIDENCE", "MEMORY", "WEB SKILLS", "SQL", "EVALS", "WASM LAB", "REVERSE", "GAMES", "WORKBENCH", "JÄMFÖR"]
+    readonly property var tabs: ["BACKLOG", "EVIDENCE", "MEMORY", "WEB SKILLS", "SQL", "EVALS", "WASM LAB", "REVERSE", "GAMES", "WORKBENCH", "JÄMFÖR", "TEXT"]
 
     readonly property var status: {
         try { return JSON.parse(root.statusJson || "{}") } catch (err) { return {} }
@@ -151,11 +158,14 @@ Item {
     }
 
     function addSource() {
-        if (!root.sourceText.trim()) { root.notice = "Enter source text to remember."; return false }
-        var result = root.command("ingest_source", {"title": root.sourceTitle, "content": root.sourceText,
-            "kind": "RESEARCH_NOTE", "origin": "LOCAL_UI", "remember": true})
+        if (!root.sourceText.trim() && !root.sourceUrl.trim()) { root.notice = "Enter a source URL or note."; return false }
+        var link = root.sourceUrl.trim().length > 0
+        var result = root.command("ingest_source", {"title": root.sourceTitle, "content": link ? "" : root.sourceText,
+            "note": link ? root.sourceText : "", "kind": link ? "LINK" : "RESEARCH_NOTE",
+            "origin": link ? root.sourceUrl.trim() : "LOCAL_UI", "remember": !link && !root.sourceReportInput})
         if (result.status !== "SOURCE_INGESTED") return false
         root.sourceTitle = ""
+        root.sourceUrl = ""
         root.sourceText = ""
         return true
     }
@@ -269,7 +279,7 @@ Item {
         id: deskViewport
         objectName: "researchViewport"
         anchors.fill: parent
-        contentWidth: root.page === "WORKBENCH" ? width : Math.max(760, width)
+        contentWidth: root.page === "WORKBENCH" || root.page === "TEXT" ? width : Math.max(760, width)
         contentHeight: height
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -420,9 +430,10 @@ Item {
                     ResearchFrame { property string uiColorScope: "ui.widget.ResearchSurface.ResearchFrame.18"; width: parent.width * 0.47; height: parent.height; leftLegend: "SOURCE / MEMORY"
                         Column { anchors.fill: parent; anchors.margins: 8; spacing: 6
                             GgField { property string uiColorScope: "ui.widget.ResearchSurface.GgField.19"; width: parent.width; placeholderText: "Source title"; text: root.sourceTitle; onTextChanged: root.sourceTitle = text }
-                            TextArea { width: parent.width; height: 150; placeholderText: "Paste a bounded note, transcript excerpt or observation"; text: root.sourceText; onTextChanged: root.sourceText = text; color: RuntimeTheme.GGTheme.bright; placeholderTextColor: RuntimeTheme.GGTheme.dim; font.family: "monospace"; font.pixelSize: 11; wrapMode: TextArea.Wrap; background: Rectangle { color: RuntimeTheme.GGTheme.canvas; border.color: RuntimeTheme.GGTheme.edge; border.width: 1 } }
-                            GgButton { property string uiColorScope: "ui.control.ResearchSurface.8"; objectName: "researchAddSource"; text: "INGEST + REMEMBER"; onClicked: root.addSource() }
-                            GGText { colorKey: "ui.ResearchSurface.9"; text: "Sources are clipped, hashed and optionally copied into long memory."; color: RuntimeTheme.GGTheme.dim; font.family: "monospace"; font.pixelSize: 10; wrapMode: Text.WordWrap; width: parent.width }
+                            GgField { objectName: "researchSourceUrl"; width: parent.width; placeholderText: "Source URL (optional; a link needs no invented text)"; text: root.sourceUrl; onTextChanged: root.sourceUrl = text }
+                            TextArea { objectName: "researchSourceNote"; width: parent.width; height: 120; placeholderText: root.sourceUrl.trim() ? "Your note, kept separate from the unread original" : "Paste a bounded note, transcript excerpt or observation"; text: root.sourceText; textFormat:TextEdit.PlainText; onTextChanged: root.sourceText = text; color: RuntimeTheme.GGTheme.bright; placeholderTextColor: RuntimeTheme.GGTheme.dim; font.family: "monospace"; font.pixelSize: 11; wrapMode: TextArea.Wrap; background: Rectangle { color: RuntimeTheme.GGTheme.canvas; border.color: RuntimeTheme.GGTheme.edge; border.width: 1 } }
+                            GgButton { property string uiColorScope: "ui.control.ResearchSurface.8"; objectName: "researchAddSource"; text: root.sourceReportInput ? "IMPORT SOURCE REPORT" : root.sourceUrl.trim() ? "SAVE LINK + NOTE" : "INGEST + REMEMBER"; onClicked: root.addSource() }
+                            GGText { colorKey: "ui.ResearchSurface.9"; text: root.sourceReportInput ? "Report quotations and derived summaries remain external source material. Historical context is not activated or remembered as a user decision." : root.sourceUrl.trim() ? "A URL and your note do not claim that the original was read. Repeat save reuses the source." : "Sources are clipped, hashed and optionally copied into long memory."; color: RuntimeTheme.GGTheme.dim; font.family: "monospace"; font.pixelSize: 10; wrapMode: Text.WordWrap; width: parent.width }
                             ListView {
                                 objectName: "researchSources"
                                 width: parent.width; height: Math.max(50, parent.height - 260)
@@ -572,12 +583,13 @@ Item {
             }
             ResearchWorkbenchSurface { property string uiColorScope: "ui.widget.ResearchSurface.ResearchWorkbenchSurface.53"; surfaceHost: root.surfaceHost }
             ResearchComparisonSurface { property string uiColorScope: "ui.widget.ResearchSurface.ResearchComparisonSurface"; surfaceHost: root.surfaceHost }
+            ResearchProsePane { property string uiColorScope: "ui.widget.ResearchSurface.ResearchProsePane"; surfaceHost: root.surfaceHost }
         }
     }
     }
     Popup {
         id: lessonPopup; anchors.centerIn: parent; width: Math.min(560, root.width-20); height: Math.min(440, root.height-20)
-        modal: true; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        modal: true; dim: false; focus: true; closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle { color: RuntimeTheme.GGTheme.panel; border.color: RuntimeTheme.GGTheme.edge; radius: 4 }
         contentItem: ColumnLayout {
             RowLayout { Layout.fillWidth: true; GGText { colorKey: "ui.ResearchSurface.lessonTitle"; Layout.fillWidth: true; text: "Prövbart lärdomsförslag"; color: RuntimeTheme.GGTheme.bright; font.pixelSize: 15 } ResearchAction { text: "Stäng"; onClicked: lessonPopup.close() } }

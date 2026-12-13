@@ -21,6 +21,10 @@ Item {
     readonly property alias blockerReady: browser.blockerReady
     readonly property alias blockerEnabled: browser.blockerEnabled
     readonly property alias blockerError: browser.blockerError
+    readonly property alias repositoryCaptureAvailable: browser.repositoryNavigationAvailable
+    function saveRepositorySource() { return browser.saveRepositorySource() }
+    readonly property alias repositoryReadingState: browser.repositoryReadingState
+    function saveRepositoryReading() { return browser.saveRepositoryReading() }
     function toggleBlocker() { browser.toggleBlocker() }
     function openBlockerSettings() { browser.openBlockerSettings() }
     property bool bridgePending: false
@@ -36,10 +40,23 @@ Item {
                 callback(value)
         })
     }
+    function download(url,filename) { return typeof browser.download==="function" ? browser.download(url,filename):false }
+    function syncDownloadDirectory(){
+        if(!browser || typeof browser.downloadDirectory==="undefined")return
+        var win=root.appWindow,host=win && win.surfaceHost ? win.surfaceHost:null
+        if(host && typeof host.webDownloadDirectory==="function")browser.downloadDirectory=String(host.webDownloadDirectory())
+    }
+    Component.onCompleted:root.syncDownloadDirectory()
+    onAppWindowChanged:root.syncDownloadDirectory()
+    Connections {
+        target:browser;ignoreUnknownSignals:true
+        function onDownloadFinished(receipt){if(root.pane && typeof root.pane.acceptPdfDownload==="function")root.pane.acceptPdfDownload(receipt)}
+    }
     function reload() { browser.reload() }
     function stop() { browser.stop() }
     function goBack() { browser.goBack() }
     function goForward() { browser.goForward() }
+    function setPopupOpener(opener) { browser.popupOpener = opener }
 
     function allowed(href) {
         return root.pane && root.pane.hrefAllowed(String(href || ""))
@@ -121,6 +138,14 @@ Item {
         onNewWindowRequested: function(href) {
             if (root.allowed(href))
                 root.pane.openNewTab(href)
+        }
+        onPopupRequested: {
+            if (root.pane)
+                root.pane.nativePopupRequested(browser)
+        }
+        onPopupClosed: {
+            if (root.pane)
+                root.pane.nativePopupClosed()
         }
         onUrlChanged: root.observeUrl(browser.url)
         onTitleChanged: {

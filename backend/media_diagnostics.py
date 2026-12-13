@@ -85,6 +85,8 @@ def diagnose(index, identifier, *, cancel=None, max_seconds=32):
     original = index.get(str(identifier))
     if original is None:
         raise ValueError("MEDIA_ITEM_UNKNOWN")
+    if original.get('local') and original.get('media')=='file':
+        original=index.correct_metadata(contract.reread_local_item(original),expected=original)
     deadline = time.monotonic() + min(32, max_seconds)
     if original.get("content_type") == "series":
         return _diagnose_series(index, original, cancel=cancel, deadline=deadline)

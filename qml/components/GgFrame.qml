@@ -1,17 +1,21 @@
 
 import "." as RuntimeTheme
 import QtQuick
+import QtQuick.Controls
 
 Item {
     id: root
 
     property string leftLegend: ""
+    property string leftLegendSuffix: ""
+    property string leftLegendSuffixToolTip: ""
     property string rightLegend: ""
     property string bottomLeftLegend: ""
     property string bottomRightLegend: ""
     property color backgroundColor: RuntimeTheme.GGTheme.panel
     property color borderColor: RuntimeTheme.GGTheme.edge
     property color leftLegendColor: RuntimeTheme.GGTheme.bright
+    property color leftLegendSuffixColor: RuntimeTheme.GGTheme.muted
     property color rightLegendColor: RuntimeTheme.GGTheme.text
     property int radius: 4
     property int padding: 8
@@ -33,6 +37,7 @@ Item {
 
     readonly property real topAvailable: Math.max(0, width - 24 - topRightReserved)
     readonly property real leftNaturalWidth: leftLegendText.implicitWidth + 12
+        + (leftLegendSuffixText.visible ? leftLegendSuffixText.implicitWidth + leftLegendRow.spacing : 0)
         + (busyMark.visible ? busyMark.width + leftLegendRow.spacing : 0)
     readonly property real rightCaptionWidth: rightLegend.length > 0
         ? Math.min(rightLegendText.implicitWidth + 12,
@@ -98,7 +103,9 @@ Item {
 
             GGText { colorKey: "ui.GgFrame.1";
                 id: leftLegendText
-                width: Math.max(0, parent.width - (busyMark.visible ? busyMark.width + parent.spacing : 0))
+                width: Math.max(0, parent.width
+                    - (leftLegendSuffixText.visible ? leftLegendSuffixText.width + parent.spacing : 0)
+                    - (busyMark.visible ? busyMark.width + parent.spacing : 0))
                 text: root.leftLegend
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
@@ -107,6 +114,30 @@ Item {
                 font.pixelSize: 12
                 font.bold: true
                 verticalAlignment: Text.AlignVCenter
+            }
+
+            GGText { colorKey: "ui.GgFrame.patchSuffix";
+                id: leftLegendSuffixText
+                objectName: "frameLeftLegendSuffix"
+                visible: root.leftLegendSuffix.length > 0
+                width: visible ? Math.min(implicitWidth, parent.width) : 0
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.leftLegendSuffix
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                color: root.leftLegendSuffixColor
+                font.family: "monospace"
+                font.pixelSize: 10
+                font.bold: false
+                verticalAlignment: Text.AlignVCenter
+
+                HoverHandler {
+                    id: suffixHover
+                    enabled: leftLegendSuffixText.visible && root.leftLegendSuffixToolTip.length > 0
+                }
+                ToolTip.visible: suffixHover.hovered
+                ToolTip.delay: 600
+                ToolTip.text: root.leftLegendSuffixToolTip
             }
 
             BufferMark { property string uiColorScope: "ui.widget.GgFrame.BufferMark.2";

@@ -85,6 +85,10 @@ def _validate_ready_core(
             "READY_CORE_RISK_CLASS_INVALID"
         )
 
+    if "improvement_criteria" in value:
+        from backend.action_task_continuity import validate_improvement_criteria
+        validate_improvement_criteria(value["improvement_criteria"])
+
     return copy.deepcopy(value)
 
 

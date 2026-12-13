@@ -31,6 +31,7 @@ SCHEMA = "gg.media.health-audit.v1"
 AUDIT_POLICY = "identity-and-numbering-v2"
 TERMINAL = {"healthy", "failed", "unknown", "expanded", "changed"}
 LANES = ("live", "movies", "series")
+SAVED_LANES = LANES + ("music", "radio", "downloads", "games")
 MAX_WORKERS = 24
 ARCHIVE_PROVIDER_SLOTS = 12
 RETRYABLE_ERRORS = {"timeout", "network_error", "provider_error", "rate_limited", "no_decoded_frames",
@@ -41,7 +42,10 @@ CORRECTABLE_IDENTITY_REASONS = {"language_unconfirmed", "missing_season_evidence
                                 "title_mismatch", "season_mismatch", "file_size_unconfirmed"}
 
 
-def _queue_group(row):
+def _queue_group(row, *, saved=False):
+    if saved and row.get("kind") in ("MUSIC", "RADIO", "FETCH", "GAME"):
+        lane = {"MUSIC": "music", "RADIO": "radio", "FETCH": "downloads", "GAME": "games"}[row["kind"]]
+        return lane, _hash(lane + "|" + str(row.get("id")))
     content_type = row.get("content_type")
     lane = "live" if content_type == "live" else "series" if content_type in ("series", "episode") else "movies"
     if lane == "series":
@@ -287,6 +291,10 @@ def _decoded(report, row):
 
 
 def _available(report, row):
+    if row.get("kind") == "GAME":
+        evidence = report.get("evidence") or {}
+        return (report.get("status") == "verified" and float(report.get("checked_at") or 0) <= time.time()
+                < float(report.get("expires_at") or 0) and bool(evidence.get("reachable") or evidence.get("local_file")))
     return quick_availability.is_fresh_available(report) or _decoded(report, row)
 
 
@@ -300,6 +308,7 @@ class MediaHealthAudit:
         self._provider_slots = {}
         self._database_gate = threading.RLock()
         self._selected_languages = None
+        self._saved_cycle = False
 
     @contextmanager
     def _connection(self):
@@ -362,6 +371,10 @@ class MediaHealthAudit:
                 db.execute("ALTER TABLE media_audit_runs ADD COLUMN lanes TEXT NOT NULL DEFAULT '[]'")
             if "search_languages" not in columns:
                 db.execute("ALTER TABLE media_audit_runs ADD COLUMN search_languages TEXT NOT NULL DEFAULT '[]'")
+            for column, default in (("saved_cycle", ""), ("saved_types", "[]")):
+                if column not in columns:
+                    db.execute("ALTER TABLE media_audit_runs ADD COLUMN " + column + " TEXT NOT NULL DEFAULT '" + default + "'")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS media_saved_cycle ON media_audit_runs(saved_cycle) WHERE saved_cycle<>''")
             legacy = db.execute("SELECT id,owner,lease_until FROM media_audit_runs WHERE audit_policy<>?",
                                 (AUDIT_POLICY,)).fetchall()
             for run in legacy:
@@ -387,14 +400,14 @@ class MediaHealthAudit:
                            "status=CASE WHEN ? THEN 'paused' ELSE status END,updated_at=? WHERE id=?",
                            (AUDIT_POLICY, requeued, time.time(), run[0]))
 
-    def _enqueue(self, db, run_id, rows):
+    def _enqueue(self, db, run_id, rows, *, saved=False):
         added = 0
         for row in rows:
             source = str(row.get("source") or "")
-            if not source or row.get("kind") not in ("TV", "FETCH") or row.get("content_type") not in ("movie", "series", "episode", "live"):
+            if not source or (not saved and (row.get("kind") not in ("TV", "FETCH") or row.get("content_type") not in ("movie", "series", "episode", "live"))):
                 continue
             key = _hash(source)
-            lane, group = _queue_group(row)
+            lane, group = _queue_group(row, saved=saved)
             priority = (0 if "sv" in str(row.get("language") or "").split("; ") else
                         30 if "/details/" in source else 20 if row.get("content_type") == "live" else 10)
             payload = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
@@ -412,6 +425,87 @@ class MediaHealthAudit:
                            "WHERE run_id=? AND source_key=? AND state<>'running'", (run_id, key))
         return added
 
+
+    def start_saved(self, cycle, *, selected_types, selected_languages=None):
+        """Bind one explicit source check to its original finite catalogue.
+
+        Reopening the cycle reuses these jobs and members. It never includes
+        later inventory, repairs completed jobs, or borrows another cycle.
+        All records live in the existing MEDIA index and audit tables.
+        """
+        from backend.media_search_scope import types, belongs
+        if not isinstance(cycle, str) or not re.fullmatch(r"[a-f0-9]{32}", cycle):
+            raise ValueError("MEDIA_CHECK_CYCLE_INVALID")
+        chosen = types(selected_types)
+        selected = languages.selection(selected_languages)
+        self.initialize()
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT id,saved_types,search_languages FROM media_audit_runs WHERE saved_cycle=?", (cycle,)).fetchone()
+            if existing:
+                if json.loads(existing[1]) != list(chosen) or json.loads(existing[2]) != list(selected or []):
+                    raise ValueError("MEDIA_CHECK_SCOPE_CHANGED")
+                return int(existing[0])
+            now = time.time()
+            run = db.execute("INSERT INTO media_audit_runs(created_at,updated_at,status,force,audit_policy,saved_cycle,saved_types,lanes,search_languages) "
+                             "VALUES(?,?,'ready',1,?,?,?,?,?)",
+                             (now, now, AUDIT_POLICY, cycle, json.dumps(chosen), json.dumps(chosen), json.dumps(selected or [])))
+            run_id, count = int(run.lastrowid), 0
+            cursor = db.execute("SELECT i.payload FROM items i WHERE COALESCE(json_extract(i.payload,'$.source'),'')<>'' "
+                                "AND NOT EXISTS (SELECT 1 FROM media_hidden_items h WHERE h.item_id=i.id) "
+                                "AND NOT EXISTS (SELECT 1 FROM media_hidden_groups h WHERE h.group_key=i.group_key) "
+                                "AND NOT EXISTS (SELECT 1 FROM media_hidden_sources h WHERE h.source_key=i.source_key) ORDER BY i.id")
+            while records := cursor.fetchmany(200):
+                rows = [json.loads(record[0]) for record in records]
+                rows = [row for row in rows if any(belongs(row, target) for target in chosen)
+                        and (selected is None or not languages.codes(row.get('language')) or languages.matches(row.get('language'), selected))]
+                count += len(rows)
+                self._enqueue(db, run_id, rows, saved=True)
+            db.execute("UPDATE media_audit_runs SET snapshot_items=? WHERE id=?", (count, run_id))
+        return run_id
+
+    def _reconcile_saved(self, db, run_id):
+        # A committed success is reusable only for the same current source
+        # identity while the index's actual availability proof remains fresh.
+        # Missing/replaced/hidden members do not authorize a replacement read.
+        members = db.execute("SELECT m.source_key,m.item_id,m.payload,i.payload,i.status,i.verified_until,"
+            "EXISTS(SELECT 1 FROM media_hidden_items h WHERE h.item_id=i.id) OR "
+            "EXISTS(SELECT 1 FROM media_hidden_groups h WHERE h.group_key=i.group_key) OR "
+            "EXISTS(SELECT 1 FROM media_hidden_sources h WHERE h.source_key=i.source_key) "
+            "FROM media_audit_members m LEFT JOIN items i ON i.id=m.item_id WHERE m.run_id=? AND m.state='healthy'",
+            (run_id,)).fetchall()
+        for key, identifier, snapshot, current, status, expiry, hidden in members:
+            old = json.loads(snapshot)
+            current = json.loads(current) if current else None
+            changed = (not current or hidden or _hash(current.get('source')) != key
+                       or self.index.identity_key(current) != self.index.identity_key(old))
+            if changed:
+                db.execute("UPDATE media_audit_members SET state='changed',identity_report=? WHERE run_id=? AND source_key=? AND item_id=?",
+                    (json.dumps(_identity('unknown','source','source_changed')), run_id, key, identifier))
+                db.execute("UPDATE media_audit_jobs SET state='changed' WHERE run_id=? AND source_key=? "
+                    "AND NOT EXISTS(SELECT 1 FROM media_audit_members m WHERE m.run_id=? AND m.source_key=? AND m.state<>'changed')",
+                    (run_id, key, run_id, key))
+            elif status != 'verified' or float(expiry or 0) <= time.time():
+                db.execute("UPDATE media_audit_members SET state='queued',identity_report='{}' WHERE run_id=? AND source_key=? AND item_id=?",
+                           (run_id, key, identifier))
+                db.execute("UPDATE media_audit_jobs SET state='queued',attempts=0,report='{}',checked_at=0,lease_until=0 WHERE run_id=? AND source_key=?",
+                           (run_id, key))
+
+    @staticmethod
+    def saved_counts(db, cycle):
+        """Read committed member results, including after an abrupt exit."""
+        columns = {row[1] for row in db.execute('PRAGMA table_info(media_audit_runs)')}
+        if 'saved_cycle' not in columns:
+            return {}
+        row = db.execute('SELECT id,snapshot_items FROM media_audit_runs WHERE saved_cycle=?', (cycle,)).fetchone()
+        if not row:
+            return {}
+        counts = dict(db.execute('SELECT state,COUNT(*) FROM media_audit_members WHERE run_id=? GROUP BY state', (row[0],)))
+        return dict(checked_existing=sum(counts.get(state, 0) for state in TERMINAL),
+                    available_existing=counts.get('healthy', 0), failed_existing=counts.get('failed', 0),
+                    unknown_existing=counts.get('unknown', 0) + counts.get('changed', 0),
+                    check_snapshot_items=row[1], check_pending=sum(counts.get(state, 0) for state in ('queued', 'running')))
+
     def include(self, run_id=None):
         """Explicitly extend the saved finite run with the current local index.
 
@@ -427,6 +521,8 @@ class MediaHealthAudit:
             run = db.execute("SELECT owner,lease_until FROM media_audit_runs WHERE id=?", (run_id,)).fetchone()
             if run[0] and run[1] > time.time():
                 raise RuntimeError("MEDIA_AUDIT_RUNNING")
+            if db.execute("SELECT saved_cycle FROM media_audit_runs WHERE id=?", (run_id,)).fetchone()[0]:
+                raise ValueError("MEDIA_CHECK_SNAPSHOT_IMMUTABLE")
             before = db.execute("SELECT COUNT(*) FROM media_audit_members WHERE run_id=?", (run_id,)).fetchone()[0]
             cursor = db.execute("SELECT payload FROM items WHERE kind IN ('TV','FETCH') AND type IN ('movie','episode','series','live')")
             while records := cursor.fetchmany(200):
@@ -460,6 +556,8 @@ class MediaHealthAudit:
             run = db.execute("SELECT owner,lease_until FROM media_audit_runs WHERE id=?", (run_id,)).fetchone()
             if run[0] and run[1] > time.time():
                 raise RuntimeError("MEDIA_AUDIT_RUNNING")
+            if db.execute("SELECT saved_cycle FROM media_audit_runs WHERE id=?", (run_id,)).fetchone()[0]:
+                raise ValueError("MEDIA_CHECK_SNAPSHOT_IMMUTABLE")
             members = db.execute("""SELECT m.source_key,m.item_id,m.payload,i.payload,j.state,j.attempts
                 FROM media_audit_members m JOIN media_audit_jobs j
                   ON j.run_id=m.run_id AND j.source_key=m.source_key
@@ -540,7 +638,7 @@ class MediaHealthAudit:
                 # A first-install helper must never adopt an existing manual
                 # run, including a stopped run or one created concurrently.
                 return None
-            pending = db.execute("SELECT id FROM media_audit_runs WHERE status IN ('ready','running','paused') ORDER BY id DESC LIMIT 1").fetchone()
+            pending = db.execute("SELECT id FROM media_audit_runs WHERE saved_cycle='' AND status IN ('ready','running','paused') ORDER BY id DESC LIMIT 1").fetchone()
             if pending:
                 return int(pending[0])
             cursor = db.execute("INSERT INTO media_audit_runs(created_at,updated_at,status,force,audit_policy) VALUES(?,?,'ready',?,?)",
@@ -595,7 +693,7 @@ class MediaHealthAudit:
         with self._connection() as db:
             run = db.execute("SELECT status,snapshot_items,expanded_sources,updated_at,cancel_requested,last_worker_error,lanes,search_languages FROM media_audit_runs WHERE id=?", (run_id,)).fetchone()
             counts = {row[0]: row[1] for row in db.execute("SELECT state,COUNT(*) FROM media_audit_jobs WHERE run_id=? GROUP BY state", (run_id,))}
-            lanes = tuple(lane for lane in json.loads(run[6] or "[]") if lane in LANES) or LANES
+            lanes = tuple(lane for lane in json.loads(run[6] or "[]") if lane in SAVED_LANES) or LANES
             chosen = languages.codes(json.loads(run[7] or "[]"))
             language_where = (" AND (gg_language_match(json_extract(payload,'$.language'),?)=1 OR "
                               "gg_language_match(json_extract(payload,'$.language'),'unknown')=1)") if chosen else ""
@@ -631,14 +729,16 @@ class MediaHealthAudit:
             if self._selected_languages is not None:
                 language_where = " AND (gg_language_match(json_extract(j.payload,'$.language'),?)=1 OR gg_language_match(json_extract(j.payload,'$.language'),'unknown')=1)"
                 language_args = ["; ".join(self._selected_languages)]
+            visibility = ("" if self._saved_cycle else
+                " AND NOT EXISTS (SELECT 1 FROM media_hidden_sources hidden WHERE hidden.source_key=j.source_key)"
+                " AND EXISTS (SELECT 1 FROM items visible WHERE visible.source_key=j.source_key AND NOT EXISTS "
+                "(SELECT 1 FROM media_hidden_groups hidden WHERE hidden.group_key=visible.group_key) AND NOT EXISTS "
+                "(SELECT 1 FROM media_hidden_items hidden WHERE hidden.item_id=visible.id))")
             row = db.execute("""SELECT j.source_key,j.payload,j.lane,j.coverage_key
                 FROM media_audit_jobs j JOIN media_audit_groups g
                   ON g.run_id=j.run_id AND g.lane=j.lane AND g.coverage_key=j.coverage_key
                 WHERE j.run_id=? AND j.state='queued'""" + (" AND j.lane=?" if lane else "") + language_where +
-                " AND NOT EXISTS (SELECT 1 FROM media_hidden_sources hidden WHERE hidden.source_key=j.source_key)" +
-                " AND EXISTS (SELECT 1 FROM items visible WHERE visible.source_key=j.source_key AND NOT EXISTS "
-                "(SELECT 1 FROM media_hidden_groups hidden WHERE hidden.group_key=visible.group_key) AND NOT EXISTS "
-                "(SELECT 1 FROM media_hidden_items hidden WHERE hidden.item_id=visible.id))" +
+                visibility +
                 " ORDER BY CASE WHEN j.priority<0 THEN 0 ELSE 1 END,g.sampled,j.descriptor,"
                 "g.last_claimed,j.priority,j.source_key LIMIT 1",
                 ([run_id, lane] if lane else [run_id]) + language_args).fetchone()
@@ -652,9 +752,17 @@ class MediaHealthAudit:
 
     def _members(self, run_id, key):
         with self._connection() as db:
-            return [json.loads(row[0]) for row in db.execute("SELECT payload FROM media_audit_members WHERE run_id=? AND source_key=?", (run_id, key))]
+            return [json.loads(row[0]) for row in db.execute("SELECT payload FROM media_audit_members WHERE run_id=? AND source_key=? AND (?=0 OR state<>'healthy')", (run_id, key, self._saved_cycle))]
 
     def _current(self, row, key):
+        if self._saved_cycle:
+            with self._connection() as db:
+                visible = db.execute("SELECT 1 FROM items i WHERE i.id=? "
+                    "AND NOT EXISTS (SELECT 1 FROM media_hidden_items h WHERE h.item_id=i.id) "
+                    "AND NOT EXISTS (SELECT 1 FROM media_hidden_groups h WHERE h.group_key=i.group_key) "
+                    "AND NOT EXISTS (SELECT 1 FROM media_hidden_sources h WHERE h.source_key=i.source_key)", (str(row["id"]),)).fetchone()
+            if not visible:
+                return None
         current = self.index.get(str(row["id"]))
         return current if (current and _hash(current.get("source")) == key
                            and self.index.identity_key(current) == self.index.identity_key(row)) else None
@@ -703,6 +811,10 @@ class MediaHealthAudit:
 
     def _process(self, run_id, key, snapshot, cancelled):
         members = self._members(run_id, key)
+        retained_healthy = 0
+        if self._saved_cycle:
+            with self._connection() as db:
+                retained_healthy = db.execute("SELECT COUNT(*) FROM media_audit_members WHERE run_id=? AND source_key=? AND state='healthy'", (run_id, key)).fetchone()[0]
         consistent = []
         for row in members:
             if cancelled.is_set():
@@ -755,9 +867,10 @@ class MediaHealthAudit:
                 states = [row[0] for row in db.execute("SELECT state FROM media_audit_members WHERE run_id=? AND source_key=?", (run_id, key))]
                 retryable = any(json.loads(row[0]).get("retryable") for row in db.execute(
                     "SELECT identity_report FROM media_audit_members WHERE run_id=? AND source_key=?", (run_id, key)))
-            state = "changed" if states and all(s == "changed" for s in states) else "failed" if "failed" in states else "unknown"
+            state = "healthy" if retained_healthy else "changed" if states and all(s == "changed" for s in states) else "failed" if "failed" in states else "unknown"
             return self._finish(run_id, key, state, dict(status=state,
-                error="metadata_unavailable" if retryable else "identity_not_confirmed"))
+                error="metadata_unavailable" if retryable else "" if retained_healthy else "identity_not_confirmed",
+                evidence={"reused_saved_members": retained_healthy, "retryable_contexts": int(retryable)} if self._saved_cycle else {}))
         first, identity = consistent[0]
         if identity["scope"] == "archive_descriptor":
             try:
@@ -777,7 +890,7 @@ class MediaHealthAudit:
                 with self._database_gate:
                     children = self.index.ingest_discovered(children, expected={str(first["id"]): first})
                 with self._connection() as db:
-                    added = self._enqueue(db, run_id, children)
+                    added = self._enqueue(db, run_id, children, saved=self._saved_cycle)
                     db.execute("UPDATE media_audit_runs SET expanded_sources=expanded_sources+? WHERE id=?", (added, run_id))
                 for row, evidence in consistent:
                     self._member_result(run_id, key, row, "expanded", evidence)
@@ -801,7 +914,7 @@ class MediaHealthAudit:
                 # Omitted hints and explicitly supplied defaults are the same
                 # request context. A different published Referer or UA needs
                 # its own proof, even when the media URL is identical.
-                context = json.dumps(public_headers(row), sort_keys=True, separators=(",", ":"))
+                context = json.dumps([row.get("kind"), public_headers(row)], sort_keys=True, separators=(",", ":"))
             except ValueError:
                 report = dict(status="unknown", checked_at=time.time(), error="invalid_request_context", evidence={"decoded": False})
                 state = self._member_result(run_id, key, row, "unknown", evidence, report)
@@ -816,7 +929,11 @@ class MediaHealthAudit:
                        if self._deep_checks and checked_row.get("content_type") in ("movie", "episode")
                        else {} if self._deep_checks else
                        {"max_seconds": quick_availability.MAX_SECONDS, "max_bytes": quick_availability.MAX_BYTES})
-            report = self._verifier(checked_row, cancel=cancelled, **profile)
+            if checked_row.get("kind") == "GAME":
+                from backend.media_existing_checks import _game_check
+                report = _game_check(checked_row, cancelled)
+            else:
+                report = self._verifier(checked_row, cancel=cancelled, **profile)
             if cancelled.is_set():
                 return self._finish(run_id, key, "queued", {})
             if report.get("status") == "verified" and not _available(report, checked_row):
@@ -826,10 +943,12 @@ class MediaHealthAudit:
             if all(member == "changed" for member in states):
                 state, report = "changed", dict(status="unknown", checked_at=time.time(), error="source_changed")
             outcomes.append((state, report))
-        state = next((value for value in ("healthy", "unknown", "failed", "changed")
+        state = "healthy" if retained_healthy else next((value for value in ("healthy", "unknown", "failed", "changed")
                       if any(outcome == value for outcome, _ in outcomes)), "unknown")
         selected = next((report for outcome, report in outcomes if outcome == state), {})
         report = dict(selected, evidence=dict(selected.get("evidence") or {}))
+        if retained_healthy:
+            report["evidence"]["reused_saved_members"] = retained_healthy
         report["evidence"].update(request_contexts=len(outcomes),
             healthy_contexts=sum(outcome == "healthy" for outcome, _ in outcomes),
             failed_contexts=sum(outcome == "failed" for outcome, _ in outcomes),
@@ -856,12 +975,19 @@ class MediaHealthAudit:
 
     def run(self, run_id=None, *, workers=2, max_seconds=300, max_jobs=1000, cancel=None, lanes=None,
             selected_languages=None):
-        self._selected_languages = languages.selection(selected_languages)
-        selected_lanes = tuple(dict.fromkeys(lanes if lanes is not None else LANES))
-        if not selected_lanes or any(lane not in LANES for lane in selected_lanes):
-            raise ValueError("MEDIA_AUDIT_LANES_INVALID")
         self.initialize()
         run_id = self._latest(run_id)
+        with self._connection() as db:
+            saved = db.execute("SELECT saved_cycle,saved_types,lanes,search_languages FROM media_audit_runs WHERE id=?", (run_id,)).fetchone()
+        self._saved_cycle = bool(saved[0])
+        bound_lanes = json.loads(saved[1] if self._saved_cycle else saved[2]) or list(LANES)
+        bound_languages = json.loads(saved[3])
+        selected_lanes = tuple(dict.fromkeys(lanes if lanes is not None else bound_lanes))
+        if not selected_lanes or any(lane not in SAVED_LANES for lane in selected_lanes):
+            raise ValueError("MEDIA_AUDIT_LANES_INVALID")
+        self._selected_languages = languages.selection(selected_languages) if selected_languages is not None else languages.selection(bound_languages or None)
+        if self._saved_cycle and (list(selected_lanes) != bound_lanes or list(self._selected_languages or []) != bound_languages):
+            raise ValueError("MEDIA_CHECK_SCOPE_CHANGED")
         workers = max(1, min(MAX_WORKERS, int(workers)))
         max_jobs = max(1, min(1000000, int(max_jobs)))
         max_seconds = max(.1, min(12 * 3600, float(max_seconds)))
@@ -876,6 +1002,8 @@ class MediaHealthAudit:
             elif run[2] == "complete" or run[3] != AUDIT_POLICY:
                 unavailable = True
             else:
+                if self._saved_cycle:
+                    self._reconcile_saved(db, run_id)
                 db.execute("UPDATE media_audit_runs SET owner=?,lease_until=?,status='running',cancel_requested=0,"
                            "last_worker_error='',lanes=?,search_languages=? WHERE id=?",
                            (owner, now + 60, json.dumps(selected_lanes), json.dumps(self._selected_languages or []), run_id))
@@ -955,7 +1083,7 @@ def main(argv=None):
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--max-seconds", type=float, default=300)
     parser.add_argument("--max-jobs", type=int, default=1000)
-    parser.add_argument("--lanes", default=",".join(LANES))
+    parser.add_argument("--lanes", default=None)
     args = parser.parse_args(argv)
     audit = MediaHealthAudit(MediaIndex(args.index))
     if args.operation == "start":
@@ -970,7 +1098,7 @@ def main(argv=None):
         result = audit.include(args.run_id)
     else:
         result = audit.run(args.run_id, workers=args.workers, max_seconds=args.max_seconds, max_jobs=args.max_jobs,
-                           lanes=tuple(value.strip() for value in args.lanes.split(",") if value.strip()))
+                           lanes=tuple(value.strip() for value in args.lanes.split(",") if value.strip()) if args.lanes is not None else None)
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     return 0
 

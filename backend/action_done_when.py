@@ -210,6 +210,8 @@ def _task_provenance(
         ),
         "ACCEPTANCE_CRITERIA",
     )
+    from backend.action_task_continuity import validate_improvement_criteria
+    improvement_criteria = validate_improvement_criteria(ready_core.get("improvement_criteria"))
 
     state_base = _mapping(
         context.get("state_base"),
@@ -258,6 +260,7 @@ def _task_provenance(
         "acceptance_criteria": (
             acceptance_criteria
         ),
+        "improvement_criteria": improvement_criteria,
         "source_envelope_sha256": (
             _sha256_object(
                 source_envelope
@@ -549,6 +552,7 @@ def evaluate_action_done_when(
         semantic_closure.SemanticEvidence
         | None
     ) = None,
+    criterion_evidence: dict[str, semantic_closure.SemanticEvidence] | None = None,
 ) -> dict[str, object]:
     provenance = _task_provenance(
         action_intent=action_intent,
@@ -650,6 +654,16 @@ def evaluate_action_done_when(
         "visible_acceptance_required": False,
     }
 
+    criteria = provenance["improvement_criteria"]
+    if criteria:
+        completion_contract["improvement_criteria"] = copy.deepcopy(criteria)
+    if criterion_evidence is not None and (
+        not isinstance(criterion_evidence, dict)
+        or set(criterion_evidence) - {item["id"] for item in criteria}
+        or any(not isinstance(item, semantic_closure.SemanticEvidence) for item in criterion_evidence.values())
+    ):
+        raise RuntimeError("IMPROVEMENT_CRITERION_EVIDENCE_INVALID")
+
     completion_contract_sha256 = (
         _sha256_object(
             completion_contract
@@ -689,11 +703,30 @@ def evaluate_action_done_when(
         )
     )
 
+    criterion_results = []
+    for criterion in criteria:
+        criterion_contract = {"schema": "gg.workbench.improvement-criterion-proof.v1",
+                              "completion_contract_sha256": completion_contract_sha256,
+                              "criterion": criterion}
+        criterion_sha = _sha256_object(criterion_contract)
+        criterion_request = semantic_closure.SemanticClosureRequest(
+            goal_id=str(provenance["task_id"]), object_id=target_object_id,
+            current_target=target_object_id + "@" + target_source_revision,
+            done_when="IMPROVEMENT_CRITERION=" + criterion_sha,
+            source_sha256=target_source_revision, machine_status=machine_status,
+            machine_scope=MACHINE_SCOPE + ":" + criterion["dimension"].upper(),
+            machine_evidence_sha256=machine_evidence_sha256,
+            semantic_contract_sha256=criterion_sha, visible_acceptance_required=False)
+        verified = semantic_closure.evaluate_semantic_closure(criterion_request, (criterion_evidence or {}).get(criterion["id"]))
+        criterion_results.append({"id": criterion["id"], "dimension": criterion["dimension"],
+                                  "request": criterion_request.as_dict(), "closure": verified.as_dict()})
+    criteria_ready = all(item["closure"]["semantic_done"] for item in criterion_results)
+
     closure = (
         semantic_closure
         .evaluate_semantic_closure(
             request,
-            semantic_evidence,
+            semantic_evidence if criteria_ready else None,
         )
     )
 
@@ -755,6 +788,7 @@ def evaluate_action_done_when(
 
     return {
         "schema": SCHEMA,
+        **({"improvement_criteria_results": criterion_results} if criteria else {}),
         "result": closure.status,
         "reason_code": reason_code,
         "completion_contract": (

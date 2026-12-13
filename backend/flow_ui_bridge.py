@@ -21,6 +21,15 @@ _APPROVAL_NOTICES = {
 
 
 _PUBLIC_ERRORS = {
+    'FLOW_OUTCOME_INVALID':'Granskningen behöver ett uttryckligt utfall, målbedömning och kvarvarande mål.',
+    'FLOW_OUTCOME_CHANGED':'Underlaget ändrades. Läs aktuellt utfall före ny deklarerad granskning.',
+    'FLOW_TASK_REVISION_CHANGED':'Planen eller dess förutsättningar ändrades. Läs den senaste versionen före omprövning.',
+    'FLOW_OUTCOME_CONTRACT_INVALID':'Kravproven behöver giltiga källbundna kontroller och uppgiftsreferenser.',
+    'FLOW_FORK_CHECKPOINT_CHANGED': 'Källkörningen har ändrats. Granska den på nytt innan du förgrenar.',
+    'FLOW_FORK_SOURCE_BUSY': 'Pausa och låt källkörningens aktiva uppgifter bli klara före förgrening.',
+    'FLOW_FORK_PLAN_INCOMPLETE': 'Källplanen är inte färdig. Fortsätt planeringen före förgrening.',
+    'FLOW_FORK_SOURCE_EMPTY': 'Källkörningen har inga sparade arbetaruppgifter att förgrena.',
+    'FLOW_FORK_UNSUPPORTED_DEPENDENCY': 'Källplanen har beroenden som inte kan flyttas till en ny förgrening.',
     'FLOW_SERVICE_ALREADY_OWNED': 'FLOW används redan av en annan GG-instans. Fortsätt i den instansen.',
     'FLOW_PARENT_REBUDGET_REQUIRED': 'Den här körningen delar samtalsuppgiftens budget. Ändra huvuduppgiftens budget genom chatten.',
     'FLOW_PARENT_APPROVAL_REQUIRED': 'FLOW väntar på godkännandet för samma samtalsuppgift.',
@@ -40,6 +49,9 @@ _PUBLIC_ERRORS = {
     "FLOW_DUPLICATE_BATCH_KEY": "Två uppgifter har samma key i den här omgången.",
     "FLOW_IDEMPOTENCY_CONFLICT": "En befintlig uppgift har samma key men ett annat innehåll.",
     "FLOW_DEPENDENCY_MISSING": "Ett beroende saknas i planen eller den befintliga kön.",
+    "FLOW_STAGE_INVALID": "Ange collection, analysis, decision, action eller verification som arbetssteg.",
+    "FLOW_PREREQUISITE_INVALID": "Ett förkrav behöver ett befintligt beroende och giltiga fält eller granskningsvillkor.",
+    "FLOW_PAGE_INVALID": "Sidans gräns eller markör är ogiltig.",
     "FLOW_DEPENDENCY_CYCLE": "Uppgifternas beroenden innehåller en cirkel.",
     "FLOW_PLAN_ALREADY_STARTED": "Planen är låst när körningen har startats. Skapa en ny körning för en ny plan.",
     "FLOW_WORKER_PLAN_REQUIRED": "En egen plan behöver minst en arbetaruppgift. FLOW lägger till granskning och sammanställning.",
@@ -55,11 +67,13 @@ _PUBLIC_ERRORS = {
 
 class FlowUiBridge(QObject):
     def __init__(self, parent: QObject, notify: Callable[[str], None], *, factory=None, approval_handler=None,
-                 approval_input_available=None):
+                 approval_input_available=None, read_context=None):
         super().__init__(parent)
         self._notify = notify
         self._factory = factory
         self._service = None
+        self.read_context = read_context
+        self._read_recovery = None
         self._closed = False
         self._last_raw = ""
         self.approval_handler = approval_handler
@@ -95,6 +109,11 @@ class FlowUiBridge(QObject):
         # callback into an implicit cross-thread signal/timer invocation.
         if QThread.currentThread() != self.thread():
             raise RuntimeError("FLOW_UI_THREAD_REQUIRED")
+        origin=(((value.get('work_report') or {}).get('outcome') or {}).get('revision_origin') or {})
+        if origin.get('source_run'):
+            # Every normal ingress publishes the committed target. Invalidate
+            # precisely that retired source, even when another run was selected.
+            self.clear_pending(str(origin['source_run']))
         if not self._requires_approval(value):
             run = value.get("run") or value.get("task") or {}
             self.clear_pending(str(run.get("id") or ""))
@@ -189,7 +208,7 @@ class FlowUiBridge(QObject):
             code = str(exc).split(":", 1)[0] if isinstance(exc, ValueError) else ""
             return self._failure(_PUBLIC_ERRORS.get(code,
                 "FLOW kunde inte utföra åtgärden. Kontrollera körningen och inställningarna."))
-        if method in {"jobs", "detail"}:
+        if method in {"jobs", "detail", "dependencies", "events", "fork_checkpoint", "outcome_record"}:
             return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
         if method == "add_jobs":
             run = value.get("run") or {}
@@ -204,6 +223,10 @@ class FlowUiBridge(QObject):
         if (not self._requires_approval(value) or not run_id or
                 not self._approval_route_available() or run_id in self._pending_approvals):
             return
+        store=getattr(self._runtime(),'store',None)
+        if store is not None and store.run(run_id)['scope'].get('retired_by_revision'):
+            self.clear_pending(run_id)
+            return
         self._failed_approvals.discard(run_id)
         self._pending_approvals.add(run_id)
         capture = object()
@@ -213,6 +236,13 @@ class FlowUiBridge(QObject):
             # A rebudget/cancel can invalidate a callback before Qt drains
             # it. Only the latest still-queued request may capture chat scope.
             if self._queued_approvals.get(run_id) is not capture:
+                return
+            # A service revision can retire this source before any board is
+            # published. Never let a delayed capture outlive that saved target.
+            store=getattr(self._runtime(),'store',None)
+            current=store.run(run_id) if store is not None else None
+            if current and current['scope'].get('retired_by_revision'):
+                self.clear_pending(run_id)
                 return
             if self._approval_expired(value):
                 self.clear_pending(run_id)
@@ -258,6 +288,38 @@ class FlowUiBridge(QObject):
             return self._failure("Ogiltig JSON. Använd ett planobjekt eller en lista med uppgifter.")
         return self.request(method, value)
 
+    def set_read_context(self, callback):
+        self.read_context = callback
+        self._read_recovery = None
+
+    def select_for_read(self, run_id, client_id):
+        """Only the explicit native history selection calls this method."""
+        self._read_recovery = None
+        raw = self.request('select_run', run_id)
+        value = json.loads(raw)
+        if value.get('error') or (value.get('run') or {}).get('id') != run_id:
+            return raw
+        from backend.flow_read_recovery import ReadRecovery
+        recovery = ReadRecovery(self._runtime().store, self.read_context)
+        try:
+            recovery.capture_from_native_selection(run_id, client_id)
+        except (ValueError, RuntimeError):
+            # Native history still opens normally without an active chat read task.
+            return raw
+        self._read_recovery = recovery
+        return raw
+
+    def recover_read(self, payload, client_id):
+        if QThread.currentThread() != self.thread() or self._closed:
+            raise ValueError('FLOW_READ_NATIVE_CONTEXT_UNAVAILABLE')
+        recovery = self._read_recovery
+        if recovery is None:
+            raise ValueError('FLOW_READ_SELECTION_REQUIRED')
+        request = dict(payload)
+        view = request.pop('view', 'snapshot')
+        return recovery.read(view, request, client_id=client_id,
+            public_reader=self._runtime().assistant_read_view)
+
     def refresh(self) -> str:
         return self.request("status")
 
@@ -265,6 +327,7 @@ class FlowUiBridge(QObject):
         if self._closed:
             return
         self._closed = True
+        self._read_recovery = None
         self._timer.stop()
         if self._service is not None:
             self._service.close()

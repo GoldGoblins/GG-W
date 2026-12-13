@@ -3,7 +3,10 @@ pragma ComponentBehavior: Bound
 
 import "." as RuntimeTheme
 import QtQuick
+import QtWebEngine
+import QtQuick.Window
 import QtQuick.Controls
+import QtQuick.Controls as PickerControls
 import QtQuick.Dialogs
 
 Item {
@@ -11,6 +14,11 @@ Item {
     objectName: "workspaceQipPane"
 
     property var surfaceHost: null
+    property bool browserMode: false
+    property bool browserActive: false
+    property var browserPlan: null
+    property int browserGeneration: 0
+
     property string modulePath: ""
     property string reportJson: "{}"
     property string jobId: ""
@@ -42,8 +50,13 @@ Item {
 
     function applyResult(result) {
         root.jobState = String(result.state || result.status || "ERROR")
+        if (root.browserActive && root.jobState !== "RUNNING" && root.jobState !== "QUEUED" && root.jobState !== "CANCELLING") {
+            root.browserGeneration += 1
+            root.browserActive = false
+            root.browserPlan = null
+        }
         root.notice = String(result.reason || result.error || result.detail || root.jobState)
-        if (!result.inspection && root.loaded) result.inspection = root.inspection
+        if (result.schema !== "gg.qip.pipeline.v1" && !result.inspection && root.loaded) result.inspection = root.inspection
         root.reportJson = JSON.stringify(result)
     }
 
@@ -61,6 +74,9 @@ Item {
             if (root.loaded) root.notice += " Previous module retained."
             return false
         }
+        root.browserGeneration += 1
+        root.browserActive = false
+        root.browserPlan = null
         root.modulePath = value
         root.reportJson = JSON.stringify(result)
         root.jobId = ""
@@ -68,9 +84,128 @@ Item {
         return true
     }
 
+    function startBrowser(path, recipe) {
+        if (root.running || !root.surfaceHost || !root.surfaceHost.qipPrepareBrowser) return false
+        var plan = root.parseResponse(root.surfaceHost.qipPrepareBrowser(path, inputArea.text, recipe))
+        if (plan.state !== "READY") {
+            root.notice = String(plan.reason || "Browser preparation failed. Previous report retained.")
+            return false
+        }
+        root.browserGeneration += 1
+        root.browserPlan = plan
+        root.browserActive = true
+        root.jobId = ""
+        root.jobState = "QUEUED"
+        root.notice = "Preparing the local browser Worker…"
+        if (recipe) root.modulePath = ""
+        browserRuntime.active = true
+        if (browserRuntime.item && browserRuntime.item.ready) root.launchBrowser()
+        return true
+    }
+
+    function launchBrowser() {
+        if (!root.browserActive || !root.browserPlan || !browserRuntime.item || !browserRuntime.item.ready) return
+        var generation = root.browserGeneration
+        var plan = root.browserPlan
+        root.browserPlan = null
+        browserRuntime.item.runJavaScript("JSON.stringify(window.QipBrowser.start(" + JSON.stringify(plan) + "))", function(raw) {
+            if (generation !== root.browserGeneration || !root.browserActive) return
+            root.applyResult(root.parseResponse(raw))
+        })
+    }
+
+    function pollBrowser() {
+        if (!root.browserActive || root.browserPlan || !browserRuntime.item || !browserRuntime.item.ready) return
+        var generation = root.browserGeneration
+        browserRuntime.item.runJavaScript("JSON.stringify(window.QipBrowser.status())", function(raw) {
+            if (generation !== root.browserGeneration || !root.browserActive) return
+            root.applyResult(root.parseResponse(raw))
+        })
+    }
+
+    function cancelBrowser() {
+        if (!root.browserActive || !root.running) return false
+        if (root.browserPlan) {
+            root.browserPlan = null
+            root.browserGeneration += 1
+            root.applyResult({schema: "gg.qip.pipeline.v1", engine: "browser", state: "CANCELLED",
+                reason: "QIP_RUNTIME_CANCELLED", steps: []})
+            return true
+        }
+        root.browserGeneration += 1
+        var generation = root.browserGeneration
+        root.jobState = "CANCELLING"
+        browserRuntime.item.runJavaScript("JSON.stringify(window.QipBrowser.cancel())", function(raw) {
+            if (generation !== root.browserGeneration || !root.browserActive) return
+            root.applyResult(root.parseResponse(raw))
+        })
+        return true
+    }
+
+    Timer {
+        interval: 5000
+        running: root.browserActive && !!root.browserPlan && root.jobState === "QUEUED"
+        onTriggered: {
+            root.browserPlan = null
+            root.browserGeneration += 1
+            browserRuntime.active = false
+            root.applyResult({state: "TIMEOUT", engine: "browser", reason: "QIP_BROWSER_LOAD_TIMEOUT", steps: []})
+        }
+    }
+
+    Loader {
+        id: browserRuntime
+        active: false
+        opacity: 0
+        enabled: false
+        width: 1
+        height: 1
+        sourceComponent: Component {
+            WebEngineView {
+                objectName: "qipBrowserRuntime"
+                property bool ready: false
+                profile: WebEngineProfile { offTheRecord: true }
+                settings.localContentCanAccessRemoteUrls: false
+                settings.localContentCanAccessFileUrls: false
+                settings.javascriptCanOpenWindows: false
+                settings.pluginsEnabled: false
+                settings.fullScreenSupportEnabled: false
+                Component.onCompleted: loadHtml(root.surfaceHost.qipBrowserDocument(),
+                    Qt.resolvedUrl("../../knowledge/qip-web/runner.html"))
+                onLoadingChanged: function(request) {
+                    if (request.status === WebEngineView.LoadSucceededStatus) {
+                        ready = true
+                        root.launchBrowser()
+                    } else if (request.status === WebEngineView.LoadFailedStatus && root.browserActive && root.running) {
+                        root.browserPlan = null
+                        root.applyResult({state: "ERROR", engine: "browser", reason: "QIP_BROWSER_LOAD_FAILED", steps: []})
+                    }
+                }
+                onNewWindowRequested: function(request) { }
+                onNavigationRequested: function(request) {
+                    if (String(request.url) === String(Qt.resolvedUrl("../../knowledge/qip-web/runner.html"))
+                            || String(request.url) === "about:blank"
+                            || (!ready && String(request.url).indexOf("data:text/html") === 0)) request.accept()
+                    else request.reject()
+                }
+                onContextMenuRequested: function(request) { request.accepted = true }
+                onPermissionRequested: function(permission) { permission.deny() }
+                onRenderProcessTerminated: function(status, code) {
+                    ready = false
+                    if (root.browserActive && root.running) {
+                        root.browserPlan = null
+                        root.applyResult({state: "ERROR", engine: "browser", reason: "QIP_BROWSER_PROCESS_TERMINATED", steps: []})
+                    }
+                }
+            }
+        }
+    }
+
     function runModule() {
         if (root.running) return false
         if (!root.modulePath.length || !root.surfaceHost || !root.ready) return false
+        if (root.browserMode) return root.startBrowser(root.modulePath, false)
+        root.browserActive = false
         if (root.surfaceHost.qipStart && root.surfaceHost.qipStatus) {
             var result = root.parseResponse(root.surfaceHost.qipStart(root.modulePath, inputArea.text))
             root.jobId = String(result.job_id || "")
@@ -89,7 +224,28 @@ Item {
         return root.jobState === "DONE"
     }
 
+    function runRecipe(path) {
+        if (root.running) return false
+        if (root.browserMode) return root.startBrowser(String(path || ""), true)
+        root.browserActive = false
+        if (root.running || !root.surfaceHost || !root.surfaceHost.qipStartRecipe || !root.surfaceHost.qipStatus)
+            return false
+        var result = root.parseResponse(root.surfaceHost.qipStartRecipe(String(path || "")))
+        var state = String(result.state || result.status || "ERROR")
+        if (state !== "RUNNING" || !result.job_id) {
+            root.notice = String(result.reason || result.error || state)
+            return false
+        }
+        root.modulePath = ""
+        root.jobId = String(result.job_id)
+        root.jobState = state
+        root.notice = "Running selected local recipe; every completed intermediate is retained."
+        root.reportJson = JSON.stringify(result)
+        return true
+    }
+
     function pollModule() {
+        if (root.browserActive) { root.pollBrowser(); return }
         if (!root.jobId || !root.surfaceHost || !root.surfaceHost.qipStatus) return
         var result = root.parseResponse(root.surfaceHost.qipStatus(root.jobId))
         var state = String(result.state || result.status || "ERROR")
@@ -100,6 +256,7 @@ Item {
     }
 
     function cancelModule() {
+        if (root.browserActive) return root.cancelBrowser()
         if (!root.running || !root.jobId || !root.surfaceHost || !root.surfaceHost.qipCancel) return false
         var result = root.parseResponse(root.surfaceHost.qipCancel(root.jobId))
         var state = String(result.state || result.status || "ERROR")
@@ -112,6 +269,10 @@ Item {
 
     function clearModule() {
         if (root.running) return false
+        root.browserActive = false
+        root.browserPlan = null
+        root.browserGeneration += 1
+        browserRuntime.active = false
         root.modulePath = ""
         root.reportJson = "{}"
         root.jobId = ""
@@ -166,7 +327,25 @@ Item {
     }
 
     FileDialog {
+        id: recipeDialog
+        objectName: "qipRecipeDialog"
+        options: FileDialog.DontUseNativeDialog
+        popupType: Popup.Item
+        modality: Qt.NonModal
+        parentWindow: root.Window.window
+        title: "RUN LOCAL QIP RECIPE"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["QIP recipe (*.json)"]
+        onAccepted: root.runRecipe(String(recipeDialog.selectedFile))
+    }
+
+    FileDialog {
         id: wasmDialog
+        objectName: "qipWasmDialog"
+        options: FileDialog.DontUseNativeDialog
+        popupType: Popup.Item
+        modality: Qt.NonModal
+        parentWindow: root.Window.window
         title: "OPEN LOCAL QIP / WASM COMPONENT"
         fileMode: FileDialog.OpenFile
         nameFilters: ["WebAssembly (*.wasm)", "All files (*)"]
@@ -198,6 +377,22 @@ Item {
                 text: "OPEN .WASM"
                 enabled: !root.running
                 onClicked: wasmDialog.open()
+            }
+            GgButton {
+                objectName: "qipRunRecipe"
+                text: "RUN RECIPE…"
+                visible: !!root.surfaceHost && !!root.surfaceHost.qipStartRecipe
+                enabled: !root.running
+                onClicked: recipeDialog.open()
+            }
+            GgButton {
+                objectName: "qipBrowserMode"
+                text: root.browserMode ? "BROWSER" : "NATIVE"
+                checkable: true
+                checked: root.browserMode
+                visible: !!root.surfaceHost && !!root.surfaceHost.qipPrepareBrowser
+                enabled: !root.running
+                onClicked: root.browserMode = !root.browserMode
             }
             GgButton { property string uiColorScope: "ui.control.QipSurface.2";
                 text: "RUN RENDER"
@@ -369,9 +564,37 @@ Item {
                     wrapMode: Text.WrapAnywhere
                     textFormat: Text.PlainText
                 }
+                GGText {
+                    width: labColumn.width
+                    visible: !!root.report.steps
+                    text: "RECIPE STEPS · exact bytes in output_base64; component revisions, MIME and status below"
+                    color: RuntimeTheme.GGTheme.text
+                    font.family: "monospace"
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                }
+                ScrollView {
+                    width: labColumn.width
+                    height: visible ? 300 : 0
+                    visible: !!root.report.steps
+                    clip: true
+                    TextArea {
+                        objectName: "qipRecipeReport"
+                        width: parent.availableWidth
+                        text: root.report.steps ? JSON.stringify(root.report, null, 2) : ""
+                        readOnly: true
+                        selectByMouse: true
+                        textFormat: TextEdit.PlainText
+                        wrapMode: TextEdit.WrapAnywhere
+                        color: RuntimeTheme.GGTheme.text
+                        font.family: "monospace"
+                        font.pixelSize: 12
+                        background: Rectangle { color: RuntimeTheme.GGTheme.canvas }
+                    }
+                }
                 GGText { colorKey: "ui.QipSurface.12";
                     width: labColumn.width
-                    visible: !root.loaded
+                    visible: !root.loaded && root.report.schema !== "gg.qip.pipeline.v1"
                     text: "No module loaded. OPEN .WASM selects a local component."
                     color: RuntimeTheme.GGTheme.muted
                     font.family: "monospace"

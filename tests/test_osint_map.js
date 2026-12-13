@@ -12,6 +12,15 @@ const element = id => {
 };
 const frames = [];
 let instance;
+let lastPopup;
+class FakePopup {
+    constructor() { lastPopup = this; }
+    setLngLat(value) { this.position = value; return this; }
+    setHTML(value) { this.html = value; return this; }
+    addTo() { return this; }
+    on() { return this; }
+    remove() { this.removed = true; }
+}
 class FakeMap {
     constructor(options) {
         instance = this;
@@ -28,6 +37,8 @@ class FakeMap {
     }
     addSource(id, source) { this.style.sources[id] = source; this.sources.set(id, {setData: data => { this.uploads++; this.style.sources[id].data = data; }}); }
     getSource(id) { return this.sources.get(id); }
+    isSourceLoaded(id) { return this.sources.has(id) && this.pendingSource !== id; }
+    remove() { this.removed = true; }
     getLayer(id) { return this.style.layers.find(layer => layer.id === id); }
     addLayer(layer, before) { const index = this.style.layers.findIndex(row => row.id === before); if (index < 0) this.style.layers.push(layer); else this.style.layers.splice(index, 0, layer); }
     moveLayer(id) { const layer = this.getLayer(id); this.style.layers = this.style.layers.filter(row => row.id !== id); this.style.layers.push(layer); }
@@ -44,10 +55,10 @@ class FakeMap {
     setProjection() {}
     setSky() {}
     addControl() {}
-    on(name, layer, callback) { if (typeof layer === 'function') this.events.set(name, layer); }
+    on(name, layer, callback) { if (typeof layer === 'function') this.events.set(name, layer); else this.events.set(name + ':' + layer, callback); }
     once(name, callback) { this.onceEvents.set(name, callback); }
     emit(name, value) { const once = this.onceEvents.get(name); this.onceEvents.delete(name); if (once) once(value); const event = this.events.get(name); if (event) event(value); }
-    setStyle(style, options) { this.styleOptions = options; this.style = options.transformStyle(this.style, style); for (const [id, source] of Object.entries(this.style.sources)) if (!this.sources.has(id)) this.addSource(id, source); this.emit('style.load'); }
+    setStyle(style, options) { this.styleOptions = options; this.style = options.transformStyle(this.style, style); this.sources.clear(); for (const [id, source] of Object.entries(this.style.sources)) if (!this.sources.has(id)) this.addSource(id, source); this.emit('style.load'); }
     jumpTo(view) { this.center = {lng: view.center[0], lat: view.center[1]}; this.zoom = view.zoom; this.pitch = view.pitch; this.emit('moveend'); }
     flyTo(view) { this.easeTo(view); }
     easeTo(view) { this.cameraCalls = (this.cameraCalls || 0) + 1; if (view.pitch !== undefined) this.pitch = view.pitch; if (view.zoom !== undefined) this.zoom = view.zoom; if (view.center) this.center = {lng: view.center[0], lat: view.center[1]}; }
@@ -59,7 +70,7 @@ const window = {addEventListener() {}};
 const context = {
     GgOsintNav: require('../qml/osint-map/navigation.js'),
     window, document: {hidden: false, addEventListener() {}, getElementById: element, createElement: () => element('node'), createTextNode: text => text},
-    maplibregl: {Map: FakeMap, NavigationControl: class {}},
+    maplibregl: {Map: FakeMap, Popup: FakePopup, NavigationControl: class {}},
     fetch: async () => ({ok: true, json: async () => ({version: 8, sources: {openmaptiles: {type: 'vector'}}, layers: [{id: 'buildings-flat', type: 'fill', source: 'openmaptiles', 'source-layer': 'building'}]})}),
     ResizeObserver: class {observe() {}}, requestAnimationFrame: callback => { frames.push(callback); return frames.length; }, cancelAnimationFrame() {},
     console, Uint8Array, URL, navigator: {geolocation},
@@ -90,7 +101,7 @@ const flush = () => { while (frames.length) frames.shift()(); };
     assert.equal(instance.style.sources['gg-terrain'].encoding, 'terrarium');
     assert.equal(instance.style.sources['gg-terrain'].maxzoom, 12);
     for (let i = 0; i < 8; i++) await Promise.resolve();
-    assert.equal(instance.styleOptions.diff, true);
+    assert.equal(instance.styleOptions.diff, false, 'style identity must isolate old source events');
     assert.ok(instance.getSource('events'));
     assert.equal(instance.style.sources.events.data.features[0].properties.id, '99', 'style transition must preserve observations');
     assert.equal(instance.getTerrain().source, 'gg-terrain');
@@ -140,5 +151,84 @@ const flush = () => { while (frames.length) frames.shift()(); };
     assert.equal(instance.style.sources['self-position'].data.features[0].properties.fresh, 'no');
     window.restoreOsintPosition({lat: 59, lon: 18, accuracy_m: 100000, timestamp: Date.now()});
     assert.equal(instance.style.sources['self-position'].data.features.length, 1, 'coarse position must not show a falsely capped accuracy circle');
-    console.log('OSINT_MAP_TEST=PASS (100 unchanged packets: 0 uploads; burst: 1 commit)');
+    // Actual setPoints -> GeoJSON -> feature click -> pick -> popup contract.
+    const unknown = {id: 'unknown', kind: 'aircraft', lat: 59, lon: 18,
+        alt_m: null, speed_mps: null, heading: null, on_ground: null};
+    window.setOsintPoints([unknown]); flush();
+    let feature = instance.style.sources.events.data.features[0];
+    for (const key of ['alt_m', 'speed_mps', 'heading', 'on_ground']) assert.equal(feature.properties[key], null, key);
+    assert.equal(instance.style.sources.tracks.data.features.length, 0, 'unknown heading/ground cannot become a track');
+    instance.events.get('click:events')({features: [feature]});
+    let picked = window.takeOsintPick();
+    for (const key of ['alt_m', 'speed_mps', 'heading', 'on_ground']) assert.equal(picked[key], null, key);
+    assert.ok(lastPopup.html.includes('ALT UNKNOWN') && lastPopup.html.includes('SPEED UNKNOWN') && lastPopup.html.includes('HDG UNKNOWN'));
+    assert.ok(!lastPopup.html.includes('HDG 0') && !lastPopup.html.includes('0 kt'));
+    window.showOsintPopup({...unknown, observation_state: 'STALE'});
+    assert.ok(lastPopup.html.includes('LAST KNOWN') && lastPopup.html.includes('STALE'));
+    const ownedPopup = lastPopup, ownedPick = window.getOsintPick();
+    window.showOsintPopup({...unknown, id: 'invalid', lat: null, lon: null});
+    assert.equal(lastPopup, ownedPopup); assert.equal(window.getOsintPick(), ownedPick, 'invalid position cannot manufacture a0,0 popup');
+    window.setOsintPoints([{...unknown, lat: null, lon: null}, {...unknown, lat: 91}]); flush();
+    assert.equal(instance.style.sources.events.data.features.length, 0);
+    const zero = {...unknown, id: 'zero', lat: 0, lon: 0, alt_m: 0, speed_mps: 0, heading: 0, on_ground: false};
+    window.setOsintPoints([zero]); flush(); feature = instance.style.sources.events.data.features[0];
+    assert.equal(JSON.stringify(feature.geometry.coordinates), '[0,0]');
+    instance.events.get('click:events')({features: [feature]}); picked = window.takeOsintPick();
+    for (const key of ['alt_m', 'speed_mps', 'heading']) assert.equal(picked[key], 0, key);
+    assert.equal(picked.on_ground, false); assert.ok(lastPopup.html.includes('0 kt') && lastPopup.html.includes('HDG 0'));
+    window.showOsintPopup({...zero, on_ground: true, observation_state: 'CURRENT'});
+    assert.equal(window.getOsintPick().on_ground, true); assert.ok(!lastPopup.html.includes('LAST KNOWN'));
+    // User choice, actual style/zoom/source readiness and source age differ.
+    window.setOsintBuildings(true);
+    instance.zoom = 10; instance.emit('moveend'); flush();
+    assert.equal(window.getOsintLayerStatus().basemap_buildings.status, 'OUTSIDE_ZOOM');
+    instance.zoom = 15; instance.pendingSource = 'openmaptiles'; instance.emit('moveend'); flush();
+    assert.equal(window.getOsintLayerStatus().basemap_buildings.status, 'LOADING');
+    instance.pendingSource = null; instance.emit('data', {dataType:'source',sourceId:'openmaptiles'});
+    assert.equal(window.getOsintLayerStatus().basemap_buildings.status, 'RENDERABLE');
+    assert.equal(window.getOsintLayerStatus().basemap_buildings.coverage, 'UNKNOWN', 'loaded vector tiles do not prove building coverage');
+    const footprint = {id:'["fixture","one"]', kind:'buildings', source_key:'fixture', dataset_id:'fixture', dataset_version:'v1', title:'<img src="https://invalid.test/x">', lat:0, lon:0};
+    window.setOsintBuildingsData({status:'LOCAL_DATA', tiles:[{tile_id:'one',status:'READ_DATA',read_at:'2026-01-01T00:00:00Z',age_seconds:50}], objects:[footprint],
+        geojson:{type:'FeatureCollection',features:[{type:'Feature',properties:{id:footprint.id},geometry:{type:'Polygon',coordinates:[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}]}});
+    instance.events.get('click:local-footprints')({features:[{properties:{id:footprint.id}}]});
+    assert.equal(window.getOsintPick().id, footprint.id);
+    assert.ok(lastPopup.html.includes('&lt;img') && !lastPopup.html.includes('<img src="https://invalid.test/x">'));
+    window.setOsintSources([{id:'news',status:'ERROR',last_success_at:'2026-01-01T00:00:00Z',age_seconds:999}, {id:'aircraft',status:'OK',age_seconds:2}]);
+    const oldError = instance.events.get('error'), oldData = instance.events.get('data');
+    const epoch = window.getOsintLayerStatus().style_generation;
+    window.setOsintProjection('mercator');
+    window.setOsintBackground('local'); flush();
+    assert.equal(window.getOsintView().buildingsEnabled,true);
+    assert.equal(window.getOsintView().projection,'mercator');
+    assert.equal(window.getOsintView().zoom,15);
+    assert.ok(window.getOsintLayerStatus().style_generation > epoch);
+    assert.equal(window.getOsintLayerStatus().basemap_buildings.status,'LAYER_MISSING');
+    assert.equal(window.getOsintLayerStatus().local_buildings.status,'RENDERABLE');
+    assert.equal(instance.style.sources['local-footprints'].data.features.length,1);
+    assert.equal(window.getOsintPick().id,footprint.id);
+    oldError({sourceId:'local-footprints',error:new Error('late obsolete style')});
+    oldData({dataType:'source',sourceId:'local-footprints'});
+    assert.equal(window.getOsintLayerStatus().local_buildings.source.error,null);
+    assert.equal(window.getOsintLayerStatus().local_buildings.source.measured_at,null,'old event cannot refresh source measurement');
+    instance.emit('error',{sourceId:'local-footprints',error:new Error('active source failure')});
+    assert.equal(window.getOsintLayerStatus().local_buildings.renderable,false);
+    assert.equal(window.getOsintLayerStatus().observations[1].age_seconds,2);
+    assert.equal(window.getOsintPick().id,footprint.id);
+    instance.emit('data',{dataType:'source',sourceId:'local-footprints'});
+    assert.equal(window.getOsintLayerStatus().local_buildings.renderable,true);
+    assert.equal(window.getOsintLayerStatus().local_buildings.tiles[0].age_seconds,50,'source event does not rewrite original tile age');
+    const obsoleteMap=instance, obsoleteCallback=instance.events.get('error');
+    element('retry').onclick(); instance.emit('load'); flush();
+    obsoleteCallback({sourceId:'local-footprints',error:new Error('old map error')});
+    assert.notEqual(instance,obsoleteMap);
+    assert.equal(window.getOsintPick().id,footprint.id);
+    assert.equal(window.getOsintLayerStatus().local_buildings.source.error,null);
+    assert.equal(window.getOsintView().projection,'mercator');
+    const retainedPayload={status:'LOCAL_DATA',tiles:[{status:'READ_DATA'}],geojson:{type:'FeatureCollection',features:[]},objects:[{...footprint,status:'GEOMETRY_CONFLICT',lat:null,lon:null}]};
+    window.setOsintBuildingsData(retainedPayload);
+    assert.equal(window.getOsintPick().id,footprint.id);
+    assert.equal(window.getOsintPick().observation_state,'GEOMETRY_CONFLICT');
+    assert.ok(lastPopup.html.includes('GEOMETRY_CONFLICT'));
+    console.log('OSINT_LAYERS_TEST=PASS (8 layer/identity/style-generation/source-age groups)');
+    console.log('OSINT_MAP_TEST=PASS (coalescing, terrain, position, nullable projection/pick/popup)');
 })().catch(error => { console.error(error); process.exitCode = 1; });

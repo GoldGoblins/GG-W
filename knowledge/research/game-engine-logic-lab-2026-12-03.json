@@ -1,0 +1,133 @@
+{
+  "schema": "gg.game-engine.logic-lab.v1",
+  "status": "PASS",
+  "circuit": "u32 sum modulo 2^32",
+  "energy": "NOT_MEASURED",
+  "physicalSemiconductor": false,
+  "isaInspection": "NOT_PERFORMED",
+  "seed": 1779033703,
+  "adapter": {
+    "vendor": "amd",
+    "architecture": "rdna-2",
+    "device": "",
+    "description": "",
+    "fallback": false
+  },
+  "timing": "GPU_TIMESTAMP_AND_COMPLETED_WALL",
+  "count": 262144,
+  "rounds": 128,
+  "trials": 8,
+  "warmup": 2,
+  "explicitGpuBufferBytes": 4194336,
+  "compileMs": 57.099999994039536,
+  "limitations": [
+    "Author-defined binary adder, not fabricated semiconductor or AI inference.",
+    "GPU compiler may rewrite the circuits; generated ISA was not inspected.",
+    "The dependent memory-buffer dispatch chain measures memory and launch costs too.",
+    "wallMs includes input upload, command recording, sync and full readback, excluding correctness check.",
+    "gpuMs times only the compute pass. Values below 1 ms are marked insufficiently resolved for speed ratios.",
+    "Fixed operand upload and shader compilation are separate from warm timing.",
+    "Copy is a lower memory/dispatch floor: its unused b read may be optimized out.",
+    "No speedup is inferred from virtual gate counts, logical depth, or state counts.",
+    "Repeating fixed-operand addition admits a closed form; all compared kernels still dispatch the same steps."
+  ],
+  "runtime": "Chrome/158.0.8127.91",
+  "scratch_bytes_before_cleanup": 10186439,
+  "scratch_cleaned": true,
+  "results": {
+    "ripple": {
+      "wallMs": {
+        "median": 12.75000000745058,
+        "min": 10.800000011920929,
+        "max": 13.099999994039536
+      },
+      "gpuMs": {
+        "median": 10.027008,
+        "min": 8.192,
+        "max": 10.616832
+      },
+      "gpuTimingResolved": true,
+      "checkedResultsPerTrial": 262144,
+      "measuredDispatchesPerTrial": 128,
+      "actualAdditionsPerTrial": 33554432
+    },
+    "prefix": {
+      "wallMs": {
+        "median": 10.049999997019768,
+        "min": 9.5,
+        "max": 11.100000008940697
+      },
+      "gpuMs": {
+        "median": 7.1106560000000005,
+        "min": 6.750208,
+        "max": 7.340032
+      },
+      "gpuTimingResolved": true,
+      "checkedResultsPerTrial": 262144,
+      "measuredDispatchesPerTrial": 128,
+      "actualAdditionsPerTrial": 33554432
+    },
+    "native": {
+      "wallMs": {
+        "median": 9.399999998509884,
+        "min": 8.599999994039536,
+        "max": 10.599999994039536
+      },
+      "gpuMs": {
+        "median": 7.012352,
+        "min": 6.88128,
+        "max": 7.143424
+      },
+      "gpuTimingResolved": true,
+      "checkedResultsPerTrial": 262144,
+      "measuredDispatchesPerTrial": 128,
+      "actualAdditionsPerTrial": 33554432
+    },
+    "copy": {
+      "wallMs": {
+        "median": 6.600000001490116,
+        "min": 5.5999999940395355,
+        "max": 7.5
+      },
+      "gpuMs": {
+        "median": 3.964928,
+        "min": 3.670016,
+        "max": 4.456448
+      },
+      "gpuTimingResolved": true,
+      "checkedResultsPerTrial": 262144,
+      "measuredDispatchesPerTrial": 128,
+      "actualAdditionsPerTrial": 0
+    }
+  },
+  "correctness": {
+    "ripple": {
+      "checked": 262144,
+      "steps": 1,
+      "mismatches": 0
+    },
+    "prefix": {
+      "checked": 262144,
+      "steps": 1,
+      "mismatches": 0
+    },
+    "native": {
+      "checked": 262144,
+      "steps": 1,
+      "mismatches": 0
+    },
+    "copy": {
+      "checked": 262144,
+      "steps": 1,
+      "mismatches": 0
+    }
+  },
+  "purpose": "First virtual 32-bit circuits for GAME ENGINE; shared future goal: assistant compute tools and local AI",
+  "source_version": "logic-lab-v1, application patch 041",
+  "source_files": {
+    "backend/game_engine_logic_lab.py": "5cac6a9f669d31d938afe234cc1c7a33891642cdffdf64f33c89e3a285bb8575",
+    "qml/components/engine/LogicLab.js": "b784d67d09be19fdf0f847cc6d6b36cb7a6d0e43ec1deba33319a390c30673a7"
+  },
+  "command": ".\\.venv-windows\\Scripts\\python.exe -B -m backend.game_engine_logic_lab --count 262144 --rounds 128 --trials 8",
+  "qt_probe": "UNAVAILABLE: no adapter with default runtime or WebGPU feature opt-in"
+}

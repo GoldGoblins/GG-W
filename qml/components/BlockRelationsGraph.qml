@@ -678,7 +678,7 @@ Item {
         width:Math.min(480,Math.max(240,root.width-12));height:Math.min(300,implicitHeight)
         x:parent ? Math.max(4,(parent.width-width)/2) : 0
         y:parent ? Math.max(4,(parent.height-height)/2) : 0
-        padding:12;modal:true;focus:true;closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        padding:12;modal:true; dim: false;focus:true;closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background:Rectangle {color:RuntimeTheme.GGTheme.panel;border.color:RuntimeTheme.GGTheme.edge;border.width:1;radius:2}
         contentItem:Loader {
             objectName:"blockRelationsDetailsContent"

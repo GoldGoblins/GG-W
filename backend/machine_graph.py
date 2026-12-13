@@ -140,10 +140,13 @@ class PortSpec:
     authority_contract: str = "NONE"
     max_connections: int = 1
     schema: str = PORT_SCHEMA
+    information_requirement: str = ""
 
     def validate(
         self,
     ) -> None:
+        if self.information_requirement not in {"", "EXACT_RETAINED_CITATION", "EXACT_CLAIM_REVIEW"}:
+            raise MachineGraphError("PORT_INFORMATION_REQUIREMENT_INVALID")
         if self.schema != PORT_SCHEMA:
             raise MachineGraphError(
                 "PORT_SCHEMA_INVALID"
@@ -214,6 +217,7 @@ class PortSpec:
         self.validate()
 
         return {
+            **({"information_requirement": self.information_requirement} if self.information_requirement else {}),
             "schema":
                 self.schema,
             "port_id":

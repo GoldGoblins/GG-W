@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QApplication
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
+from backend.test_artifact_budget import ArtifactBudget
 
 
 def variant(value):
@@ -44,6 +45,7 @@ class AtlasHost(QObject):
         super().__init__()
         self.knowledge_root = knowledge_root
         self.pages = []
+        self.revision_pages = []
         self.imports = []
         self.scene = None
         self.revisions = {"A": "a" * 64, "B": "b" * 64}
@@ -83,6 +85,11 @@ class AtlasHost(QObject):
         self.pages.append((source_id, page))
         return True
 
+    @Slot(str, int, str, result=bool)
+    def knowledgePageRevision(self, source_id, page, revision):
+        self.revision_pages.append((source_id, page, revision))
+        return True
+
     @Slot(str, result=bool)
     def knowledgeImport(self, paths):
         self.imports.append(json.loads(paths))
@@ -103,7 +110,10 @@ class KnowledgeUiTests(unittest.TestCase):
     def setUp(self):
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.host = AtlasHost(Path(scratch.name))
+        budget = ArtifactBudget(Path(scratch.name))
+        budget.__enter__()
+        self.addCleanup(budget.__exit__, None, None, None)
+        self.host = AtlasHost(budget.path)
         self.warnings = []
         self.view = QQuickView()
         self.view.engine().warnings.connect(
@@ -247,6 +257,131 @@ class KnowledgeUiTests(unittest.TestCase):
                 self.assertFalse(self.root.property("pageBusy"))
                 self.assertEqual(self.root.property("notice"), expected)
                 self.assertEqual(visual_item(self.root, "knowledgeSourceText").property("text"), "")
+
+    def test_saved_revision_survives_refresh_and_current_open_is_separate(self):
+        saved = "s" * 64
+        current = self.host.revisions["A"]
+        self.root.setProperty("selectedHotspot", {"label": "Saved citation", "citations": [
+            {"source_id": "A", "page": 1, "revision": saved, "stale": True,
+             "quote": "Shared unchanged sentence."}]})
+        self.app.processEvents()
+        self.click("knowledgeSavedSource0")
+        self.assertEqual(self.host.revision_pages, [("A", 1, saved)])
+        self.host.knowledgePageReady.emit(json.dumps({
+            "status": "TEXT_READY", "source_id": "A", "page": 1, "pages": 3,
+            "revision": saved, "historical": True, "current_revision": current,
+            "text": "Earlier context. Shared unchanged sentence.",
+        }))
+        self.app.processEvents()
+        self.assertEqual(variant(self.root.property("pageView"))["pinned_revision"], saved)
+        old_text = visual_item(self.root, "knowledgeSourceText").property("text")
+        self.host.revisions["A"] = "n" * 64
+        self.host.knowledgeUpdated.emit(self.host.knowledgeSnapshot("", "ALL"))
+        self.app.processEvents()
+        self.assertEqual(visual_item(self.root, "knowledgeSourceText").property("text"), old_text)
+        self.assertEqual(self.host.pages, [])
+        self.click("knowledgeCurrentSource0")
+        self.assertEqual(self.host.pages, [("A", 1)])
+        self.host.knowledgePageReady.emit(json.dumps({
+            "status": "TEXT_READY", "source_id": "A", "page": 1, "pages": 3,
+            "revision": self.host.revisions["A"],
+            "text": "New context. Shared unchanged sentence.",
+        }))
+        self.app.processEvents()
+        self.assertEqual(variant(self.root.property("pageView"))["pinned_revision"], "")
+        self.assertNotEqual(visual_item(self.root, "knowledgeSourceText").property("text"), old_text)
+
+    def test_saved_revision_rejects_different_or_missing_revision_without_fallback(self):
+        saved = "s" * 64
+        self.root.openPageRevision("A", 1, saved)
+        self.host.knowledgePageReady.emit(json.dumps({
+            "status": "TEXT_READY", "source_id": "A", "page": 1, "pages": 3,
+            "revision": self.host.revisions["A"], "text": "Wrong current context.",
+        }))
+        self.app.processEvents()
+        self.assertIsNone(variant(self.root.property("pageView")))
+        self.root.openPageRevision("A", 1, saved)
+        self.host.knowledgePageReady.emit(json.dumps({
+            "status": "ERROR", "reason": "SOURCE_REVISION_NOT_FOUND",
+        }))
+        self.app.processEvents()
+        self.assertIsNone(variant(self.root.property("pageView")))
+        self.assertEqual(self.root.property("notice"), "Den sparade källrevisionen saknas.")
+        self.assertEqual(self.host.pages, [])
+
+    def test_queued_source_request_and_object_citations_keep_saved_revision(self):
+        saved = "s" * 64
+        self.root.setProperty("selectedObject", {"key": "fixture:object", "claims": [
+            {"citations": [{"source_id": "B", "page": 2, "revision": saved,
+                            "quote": "Shared unchanged sentence.", "stale": True}]}]})
+        self.assertEqual(variant(self.root.property("passages"))[0]["revision"], saved)
+        self.root.openPage("A", 1)
+        self.root.openPageRevision("B", 2, saved)
+        self.host.knowledgePageReady.emit(json.dumps({
+            "status": "TEXT_READY", "source_id": "A", "page": 1, "pages": 3,
+            "revision": self.host.revisions["A"], "text": "Superseded reply.",
+        }))
+        self.app.processEvents()
+        self.assertEqual(self.host.revision_pages, [("B", 2, saved)])
+        self.host.knowledgePageReady.emit(json.dumps({
+            "status": "TEXT_READY", "source_id": "B", "page": 2, "pages": 3,
+            "revision": saved, "text": "Saved original context.",
+        }))
+        self.app.processEvents()
+        self.assertEqual(variant(self.root.property("pageView"))["revision"], saved)
+        self.assertEqual(visual_item(self.root, "knowledgeSourceText").property("text"),
+                         "Saved original context.")
+
+    def test_real_page_worker_returns_explicit_saved_context(self):
+        from backend import knowledge_atlas as atlas
+        from backend.knowledge_host import KnowledgeHost
+
+        folder = self.host.knowledge_root
+        source = folder / "manual.txt"
+        source.write_text("Earlier context. Shared unchanged sentence.", encoding="utf-8")
+        imported = atlas.import_paths([str(source)], root=folder)["results"][0]
+        source_id = imported["source_id"]
+        saved = atlas.source_page(source_id, root=folder)["revision"]
+        source.write_text("New context. Shared unchanged sentence.", encoding="utf-8")
+        atlas.import_paths([str(source)], root=folder)
+        host = KnowledgeHost(root=folder)
+        replies = []
+        host.pageReady.connect(lambda raw: replies.append(json.loads(raw)))
+        try:
+            self.assertTrue(host.page(source_id, 1, revision=saved))
+            for _ in range(250):
+                self.app.processEvents()
+                if replies:
+                    break
+                QTest.qWait(10)
+            self.assertTrue(replies, "The real page worker did not return")
+            self.assertEqual(replies[0]["revision"], saved)
+            self.assertEqual(replies[0]["text"], "Earlier context. Shared unchanged sentence.")
+            self.assertTrue(replies[0]["historical"])
+        finally:
+            host.shutdown()
+            host.deleteLater()
+            self.app.processEvents()
+
+    def test_back_to_selected_source_restores_saved_revision_without_current_request(self):
+        saved = "s" * 64
+        self.root.selectNode("A", True, 1)
+        self.host.knowledgePageReady.emit(json.dumps({
+            "status": "TEXT_READY", "source_id": "A", "page": 1, "pages": 3,
+            "revision": self.host.revisions["A"], "text": "Current context.",
+        }))
+        self.root.openPageRevision("A", 1, saved)
+        self.host.knowledgePageReady.emit(json.dumps({
+            "status": "TEXT_READY", "source_id": "A", "page": 1, "pages": 3,
+            "revision": saved, "text": "Saved context.",
+        }))
+        self.app.processEvents()
+        self.root.rememberObjectView()
+        self.root.loadScene(variant(self.root.property("exampleScene")))
+        self.root.back()
+        self.assertEqual(self.host.pages, [("A", 1)])
+        self.assertEqual(self.host.revision_pages, [("A", 1, saved), ("A", 1, saved)])
+        self.assertEqual(variant(self.root.property("requestedPage"))["source_revision"], saved)
 
     def test_partial_import_and_stale_scene_are_visible(self):
         paths = ["file:///selected/manual.pdf", "file:///selected/broken.pdf"]

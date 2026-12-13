@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from backend.qml_root_reference import MainRootReference
+
 import codecs
 import json
 import sys
@@ -18,12 +20,13 @@ from backend.controlled_information_tools import (
     extract_tool_request,
     validate_information_tool_request,
 )
-from backend.resident_chat_runner import classify_runtime_failure
+from backend.resident_chat_runner import classify_runtime_failure, local_startup_problem
 from backend.grok_worker_contract import (
     ENGINE_FLOW_TUI,
     ENGINE_GPT_TUI,
     ENGINE_GROK_TUI,
     ENGINE_GROK_WORKER,
+    ENGINE_LOCAL_QWEN,
     GPT_TUI_TERMINAL_ID,
     GROK_TUI_TERMINAL_ID,
     GrokWorkerContractError,
@@ -73,6 +76,8 @@ class ResidentChatQtError(RuntimeError):
 
 
 class ResidentChatTransport(QObject):
+    _root = MainRootReference()
+
     def __init__(
         self,
         parent: QObject,
@@ -102,16 +107,13 @@ class ResidentChatTransport(QObject):
         self._grok: GrokWorkerTransport | None = None
         self._surface_host = ChatSurfaceHost(self)
         self._surface_host.set_qml_root(root)
-        root.setProperty("surfaceHost", self._surface_host)
-        from backend.desktop_settings import apply_to_root
+        from backend.desktop_settings import hydrate_to_root
 
-        apply_to_root(root)
-        # Legacy desktop settings hydrate first.  Re-apply the presentation
-        # profile on the next event-loop turn so a selected theme/profile is
-        # the final shared visual layer after both state stores are available.
-        visual_loader = getattr(root, "loadVisualLayoutState", None)
-        if callable(visual_loader):
-            QTimer.singleShot(0, lambda: visual_loader())
+        hydrate_to_root(
+            root,
+            lambda: root.setProperty("surfaceHost", self._surface_host),
+            lambda finish: QTimer.singleShot(0, finish),
+        )
 
         app = QCoreApplication.instance()
         if app is not None:
@@ -131,6 +133,11 @@ class ResidentChatTransport(QObject):
                 self._activity_callback,
             )
         return self._grok
+
+    def startup_problem(self) -> str:
+        if self._engine_target() != ENGINE_LOCAL_QWEN:
+            return ""
+        return local_startup_problem()
 
     def busy(self) -> bool:
         if self._busy:
@@ -213,6 +220,9 @@ class ResidentChatTransport(QObject):
         if self._busy:
             raise ResidentChatQtError("RESIDENT_CHAT_BUSY")
 
+        problem = self.startup_problem()
+        if problem:
+            raise ResidentChatQtError(problem)
         request_id = str(request["request_id"])
         prompt = str(request["prompt"])
         if not request_id or not prompt:

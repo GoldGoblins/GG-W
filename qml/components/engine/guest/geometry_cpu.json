@@ -1,0 +1,14 @@
+{
+  "schema": "gg.geometric-cpu.kernel.v1",
+  "sourceFile": "geometry_cpu.c",
+  "sourceSha256": "981888745cab3cdb0b0d58d01ea8d1fa74ba66933dac929593dbd648fceb3492",
+  "file": "geometry_cpu.wasm",
+  "sha256": "ab78dcad5b85282d1d6d7e0a4146d3db7d49b2284079dfe51d8d43f188097c76",
+  "bytes": 98990,
+  "compiler": "Zig 0.13.0",
+  "initialMemoryBytes": 4194304,
+  "maxMemoryBytes": 134217728,
+  "fastMath": false,
+  "floatingContract": "off",
+  "mathErrno": false
+}

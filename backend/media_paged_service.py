@@ -7,6 +7,7 @@ import threading
 import json
 import time
 import sqlite3
+from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, Signal, Slot, QTimer
@@ -280,17 +281,41 @@ class MediaCatalogService(QObject):
                 self._completed.emit(("initial_validation", 0, "initial_validation", {"started": started}, value, ""))
         future.add_done_callback(done)
 
-    def _scan_mode(self, mode):
-        if mode in self._scanned:
+    def _scan_mode(self, mode, *, reread=False):
+        if mode in self._scanned and not reread:
             return
         # These crawls and tool probes are never called from a Qt slot.
         if mode in ("MUSIC", "FETCH", "GAME", "RADIO"):
             # Stations and the local library are browseable metadata. Opening
             # RADIO uses presets/last-good cache, never waits on every provider.
             rows = (contract.radio_catalog(refresh=False) if mode == "RADIO"
-                    else contract.music_catalog(cancel=self._cancel) if mode == "MUSIC"
+                    else contract.music_catalog(cancel=self._cancel,reread=reread) if mode == "MUSIC"
                     else contract.game_catalog() if mode == "GAME" else contract.catalog_for(mode))
             self.index.ingest(rows)
+            if mode=='MUSIC' and reread and not self._cancel.is_set():
+                def retained_replacement(previous,replacement):
+                    metadata=dict(previous.get('metadata',{}),source_status='REPLACED',metadata_scope='LAST_KNOWN_DECLARATIONS',
+                        replacement_object_id=replacement['id'],file_revision=dict(state='REPLACED',sha256=None,
+                            last_known_sha256=previous.get('file_revision_sha256') or previous.get('metadata',{}).get('file_revision',{}).get('last_known_sha256')))
+                    return dict(previous,local_source_state='REPLACED',metadata=metadata,file_revision_sha256=None,availability='missing')
+                selected={row['id'] for row in rows}
+                current_sources={row['source']:row for row in rows}
+                with self.index.connection() as db:
+                    missing=[];replaced=[]
+                    for record in db.execute("SELECT payload FROM items WHERE kind='MUSIC' AND json_extract(payload,'$.local')=1"):
+                        previous=json.loads(record[0])
+                        if previous['id'] not in selected:
+                            replacement=current_sources.get(previous['source'])
+                            if replacement:
+                                replaced.append(retained_replacement(previous,replacement))
+                            elif not Path(previous['source']).exists() or Path(previous['source']).stat().st_size==0:
+                                missing.append(previous['id'])
+                if replaced:self.index.ingest(replaced)
+                for identifier in missing:
+                    previous=self.index.get(identifier)
+                    if previous:
+                        updated=contract.reread_local_item(previous)
+                        self.index.ingest([updated] if updated['id']==previous['id'] else [updated,retained_replacement(previous,updated)])
             if mode == "FETCH":
                 host._library_fetch_info = host.fetch_status()
         self._scanned.add(mode)
@@ -798,7 +823,7 @@ class MediaCatalogService(QObject):
                 result = refresh_sources(self.index, cancel=self._cancel)
                 if result.get("error"):
                     self.index.ingest_discovered(contract.iptv_catalog(refresh=True))
-            self._scan_mode(PAGES[view["page"]][0])
+            self._scan_mode(PAGES[view["page"]][0],reread=True)
             return ""
         host.library_begin()
         host._library_page_state["library_indexing"] = True
@@ -1025,8 +1050,14 @@ class MediaCatalogService(QObject):
                 self.index.ingest([row])
             if row is None:
                 raise ValueError("MEDIA_ITEM_UNKNOWN")
+            if row.get('local') and row.get('media')=='file':
+                row=self.index.correct_metadata(contract.reread_local_item(row),expected=row)
             if cancelled.is_set() or self._cancel.is_set():
                 return None
+            if row.get('requires_account') is True:
+                # The actual player presents this declared requirement without
+                # probing a subscription endpoint or inventing a login result.
+                return row
             if row.get("content_type") == "series":
                 return {"collection": row.get("collection_key") or MediaIndex.series_key(row),
                         "title": row["title"], "row": row}

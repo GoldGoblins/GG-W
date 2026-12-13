@@ -107,6 +107,18 @@ resolve to that same directory. External vendor packages are recorded in
 `config/dependencies.json` and supplied through their original distributors.
 
 
+## Laddad programpatch
+
+Som sista leveranssteg, efter färdiga ändringar och berörda tester och
+precis innan användaren ombeds starta om: höj patchnumret för den färdiga
+sammanhängande programuppdateringen och
+uppdatera ändringarna i `backend/app_patch.py`, lägg till en kort rad i
+README-filens patchlogg och uppdatera därefter filkatalogen. Numret i titelraden
+är en fryst ögonblicksbild från processens start; ändringar på disk får inte
+höja den körande processens nummer. Verifiera den nya markören efter vanlig
+omstart. Patchnumret anger laddad funktionalitet, inte att hela checklistan är
+färdigverifierad.
+
 ## Testdata och diskutrymme
 
 Detta är användarens lagringskrav, inte en utökad behörighet. Skapa testmiljöer i en ägd TemporaryDirectory och städa dem i finally, även vid fel. Använd backend.test_artifact_budget.ArtifactBudget för nya egna testharness där det passar: normal scratchbudget 512 MiB, minst 10 GiB ledigt, explicita kontroller under långa körningar och en slutkontroll. Det är ingen automatisk processkvot. Större försök ska ha en konkret motiverad budget inom den aktiva uppgiften; ändra inte testets acceptanskriterium i tysthet för att få det att rymmas.

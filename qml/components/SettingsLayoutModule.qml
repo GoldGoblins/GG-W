@@ -7,6 +7,7 @@ import QtQuick.Controls
 
 Item {
     id: root
+    readonly property bool narrow: width < 440
 
     property real chatWidthRatio: 0.31
     property int telemetryWidth: 168
@@ -18,7 +19,7 @@ Item {
     signal utilityHeightChangedByUser(int value)
     signal desktopShellChangedByUser(bool value)
 
-    implicitHeight: 328
+    implicitHeight: root.narrow ? Math.max(328, body.implicitHeight + 34) : 328
 
     GgFrame { property string uiColorScope: "ui.widget.SettingsLayoutModule.GgFrame.1";
         anchors.fill: parent
@@ -29,6 +30,7 @@ Item {
     }
 
     Column {
+        id: body
         anchors.fill: parent
         anchors.leftMargin: 14
         anchors.rightMargin: 14
@@ -37,6 +39,8 @@ Item {
         spacing: 7
 
         GGText { colorKey: "ui.SettingsLayoutModule.1";
+            width: root.narrow ? parent.width : implicitWidth
+            wrapMode: root.narrow ? Text.Wrap : Text.NoWrap
             text: "Chat width · "
                 + Math.round(root.chatWidthRatio * 100)
                 + "%"
@@ -60,6 +64,8 @@ Item {
         }
 
         GGText { colorKey: "ui.SettingsLayoutModule.2";
+            width: root.narrow ? parent.width : implicitWidth
+            wrapMode: root.narrow ? Text.Wrap : Text.NoWrap
             text: "Telemetry width · "
                 + String(root.telemetryWidth)
                 + " px"
@@ -83,6 +89,8 @@ Item {
         }
 
         GGText { colorKey: "ui.SettingsLayoutModule.3";
+            width: root.narrow ? parent.width : implicitWidth
+            wrapMode: root.narrow ? Text.Wrap : Text.NoWrap
             text: "Media / Utilities height · "
                 + String(root.utilityHeight)
                 + " px"
@@ -107,9 +115,11 @@ Item {
 
         GgSwitch { property string uiColorScope: "ui.widget.SettingsLayoutModule.GgSwitch.5";
             id: desktopShellSwitch
+            width: root.narrow ? parent.width : implicitWidth
+            wrapText: root.narrow
             text: "Interactive desktop"
             checked: root.desktopShell
-            onToggled: root.desktopShellChangedByUser(desktopShellSwitch.checked)
+            onToggled: function(checked) { root.desktopShellChangedByUser(checked) }
         }
 
         GGText { colorKey: "ui.SettingsLayoutModule.4";

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick3D
 import QtQuick3D.AssetUtils
 
@@ -15,6 +16,19 @@ Item {
     readonly property string characterSource: String(characterAsset.source || "")
     property int socketRevision: 0
     property real avatarYaw: 0
+    readonly property string optionalMaterialNotice: {
+        var rows=preview.renderedEquipment || []
+        for(var i=0;i<rows.length;i++) {
+            var visual=rows[i].visual || {}
+            if(!visual.base_color_map)continue
+            if(!preview.game || !preview.game.surfaceHost
+                    || typeof preview.game.surfaceHost.gameEngineEmblemTexture!=="function"
+                    || !preview.game.surfaceHost.gameEngineEmblemTexture(String(visual.base_color_map),preview))
+                return "Valfritt material saknas för "+String(rows[i].name || rows[i].definition_id || "föremålet")+". Basmaterial används."
+        }
+        return ""
+    }
+
 
     function updateEquipment() {
         var signature=JSON.stringify(equipment || [])
@@ -173,7 +187,7 @@ Item {
                                 * (worn.itemGeometry ? 1 : 0.01)
                         )
                         materials: PrincipledMaterial {
-                            baseColorMap: worn.visual.base_color_map ? tabardTexture : null
+                            baseColorMap: worn.visual.base_color_map && tabardTexture.textureData ? tabardTexture : null
                             baseColor: String(worn.visual.base_color
                                 || worn.modelData.rarity_color || "#d6d6d6")
                             roughness: preview.number(worn.visual.roughness, 0.42)
@@ -216,6 +230,10 @@ Item {
     MouseArea {
         anchors.fill: parent
         cursorShape: Qt.SizeHorCursor
+        hoverEnabled: true
+        ToolTip.visible: containsMouse && preview.optionalMaterialNotice.length>0
+        ToolTip.text: preview.optionalMaterialNotice
+        ToolTip.delay: 500
         property real lastX: 0
         onPressed: function(mouse) { lastX = mouse.x }
         onPositionChanged: function(mouse) {

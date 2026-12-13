@@ -30,7 +30,7 @@ MAX_REQUEST_BYTES = 1024 * 1024
 MAX_REPLY_BYTES = 1024 * 1024
 MAX_PENDING = 64
 DRAIN_BATCH = 8
-_ACTIONS = frozenset({'submit', 'status', 'result', 'jobs', 'detail', 'pause', 'resume', 'cancel'})
+_ACTIONS = frozenset({'fork_checkpoint', 'fork', 'submit', 'status', 'result', 'jobs', 'detail', 'dependencies', 'pause', 'resume', 'cancel', 'events', 'recover', 'decision_prepare', 'decision_observe','outcomes','record_outcome','revise_plan'})
 _BINDING = ('task_id', 'target_object_id', 'target_source_revision', 'grant_sha256')
 _ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$')
 _SHA = re.compile(r'^[a-f0-9]{64}$')
@@ -47,6 +47,19 @@ class FlowOperatorError(ValueError):
 
 def _error(reason, **details):
     return dict(status='ERROR', reason=reason, **details)
+
+
+# These commands address an existing public run, unlike creation or fork.
+_INTERRUPT_RUN_ACTIONS = frozenset({'status', 'result', 'jobs', 'detail',
+    'dependencies', 'pause', 'resume', 'cancel', 'events', 'recover', 'wait', 'export-events', 'decision-prepare', 'decision-observe','outcomes','record_outcome','revise_plan','review-outcome','revise-plan'})
+
+
+def _interrupted(run_id=None):
+    value = _error('FLOW_CLIENT_INTERRUPTED', completion_uncertain=True,
+                   additional_cancel_requested=False)
+    if isinstance(run_id, str) and _ID.fullmatch(run_id):
+        value['run_id'] = run_id
+    return value
 
 
 def _json(value):
@@ -160,7 +173,7 @@ def _payload(action, payload):
         raise FlowOperatorError('FLOW_REQUEST_TOO_LARGE')
     allowed = {'run_id', 'request_id'}
     if action == 'submit':
-        allowed = {'request', 'jobs', 'budget', 'context', 'request_id'}
+        allowed = {'request', 'jobs', 'budget', 'context', 'request_id', 'work_report','outcome_contract'}
         if not isinstance(payload.get('request'), str) or not payload['request'].strip() or len(payload['request']) > 64000:
             raise FlowOperatorError('FLOW_REQUEST_INVALID')
         if 'jobs' in payload and not isinstance(payload['jobs'], list):
@@ -173,13 +186,65 @@ def _payload(action, payload):
     else:
         if not isinstance(payload.get('run_id'), str) or not _ID.fullmatch(payload['run_id']):
             raise FlowOperatorError('FLOW_EXACT_RUN_REQUIRED')
-        if action == 'jobs':
-            allowed |= {'after', 'limit', 'state'}
+        if action == 'fork':
+            allowed.add('checkpoint')
+            if not isinstance(payload.get('checkpoint'), str) or not _SHA.fullmatch(payload['checkpoint']):
+                raise FlowOperatorError('FLOW_FORK_CHECKPOINT_CHANGED')
+        if action in ('record_outcome','revise_plan'):
+            allowed.add('expected_revision')
+            if not isinstance(payload.get('expected_revision'),str) or not _SHA.fullmatch(payload['expected_revision']):raise FlowOperatorError('FLOW_TASK_REVISION_CHANGED')
+            if action=='record_outcome':
+                allowed|={'outcome','goal_assessment','remaining_goal','requirement_id','interaction_error','note','evidence_jobs'}
+                from backend.flow_outcomes import validate_review
+                validate_review({k:v for k,v in payload.items() if k not in ('run_id','request_id')})
+            else:
+                allowed.add('plan')
+                if not isinstance(payload.get('plan'),dict):raise FlowOperatorError('FLOW_PLAN_INVALID')
+        if action=='outcomes':
+            allowed|={'record','record_id','offset','record_revision'}
+            if set(payload)-{'run_id','request_id'}:
+                from backend.flow_outcomes import validate_read
+                validate_read(payload)
+        if action in ('pause','cancel') and 'decision_file' in payload:
+            allowed.add('decision_file')
+            if not isinstance(payload['decision_file'],str) or not 1<=len(payload['decision_file'])<=4096:
+                raise FlowOperatorError('FLOW_DECISION_FILE_INVALID')
+        if action=='decision_prepare':
+            allowed.add('control_action')
+            if payload.get('control_action') not in ('pause','cancel'):
+                raise FlowOperatorError('FLOW_DECISION_ACTION_INVALID')
+        if action=='decision_observe':
+            allowed.add('decision_id')
+            if not isinstance(payload.get('decision_id'),str) or not _SHA.fullmatch(payload['decision_id']):
+                raise FlowOperatorError('FLOW_DECISION_ID_INVALID')
+        if action == 'recover':
+            allowed |= {'view', 'job_id', 'after', 'limit', 'blocking'}
+            if payload.get('view') == 'events': allowed.add('through')
+            if ('through' in payload and (type(payload['through']) is not int or not 0 <= payload['through'] < 2**63)
+                    or type(payload.get('after', 0)) is int and payload.get('after', 0) >= 2**63):
+                raise FlowOperatorError('FLOW_PAGE_INVALID')
+            if payload.get('view', 'snapshot') not in ('snapshot', 'jobs', 'detail', 'dependencies', 'events'):
+                raise FlowOperatorError('FLOW_READ_VIEW_INVALID')
+            if ('after' in payload and (type(payload['after']) is not int or payload['after'] < 0)
+                    or 'limit' in payload and (type(payload['limit']) is not int or not 1 <= payload['limit'] <= 200)
+                    or 'blocking' in payload and type(payload['blocking']) is not bool):
+                raise FlowOperatorError('FLOW_PAGE_INVALID')
+            if ('job_id' in payload and (not isinstance(payload['job_id'], str) or not _ID.fullmatch(payload['job_id']))
+                    or payload.get('view') in ('detail', 'dependencies') and not payload.get('job_id')):
+                raise FlowOperatorError('FLOW_EXACT_JOB_REQUIRED')
+        if action in ('jobs', 'dependencies', 'events'):
+            allowed |= {'after', 'limit', 'state'} if action == 'jobs' else {'after', 'limit', 'blocking'} if action == 'dependencies' else {'after', 'limit', 'job_id', 'through'}
+            if action == 'events' and 'job_id' in payload and (not isinstance(payload['job_id'], str) or not _ID.fullmatch(payload['job_id'])):
+                raise FlowOperatorError('FLOW_EXACT_JOB_REQUIRED')
+            if action == 'events' and ('through' in payload and (type(payload['through']) is not int or not 0 <= payload['through'] < 2**63) or type(payload.get('after',0)) is int and payload.get('after',0) >= 2**63):
+                raise FlowOperatorError('FLOW_PAGE_INVALID')
+            if action == 'dependencies' and 'blocking' in payload and type(payload['blocking']) is not bool:
+                raise FlowOperatorError('FLOW_PAGE_INVALID')
             if ('limit' in payload and (type(payload['limit']) is not int or not 1 <= payload['limit'] <= 200)) or ('after' in payload and (type(payload['after']) is not int or payload['after'] < 0)):
                 raise FlowOperatorError('FLOW_PAGE_INVALID')
             if 'state' in payload and payload['state'] not in ('', 'READY', 'WAITING', 'RUNNING', 'COMPLETED', 'FAILED', 'BLOCKED', 'CANCELLED'):
                 raise FlowOperatorError('FLOW_PAGE_INVALID')
-        if action == 'detail':
+        if action in ('detail', 'dependencies'):
             allowed.add('job_id')
             if not isinstance(payload.get('job_id'), str) or not _ID.fullmatch(payload['job_id']):
                 raise FlowOperatorError('FLOW_EXACT_JOB_REQUIRED')
@@ -343,10 +408,18 @@ class FlowOperatorServer:
 def command(action, payload, timeout_s=15, expected=None):
     """Call the current UI endpoint. No endpoint means no worker fallback."""
     db, key, created = None, None, False
+    interrupted_run_id = None
+    client_interrupted = False
     try:
         timeout_s = _timeout(timeout_s)
         payload = _payload(action, payload)
-        expected = _expected(expected)
+        if action in _INTERRUPT_RUN_ACTIONS:
+            interrupted_run_id = payload['run_id']
+        if action in ('recover', 'fork_checkpoint', 'fork','outcomes','record_outcome','revise_plan'):
+            if expected is not None:
+                raise FlowOperatorError('FLOW_READ_EFFECT_BINDING_NOT_ACCEPTED')
+        else:
+            expected = _expected(expected)
         endpoint, client = os.environ.get('GG_FLOW_ENDPOINT', ''), os.environ.get('GG_FLOW_CLIENT', '')
         if not endpoint or not client:
             raise FlowOperatorError('FLOW_ENDPOINT_UNAVAILABLE')
@@ -388,6 +461,13 @@ def command(action, payload, timeout_s=15, expected=None):
                      time.time(), expires, 'PENDING'))
                 created = True
             db.execute('COMMIT')
+        except (KeyboardInterrupt, EOFError):
+            if db.in_transaction:
+                try:
+                    db.execute('ROLLBACK')
+                except (sqlite3.Error, OSError):
+                    pass  # Cleanup cannot replace the primary interruption.
+            raise
         except BaseException:
             db.execute('ROLLBACK')
             raise
@@ -412,11 +492,23 @@ def command(action, payload, timeout_s=15, expected=None):
                 db.execute("UPDATE commands SET state='DONE',payload='',expected='',response=? WHERE id=? AND state='PENDING'",
                            (_json(value), key))
             db.execute('COMMIT')
+        except (KeyboardInterrupt, EOFError):
+            if db.in_transaction:
+                try:
+                    db.execute('ROLLBACK')
+                except (sqlite3.Error, OSError):
+                    pass  # Cleanup cannot replace the primary interruption.
+            raise
         except BaseException:
             db.execute('ROLLBACK')
             raise
         return _runtime_diagnostics(_public(value,
             [client, descriptor['session'], str(root), *(expected or {}).values()]))
+    except (KeyboardInterrupt, EOFError):
+        # Observation stops; preserve committed PENDING/CLAIMED work and
+        # its eventual native receipt. Never cancel, retry or recapture.
+        client_interrupted = True
+        return _interrupted(interrupted_run_id)
     except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError) as exc:
         reason = str(exc) if isinstance(exc, FlowOperatorError) else 'FLOW_TRANSPORT_FAILED'
         value = _error(reason)
@@ -432,7 +524,13 @@ def command(action, payload, timeout_s=15, expected=None):
         return value
     finally:
         if db is not None:
-            db.close()
+            if client_interrupted:
+                try:
+                    db.close()
+                except (sqlite3.Error, OSError, KeyboardInterrupt, EOFError):
+                    pass  # Preserve the primary client-interruption receipt.
+            else:
+                db.close()
 
 
 def wait(run_id, timeout_s=30, expected=None):
@@ -451,6 +549,8 @@ def wait(run_id, timeout_s=30, expected=None):
                 return latest
             time.sleep(min(.2, max(0, deadline - time.monotonic())))
         return dict(status='WAIT_TIMEOUT', observation=latest)
+    except (KeyboardInterrupt, EOFError):
+        return _interrupted(run_id)
     except FlowOperatorError as exc:
         return _error(str(exc))
 
@@ -461,6 +561,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def main(argv=None):
+    interrupted_run_id = None
     try:
         parser = _Parser(prog='gg-flow', description='Use the current GG chat’s FLOW service without opening another conversation.')
         parser.add_argument('--timeout', type=float, default=15)
@@ -471,6 +572,13 @@ def main(argv=None):
         for action in ('status', 'result', 'pause', 'resume', 'cancel', 'wait'):
             p = sub.add_parser(action)
             p.add_argument('run_id')
+            if action in ('pause','cancel'):
+                p.add_argument('--decision')
+                p.add_argument('--observation-output')
+        prepare=sub.add_parser('decision-prepare',help='Save a bound pause/stop decision without applying it')
+        prepare.add_argument('run_id');prepare.add_argument('control_action',choices=('pause','cancel'));prepare.add_argument('destination')
+        observe=sub.add_parser('decision-observe',help='Save actual status and partial outcomes without applying a decision')
+        observe.add_argument('run_id');observe.add_argument('decision');observe.add_argument('destination')
         jobs = sub.add_parser('jobs')
         jobs.add_argument('run_id')
         jobs.add_argument('--after', type=int, default=0)
@@ -479,7 +587,48 @@ def main(argv=None):
         detail = sub.add_parser('detail')
         detail.add_argument('run_id')
         detail.add_argument('job_id')
+        dependencies = sub.add_parser('dependencies')
+        dependencies.add_argument('run_id')
+        dependencies.add_argument('job_id')
+        dependencies.add_argument('--after', type=int, default=0)
+        dependencies.add_argument('--limit', type=int, default=24)
+        dependencies.add_argument('--blocking', action='store_true')
+        events = sub.add_parser('events')
+        events.add_argument('run_id')
+        events.add_argument('--job-id', default='')
+        events.add_argument('--after', type=int, default=0)
+        events.add_argument('--limit', type=int, default=24)
+        events.add_argument('--through', type=int)
+        recover = sub.add_parser('recover')
+        recover.add_argument('run_id')
+        recover.add_argument('--view', choices=('snapshot','jobs','detail','dependencies','events'), default='snapshot')
+        recover.add_argument('--job-id')
+        recover.add_argument('--after', type=int, default=0)
+        recover.add_argument('--limit', type=int, default=50)
+        recover.add_argument('--blocking', action='store_true')
+        recover.add_argument('--through', type=int)
+        export = sub.add_parser('export-events')
+        export.add_argument('run_id')
+        export.add_argument('destination')
+        export.add_argument('--job-id', default='')
+        export.add_argument('--after', type=int, default=0)
+        export.add_argument('--max-bytes', type=int, default=16*1024*1024)
+        export.add_argument('--recovered', action='store_true')
+        fork = sub.add_parser('fork')
+        fork.add_argument('run_id')
+        fork.add_argument('--request-id')
+        for action in ('outcomes','review-outcome','revise-plan'):
+            data=sub.add_parser(action,help='Read outcomes or save declared review/unapproved revision; JSON on stdin, no execution authority')
+            data.add_argument('run_id')
+            if action=='outcomes':
+                data.add_argument('--record',choices=('task','review','revision','job','review-index','revision-index'))
+                data.add_argument('--record-id',default='')
+                data.add_argument('--offset',type=int,default=0)
+                data.add_argument('--record-revision')
         args = parser.parse_args(argv)
+        if (args.action in _INTERRUPT_RUN_ACTIONS and
+                isinstance(args.run_id, str) and _ID.fullmatch(args.run_id)):
+            interrupted_run_id = args.run_id
         if args.action == 'submit':
             if args.request is None:
                 stream = getattr(sys.stdin, 'buffer', sys.stdin)
@@ -494,19 +643,117 @@ def main(argv=None):
                     raise FlowOperatorError('FLOW_COMMAND_INVALID')
                 payload['request_id'] = args.request_id
             result = command('submit', payload, timeout_s=args.timeout)
+        elif args.action in ('review-outcome','revise-plan'):
+            stream=getattr(sys.stdin,'buffer',sys.stdin);raw=stream.read(MAX_REQUEST_BYTES+1)
+            if len(raw.encode('utf-8') if isinstance(raw,str) else raw)>MAX_REQUEST_BYTES:raise FlowOperatorError('FLOW_REQUEST_TOO_LARGE')
+            data=_decode(raw)
+            if not isinstance(data,dict):raise FlowOperatorError('FLOW_COMMAND_INVALID')
+            snapshot=command('outcomes',{'run_id':args.run_id},timeout_s=args.timeout)
+            if snapshot.get('status')=='ERROR':result=snapshot
+            elif args.action=='review-outcome':
+                data.setdefault('expected_revision',snapshot.get('assessment_revision'))
+                result=command('record_outcome',dict(data,run_id=args.run_id),timeout_s=args.timeout)
+            else:
+                result=command('revise_plan',dict(run_id=args.run_id,expected_revision=snapshot.get('task_revision'),plan=data),timeout_s=args.timeout)
+        elif args.action=='decision-prepare':
+            from backend.flow_decisions import validate,publish
+            prepared=command('decision_prepare',{'run_id':args.run_id,'control_action':args.control_action},timeout_s=args.timeout)
+            if prepared.get('status')=='ERROR':result=prepared
+            else:
+                document=validate(prepared.get('decision_document'))
+                artifact=publish(args.destination,document)
+                result=dict(schema='gg.flow-control-decision-file.v1',status='SAVED_ONLY',file=artifact,
+                    run_id=args.run_id,decision_id=document['decision_id'],new_control=False,action_authority='NONE')
+        elif args.action=='decision-observe':
+            from backend.flow_decisions import read_file,publish
+            source=read_file(args.decision)
+            if source['document']['run_id']!=args.run_id:raise FlowOperatorError('FLOW_DECISION_TARGET_INVALID')
+            observation=command('decision_observe',{'run_id':args.run_id,'decision_id':source['document']['decision_id']},timeout_s=args.timeout)
+            if observation.get('status')=='ERROR':result=observation
+            else:
+                observation['source_decision']=source
+                if observation['decision_status']=='NO_CONTROL_RECORDED':observation['decision_status']='SAVED_ONLY'
+                artifact=publish(args.destination,observation)
+                result=dict(schema='gg.flow-control-decision-file.v1',status='OBSERVATION_SAVED',file=artifact,
+                    decision_status=observation['decision_status'],new_control=False,action_authority='NONE')
+        elif args.action == 'export-events':
+            from backend.flow_history_export import export_history
+            def fetch_history(payload, left):
+                reply = (command('recover', dict(view='events', **payload), timeout_s=min(5, left))
+                    if args.recovered else command('events', payload, timeout_s=min(5, left)))
+                if reply.get('reason') == 'FLOW_CLIENT_INTERRUPTED':
+                    # Preserve interruption across the exporter's ordinary read
+                    # error conversion; its owned temporary file still cleans up.
+                    raise KeyboardInterrupt
+                if not args.recovered:
+                    return reply
+                if (reply.get('schema') != 'gg.flow-read-recovery.v1' or reply.get('read_only') is not True
+                        or reply.get('execution_authority') != 'NONE' or reply.get('control_recovered') is not False
+                        or reply.get('view') != 'events'):
+                    return _error('FLOW_LOG_EXPORT_READ_CONTEXT_INVALID')
+                return reply.get('data')
+            result = export_history(args.run_id, args.destination, fetch_history,
+                job_id=args.job_id, after=args.after, timeout_s=args.timeout,
+                max_bytes=args.max_bytes)
+        elif args.action == 'fork':
+            preview = command('fork_checkpoint', {'run_id':args.run_id}, timeout_s=args.timeout)
+            if preview.get('status') == 'ERROR':
+                result = preview
+            else:
+                result = command('fork', {'run_id':args.run_id, 'checkpoint':preview['checkpoint'],
+                    'request_id':args.request_id or uuid.uuid4().hex}, timeout_s=args.timeout)
         elif args.action == 'wait':
             result = wait(args.run_id, timeout_s=args.timeout)
         else:
             payload = {'run_id': args.run_id}
+            if args.action=='outcomes' and args.record:
+                payload.update(record=args.record,record_id=args.record_id,offset=args.offset)
+                if args.record_revision:payload['record_revision']=args.record_revision
+            if args.action in ('pause','cancel'):
+                if args.observation_output and not args.decision:raise FlowOperatorError('FLOW_DECISION_FILE_REQUIRED')
+                if args.decision:payload['decision_file']=str(Path(args.decision).absolute())
+            if args.action == 'recover':
+                payload.update(view=args.view, after=args.after, limit=args.limit)
+                if args.job_id: payload['job_id'] = args.job_id
+                if args.through is not None: payload['through'] = args.through
+                if args.view == 'dependencies': payload['blocking'] = args.blocking
             if args.action == 'jobs':
                 payload.update(after=args.after, limit=args.limit, state=args.state)
-            if args.action == 'detail':
+            if args.action in ('detail', 'dependencies'):
                 payload['job_id'] = args.job_id
+            if args.action == 'dependencies':
+                payload.update(after=args.after, limit=args.limit, blocking=args.blocking)
+            if args.action == 'events':
+                payload.update(after=args.after, limit=args.limit)
+                if args.job_id:
+                    payload['job_id'] = args.job_id
+                if args.through is not None:
+                    payload['through'] = args.through
             result = command(args.action, payload, timeout_s=args.timeout)
+            if args.action in ('pause','cancel') and args.observation_output and result.get('status')!='ERROR':
+                from backend.flow_decisions import publish
+                delivery=result.get('decision_delivery')
+                if not isinstance(delivery,dict):raise FlowOperatorError('FLOW_DECISION_RESULT_INVALID')
+                decision_id=delivery['decision_record']['document']['decision_id']
+                observation=command('decision_observe',{'run_id':args.run_id,'decision_id':decision_id},timeout_s=args.timeout)
+                try:
+                    if observation.get('status')=='ERROR':raise ValueError('FLOW_DECISION_OBSERVATION_UNAVAILABLE')
+                    artifact=publish(args.observation_output,observation)
+                    result=dict(schema='gg.flow-control-decision-apply.v1',status='OBSERVATION_SAVED',
+                        decision_delivery=delivery,observation_file=artifact,
+                        steps=dict(control=delivery['status'],observation='SAVED'),automatic_replay=False)
+                except (OSError,ValueError,TypeError):
+                    result=dict(schema='gg.flow-control-decision-apply.v1',status='PARTIAL',
+                        decision_delivery=delivery,steps=dict(control=delivery['status'],observation='FAILED_OR_UNCONFIRMED'),
+                        next_action='OBSERVE_DECISION_WITHOUT_REAPPLYING_CONTROL',automatic_replay=False)
+    except (KeyboardInterrupt, EOFError):
+        result = _interrupted(interrupted_run_id)
     except (OSError, ValueError, TypeError) as exc:
         result = _error(str(exc) if isinstance(exc, FlowOperatorError) else 'FLOW_ARGUMENTS_INVALID')
     sys.stdout.write(json.dumps(result, ensure_ascii=False, separators=(',', ':')) + '\n')
-    return 2 if result.get('status') == 'ERROR' else 0
+    if result.get('reason') == 'FLOW_CLIENT_INTERRUPTED':
+        return 130
+    return 2 if result.get('status') in ('ERROR','PARTIAL') else 0
 
 
 if __name__ == '__main__':

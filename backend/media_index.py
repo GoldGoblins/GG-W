@@ -27,6 +27,7 @@ SUMMARY_FIELDS = frozenset({
     "category", "language", "provider", "source_label", "country", "artist", "album",
     "season", "episode", "episode_count", "collection_key", "archive_id", "series_id",
     "system", "system_label", "media", "is_live", "stream", "play", "player",
+    "source_ref", "license", "local", "local_source_state", "requires_account",
 })
 PAGES = {"live": ("TV", "live"), "movies": ("TV", "movie"), "series": ("TV", "series"),
          "music": ("MUSIC", "music"), "radio": ("RADIO", "music"),
@@ -153,7 +154,8 @@ class MediaIndex:
     def identity_key(row):
         normalized = annotate(row)
         fields = ("kind", "content_type", "title", "series_title", "year", "language", "season", "episode",
-                  "archive_id", "archive_file", "archive_title", "referrer", "user_agent")
+                  "archive_id", "archive_file", "archive_title", "referrer", "user_agent",
+                  "file_revision_sha256", "sidecar_revision_sha256", "local_source_state")
         return hashlib.sha256(json.dumps([normalized.get(key) or "" for key in fields],
                                          ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
@@ -294,7 +296,8 @@ class MediaIndex:
             ["items." + field + "=excluded." + field for field in
              ("kind", "type", "title", "language", "season", "episode")] +
             ["json_extract(items.payload,'$." + field + "') IS json_extract(excluded.payload,'$." + field + "')"
-             for field in ("series_title", "year", "archive_id", "archive_file", "archive_title", "referrer", "user_agent")])
+             for field in ("series_title", "year", "archive_id", "archive_file", "archive_title", "referrer", "user_agent",
+                           "file_revision_sha256", "sidecar_revision_sha256", "local_source_state")])
         proof_matches = ("items.source_key=excluded.source_key AND " + identity_matches
             + " AND NOT (excluded.kind='MUSIC' AND items.status IN ('failed','error') "
               "AND json_extract(excluded.payload,'$.local')=1 "

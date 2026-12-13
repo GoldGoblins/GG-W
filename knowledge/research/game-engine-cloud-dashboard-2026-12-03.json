@@ -1,0 +1,93 @@
+{
+  "schema": "gg.game-engine.cloud-dashboard.receipt.v1",
+  "date": "2026-12-03",
+  "patch": 46,
+  "purpose": "Compact flat GAME ENGINE dashboard, persistent visible 3D view, semantic theme colors and real bounded telemetry.",
+  "source_sha256": {
+    "qml/components/engine/RelationCloud.html": "0f1f7af9db0cc9aa7fa144f0ad676cce3d86f10704445bf5a0289485bea1570d",
+    "qml/components/engine/RelationCloud.css": "890e52933faffd0e7e045d8a5fc5afb736c8341c1f79e58227dec9543a6818d3",
+    "qml/components/engine/RelationCloudDashboard.js": "53b3a18e0b6487489badd3d7b2a09b7378e0ed399bbffcaa955bebc52bb92d3c",
+    "qml/components/engine/RelationCloud.js": "d7cefa0f1e3e5f56f6e7efd436e60a90e541bc196391a2d5d82eadbe1895f3ff",
+    "qml/components/engine/RelationCloudWorkbench.js": "1c82ae3c146c383882a4907c5c80d0365de1c0655656034c439b97956ec4d2b5",
+    "qml/components/GameEngineCloudLab.qml": "83ae0730edb91ef053332301acf328174d55184e1236e30754adac8c551487e8",
+    "qml/components/GameEngineLogicLab.qml": "9f1637ef1f5d21c3eca30f3ba12d0dbdd6ab088305b0fa6a7ad7138813deb971",
+    "qml/components/GameEngineWorkspace.qml": "fd84c895430de6f8939e8819bbc5b360ec6db54ff302522ded36010585e50ae3",
+    "qml/components/WorkspaceSurface.qml": "6135d7cda6c50a32068dd3dac89569e40279b08cc8f7c3dab56f9ed64256004c",
+    "packaging/source-base.json": "c261b4f2fc49d914d57a5127bde0da8115fad379f3381091bd31f62797af2cf5",
+    "tests/test_game_engine_cloud_dashboard.py": "fd8da7a3513bf355a69158d5f72e3413f205edb5494b2174b1ace2b92ab94b8a",
+    "tests/test_game_engine_cloud_ui.py": "1d1e55a5416bc6189eaa843591dab8ef9e56218f2ff41afbd905ddc1ffdb1af6",
+    "tests/test_game_engine_workspace.py": "6b5460b199ee70e547864f0f4533b6b687f867173cba8a295a483d1beaa2a0bc"
+  },
+  "reproduce": ".venv-windows/Scripts/python.exe -B -m unittest tests.test_game_engine_cloud_math tests.test_game_engine_cloud_merkle tests.test_game_engine_cloud_data tests.test_game_engine_cloud_bench tests.test_game_engine_cloud_archive tests.test_game_engine_cloud_store tests.test_game_engine_cloud_archive_store tests.test_game_engine_cloud_dashboard tests.test_game_engine_cloud_ui tests.test_game_engine_logic_lab tests.test_game_engine_workspace tests.test_deferred_surface tests.test_game_engine_relations tests.test_game_engine_relations_lab tests.test_app_patch",
+  "validation": {
+    "targetedTests": 98,
+    "result": "PASS",
+    "skips": 0,
+    "suiteSeconds": 31.481,
+    "telemetryUnitTests": 6,
+    "qtWebEngineScenarios": 4,
+    "workspaceChecks": 7,
+    "actualInteractions": [
+      "visible mouse navigation across four tool tabs without hiding 3D",
+      "UTF8/binary payload write/read, corruption rejection, forward/inverse root restoration",
+      "compact archive save and fresh-view restoration through local WebChannel",
+      "default target60Hz, selectable30/60/120, actual rendered-frame and script-duration samples",
+      "operation graph empty until real completed work; measured operation appears after action",
+      "hidden pane stops renderer and sampling timer; resumed chart breaks across hidden interval",
+      "dynamic palette changes propagate to CSS and Three.js materials",
+      "missing lab URL supplies a working Back action",
+      "full viewport bounds and narrow scrolled-tool controls preserve visible 3D"
+    ],
+    "visualQa": {
+      "renderer": "Installed headless Chrome with SwiftShader; local HTML only, not hardware GPU speed evidence.",
+      "desktop": [
+        [
+          960,
+          600
+        ],
+        [
+          960,
+          460
+        ]
+      ],
+      "narrow": [
+        [
+          760,
+          600
+        ],
+        [
+          360,
+          800
+        ]
+      ],
+      "checked": "Actual inspected images: scene, tabs, live charts, data/program/storage tools; narrow tool panels scrolled to their lower controls.",
+      "result": "No horizontal/document scroll, stage remains visible, no blocking visual issue."
+    },
+    "mainAfterNormalRestart": "PENDING"
+  },
+  "timingScopes": {
+    "displayTargetHz": 60,
+    "sampleWindowMs": 1000,
+    "frameRate": "Actual rendered frames / elapsed sample-window seconds. Paused idle renders are zero after unchanged windows.",
+    "frameMs": "Mean elapsed JS/model-update/WebGL-submission time for actually rendered frames; excludes GPU completion timing and whole-app/system usage.",
+    "workMs": "Explicit completed synchronous operation elapsed time or labelled benchmark median. Archive/storage async latency is not presented as CPU work.",
+    "noAutomaticWork": "No benchmark, write, readback, hash or save starts to populate graphs."
+  },
+  "bounds": {
+    "frameHistoryWindows": 60,
+    "workHistoryEvents": 32,
+    "hiddenSampler": "Stopped",
+    "unload": "Timers/listeners disposed"
+  },
+  "uiStructure": "Application frame -> compact lab navigation -> edge-to-edge dashboard. No nested workspace/lab/WebEngine borders or inset margins.",
+  "resolvedReviewFindings": [
+    "Loader failure retains navigation recovery",
+    "Narrow panels scroll internally while complete scene remains in viewport"
+  ],
+  "artifacts": {
+    "ownedScratchCleaned": true,
+    "visualQaBytesReclaimed": 101105067,
+    "retained": "Only this compact verification record; no browser profiles, screenshots or raw stdout retained."
+  },
+  "historicalStatus": "Patch 046 dashboard verification. Layout/telemetry behavior remains regression-tested, but some controller/bridge sources have since changed for GPU work. Original temporary profiles/screenshots were removed; full original execution is not retained."
+}

@@ -99,7 +99,7 @@ def _evidence(text: str) -> dict[str, Any]:
 
 def _memory(text: str) -> dict[str, Any]:
     try:
-        from backend.long_memory import density, recall
+        from backend.long_memory import density, recall, describe_hit
 
         hits = recall(text, limit=3)
         fill = density()
@@ -107,9 +107,9 @@ def _memory(text: str) -> dict[str, Any]:
         hits = []
         fill = 0.0
     statements = [
-        str(item.get("statement") or "")
+        describe_hit(item)
         for item in hits
-        if str(item.get("statement") or "").strip()
+        if str(item.get("statement") or "").strip() or item.get("state_status") == "STATE?"
     ][:3]
     return {
         "id": "MEMORY",
@@ -117,6 +117,8 @@ def _memory(text: str) -> dict[str, Any]:
         "count": len(statements),
         "density": fill,
         "retrieval": "LASER_IDENTITY",
+        "model_scope": "BOUNDED_LEXICAL_MATCHING",
+        "uncertainty": "NO_LEXICAL_HIT_NOT_PROOF_OF_NO_MEMORY" if not statements else "SOURCE_ORIGIN_DECLARED_STATE_EXPLICIT_ONLY",
     }
 
 
@@ -413,7 +415,8 @@ def render(board: dict[str, Any], *, compact: bool = False) -> str:
         "MEMORY hits="
         + str(memory.get("count") or 0)
         + " density="
-        + str(memory.get("density") or 0),
+        + str(memory.get("density") or 0)
+        + " uncertainty=" + str(memory.get("uncertainty") or "UNASSESSED"),
         "EVIDENCE profiles=" + profiles,
         "CRITIC " + flags,
         "BUILDER " + str(builder.get("mode") or "TALK") + ((" · " + moves) if moves else ""),

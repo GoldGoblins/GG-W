@@ -385,11 +385,14 @@ def qt_probe():
 
     class Bridge(QObject):
         siteImportProgress = Signal(str, int, int, str)
+        siteFilesReady = Signal(str)
+        _site_file_listing = ChatSurfaceHost._site_file_listing
         nativeWebViewReady = Property(bool, lambda self: False, constant=True)
         def __init__(self):
             super().__init__()
             self._preview_origin = ''
             self._site_preview_fingerprint = ''
+            self.preferred_calls = 0
         @Slot(str, str, result=str)
         def siteStart(self, kind, source): return ChatSurfaceHost.siteStart(self, kind, source)
         @Slot(str, result=str)
@@ -401,9 +404,13 @@ def qt_probe():
         @Slot(result=bool)
         def stopSitePreview(self): self._preview_origin = ''; return True
         @Slot(result=str)
-        def listSiteFiles(self): return web.list_site_files()
+        def listSiteFiles(self): return ChatSurfaceHost.listSiteFiles(self)
+        @Slot(result=int)
+        def requestSiteFileList(self): return ChatSurfaceHost.requestSiteFileList(self)
         @Slot(result=str)
-        def preferredSiteFile(self): return web.preferred_site_file()
+        def preferredSiteFile(self):
+            self.preferred_calls += 1
+            return web.preferred_site_file()
         @Slot(str, result=str)
         def readSiteFile(self, name): return web.read_site_file(name)
         @Slot(str, result=str)
@@ -491,9 +498,29 @@ Window {
     assert pane.property('siteHealthSummary') == actual_health
     call('assessSitePhpVersion', '8.1.2-1ubuntu2.28')
     assert 'UNKNOWN' in assessment.property('text')
+    # A delayed listing must not replace a draft after leaving SITE.
+    pane.setProperty('hostKind', 'CODE')
+    pane.setProperty('siteRelativePath', '')
+    pane.setProperty('editorDirty', True)
+    before_preferred = bridge.preferred_calls
+    call('applySiteFileList', '[{"path":"index.html","bytes":"10"}]')
+    assert bridge.preferred_calls == before_preferred
+    assert pane.property('editorDirty') is True
+    pane.setProperty('editorDirty', False)
+    call('applySiteFileList', '[{"path":"index.html","bytes":"11"}]')
+    assert bridge.preferred_calls == before_preferred
+    # Old queued results cannot replace a newer requested file listing.
+    pane.setProperty('siteFileListRevision', 999)
+    before_rows = pane.property('siteFileListJson')
+    bridge.siteFilesReady.emit(json.dumps({'revision': 998, 'state': 'READY',
+                                          'files': '[{"path":"stale.php"}]'}))
+    app.processEvents()
+    assert pane.property('siteFileListJson') == before_rows
     faults = [message for message in warnings if any(marker in message for marker in
               ('TypeError:', 'ReferenceError:', 'Cannot assign', 'Unable to assign', 'Binding loop', 'is not a type'))]
     assert not faults, faults
+    if getattr(bridge, '_site_listing', None) is not None:
+        bridge._site_listing.close()
     timer.stop(); window.close()
     from shiboken6 import delete
     delete(engine)
