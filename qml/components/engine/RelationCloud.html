@@ -10,10 +10,11 @@
   <script src="RelationCloud.js" defer></script>
 </head>
 <body>
-  <main class="dashboard">
+  <main class="dashboard" id="cloud-view">
+    <div class="scene-controls">
     <header class="header">
       <div class="heading"><h1>OMNI · GEOMETRISK MODELL</h1><span class="scope">ETT TILLSTÅND · FORTSATT INLÄRNING</span></div>
-      <div class="header-status"><span id="telemetry-state">LOKALT</span><span class="pill" id="activity">PAUSAD</span></div>
+      <div class="header-status"><span class="pill" id="activity">PAUSAD</span></div>
     </header>
 
     <div class="computer-bar" aria-label="Relationsdatorns arbete">
@@ -47,26 +48,29 @@
       </div>
     </div>
 
+      <button type="button" id="scene-focus" aria-pressed="false" title="Dölj paneler och mätare. Esc visar dem igen.">FOKUS</button>
+    </div>
+
     <section class="metric-grid" id="model-metrics" aria-label="Virtuell modell och fysisk kostnad">
       <article class="metric"><div><small id="metric-symbol-label">SYMBOLER</small><span class="value" id="payload">—</span></div><small id="per-point">—</small></article>
       <article class="metric virtual-capacity" id="virtual-memory-card" hidden title="Den behållna modellens kodade ordkapacitet i befintlig punktpool. Detta är inte fysiskt RAM eller mängden inlärd kunskap. Provbilder räknas inte som behållen tillväxt."><div><small>VIRTUELLT MINNE</small><span class="value" id="virtual-memory-value">—</span></div><small id="virtual-memory-scope">Behållet / ordpool</small><div class="capacity-meter" id="virtual-memory-meter" role="meter" aria-label="Behållen kodad ordkapacitet" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span data-memory-part="weights"></span><span data-memory-part="work"></span><span data-memory-part="control"></span><span data-memory-part="free"></span></div></article>
       <article class="metric" id="virtual-work-card" hidden title="Faktiska SGD-steg i slutförda prov delat med deras uppmätta förflutna kärntid, inklusive validering och väntan. Ingen jämförelse mot en annan processor."><div><small>VIRTUELLT ARBETE</small><span class="value" id="virtual-work-value">—</span></div><small id="virtual-work-scope">Faktiska steg/s · ännu inga slutförda prov</small></article>
       <article class="metric" title="Storleken på räknade arrayer. Hela processens RAM, tillfälliga objekt och runtime mäts inte här."><div><small>ARRAYER · RAM</small><span class="value" id="resident">—</span></div><small id="state-scope">Arrayer inkl. facit och referenser</small></article>
       <article class="metric"><div><small id="metric-packed-label">PACKAD DATA</small><span class="value" id="packed">—</span></div><small id="packed-scope">Samma fas- och hastighetssymboler</small></article>
-      <article class="metric"><div><small>RENDER · CPU-RAM</small><span class="value" id="render-bytes">—</span></div><small>Grafikbuffertar, före GPU-kopior</small></article>
+      <article class="metric" title="Räknade modell- och arbetsarrayer i den aktiva vyn plus relationsmolnets grafikbuffertar i RAM. Övriga GG, körtidsmiljö, tillfälliga kopior och VRAM ingår inte."><div><small>LOGIKLABB · RAM</small><span class="value" id="lab-ram">—</span></div><small>Varav grafikbuffertar · <span id="render-bytes">—</span></small></article>
     </section>
 
     <section class="workspace" aria-label="Moln och verktyg">
       <div class="stage" id="stage">
         <canvas id="scene" tabindex="0" aria-label="3D-moln. Dra för att rotera, rulla för att zooma, klicka på en punkt för att redigera."></canvas>
-        <div class="stage-top"><strong id="scene-label">Laddar lokalt…</strong><div class="legend"><span>punkter</span><span>referens</span><span>vald relation</span></div><small id="pair-count"></small><strong id="dynamics-observation" hidden></strong><small id="work-motion-note" hidden></small></div>
-        <div class="hint">Dra · rotera &nbsp; Rulla · zooma &nbsp; Klicka · välj punkt</div>
       </div>
+      <div id="scene-frame" aria-hidden="true"></div>
+        <div class="stage-top"><strong id="scene-label">Laddar lokalt…</strong><div class="legend"><span>punkter</span><span>referens</span><span>vald relation</span></div><small id="pair-count"></small><strong id="dynamics-observation" hidden></strong><small id="work-motion-note" hidden></small></div>
 
-      <aside class="tools" aria-label="Datahantering">
+      <aside class="tools" aria-label="Modell och verktyg">
         <nav class="section-tabs" role="tablist" aria-label="Datorns arbetsyta">
           <button type="button" id="section-work" role="tab" data-section="work" aria-selected="true">MODELL</button>
-          <button type="button" id="section-data" role="tab" data-section="data" aria-controls="tool-system-data" aria-selected="false" tabindex="-1">DATA</button>
+          <button type="button" id="section-data" role="tab" data-section="data" aria-controls="tool-system-data" aria-selected="false" tabindex="-1">DATA &amp; ARKIV</button>
           <button type="button" id="section-advanced" role="tab" data-section="advanced" aria-selected="false" tabindex="-1">AVANCERAT</button>
         </nav>
         <nav class="tool-tabs expert-action" id="advanced-tabs" role="tablist" aria-label="Avancerade molnverktyg">
@@ -80,10 +84,9 @@
         </nav>
         <div class="tool-deck">
           <section class="tool-panel system-data-panel" id="tool-system-data" role="tabpanel" aria-labelledby="section-data" hidden>
-            <details class="tool-details" id="data-main-details" open><summary>Innehåll</summary><div class="details-body data-slot" id="data-main-slot"></div></details>
-            <button id="computer-pack">PACKA</button>
-            <details class="tool-details" id="storage-main-details" open><summary>Spara och ladda innehåll</summary><small>Innehållsarkivet sparar datafälten. Tränade modeller sparas i arbetsvyn.</small><div class="details-body data-slot" id="storage-main-slot"></div></details>
-            <details class="tool-details" id="point-main-details"><summary>Vald punkt</summary><div class="details-body data-slot" id="point-main-slot"></div></details>
+            <details class="tool-details" id="data-main-details" open><summary>Molndata · läs och skriv</summary><div class="details-body data-slot" id="data-main-slot"></div><button id="computer-pack">PACKA</button></details>
+            <details class="tool-details" id="storage-main-details" open><summary>Dataarkiv · spara och ladda</summary><small>Innehållsarkivet sparar datafälten. Tränade modeller sparas i arbetsvyn.</small><div class="details-body data-slot" id="storage-main-slot"></div></details>
+            <details class="tool-details" id="point-main-details"><summary>Relationer för vald punkt</summary><div class="details-body data-slot" id="point-main-slot"></div></details>
           </section>
           <section class="tool-panel" id="tool-matrix" data-panel="matrix" role="tabpanel" aria-labelledby="tab-matrix" hidden>
             <div class="section-heading"><h2>IMPLICIT RELATIONSMATRIS</h2><span id="matrix-state">REDO</span></div>
@@ -167,135 +170,7 @@ OBSERVE</textarea></label>
           <section class="tool-panel" id="tool-ai" data-panel="ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
             <label class="expert-action">Neuronnät<select id="ai-kind"><option value="geometric" selected>Geometrisk modell</option><option value="scalable">Tidigare mönsterminne</option><option value="language">Tidigare språkprototyp</option><option value="legacy16">Klassiskt minne · 16 neuroner</option></select></label>
             <section id="geometric-lab" class="details-body geometric-lab" hidden aria-label="Den gemensamma geometriska modellen">
-              <div class="section-heading"><h2>EN GEOMETRISK MODELL</h2><span id="geom-state" role="status" aria-live="polite">FÖRBEREDER</span></div>
-              <div id="geom-summary" class="geometric-facts" aria-label="Modellens mätvärden">
-                <section class="geometric-fact-section"><h3>Modell</h3><dl>
-                  <div class="geometric-fact"><dt title="Modell">Modell</dt><dd id="geom-fact-model">—</dd></div>
-                  <div class="geometric-fact"><dt title="Aktiva parametrar">Aktiva parametrar</dt><dd id="geom-fact-parameters">—</dd></div>
-                  <div class="geometric-fact"><dt title="Primära neuroner">Primära neuroner</dt><dd id="geom-fact-neurons">—</dd></div>
-                  <div class="geometric-fact"><dt title="FFN-enheter i AI-blocken">AI-FFN-enheter</dt><dd id="geom-fact-ai-units">—</dd></div>
-                  <div class="geometric-fact"><dt title="Dimensioner · block · FFN">Dimensioner · block · FFN</dt><dd id="geom-fact-shape">—</dd></div>
-                  <div class="geometric-fact"><dt title="AI-kontext">AI-kontext</dt><dd id="geom-fact-ai-context">—</dd></div>
-                  <div class="geometric-fact"><dt title="Grundnätets kontext">Grundnätets kontext</dt><dd id="geom-fact-base-context">—</dd></div>
-                  <div class="geometric-fact"><dt title="Behållna AI-steg">Behållna AI-steg</dt><dd id="geom-fact-ai-steps">—</dd></div>
-                  <div class="geometric-fact"><dt title="Behållna träningssteg i grundnätet">Grundnät · behållna steg</dt><dd id="geom-fact-base-steps">—</dd></div>
-                  <div class="geometric-fact"><dt title="Geometriska övergångar">Geometriska övergångar</dt><dd id="geom-fact-transitions">—</dd></div>
-                  <div class="geometric-fact"><dt title="Validerade och sparade förbättringar i samma tidsfönster sedan arbetsytan laddades">Gemensamt · förbättringar</dt><dd id="geom-fact-learning-total">0</dd></div>
-                </dl></section>
-                <section class="geometric-fact-section"><h3 id="geom-learning-heading">Lärande</h3><dl>
-                  <div class="geometric-fact"><dt title="Pass">Pass</dt><dd id="geom-fact-passes">—</dd></div>
-                  <div class="geometric-fact"><dt title="Förbättringar">Förbättringar</dt><dd id="geom-fact-improvements">—</dd></div>
-                  <div class="geometric-fact"><dt title="Försöksuppdateringar">Försöksuppdateringar</dt><dd id="geom-fact-attempted-updates">—</dd></div>
-                  <div class="geometric-fact"><dt title="Valideringsfel · före → nu">Valideringsfel · före → nu</dt><dd id="geom-fact-validation">—</dd></div>
-                  <div class="geometric-fact"><dt title="Historiskt kontrollfel">Historiskt kontrollfel</dt><dd id="geom-fact-ai-validation">—</dd></div>
-                  <div class="geometric-fact"><dt title="Bred kunskapskontroll">Bred kunskapskontroll</dt><dd id="geom-fact-ai-retention">—</dd></div>
-                  <div class="geometric-fact"><dt title="Historiskt kunskapsskydd">Historiskt kunskapsskydd</dt><dd id="geom-fact-retention">—</dd></div>
-                  <div class="geometric-fact"><dt title="Senaste lärförsök">Senaste lärförsök</dt><dd id="geom-fact-decision">—</dd></div>
-                  <div class="geometric-fact"><dt title="Kontroll · skyddade områden">Kontroll · skyddade områden</dt><dd id="geom-fact-protected">—</dd></div>
-                  <div class="geometric-fact"><dt title="Träningsexempel">Träningsexempel</dt><dd id="geom-fact-examples">—</dd></div>
-                  <div class="geometric-fact"><dt title="Aktuellt träningsurval">Träningsurval</dt><dd id="geom-fact-curriculum">—</dd></div>
-                  <div class="geometric-fact"><dt title="Nya verifierbara uppgifter · fasta förmågeprov">Nya uppgifter · prov</dt><dd id="geom-fact-discovery">—</dd></div>
-                  <div class="geometric-fact"><dt title="Kontrollfall · bred / historisk">Kontrollfall · bred / historisk</dt><dd id="geom-fact-validation-count">—</dd></div>
-                  <div class="geometric-fact"><dt title="Uppdatering">Uppdatering</dt><dd id="geom-fact-gradient">—</dd></div>
-                </dl></section>
-                <section class="geometric-fact-section"><h3>Områdesfel · kontroll / historiskt</h3><dl>
-                  <div class="geometric-fact"><dt title="Språk">Språk</dt><dd id="geom-fact-domain-language">—</dd></div>
-                  <div class="geometric-fact"><dt title="Aritmetik">Aritmetik</dt><dd id="geom-fact-domain-arithmetic">—</dd></div>
-                  <div class="geometric-fact"><dt title="Logik">Logik</dt><dd id="geom-fact-domain-logic">—</dd></div>
-                  <div class="geometric-fact"><dt title="Geometri">Geometri</dt><dd id="geom-fact-domain-geometry">—</dd></div>
-                  <div class="geometric-fact"><dt title="Vetenskap">Vetenskap</dt><dd id="geom-fact-domain-science">—</dd></div>
-                  <div class="geometric-fact"><dt title="Tillstånd">Tillstånd</dt><dd id="geom-fact-domain-state">—</dd></div>
-                  <div class="geometric-fact"><dt title="Eget material">Eget material</dt><dd id="geom-fact-domain-replay">—</dd></div>
-                </dl></section>
-                <section class="geometric-fact-section"><h3>Tillväxt</h3><dl>
-                  <div class="geometric-fact"><dt title="Prövade parametrar">Prövade parametrar</dt><dd id="geom-fact-growth-proposal">—</dd></div>
-                  <div class="geometric-fact"><dt title="Behållna parametrar">Behållna parametrar</dt><dd id="geom-fact-growth-retained">—</dd></div>
-                  <div class="geometric-fact"><dt title="Senaste tillväxtprov">Senaste tillväxtprov</dt><dd id="geom-fact-growth-status">—</dd></div>
-                  <div class="geometric-fact"><dt title="Kontrollfel / kandidatfel">Kontrollfel / kandidatfel</dt><dd id="geom-fact-growth-loss">—</dd></div>
-                  <div class="geometric-fact"><dt title="Tillväxt · skyddade områden">Tillväxt · skyddade områden</dt><dd id="geom-fact-growth-protected">—</dd></div>
-                  <div class="geometric-fact"><dt title="Tillväxt jämförs med">Tillväxt jämförs med</dt><dd id="geom-fact-growth-competitor">—</dd></div>
-                  <div class="geometric-fact"><dt title="AI-tillväxtprov">AI-tillväxtprov</dt><dd id="geom-fact-ai-growth-attempts">—</dd></div>
-                  <div class="geometric-fact"><dt title="Behållna AI-tillväxter">Behållna AI-tillväxter</dt><dd id="geom-fact-ai-growths">—</dd></div>
-                  <div class="geometric-fact"><dt title="Grundnätets verkliga tillväxtprov">Grundnät · tillväxtprov</dt><dd id="geom-fact-growth-attempts">—</dd></div>
-                  <div class="geometric-fact"><dt title="Grundnätets behållna tillväxter">Grundnät · tillväxter</dt><dd id="geom-fact-growths">—</dd></div>
-                </dl></section>
-                <section class="geometric-fact-section"><h3 id="geom-primary-heading">Grundnätets lärande</h3><dl>
-                  <div class="geometric-fact"><dt title="Slutförda prov i samma maskin">Grundnät · pass</dt><dd id="geom-fact-base-passes">—</dd></div>
-                  <div class="geometric-fact"><dt title="Validerade och sparade förbättringar">Grundnät · förbättringar</dt><dd id="geom-fact-base-improvements">—</dd></div>
-                  <div class="geometric-fact"><dt title="Grundnätets separata valideringsfel, före → nu">Grundnät · kontrollfel</dt><dd id="geom-fact-base-validation">—</dd></div>
-                  <div class="geometric-fact"><dt title="Skydd av grundnätets sex kunskapsområden">Grundnät · kunskapsskydd</dt><dd id="geom-fact-base-retention">—</dd></div>
-                  <div class="geometric-fact"><dt title="Tid för grundnätets senaste verkliga prov">Grundnät · senaste prov</dt><dd id="geom-fact-base-trial">—</dd></div>
-                </dl></section>
-                <section class="geometric-fact-section"><h3>Tider</h3><dl>
-                  <div class="geometric-fact"><dt title="Senaste hela pass">Senaste hela pass</dt><dd id="geom-fact-last-pass">—</dd></div>
-                  <div class="geometric-fact"><dt title="Förberedelse">Förberedelse</dt><dd id="geom-fact-preparation">—</dd></div>
-                  <div class="geometric-fact"><dt title="Arbete / kontroll">Arbete / kontroll</dt><dd id="geom-fact-compute">—</dd></div>
-                  <div class="geometric-fact"><dt title="Sparning / visning">Sparning / visning</dt><dd id="geom-fact-checkpoint">—</dd></div>
-                  <div class="geometric-fact"><dt title="Senaste prov">Senaste prov</dt><dd id="geom-fact-last-trial">—</dd></div>
-                  <div class="geometric-fact"><dt title="Koordinatläsning">Koordinatläsning</dt><dd id="geom-fact-coordinate-read">—</dd></div>
-                  <div class="geometric-fact"><dt title="Koordinatskrivning / kontroll">Koordinatskrivning / kontroll</dt><dd id="geom-fact-coordinate-write">—</dd></div>
-                  <div class="geometric-fact"><dt title="Neuralt arbete">Neuralt arbete</dt><dd id="geom-fact-neural">—</dd></div>
-                  <div class="geometric-fact"><dt title="Validering · ingår i arbete">Validering · ingår i arbete</dt><dd id="geom-fact-validation-time">—</dd></div>
-                </dl></section>
-                <section class="geometric-fact-section"><h3>Minne och geometri</h3><dl>
-                  <div class="geometric-fact"><dt title="Modellens geometri">Modellens geometri</dt><dd id="geom-fact-geometry">—</dd></div>
-                  <div class="geometric-fact"><dt title="Uppskattad buffertbudget, inte processens RAM">Uppskattad buffertbudget</dt><dd id="geom-fact-working-budget">—</dd></div>
-                  <div class="geometric-fact"><dt title="Övningsminne">Övningsminne</dt><dd id="geom-fact-replay">—</dd></div>
-                  <div class="geometric-fact"><dt title="Sparad modellfil">Sparad modellfil</dt><dd id="geom-fact-file">—</dd></div>
-                  <div class="geometric-fact"><dt title="Geometrisk kodning">Geometrisk kodning</dt><dd id="geom-fact-encoding">—</dd></div>
-                  <div class="geometric-fact"><dt title="Bit per axel / punkt">Bit per axel / punkt</dt><dd id="geom-fact-bits">—</dd></div>
-                  <div class="geometric-fact"><dt title="Matrisadressrymd">Matrisadressrymd</dt><dd id="geom-fact-matrix">—</dd></div>
-                  <div class="geometric-fact"><dt title="Klot">Klot</dt><dd id="geom-fact-cloud">—</dd></div>
-                  <div class="geometric-fact"><dt title="Matrisens faktorrang">Matrisens faktorrang</dt><dd id="geom-fact-matrix-rank">—</dd></div>
-                  <div class="geometric-fact"><dt title="Oberoende faktorplatser">Oberoende faktorplatser</dt><dd id="geom-fact-factor-slots">—</dd></div>
-                  <div class="geometric-fact"><dt title="Allokerade sidor">Allokerade sidor</dt><dd id="geom-fact-pages">—</dd></div>
-                  <div class="geometric-fact"><dt title="Packad matrisgeometri">Packad matrisgeometri</dt><dd id="geom-fact-packed">—</dd></div>
-                  <div class="geometric-fact"><dt title="AI-projektionernas rang">AI-projektionernas rang</dt><dd id="geom-fact-ai-rank">—</dd></div>
-                  <div class="geometric-fact"><dt title="Träningsbara faktorvärden">Träningsbara faktorvärden</dt><dd id="geom-fact-trainable-factors">—</dd></div>
-                  <div class="geometric-fact"><dt title="Prövade faktorpar i AI-projektionerna">Prövade faktorpar</dt><dd id="geom-fact-factor-tested">—</dd></div>
-                  <div class="geometric-fact"><dt title="Sparade faktorprov">Sparade faktorprov</dt><dd id="geom-fact-factor-kept">—</dd></div>
-                  <div class="geometric-fact"><dt title="Senast ändrade koefficienter och matrisvärden">Ändrat i senaste prov</dt><dd id="geom-fact-factor-changes">—</dd></div>
-                  <div class="geometric-fact"><dt title="Härledda parametrar">Härledda parametrar</dt><dd id="geom-fact-derived-parameters">—</dd></div>
-                  <div class="geometric-fact"><dt title="Vikter och bias">Vikter och bias</dt><dd id="geom-fact-factor-learning">—</dd></div>
-                  <div class="geometric-fact"><dt title="Primär minnesreserv">Primär minnesreserv</dt><dd id="geom-fact-reserve">—</dd></div>
-                  <div class="geometric-fact"><dt title="Längre sammanhang">Längre sammanhang</dt><dd id="geom-fact-context-reserve">—</dd></div>
-                </dl></section>
-                <section class="geometric-fact-section"><h3>Gästprogram</h3><dl>
-                  <div class="geometric-fact"><dt title="Slutförda instruktioner">Slutförda instruktioner</dt><dd id="geom-fact-instructions">—</dd></div>
-                  <div class="geometric-fact"><dt title="Bildrutor">Bildrutor</dt><dd id="geom-fact-guest-frames">—</dd></div>
-                  <div class="geometric-fact"><dt title="Stopporsak">Stopporsak</dt><dd id="geom-fact-stop-reason">—</dd></div>
-                </dl></section>
-                <small class="geometric-fact-note">Reserverade matrisadresser räknas inte som tränade parametrar.</small>
-              </div>
-              <p id="geom-growth-result" class="vector" aria-live="polite">Tillväxt prövas inom samma modell.</p>
-              <p id="geom-capacity-details" class="vector" title="Fördelning av kodade 16-bitarsord, inte processens RAM."></p>
-              <small id="geom-cost-comparison">Jämförelse mot vanlig implementation: ännu inte uppmätt. Effekt och VRAM mäts inte här.</small>
-              <label for="geom-material">Lär modellen</label>
-              <textarea id="geom-material" rows="4" maxlength="4096" spellcheck="false" placeholder="Lägg till text eller en kodad övning i samma modell." aria-describedby="geom-material-status"></textarea>
-              <button id="geom-add" class="primary">LÄGG TILL</button>
-              <label class="check" title="Ett lokalt lärarsvar per vanligt AI-pass och alla tolv vid riktade faktorprov. Valet gäller från nästa pass."><input type="checkbox" id="geom-qwen4" checked>Träna på 12 Qwen4-svar</label>
-              <label class="check" title="Sex lokala svar per vanligt pass. Vid riktade faktorprov med Qwen4 ryms ett extra svar åt gången. Valet gäller från nästa pass."><input type="checkbox" id="geom-chatgpt" checked>Träna på 102 ChatGPT-svar</label>
-              <p id="geom-material-status" class="vector" role="status" aria-live="polite">Nytt material förs in mellan träningspassen och sparas tillsammans med geometrin.</p>
-              <button id="geom-doom-load">KÖR DOOM I MODELLEN</button>
-              <button id="geom-doom-unload" hidden>STÄNG SPELET · BEHÅLL LÄRANDET</button>
-              <button id="geom-doom-ai" hidden>LÅT SAMMA AI SPELA DOOM</button>
-              <label id="geom-doom-clock-label" for="geom-doom-clock" hidden>Doomhastighet</label>
-              <select id="geom-doom-clock" hidden title="Snabb träning används när AI:n spelar. Manuell styrning växlar tillbaka till vanligt spel."><option value="realtime">Vanligt spel</option><option value="training">Snabb träning</option></select>
-              <output id="geom-doom-ai-status" class="vector" role="status"></output>
-              <small>Öppna eller stäng spelet medan maskinen arbetar. Nytt material tas emot under tiden. STARTA/PAUSA styr hela maskinen; lärda vikter och övningar finns kvar när spelet stängs.</small>
-              <output id="geom-guest-console" class="vector" role="log" aria-label="Gästprogrammets konsol"></output>
-              <details class="tool-details geometric-probe"><summary>Prova modellen</summary><div class="details-body">
-                <label for="geom-probe">Text eller kodad indata</label><input id="geom-probe" maxlength="512" value="hej " spellcheck="false">
-                <button id="geom-predict">PROVA</button>
-                <output id="geom-answer" class="geometric-answer" aria-live="polite">Modellens beräknade svar visas här.</output>
-              </div></details>
-              <details class="tool-details geometric-point-editor"><summary>Punktens XYZ-läge</summary><div class="details-body">
-                <small>Läs en punkt eller flytta den i klotets lokala volym. Giltiga ändringar sparas i samma modell.</small>
-                <div class="row"><label>Punkt<input id="geom-point-id" type="number" min="0" step="1" placeholder="Vald punkt eller 0"></label><button id="geom-point-read">LÄS XYZ</button></div>
-                <div class="row"><label>X<input id="geom-point-x" type="number" min="-1" max="1" step="any" value="0"></label><label>Y<input id="geom-point-y" type="number" min="-1" max="1" step="any" value="0"></label><label>Z<input id="geom-point-z" type="number" min="-1" max="1" step="any" value="0"></label></div>
-                <button id="geom-point-write">SPARA XYZ-LÄGE</button>
-                <p id="geom-point-result" class="vector" role="status" aria-live="polite">XYZ-volym · 12 bit per axel. Reglagen är tillgängliga när modellen är pausad.</p>
-              </div></details>
+              <div class="section-heading"><h2>ÖVERSIKT</h2><span id="geom-state" role="status" aria-live="polite">FÖRBEREDER</span></div>
               <details class="tool-details geometric-program expert-action"><summary>Program i samma modell</summary><div class="details-body">
                 <small>Begränsat RV32I-prov i modellens koordinatminne. Exemplet summerar 1–12, skriver och läser svaret i 1 KiB RAM och stannar vid EBREAK. Högst 4 096 instruktioner per tryck.</small>
                 <label for="geom-program">32-bitars instruktionsord i hex</label>
@@ -303,10 +178,241 @@ OBSERVE</textarea></label>
 00150533 00a1a023 0001a203 00108093
 fe20c8e3 00100073</textarea>
                 <button id="geom-program-run">KÖR PROGRAM I MODELLEN</button>
-                <small>Doom använder samma geometriska maskin och STARTA/PAUSA. Klicka på spelbilden för tangentbordet. Pilar eller WASD: rörelse · Ctrl: skjut · mellanslag: öppna.</small>
                 <output id="geom-program-result" class="vector" role="status" aria-live="polite">Inget program installerat. Ett tryck använder samma modell och sparade övningsminne.</output>
               </div></details>
-              <small>Experimentell modell. Vikter och beräkningstillstånd avläses ur samma nio klots koordinater. CPU:n utför de geometriska uppdateringarna. Tidigare modeller finns kvar under Avancerat.</small>
+              <details class="tool-details expert-action" id="geom-reference">
+                <summary>Extern referens · Llama 3.1 70B</summary>
+                <div class="details-body">
+                  <p>Valfritt separat prov på starttoken och ett valt tokennummer. Välj alla modellens BF16-filer samtidigt för att beräkna nästa token. Cirka 139 GB läses från disk i små delar. Det kan ta flera minuter. Inga vikter följer med eller kopieras in i GG.</p>
+                  <label for="geom-context-token">Tokennummer efter start</label>
+                  <input id="geom-context-token" type="number" min="0" max="128255" step="1" value="42">
+                  <label for="geom-context-weights">Välj lokala safetensors och starta</label>
+                  <input id="geom-context-weights" type="file" accept=".safetensors" multiple>
+                  <button id="geom-context-cancel-reference" hidden>AVBRYT LÄSNING</button>
+                  <output id="geom-context-reference" role="status">Ingen referens körd.</output>
+                </div>
+              </details>
+              <div id="geom-summary" class="geometric-facts details-body">
+                <section id="geom-context" class="details-body" aria-label="Scenchatt och textminne">
+                  <div id="scene-composer">
+                    <div class="context-head"><label for="geom-context-prompt">Scenchatt</label><span id="geom-context-live">PAUSAD</span></div>
+                    <div class="context-chat">
+                      <input id="geom-context-prompt" aria-label="Scenchatt" maxlength="512" placeholder="@strand · @lagun · @ny ö" spellcheck="false" disabled>
+                      <button id="geom-context-resolve" type="button" aria-label="Skicka" title="Skicka (Enter)" disabled>↵</button>
+                    </div>
+                    <div id="geom-context-status" role="status">Tryck STARTA och skriv vad du vill se.</div>
+                  </div>
+                    <button id="geom-context-image" type="button" aria-label="Öppna Aquarius-bilden i en egen ruta" hidden></button>
+                    <div id="geom-context-motion" hidden>
+                      <button id="geom-context-back">BAKÅT</button>
+                      <button id="geom-context-play" type="button" aria-pressed="false">▶ SPELA</button>
+                      <button id="geom-context-forward">FRAMÅT</button>
+                      <button id="geom-context-reset" title="Återställ kameran (R)" aria-label="Återställ kameran">↺ VY</button>
+                    </div>
+                    <small id="geom-context-nav" hidden></small>
+                    <span id="geom-context-time" hidden>—</span>
+                    <small id="geom-context-coast" hidden></small>
+                    <output id="geom-context-output" hidden class="geometric-answer">—</output>
+                    <details id="geom-context-log" hidden><summary>Senaste frågor</summary><div id="geom-context-turns"></div></details>
+                    <select id="geom-context-files" aria-label="Läsbar källfil från Aquarius" hidden></select>
+                    <button id="geom-context-import" hidden>LÄS MED AQUARIUS I NIO KLOT</button>
+                    <details id="geom-context-program" hidden>
+                      <summary>Genererad kod · visas som text</summary>
+                      <pre id="geom-context-code"></pre>
+                    </details>
+                    <output id="geom-context-lesson" class="geometric-answer" hidden></output>
+                    <button id="geom-context-learn" hidden>LÄGG TILL ÖVNINGEN I GG</button>
+                    <span id="geom-context-decoder" hidden>—</span>
+                    <details id="geom-context-options" class="tool-details">
+                      <summary>Textminne · GG + Aquarius Plato</summary>
+                      <div class="details-body">
+                        <small id="geom-context-guide" hidden>@strand · @lagun · @atoll · @ny ö · @ö 42 · @eld · @eld vind höger · @landskap · @natt · @dag · eller beskriv en scen på engelska.</small>
+                        <p>Välj en källa för de nio kloten. Textminnet finns i RAM tills du frigör det eller lämnar vyn.</p>
+                        <button id="geom-context-train">ANVÄND MODELLENS TEXT</button>
+                        <button id="geom-context-aquarius">LADDA AQUARIUS · PLATO</button>
+                        <label for="geom-context-file">Eller välj en UTF-8-fil på högst 4 000 000 byte</label>
+                        <input id="geom-context-file" type="file" accept=".txt,.md,text/plain">
+                        <button id="geom-context-stop" disabled>AVBRYT OCH FRIGÖR MINNE</button>
+                        <div class="context-stats">
+                          <span id="geom-context-source">—</span>
+                          <span id="geom-context-size">—</span>
+                          <span id="geom-context-factors">—</span>
+                        </div>
+                        <p>Matrisvärdena beräknas från delade faktorer. Minnesmåttet gäller koordinaterna. Arbetskopior tillkommer.</p>
+                        <button id="geom-context-project" disabled>MÄT HELA MATRISEN</button>
+                        <output id="geom-context-projection" title="Multiplicerar hela matrisen med en vektor av ettor och räknar nollskilda värden.">—</output>
+                        <p>Sök i källor med @ord eller visa @komponenter. Aquarius från aquariuslab/computer, lmtlssss, CC BY 4.0. Urval och omformatering i GG.</p>
+                        <button id="geom-context-generate" disabled>FORTSÄTT TEXTEN</button>
+                        <button id="geom-context-document" disabled>LÄS HELA TEXTEN · NÄSTA BYTE</button>
+                        <p>Fortsättning använder klotens mönster och laddade AI-vikter. Hel läsning lägger din inledning sist i texten. Första AI-blockets sista fråga ser hela följden. Övriga beräkningar använder AI:ns vanliga fönster.</p>
+                        <button id="geom-context-check" disabled>JÄMFÖR PÅ KONTROLLTEXT</button>
+                        <span id="geom-context-score">—</span>
+                        <p>Kontrollen mäter nästa byte på 32 ställen i Logiklabbs valideringstext. Egen text kan överlappa kontrollen. Modellfilen ändras inte.</p>
+                      </div>
+                    </details>
+                </section>
+                <dl class="geometric-overview">
+                  <div class="geometric-fact"><dt title="Primära neuroner">Primära neuroner</dt><dd id="geom-fact-neurons">—</dd></div>
+                  <div class="geometric-fact"><dt title="Pass">Pass</dt><dd id="geom-fact-passes">—</dd></div>
+                  <div class="geometric-fact"><dt title="Validerade och sparade förbättringar i samma tidsfönster sedan arbetsytan laddades">Sparade framsteg</dt><dd id="geom-fact-learning-total">0</dd></div>
+                  <div class="geometric-fact"><dt title="Valideringsfel · före → nu">Valideringsfel</dt><dd id="geom-fact-validation">—</dd></div>
+                  <div class="geometric-fact"><dt title="Senaste lärförsök">Senaste lärförsök</dt><dd id="geom-fact-decision">—</dd></div>
+                  <div class="geometric-fact"><dt title="Senaste hela pass">Senaste hela pass</dt><dd id="geom-fact-last-pass">—</dd></div>
+                </dl>
+                <div class="geometric-teaching">
+                  <label for="geom-material">Lär modellen</label>
+                  <div class="row">
+                    <textarea id="geom-material" rows="2" maxlength="4096" spellcheck="false" placeholder="Text eller kodad övning" aria-describedby="geom-material-status"></textarea>
+                    <button id="geom-add" class="primary">LÄGG TILL</button>
+                  </div>
+                  <div class="geometric-sources" role="group" aria-label="Träningskällor">
+                    <label class="check" title="Ett lokalt lärarsvar per vanligt AI-pass och alla tolv vid riktade faktorprov. Valet gäller från nästa pass."><input type="checkbox" id="geom-qwen4" checked>Qwen4 · 12 svar</label>
+                    <label class="check" title="Sex lokala svar per vanligt pass. Vid riktade faktorprov med Qwen4 ryms ett extra svar åt gången. Valet gäller från nästa pass."><input type="checkbox" id="geom-chatgpt" checked>ChatGPT · 102 svar</label>
+                    <label class="check" id="geom-context-mix" title="Träna också på Aquarius. Tryck STARTA eller ladda Aquarius under Textminne för att aktivera valet."><input type="checkbox" id="geom-context-coach" disabled aria-label="Träna också på Aquarius" aria-describedby="geom-context-rounds">Aquarius · <span id="geom-context-rounds">ej laddad</span></label>
+                  </div>
+                </div>
+                <p id="geom-material-status" class="vector" role="status" aria-live="polite">Nytt material förs in mellan träningspassen och sparas tillsammans med geometrin.</p>
+                <button id="geom-doom-load" title="STARTA och PAUSA styr hela modellen. Klicka i spelet för att använda tangentbordet.">KÖR DOOM I MODELLEN</button>
+                <button id="geom-doom-unload" hidden>STÄNG SPELET · BEHÅLL LÄRANDET</button>
+                <button id="geom-doom-ai" hidden>LÅT SAMMA AI SPELA DOOM</button>
+                <label id="geom-doom-clock-label" for="geom-doom-clock" hidden>Doomhastighet</label>
+                <select id="geom-doom-clock" hidden title="Snabb träning används när AI:n spelar. Manuell styrning växlar tillbaka till vanligt spel."><option value="realtime">Vanligt spel</option><option value="training">Snabb träning</option></select>
+                <output id="geom-doom-ai-status" class="vector" role="status"></output>
+                <details class="tool-details geometric-probe"><summary>Prova modellen</summary><div class="details-body">
+                  <label for="geom-probe">Text eller kodad indata</label><input id="geom-probe" maxlength="512" value="hej " spellcheck="false">
+                  <button id="geom-predict">PROVA</button>
+                  <output id="geom-answer" class="geometric-answer" aria-live="polite">Modellens beräknade svar visas här.</output>
+                </div></details>
+                <h3>Mätvärden</h3>
+                <details class="geometric-fact-section">
+                  <summary>Nät och parametrar</summary>
+                  <dl>
+                    <div class="geometric-fact"><dt title="Modell">Modell</dt><dd id="geom-fact-model">—</dd></div>
+                    <div class="geometric-fact"><dt title="Aktiva parametrar">Aktiva parametrar</dt><dd id="geom-fact-parameters">—</dd></div>
+                    <div class="geometric-fact"><dt title="FFN-enheter i AI-blocken">AI-FFN-enheter</dt><dd id="geom-fact-ai-units">—</dd></div>
+                    <div class="geometric-fact"><dt title="Dimensioner · block · FFN">Dimensioner · block · FFN</dt><dd id="geom-fact-shape">—</dd></div>
+                    <div class="geometric-fact"><dt title="AI-kontext">AI-kontext</dt><dd id="geom-fact-ai-context">—</dd></div>
+                    <div class="geometric-fact"><dt title="Grundnätets kontext">Grundnätets kontext</dt><dd id="geom-fact-base-context">—</dd></div>
+                    <div class="geometric-fact"><dt title="Behållna AI-steg">Behållna AI-steg</dt><dd id="geom-fact-ai-steps">—</dd></div>
+                    <div class="geometric-fact"><dt title="Behållna träningssteg i grundnätet">Grundnät · behållna steg</dt><dd id="geom-fact-base-steps">—</dd></div>
+                    <div class="geometric-fact"><dt title="Geometriska övergångar">Geometriska övergångar</dt><dd id="geom-fact-transitions">—</dd></div>
+                  </dl>
+                </details>
+                <details class="geometric-fact-section">
+                  <summary id="geom-learning-heading">Lärande</summary>
+                  <dl>
+                    <div class="geometric-fact"><dt title="Förbättringar">Förbättringar</dt><dd id="geom-fact-improvements">—</dd></div>
+                    <div class="geometric-fact"><dt title="Försöksuppdateringar">Försöksuppdateringar</dt><dd id="geom-fact-attempted-updates">—</dd></div>
+                    <div class="geometric-fact"><dt title="Historiskt kontrollfel">Historiskt kontrollfel</dt><dd id="geom-fact-ai-validation">—</dd></div>
+                    <div class="geometric-fact"><dt title="Bred kunskapskontroll">Bred kunskapskontroll</dt><dd id="geom-fact-ai-retention">—</dd></div>
+                    <div class="geometric-fact"><dt title="Historiskt kunskapsskydd">Historiskt kunskapsskydd</dt><dd id="geom-fact-retention">—</dd></div>
+                    <div class="geometric-fact"><dt title="Kontroll · skyddade områden">Kontroll · skyddade områden</dt><dd id="geom-fact-protected">—</dd></div>
+                    <div class="geometric-fact"><dt title="Träningsexempel">Träningsexempel</dt><dd id="geom-fact-examples">—</dd></div>
+                    <div class="geometric-fact"><dt title="Aktuellt träningsurval">Träningsurval</dt><dd id="geom-fact-curriculum">—</dd></div>
+                    <div class="geometric-fact"><dt title="Nya verifierbara uppgifter · fasta förmågeprov">Nya uppgifter · prov</dt><dd id="geom-fact-discovery">—</dd></div>
+                    <div class="geometric-fact"><dt title="Kontrollfall · bred / historisk">Kontrollfall · bred / historisk</dt><dd id="geom-fact-validation-count">—</dd></div>
+                    <div class="geometric-fact"><dt title="Uppdatering">Uppdatering</dt><dd id="geom-fact-gradient">—</dd></div>
+                  </dl>
+                </details>
+                <details class="geometric-fact-section">
+                  <summary>Områdesfel · kontroll / historiskt</summary>
+                  <dl>
+                    <div class="geometric-fact"><dt title="Språk">Språk</dt><dd id="geom-fact-domain-language">—</dd></div>
+                    <div class="geometric-fact"><dt title="Aritmetik">Aritmetik</dt><dd id="geom-fact-domain-arithmetic">—</dd></div>
+                    <div class="geometric-fact"><dt title="Logik">Logik</dt><dd id="geom-fact-domain-logic">—</dd></div>
+                    <div class="geometric-fact"><dt title="Geometri">Geometri</dt><dd id="geom-fact-domain-geometry">—</dd></div>
+                    <div class="geometric-fact"><dt title="Vetenskap">Vetenskap</dt><dd id="geom-fact-domain-science">—</dd></div>
+                    <div class="geometric-fact"><dt title="Tillstånd">Tillstånd</dt><dd id="geom-fact-domain-state">—</dd></div>
+                    <div class="geometric-fact"><dt title="Eget material">Eget material</dt><dd id="geom-fact-domain-replay">—</dd></div>
+                  </dl>
+                </details>
+                <details class="geometric-fact-section">
+                  <summary>Tillväxt</summary>
+                  <dl>
+                    <div class="geometric-fact"><dt title="Prövade parametrar">Prövade parametrar</dt><dd id="geom-fact-growth-proposal">—</dd></div>
+                    <div class="geometric-fact"><dt title="Behållna parametrar">Behållna parametrar</dt><dd id="geom-fact-growth-retained">—</dd></div>
+                    <div class="geometric-fact"><dt title="Senaste tillväxtprov">Senaste tillväxtprov</dt><dd id="geom-fact-growth-status">—</dd></div>
+                    <div class="geometric-fact"><dt title="Kontrollfel / kandidatfel">Kontrollfel / kandidatfel</dt><dd id="geom-fact-growth-loss">—</dd></div>
+                    <div class="geometric-fact"><dt title="Tillväxt · skyddade områden">Tillväxt · skyddade områden</dt><dd id="geom-fact-growth-protected">—</dd></div>
+                    <div class="geometric-fact"><dt title="Tillväxt jämförs med">Tillväxt jämförs med</dt><dd id="geom-fact-growth-competitor">—</dd></div>
+                    <div class="geometric-fact"><dt title="AI-tillväxtprov">AI-tillväxtprov</dt><dd id="geom-fact-ai-growth-attempts">—</dd></div>
+                    <div class="geometric-fact"><dt title="Behållna AI-tillväxter">Behållna AI-tillväxter</dt><dd id="geom-fact-ai-growths">—</dd></div>
+                    <div class="geometric-fact"><dt title="Grundnätets verkliga tillväxtprov">Grundnät · tillväxtprov</dt><dd id="geom-fact-growth-attempts">—</dd></div>
+                    <div class="geometric-fact"><dt title="Grundnätets behållna tillväxter">Grundnät · tillväxter</dt><dd id="geom-fact-growths">—</dd></div>
+                  </dl>
+                  <p id="geom-growth-result" class="vector" aria-live="polite">Tillväxt prövas inom samma modell.</p>
+                </details>
+                <details class="geometric-fact-section">
+                  <summary id="geom-primary-heading">Grundnätets lärande</summary>
+                  <dl>
+                    <div class="geometric-fact"><dt title="Slutförda prov i samma maskin">Grundnät · pass</dt><dd id="geom-fact-base-passes">—</dd></div>
+                    <div class="geometric-fact"><dt title="Validerade och sparade förbättringar">Grundnät · förbättringar</dt><dd id="geom-fact-base-improvements">—</dd></div>
+                    <div class="geometric-fact"><dt title="Grundnätets separata valideringsfel, före → nu">Grundnät · kontrollfel</dt><dd id="geom-fact-base-validation">—</dd></div>
+                    <div class="geometric-fact"><dt title="Skydd av grundnätets sex kunskapsområden">Grundnät · kunskapsskydd</dt><dd id="geom-fact-base-retention">—</dd></div>
+                    <div class="geometric-fact"><dt title="Tid för grundnätets senaste verkliga prov">Grundnät · senaste prov</dt><dd id="geom-fact-base-trial">—</dd></div>
+                  </dl>
+                </details>
+                <details class="geometric-fact-section">
+                  <summary>Jobbtider</summary>
+                  <dl>
+                    <div class="geometric-fact"><dt title="Förberedelse">Förberedelse</dt><dd id="geom-fact-preparation">—</dd></div>
+                    <div class="geometric-fact"><dt title="Arbete / kontroll">Arbete / kontroll</dt><dd id="geom-fact-compute">—</dd></div>
+                    <div class="geometric-fact"><dt title="Sparning / visning">Sparning / visning</dt><dd id="geom-fact-checkpoint">—</dd></div>
+                    <div class="geometric-fact"><dt title="Senaste prov">Senaste prov</dt><dd id="geom-fact-last-trial">—</dd></div>
+                    <div class="geometric-fact"><dt title="Koordinatläsning">Koordinatläsning</dt><dd id="geom-fact-coordinate-read">—</dd></div>
+                    <div class="geometric-fact"><dt title="Koordinatskrivning / kontroll">Koordinatskrivning / kontroll</dt><dd id="geom-fact-coordinate-write">—</dd></div>
+                    <div class="geometric-fact"><dt title="Neuralt arbete">Neuralt arbete</dt><dd id="geom-fact-neural">—</dd></div>
+                    <div class="geometric-fact"><dt title="Validering · ingår i arbete">Validering · ingår i arbete</dt><dd id="geom-fact-validation-time">—</dd></div>
+                  </dl>
+                </details>
+                <details class="geometric-fact-section">
+                  <summary>Minne och geometri</summary>
+                  <dl>
+                    <div class="geometric-fact"><dt title="Modellens geometri">Modellens geometri</dt><dd id="geom-fact-geometry">—</dd></div>
+                    <div class="geometric-fact"><dt title="Uppskattad buffertbudget, inte processens RAM">Uppskattad buffertbudget</dt><dd id="geom-fact-working-budget">—</dd></div>
+                    <div class="geometric-fact"><dt title="Övningsminne">Övningsminne</dt><dd id="geom-fact-replay">—</dd></div>
+                    <div class="geometric-fact"><dt title="Sparad modellfil">Sparad modellfil</dt><dd id="geom-fact-file">—</dd></div>
+                    <div class="geometric-fact"><dt title="Geometrisk kodning">Geometrisk kodning</dt><dd id="geom-fact-encoding">—</dd></div>
+                    <div class="geometric-fact"><dt title="Bit per axel / punkt">Bit per axel / punkt</dt><dd id="geom-fact-bits">—</dd></div>
+                    <div class="geometric-fact"><dt title="Matrisadressrymd">Matrisadressrymd</dt><dd id="geom-fact-matrix">—</dd></div>
+                    <div class="geometric-fact"><dt title="Klot">Klot</dt><dd id="geom-fact-cloud">—</dd></div>
+                    <div class="geometric-fact"><dt title="Matrisens faktorrang">Matrisens faktorrang</dt><dd id="geom-fact-matrix-rank">—</dd></div>
+                    <div class="geometric-fact"><dt title="Oberoende faktorplatser">Oberoende faktorplatser</dt><dd id="geom-fact-factor-slots">—</dd></div>
+                    <div class="geometric-fact"><dt title="Allokerade sidor">Allokerade sidor</dt><dd id="geom-fact-pages">—</dd></div>
+                    <div class="geometric-fact"><dt title="Packad matrisgeometri">Packad matrisgeometri</dt><dd id="geom-fact-packed">—</dd></div>
+                    <div class="geometric-fact"><dt title="AI-projektionernas rang">AI-projektionernas rang</dt><dd id="geom-fact-ai-rank">—</dd></div>
+                    <div class="geometric-fact"><dt title="Träningsbara faktorvärden">Träningsbara faktorvärden</dt><dd id="geom-fact-trainable-factors">—</dd></div>
+                    <div class="geometric-fact"><dt title="Prövade faktorpar i AI-projektionerna">Prövade faktorpar</dt><dd id="geom-fact-factor-tested">—</dd></div>
+                    <div class="geometric-fact"><dt title="Sparade faktorprov">Sparade faktorprov</dt><dd id="geom-fact-factor-kept">—</dd></div>
+                    <div class="geometric-fact"><dt title="Senast ändrade koefficienter och matrisvärden">Ändrat i senaste prov</dt><dd id="geom-fact-factor-changes">—</dd></div>
+                    <div class="geometric-fact"><dt title="Härledda parametrar">Härledda parametrar</dt><dd id="geom-fact-derived-parameters">—</dd></div>
+                    <div class="geometric-fact"><dt title="Vikter och bias">Vikter och bias</dt><dd id="geom-fact-factor-learning">—</dd></div>
+                    <div class="geometric-fact"><dt title="Primär minnesreserv">Primär minnesreserv</dt><dd id="geom-fact-reserve">—</dd></div>
+                    <div class="geometric-fact"><dt title="Längre sammanhang">Längre sammanhang</dt><dd id="geom-fact-context-reserve">—</dd></div>
+                  </dl>
+                  <p id="geom-capacity-details" class="vector" title="Fördelning av kodade 16-bitarsord, inte processens RAM."></p>
+                  <small id="geom-cost-comparison">Jämförelse mot vanlig implementation: ännu inte uppmätt. Effekt och VRAM mäts inte här.</small>
+                  <small class="geometric-fact-note">Reserverade matrisadresser räknas inte som tränade parametrar.</small>
+                </details>
+                <details class="geometric-fact-section">
+                  <summary>Gästprogram och konsol</summary>
+                  <dl>
+                    <div class="geometric-fact"><dt title="Slutförda instruktioner">Slutförda instruktioner</dt><dd id="geom-fact-instructions">—</dd></div>
+                    <div class="geometric-fact"><dt title="Bildrutor">Bildrutor</dt><dd id="geom-fact-guest-frames">—</dd></div>
+                    <div class="geometric-fact"><dt title="Stopporsak">Stopporsak</dt><dd id="geom-fact-stop-reason">—</dd></div>
+                  </dl>
+                  <small>Pilar eller WASD för rörelse, Ctrl för att skjuta och mellanslag för att öppna.</small>
+                  <output id="geom-guest-console" class="vector" role="log" aria-label="Gästprogrammets konsol"></output>
+                </details>
+              </div>
+              <h3 id="geom-data-heading">Geometri och data</h3>
+              <details class="tool-details geometric-point-editor"><summary>Punktens XYZ-läge</summary><div class="details-body">
+                <small>Läs en punkt eller flytta den i klotets lokala volym. Giltiga ändringar sparas i samma modell.</small>
+                <div class="row"><label>Punkt<input id="geom-point-id" type="number" min="0" step="1" placeholder="Vald punkt eller 0"></label><button id="geom-point-read">LÄS XYZ</button></div>
+                <div class="row"><label>X<input id="geom-point-x" type="number" min="-1" max="1" step="any" value="0"></label><label>Y<input id="geom-point-y" type="number" min="-1" max="1" step="any" value="0"></label><label>Z<input id="geom-point-z" type="number" min="-1" max="1" step="any" value="0"></label></div>
+                <button id="geom-point-write">SPARA XYZ-LÄGE</button>
+                <p id="geom-point-result" class="vector" role="status" aria-live="polite">XYZ-volym · 12 bit per axel. Reglagen är tillgängliga när modellen är pausad.</p>
+              </div></details>
             </section>
             <div id="ai-language-controls" class="details-body" hidden>
               <div class="section-heading"><h2>SAMMA GEOMETRISKA MODELL</h2><span id="lang-state">FÖRBEREDER</span></div>
@@ -479,7 +585,13 @@ fe20c8e3 00100073</textarea>
       <article class="chart-card" title="Förfluten tid per slutfört jobb, inklusive validering och väntan. Kurvan binder ihop jobben vid deras verkliga sluttider; den visar inte kontinuerlig CPU-belastning."><header><h2>JOBBTID · ms</h2><small class="chart-scale" id="work-scale" title="Dynamisk ms-skala med dämpad anpassning">0–1</small><strong id="work-value">—</strong></header><svg id="work-chart" viewBox="0 0 300 48" preserveAspectRatio="none" role="img" aria-label="Förfluten tid för genomförda operationer, inklusive väntan"><path class="chart-grid" d="M0 12H300 M0 24H300 M0 36H300"/><path class="chart-series" data-series="primary" d=""/></svg><small id="work-note">Slutförda jobb · inga prov ännu</small></article>
     </section>
 
-    <footer class="footer"><p id="notice" role="status" aria-live="polite"></p><details class="scope-details"><summary>Om måtten</summary><small>Modellens arrayer och renderingsattribut är komponentstorlekar före GPU-kopior, inte processens hela minne. Bågar är geometriska rörelsespår. Härledda relationer är inte ytterligare oberoende bitar.</small></details></footer>
+    <footer class="footer">
+      <p id="notice" role="status" aria-live="polite"></p>
+      <div class="hint">Dra · rotera &nbsp; Rulla · zooma &nbsp; Klicka · välj punkt</div>
+      <span id="telemetry-state">LOKALT</span>
+      <button type="button" id="metric-details" aria-controls="model-metrics" aria-expanded="false">Visa detaljer</button>
+      <details class="scope-details"><summary>Om måtten</summary><small>Modellens arrayer och renderingsattribut är komponentstorlekar före GPU-kopior, inte processens hela minne. Bågar är geometriska rörelsespår. Härledda relationer är inte ytterligare oberoende bitar.</small></details>
+    </footer>
   </main>
 </body>
 </html>

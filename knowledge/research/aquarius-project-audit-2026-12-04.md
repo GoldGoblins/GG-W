@@ -1,5 +1,1015 @@
 # Aquarius: mekanism, evidens och återbruk för GG
 
+## Patch 160 · Molnvolym och vegetation i @strand, 16 december 2026
+
+Molnen låg i ett spegelvänt panoramafält. Den markerade symmetrin försvann
+när himlen och vattnet började beräkna ljus genom samma tredimensionella
+täthetsfält. Den ursprungliga väderbilden påverkar nu tätheten. Fältet
+upprepas efter 2 048 meter och använder två förberäknade solriktningar.
+Det är en approximation av ljusspridning. Blad och gräs är modellerade.
+De första bildproven visade för runda moln och sedan ett rutmönster.
+Efter ändringen till avståndsbaserade steg syntes inget av det tidigare
+rutnätet vid vattenlinjen. Jämför samma vy som i patch 159 med y 1,58,
+buskarna vid x −14, y 1,6, z −7,95, yaw 0,32 och pitch −0,06 och gräset
+vid x −6,51, y 1,77, z 16,98, yaw −2,61 och pitch −0,77. Även skymning
+och natt granskades i isolerade Qt-prov under utvecklingen.
+
+Vid utvecklingen överskreds HD-provets startgräns flera gånger. En
+tillfällig tidsmätning hade en namnkrock. Dubbla deklarationer i
+bladshadern och ett namn i ett test rättades. Material, skuggor och
+spegling delar nu fler resurser. Vågberäkningen kan köras parallellt
+med uppstarten. Första bilden kräver en färdig våglösning och en
+signalerad GPU-synkronisering. Vid en separat mätning med förlängd
+väntan kom stranden efter 11,37 s och det nya fönstret efter 6,51 s.
+Ett tidigare försök att mäta detta frågade efter ett ännu tomt fält.
+Mätningen var diagnostik och klarade inte de ordinarie gränserna.
+
+En aktiv strandvy behåller nu 1,38 MiB av botten och vågsvar för
+fönsterbyte. Hela kustprofilen måste matcha och rörliga svall skapas
+på nytt. Minnet ingår i Logiklabbs mätare och släpps när sessionen
+stängs. Flammornas ljus och fyrarnas rotation räknas en gång per bild.
+Samtliga 13 berörda JS-prov passerade inklusive kontroller av havsbotten,
+vågsvar, vybyte, ändrad kust och båda kamerorna.
+
+Prov på Windows i 1280 × 720 med pågående träning. Det ordinarie
+HD-provet hann inte från @strand till den första klara bilden inom
+11 s. En separat diagnostisk körning hade 24 s väntetid för start och
+mätte fönsterbytet efter minst 3,2 s med ytterligare upp till 20 s
+för första bildräknaren. Tidsgränserna i provfilen är oförändrade.
+I den körningen tog det 10,88 s från att visningsarbetaren startade
+till första bild och cirka 4,72 s från klick till fönstrets bildräknare.
+Start från kommando omfattar också förberedelser innan arbetaren finns.
+Förhandsvyn gav 17,38 bilder/s i snitt efter start och 33,78 ms i
+GPU-median under ett kort prov med nio träningsförsök. Ett stickprov i
+fönstret gav 33,5 bilder/s och 16,64 ms. Det är ingen garanti för flyt
+under gång. Prov av likhet mellan vyerna, styrning, paus, återupptagning
+och byte mellan landskap, strand och eld passerade i diagnostiken. Qt
+loggade en varning om en delad bild som inte längre fanns. Ingen tom
+bild upptäcktes av bildkontrollerna. 60 bilder/s uppnåddes inte för
+stranden i detta prov. Ett separat bildprov av de slutliga ändringarna
+gav 13,9–15,5 bilder/s i två intervall. Vid inspektion hade himlen
+sammanhängande moln och gräset finare strån. Konturerna på vissa blad
+och palmer är fortfarande kantiga på nära håll.
+
+De isolerade provkatalogerna för bilder och modeller rensades och
+minst 32 MiB återvanns. Källkod, regressionstester och denna korta
+sammanfattning har behållits. Uppgifterna om äldre körningar bygger
+på rapporterade mätvärden.
+
+Kör i GG på Windows med installerad Aquarius v5.
+
+```powershell
+$py='.\.venv-windows\Scripts\python.exe'
+$env:GG_TEST_AQUARIUS='1'
+$prefix='tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_'
+$cases=@(
+    ($prefix+'island_tiles_bake_once_per_view')
+    ($prefix+'island_granite_volume_and_canopy')
+    ($prefix+'island_shared_buffers_and_mirror_bounds')
+    ($prefix+'island_coast_and_water_are_world_fixed')
+    ($prefix+'island_wakes_are_local_conservative_and_clocked')
+    ($prefix+'island_wave_flux_and_coast_response')
+    ($prefix+'island_breach_and_reentry')
+    ($prefix+'island_relief_walk_flight_and_steering')
+    ($prefix+'self_adapting_coast_inverse_validation_retention_and_pause_boundary')
+    ($prefix+'coast_transfer_across_new_sphere144_layouts')
+    ($prefix+'gg_field_camera_uses_original_coordinates_and_perspective')
+    ($prefix+'island_cloud_projection_tracks_both_eyes')
+    ($prefix+'island_wave_worker_finishes_before_buoyancy')
+)
+& $py -B -X utf8 -m unittest -v @cases
+$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'
+$env:GG_TEST_AQUARIUS_HD='1'
+& $py -B -X utf8 -m unittest -v tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
+& $py -B -X utf8 -m unittest -v tests.test_app_patch
+```
+
+## Patch 159 · Granit och bladverk i @strand, 16 december 2026
+
+De inskickade bilderna visar flera platser. De ger visuell vägledning
+och mätvärden för ytor och ljus. Den lokala variationen i ljushet hos
+bark, sand, granit och skum lagras i fyra kanaler med 128 × 128 prover.
+Molntäcke och ljushet har 640 × 224 prover. Det blir cirka 0,45 MiB
+för de två texturerna med mipnivåer, utöver geometri och drivkostnader.
+Endast övyn laddar dessa resurser. Större klippgrupper nära lagunen
+byggs som volymfält med en gemensam yta för ljus och vattenkontakt.
+Grenar och vikta blad kompletteras av riktade 3D-Gaussianer som
+projiceras i båda vyerna med djuptest och kanttäckning. Placeringen
+är procedurgenererad. Ingen plats har uppmätts med lidar eller
+rekonstruerats genom träning på överlappande kameravyer.
+
+Första bildprovet visade ett shaderfel efter att buskkod hamnat
+i projektionssträngen. Koden flyttades till geometribyggaren.
+Senare bilder visade ett mörkt horisontband och ovala blad.
+Övergången mot öppet vatten, bladspetsarna och nerverna justerades.
+Inspekterat i isolerad Qt vid vattenlinjen, vid facklan, i skymning
+och på natten. För samma vy nära vattnet använd x −3,4, y 0,51,
+z 4,8, yaw −0,94 och pitch 0,215. Stugor och palmer är fortfarande
+tydligt modellerade. Ingen jämförelse med uppmätt djup finns.
+
+Elva JS-prov, ordinarie HD-prov samt tre prov av patch och titelrad
+godkända på Windows. Aktiv träning och 1280 × 720 gav första strandbild
+efter 9,030 s med gränsen 11 s. De sju följande mätintervallen gav
+57,92 bilder/s i snitt, 9,43 ms GPU-median och 12,52 ms som högsta
+intervall-p95. En avläsning i förstorad vy gav 53,1 bilder/s och
+14,44 ms. Det är korta prov av renderaren. Paus, återupptagning,
+styrning, förhandsvy, scenbyte, @landskap och @eld passerade.
+Tillfälliga provbilder och modeller rensades med provens egna kataloger.
+Minst 23,9 MiB återvanns. Källkod, materialdata, regressionstester och
+denna sammanfattning är kvar.
+
+Kör i GG med installerad Aquarius v5 och samma definitioner av
+`$py`, `$cases` och `GG_TEST_AQUARIUS` som för patch 157.
+
+```powershell
+$prefix = 'tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_island_'
+& $py -B -X utf8 -m unittest -v @cases ($prefix+'tiles_bake_once_per_view') ($prefix+'granite_volume_and_canopy')
+$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'
+$env:GG_TEST_AQUARIUS_HD='1'
+& $py -B -X utf8 -m unittest -v tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
+& $py -B -X utf8 -m unittest -v tests.test_app_patch
+```
+
+## Patch 158 · Strandljus och ytor, 16 december 2026
+
+Fyra lokala materialkartor skapas på grafikkortet en gång per öppnad
+3D-vy. RGBA8 med mipnivåer ger cirka 5,33 MiB för de fyra tillsammans.
+Kontaktfältet byttes från en RGBA-canvas till en enkanalig textur.
+Om båda formaten har fulla mipkedjor blir den sammanlagda ökningen
+cirka 3 MiB. Det är en formatberäkning. Drivrutinens kostnad,
+arbetsminne under uppstart och övriga buffertar tillkommer.
+Rörliga skuggor följer solens projektion. Markkontakt och lokal
+skymning förberäknas. Vågfältet styr de små krusningarnas förskjutning.
+Ljusspridning, moln och material är visuella approximationer.
+Djur, hus och växter ser fortfarande modellerade ut på nära håll.
+
+Första utkastet tog 14,65 s till första bild i ett separat bildprov
+med längre observationsfönster. Diskreta molnlager gav ränder.
+En kontinuerlig molnyta, förenklad materialberäkning och tidigare
+start av shaderkompilering användes sedan. Ett felplacerat index för
+stolpändar och en namnkonflikt i kontaktprovet rättades. Slutlig
+visuell kontroll i isolerad Qt med samma frysta vyer omfattade
+strand, blommor och brygga, solnedgång och natt. Jämför blommorna
+vid x 0,90, y 1,08 och z 4,96, yaw 0,795 och pitch −0,46 i scenkoordinater.
+
+Tio berörda JS-prov, HD-provet och tre prov av patch och titelrad
+godkändes efter rättning. Ordinarie HD-prov med aktiv träning,
+1280 × 720, första strandbild efter 7,069 s med oförändrad gräns
+11 s. Medelvärde över sju mätintervall efter uppstart 57,91 bilder/s,
+GPU-median 8,92 ms, högsta intervall-p95 12,54 ms. Separat
+avläsning i förstorad vy 48,2 bilder/s och 15,07 ms. Ett tidigare
+prov före sista markjusteringen gav 56,0 bilder/s i den vyn.
+Detta gäller testfönstren. Kontinuerliga 60 bilder/s är inte visade.
+Kamera, förhandsvy, paus, återupptagning, @landskap och @eld passerade.
+
+Använd samma Windows-miljö, Aquarius v5, flaggor och kommandon som
+i patch 157 nedan för de nio JS-proven och HD-provet. Lägg även till
+
+```powershell
+& $py -B -X utf8 -m unittest -v tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_island_tiles_bake_once_per_view tests.test_app_patch
+```
+
+Provbilder och tillfälliga modeller städades i provens egna kataloger.
+Minst 25 MiB återvanns. Källkod, regressionstester och denna
+sammanfattning behölls för att kunna upprepa kontrollerna.
+
+## Patch 157 · Fasta öar och kontakt med vattnet, 16 december 2026
+
+Terrängen följde ett kameracentrerat rutnät och delade höjdpunkter med
+vattnet. En beräkning med den gamla formeln gav upp till 1,06 m skillnad
+i interpolerad markhöjd vid atollen när kameran flyttades två meter.
+Nu har land och vatten separata ytor på samma fasta rutnät. Mätning i ett
+isolerat Qt-fönster med fryst tid, kamerans z från 6 till 8 och tillbaka,
+gav en förändrad mellanbild och identiska RGBA-värden vid återkomst i
+896 × 504. Den kontrollen mäter repeterbarhet. Geometritestet kontrollerar
+att själva rutnätet ligger still. I nattprovet sågs inga av de vita
+prickarna efter korrigerad kantinterpolation och dämpad bladglans.
+
+Öarnas rörelseyta är 128 × 128 m. Vågor i grunt vatten beräknas i
+ett linjärt, djupmedelvärderat fält med fasta våta och torra celler. Inkommande
+vågor förberäknas över 256 × 256 celler. Lokala störningar från rörliga
+kontaktvolymer beräknas i 384 × 384 celler vid 24 Hz, med två sekunders
+uppvärmning vid ny vy. Fasta objekt registreras från nedsänkta hörn
+och skärningar med vattenlinjen. Tunna detaljer kan missas. Djurens
+banor, skummet och stänkpartiklarna är approximationer. Hastighet längs
+ytan behövdes för att en strykande mås skulle ge droppar vid kontakt.
+
+Vid kallstart kunde 10 sekunders väntetid löpa ut och utlösa ett byte
+till fel miljö. Öarna får nu 22 sekunder att starta. Ett misslyckande
+behåller valet för nytt försök. Det ordinarie HD-provet klarade den
+ursprungliga testgränsen på 11 sekunder. Första bilden tog 9,494 s.
+Med träning pågick sju mätintervall efter uppstart vid 1280 × 720.
+Medelvärdet var 57,42 bilder/s, GPU-median 8,33 ms och en separat
+avläsning i det förstorade fönstret var 55,1 bilder/s. Ingen mätning
+av användarens pågående session. Slutlig visuell kontroll efter
+justering av stänk och startmeddelanden omfattade dag, natt och en
+mås vid vattenytan. Raka färggränser vid de yttre öarna försvann
+med mjuk övergång till djup botten.
+
+Nio berörda JS-prov och två Qt-prov godkända. En första objektkontroll
+missade att fem eldar också ritas som instanser. Provet utan OffscreenCanvas
+avslöjade ett för generellt felmeddelande. Båda felen rättades och
+omproven passerade. Testbilder och tillfälliga modeller städades i
+provets egna kataloger. Minst 4,6 MiB återvanns. Källkod, regressionstester
+och denna sammanfattning är kvar. Kör i GG med installerad Aquarius v5.
+
+```powershell
+$py = '.\.venv-windows\Scripts\python.exe'
+$env:GG_TEST_AQUARIUS='1'
+$cases = @('island_shared_buffers_and_mirror_bounds','island_coast_and_water_are_world_fixed','island_wakes_are_local_conservative_and_clocked','island_wave_flux_and_coast_response','island_breach_and_reentry','island_relief_walk_flight_and_steering','self_adapting_coast_inverse_validation_retention_and_pause_boundary','coast_transfer_across_new_sphere144_layouts','gg_field_camera_uses_original_coordinates_and_perspective') | ForEach-Object { "tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_$_" }
+& $py -B -X utf8 -m unittest -v @cases
+$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'
+& $py -B -X utf8 -m unittest -v tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_context_live_readout
+$env:GG_TEST_AQUARIUS_HD='1'
+& $py -B -X utf8 -m unittest -v tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
+```
+
+## Patch 155 · Inlärda kustprofiler, 16 december 2026
+
+I Logiklabb väljer GG ett av tre kustprogram från Aquarius Plato genom att
+värdera orden beach, tides och ocean. Två program hade samma fyra första
+tecken och kunde tidigare inte särskiljas. Sphere144 ger grundfältet. GG:s
+nio klot och byteprediktion rangordnar sektorer utifrån nio höjdvärden.
+Förslagen styr försöksordningen. Alla sektorer provas. Med **Träna också
+på Aquarius** kan ett godkänt försök ge ett träningsexempel för samma
+prediktion. Det finns inget uppmätt kvalitetslyft för språkmodellen.
+
+Nio heltal för höjd och nio för nästa steg får plats i den befintliga
+modellfilen. Fullt övningsminne prioriterar användarmaterialet. Varje
+höjdförslag backas exakt före beslut. Ett antaget steg ökar steglängden
+och ett avslag byter riktning och minskar den. Reversibiliteten gäller
+höjdförskjutningen. Val, inlärning, rendering och friktion förlorar
+information. RSI här är en självjusterande sökning i en given terrängfamilj.
+
+Nio första prov görs innan ön visas. Högst 90 prov per layout körs för
+den aktiva kusten och sedan för tre kommande öar. Den synliga terrängen
+är låst tills nästa öppning. 72 träningspunkter och 72 förskjutna
+kontrollpunkter mäter bland annat lutning och höjd över medelvatten.
+Båda serierna ingår i urvalet. Gränsen 18 cm är ett valt gångmått.
+Måttet garanterar varken torr mark i varje våg eller en komplett väg.
+
+I första överföringsprovet förbättrades kontrollfelet i 76 av 96 fall,
+medan 20 försämrades. En ny jämförelse vid öppning kan använda hela,
+halva eller en fjärdedel av ändringen, eller lämna marken oförändrad.
+För vart och ett av tre riktiga kustprogram användes layout 0–3 för
+sökning och 40–71 för nästa överföringsprov. Utan jämförelsen blev 78
+av 96 bättre. Med jämförelsen blev 93 bättre och 3 lika. Medelfelet
+sjönk från 0,03378 till 0,02246 och låga punkter från 1 537 till
+752 av 6 912. Provet körde ordinarie rotation utan neural prioritering.
+Urvalsmåttet används även när en ny profil öppnas, så detta mäter
+anpassning vid öppning. Det är inget blint generaliseringsprov.
+
+I en separat Qt-körning av `@atoll` såg jag 17 godkända ändringar
+efter 45 prov och 15 → 7 låga punkter. Den första bilden tog 9,495 s.
+Panelen gav 60,00 färdiga GPU-bilder/s efter start och 2,61 ms i
+GPU-median. Provets rörelsekontroll följde kamerans riktning vid fyren.
+Sista ordinarie HD-provet gav 7,284 s till första strandbild och
+60,00 bilder/s i snitt efter start med 5,91 ms i GPU-median. Paus,
+återstart, samma motiv i förhandsbilden, sektorval och 18 heltal i
+den sparade filen verifierades. Landskapet gav 60,00 bilder/s och
+elden 58,94. I den sista mätningen av den förstorade elden gick
+fysiken i 0,53 gånger realtid med interpolerad visning.
+Mätningen avser färdiga GPU-bilder i 1280 × 720, med träning i
+testfönstret. Bildskärmens presentation och användarens pågående
+session mättes inte. Bildstilen är fortfarande stiliserad.
+
+Sammanlagt 141 unika kontroller passerade. Ett länktest hoppades över
+eftersom Windows saknade stöd för att skapa testets symboliska länk.
+En ny process läste 155. Källkod, tester och denna sammanfattning
+bevaras. Tillfälliga testbilder och modellfiler städades i testernas
+egna kataloger, med minst 4 MiB återvunnet i de uppmätta körningarna.
+
+Reproduktion i Windows med installerad Aquarius v5 från GG-katalogen
+
+```powershell
+$py = '.\.venv-windows\Scripts\python.exe'
+$env:GG_TEST_AQUARIUS='1'
+& $py -B -X utf8 -m unittest tests.test_game_engine_cloud_omni tests.test_game_engine_cloud_model_codec tests.test_game_engine_model_store tests.test_app_patch
+$cases = @('island_relief_walk_flight_and_steering','gg_field_camera_uses_original_coordinates_and_perspective','island_wave_flux_and_coast_response','island_breach_and_reentry','pinned_crystal_sparsity_and_every_distinct_lesson_with_fixed_controls') | ForEach-Object { "tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_$_" }
+& $py -B -X utf8 -m unittest @cases
+& $py -B -X utf8 -m unittest tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_coast_transfer_across_new_sphere144_layouts tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_self_adapting_coast_inverse_validation_retention_and_pause_boundary
+& $py -B -X utf8 -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_context_live_readout tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_inspector_keeps_fixed_rows_and_scroll_during_real_causal_work
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'
+& $py -B -X utf8 -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
+```
+
+## Patch 152 · Strömning och material på öarna, 16 december 2026
+
+### Vad jag hämtade från Sierra Water
+
+Jag läste [modellbeskrivningen](https://patch.gg/rehan/sierra-water/files/MODEL.md)
+och granskade delar av [källan](https://patch.gg/rehan/sierra-water/files/src)
+för bland annat ändliga volymer, dyning, optik, kapillärvågor, brytning,
+hydraulik och bottentransport. Dokumentationen skiljer mellan flodens
+tvärsnittsmodell, en lokal volymberäkning och optiska förenklingar. Vid
+floden uppdateras det djupmedelvärdesbildade fältet åtta gånger per
+sekund med interpolering mellan stegen. Skrovet följer flera provpunkter.
+Bottenmaterialet har en separat tidskala och budget per kornklass.
+Vattennivå, virvel, lokal inblandning av luft och skum har olika modeller.
+Referensen är en spelmodell. Jag använde dokumentationen och de skickade
+bilderna som underlag. GG:s implementation är egen, utan importerade
+Sierra-filer. Ingen jämförande körning av deras spel utfördes.
+
+### Vad som faktiskt finns i GG
+
+För varje optiskt kustprogram tar GG prov från samma höjdfunktion som
+används för gång och grafik. RelationCloudSurf löser linjär gruntvattenrörelse
+på 128 × 128 celler med 0,5 m sida, högst 3 m djup och 1/16 s tidssteg.
+Vattenstånd i cellerna och transporter över gemensamma kanter ger
+motstående bidrag till granncellernas volym. Torr mark stänger kanterna.
+Stenar och pålar minskar djupet lokalt. Yttre drivning och en förenklad
+lokal vindkälla tillför och tar bort vatten i den öppna modellen.
+
+Efter 16 simulerade sekunders insvängning projiceras nästa åtta sekunder
+på två frekvenser. De fyra koefficienterna per cell tar 65 536 byte per
+vy i den packade kartan. Höjdkarta, material, geometri, grafikbuffertar,
+GPU-kopior och tillfälliga beräkningsfält tillkommer. Uppspelningen
+utvärderar den periodiska lösningen och kortare vindvågor vid aktuell
+tid. Den förtöjda båten följer fem filtrerade höjder i fältet. Skrovet
+påverkar ingen dynamisk ström nedströms. Skum, strandens uppspolning,
+kontaktringar, bottenljus och korn är visuella approximationer.
+Botten ligger fast. Erosion, sedimentbudget, fria tredimensionella
+strömningar, virvelförlopp och förändrad vattenvolym vid tömning ingår
+inte i den här kustscenen.
+
+En gemensam geometri ger rörliga skuggor och speglingar. Reflektionsvyn
+är 640 × 360 och använder förenklad markfärg. Vattenytan, ljusbrytningen
+och materialen skuggas per bildpunkt i 1280 × 720. Scenen beräknas av
+GG:s visningsarbetare med WebGL 2 och ingår inte i modellens tränade vikter.
+Skärmbilderna granskades i separata Qt-vyer med isolerad testdata.
+
+### Kontroller i Windows med Aquarius v5
+
+Till en början dämpades dyningen nästan helt i viken. En lokal
+vindkälla gav mätbar rörelse. Ett prov med 2 048 steg i en sluten
+bassäng klarade toleransen för volym och isolerade två sidor av en
+torr barriär. Kontrollerna för geometri, spegelgränser, navigering och
+båtrörelse passerade. Överlappande terrasser lutade i första provet.
+Viktad utjämning utanför golven gav plana underlag för alla fem hus.
+
+Tidiga Qt-prov fick reservkusten efter fem sekunder. Även det första
+HD-provet saknade bild vid sju sekunder. En separat mätning gav
+8,73 s till första GPU-bild. En återanvänd textur på 256 KiB minskade
+kompileringsarbetet. Öarna får upp till tio sekunder för kallstart.
+Under drift är gränsen fortfarande fem. Före tilläggen med djur och eld gav HD-provet
+57,01 färdiga GPU-bilder/s över tio intervall, median 3,68 ms.
+
+I den färdiga miljön finns fem måsar med överlappande vingpennor,
+fyra stim om nio fiskar och två delfiner. Simbanor och hopp är animerade
+med scenens klocka. Inträde och utträde beräknas vid medelvattennivån
+och styr stänk och ringar. Fiskar och delfiner under ytan visas genom
+en separat 640 × 360-bild med optisk förskjutning. Glödbädd, stenar,
+facklor, blommor och grässtrån har egen geometri. Brasan och de fyra
+facklorna använder volymetriska lågmodeller, gnistor och lokalt ljus.
+De kör ingen ytterligare @eld-simulering. Uttrycket är stiliserat.
+
+När dropparna tillkom räknade ett nytt test felaktigt in dem bland
+markytorna. Det kontrollerar nu de delade geometriintervallen i båda
+vyerna separat från djuren. Två djurbanor testades mot samtliga tre
+kustprogram. HD-provet redovisar nu starttiden separat och observerar
+panelen sju hela sekunder efter det första bildbeskedet. Jag granskade
+även separata närbilder vid bestämda tidpunkter i animeringen. Den
+ordinarie WASM-reserven klarade provet utan OffscreenCanvas före de
+sista tilläggen i WebGL-vyn.
+
+Slutprovet gav 6,140 s från start av arbetaren till första strandbild.
+I panelen mättes i snitt 54,74 färdiga GPU-bilder/s över 15 intervall
+efter uppstarten. Nio intervall låg runt 60. Med båda vyerna i drift
+gick panelen ned till 43,2–53,1. Förstoringen rapporterade 52,0 i sista
+intervallet. Medianen av intervallens GPU-medianer var 5,78 ms. Högsta
+P95 var 10,58 ms. 209 språkprov utfördes under strandprovet. Kamera,
+natt, paus och fortsättning fungerade. @landskap gav 60,00 och @eld
+59,51 bilder/s i snitt. Siffrorna gäller GPU-arbetet och visar varken
+skärmens presentation eller fysikens stegtakt. Inget belägg för stabila 60 i två vyer.
+
+Nio unika fall passerade, inklusive tre patchkontroller. Ny import
+läste 152. Användarens Main visade fortfarande 151. Privata modeller
+lämnades orörda. De uppmätta, städade testkatalogerna frigjorde minst
+31 621 700 byte. Källkod, tester, ändringslogg, katalog och denna
+anteckning bevaras. Tillfälliga bilder och tidsprober har tagits bort.
+
+Reproduktion i Windows med installerad Aquarius v5 från GG-katalogen
+
+```powershell
+$py='.\.venv-windows\Scripts\python.exe'
+$env:GG_TEST_AQUARIUS='1'
+$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'
+$env:GG_TEST_AQUARIUS_HD='1'
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_island_wave_flux_and_coast_response tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_island_shared_buffers_and_mirror_bounds tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_island_breach_and_reentry tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_island_relief_walk_flight_and_steering
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_context_live_readout
+& $py -X utf8 -B -m unittest tests.test_app_patch
+& $py -X utf8 -B packaging/catalog.py verify
+```
+
+## Patch 151 · Öar och närbilder, 16 december 2026
+
+GG väljer ett av tre kustprogram för `@strand`. Sphere144 ger den optiska
+grundscenen. GG formar fem öar från dess höjdfält och havsnivå. Vandring
+och brygga använder samma funktion som grafikens 384 × 384 höjdkarta.
+Grafiken interpolerar mellan prover. Små höjdavvikelser är därför möjliga.
+Utsmyckningen är procedurbyggd 3D i GG. Sandkornen är individuellt
+skuggade detaljer vid rätt skala. De har ingen egen fysik. De senaste
+16 stegen ryms i 256 byte i kameravyn. Vågornas skum och solblänk är
+optiska effekter. Skuggan under växterna är en statisk projektion.
+Varje vy har egna grafikbuffertar och en egen lokal kopia av geometrin.
+
+Jag kontrollerade dag och skymning i Qt, utseendet på nära håll samt
+öarna uppifrån. I Windowsprovet med träning och två vyer kontrollerades
+även högerdrag under W, Space, Ctrl, R, nattljus, paus och fortsättning.
+Första körningen fick en tom mätperiod innan GPU:n bekräftat första
+bilden. Arbetaren levererar nu alltid klartecknet först.
+
+Efter startintervallet gav panelen 58,19 färdiga GPU-bilder/s över 12
+intervall för @strand (52,8–60,1), median 1,72 ms och högsta P95 3,13 ms.
+118 språkprov utfördes under mätningen. Förstoringen rapporterade 60,0
+bilder/s i sista intervallet. @landskap gav 60,00 och @eld 59,15 i snitt.
+Första intervallet på öarna gav 0,6 bilder/s med uppstarten inräknad.
+Samma mätdefinitioner och begränsningar som i 150 gäller. Detta mäter
+varken skärmens presentation eller hur ofta fysiken stegar.
+
+Med OffscreenCanvas avstängt visades ett meddelande och den underliggande
+Aquarius-kusten. Totalt 12 godkända fall inklusive tre för laddad patch.
+Ny import gav 151. Användarens Main och privata modeller lämnades orörda.
+De fyra tillfälliga bildproven och de två godkända Qt-provens yttre
+testkataloger frigjorde tillsammans 9 901 660 byte. Bara källändringar,
+tester och denna anteckning bevaras. En tillfällig bildkontroll behövde
+uppdateras när väntetiden i testkoden fick ett eget värde för öarna.
+
+Reproduktion i Windows med installerad Aquarius v5 från GG-katalogen
+
+```powershell
+$py='.\.venv-windows\Scripts\python.exe'
+$env:GG_TEST_AQUARIUS='1'
+$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'
+$env:GG_TEST_AQUARIUS_HD='1'
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_gg_field_camera_uses_original_coordinates_and_perspective tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_island_relief_walk_flight_and_steering
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_context_live_readout
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_world_parallel_fire_matches_serial_pixels_and_bounded_rewind tests.test_game_engine_cloud_geometric_workbench.RelationCloudGeometricWorkbenchTests.test_show_preserves_prior_modes_and_callbacks_without_replacing_stable_button_text tests.test_floating_panel_focus.FloatingPanelFocusTests.test_installed_main_compiles_and_successful_dispatch_closures_are_preserved tests.test_floating_panel_focus.FloatingPanelFocusTests.test_lab_panels_share_the_stack_and_return_focus tests.test_floating_panel_focus.FloatingPanelFocusTests.test_native_web_bounds_follow_both_lab_panels
+& $py -X utf8 -B -m unittest tests.test_app_patch
+& $py -X utf8 -B packaging/catalog.py verify
+```
+
+## Patch 150 · Lokala scener i 720p, 16 december 2026
+
+STARTA och @landskap eller @eld använder fortfarande GG:s val från de nio
+kloten. Sphere144 lämnar samma 96 optiska värden till en förenklad
+terrängyta. World v5 fortsätter på rutnätet 32 × 48 × 32 med 44 ms per
+fysiksteg. Temperatur och sot packas för visning i RG8. Glödpartiklarna
+behåller sin precision. Överföringen per eldsteg minskade från 401 408 till
+106 500 byte. Modellen och dess begränsade återspolning påverkas inte av
+kvantiseringen. Mellan stegen interpoleras volymen före strålföljningen.
+
+Varje öppen vy ritar direkt i 1280 × 720 utan kantutjämning, AO eller
+efterbearbetning. Båda använder samma kamera och simulatortillstånd.
+En extra vy kostar en egen rityta och grafikminne. Ingen bildkö eller
+PNG-kodning per bild behövs. GPU-bilder räknas vid signalerade WebGL-staket.
+GPU-tid är uppmätt rittid med EXT_disjoint_timer_query_webgl2. Varken
+skärmens faktiska presentation, fysikens körtid eller total inmatningslatens
+kan härledas ur den tiden. Paus visar Optics/World i 320 × 180. Färger,
+belysning och detaljnivå kan ändras vid växlingen. Mekaniska snitt,
+okända program och system utan fungerande GPU-väg använder den tidigare
+WASM-renderingen.
+
+Det isolerade Windowsprovet använder Qt Quick RHI, D3D11, samma Chromiumflaggor
+som GG och aktiv träning på ett eget testtillstånd. Varje scen körs cirka
+17 s i panelen och 14 s med förstoringen öppen. Mätvärdena gäller
+inbäddade vyns avslutade GPU-ritningar i cirka en sekund långa intervall.
+Första intervallet med initiering särredovisas. GPU-medianen är medianen
+av intervallens medianer. P95 nedan är högsta enskilda intervallvärde
+efter uppstart. Qt-bildernas pixlar verifierades separat i förstoringen.
+
+- Landskap gav 36,7 bilder/s under första intervallet och 59,99 i snitt
+  över följande 30. GPU-median 0,45 ms och högsta P95 1,93 ms.
+  239 språkprov genomfördes. Sista mätvärdet i förstoringen var 60,3 bilder/s.
+- Eld gav 42,6 bilder/s under första intervallet och 58,91 i snitt över
+  följande 28. GPU-median 1,35 ms och högsta P95 3,14 ms. 140 språkprov
+  genomfördes. Sista mätvärdet i förstoringen var 54,0 bilder/s med 7,0
+  World-steg/s och 0,31× realtid. Mellanbilder och en extra bildperiod
+  för ojämna steg döljer en del av variationen. Full fysiktakt återstår.
+
+Navigering, nattljus, vind, stor och liten vy, fortsatt uppspelning i
+fristående ruta när labbet doldes, paus, exakt återspolning och tidigare
+WASM-väg kontrollerades. Ett tidigt kantlinjetest antog heltalsbredd vid
+Windows-skalning. Det mäter nu symmetri och minst en fysisk pixel.
+Den första reservkörningen valde ändå AMD D3D11 trots SwiftShader-flaggor.
+Reservprovet simulerar därför avsaknad av OffscreenCanvas. Två längre
+prov stannade när träningen avbröts under 17 s sammanhängande väntan i QTest. Med samma Qt-händelseloop som applikationen fortsatte träningen
+under mätfönstren. Orsaken till avbrottet är inte isolerad. Ett enstaka
+felmeddelande om delad Chromium-bild förekom också i tidiga prov.
+Inga privata checkpoints eller laddad Main ändrades. Endast källkod,
+regressionsprov och denna rapport bevaras. De två slutliga Qt-provens
+yttre testkataloger frigjorde 438 102 byte tillsammans. Även de fyra
+tillfälliga bildproven städades med sin testkatalog. En extra kontroll
+av den första filkatalogen upptäckte att projektionens HTML-sida saknades.
+Den ingår nu uttryckligen i packaging/source-base.json. 36 unika testfall
+godkändes inklusive tre för laddad patch och titel. Ny import läste 150.
+
+Reproduktion i ett nytt PowerShell-fönster från GG med installerad Aquarius v5
+
+```powershell
+$py='.\.venv-windows\Scripts\python.exe'
+$env:GG_TEST_AQUARIUS='1'
+$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'
+$env:GG_TEST_AQUARIUS_HD='1'
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_geometric_workbench.RelationCloudGeometricWorkbenchTests.test_show_preserves_prior_modes_and_callbacks_without_replacing_stable_button_text
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_context_live_readout
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_world_parallel_fire_matches_serial_pixels_and_bounded_rewind tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_gg_field_camera_uses_original_coordinates_and_perspective tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_pinned_crystal_sparsity_and_every_distinct_lesson_with_fixed_controls
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_dashboard tests.test_floating_panel_focus
+& $py -X utf8 -B -m unittest tests.test_app_patch
+& $py -X utf8 -B packaging/catalog.py verify
+```
+
+## Patch 149 · Logiklabb över hela arbetsytan, 16 december 2026
+
+Samma WebGL-yta fyller arbetsytan bakom genomskinliga textreglage, scenchatt
+och mätare. Kamerans projektion och punktval använder samma förskjutning.
+Vid smal vy flyttas det befintliga chattfältet till verktygen. Under spel
+behåller spelbilden och modellen var sin klickyta. FOKUS döljer överläggen.
+
+38 unika godkända fall inklusive tre för patch och titel. Qt-provet mätte
+hela bildytan, fria klick, genomskinlighet och chattens två linjer i
+360 × 640, 740 × 466, 966 × 607 och 960 × 720. En ny Aquarius-bild blev
+synlig efter rullning. Uppspelning och fristående fönster fungerade.
+Listan med 80 rader hade 0 px förskjutning. Gästprovet nådde först sin
+10-sekundersgräns för återgång till lärande med de extra testflaggorna.
+Två separata körningar med ordinarie gästinställningar passerade med
+oförändrad gräns. Orsaken till tidsöverskridandet är okänd.
+Tre uppmätta yttre testkataloger frigjorde sammanlagt 593 522 byte.
+Testfall och denna notering bevaras för reproduktion. Ingen sparad
+användarmodell användes. Ny process läste 149 från disk. Ordinarie Main
+startades inte om och dess visning efter omstart återstår att bekräfta.
+
+Reproduktion i ett nytt PowerShell-fönster från projektroten med installerad Aquarius v5
+
+```powershell
+$py='.\.venv-windows\Scripts\python.exe'
+$eng='qml/components/engine'
+node --check $eng/RelationCloud.js
+node --check $eng/RelationCloudContextWorkbench.js
+& $py -X utf8 -B -m unittest -v tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_guest_frame_keyboard_and_primary_pause_resume_use_the_same_native_checkpoint
+$env:GG_TEST_AQUARIUS='1'
+$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'
+ & $py -X utf8 -B -m unittest -v tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_context_live_readout tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_flat_dashboard_tabs_real_telemetry_and_theme tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_actual_cloud_render_edit_readback_and_pause tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_one_computer_keeps_running_across_inspectors_and_drains_common_pause tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_inspector_keeps_fixed_rows_and_scroll_during_real_causal_work tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_missing_webgl_explains_failure_and_preserves_benchmark_navigation tests.test_game_engine_cloud_dashboard tests.test_floating_panel_focus
+$env:QT_QPA_PLATFORM='offscreen'
+& $py -X utf8 -B -m unittest -v tests.test_settings_theme.SettingsThemeTests.test_actual_text_focus_and_selection_colors_across_both_saved_palettes
+& $py -X utf8 -B -m unittest tests.test_app_patch; if($LASTEXITCODE -eq 0){& $py -X utf8 -B -c "from backend.app_patch import LOADED_PATCH; assert LOADED_PATCH.number == 149; print('Diskpatch',LOADED_PATCH.number)"}
+```
+
+## Patch 148 · Gemensam scenchatt, rörelse och ljus, 16 december 2026
+
+STARTA förbereder lokala Aquarius v5 i samma arbetsyta som GG:s nio klot.
+En redan vald textkälla lämnas kvar. GG rangordnar tre landskapsbeskrivningar
+eller vindprofiler med klotens textminne och tillgängliga språkvikter.
+World simulerar elden. Plato Optics ritar landskapet och läser GG:s
+WorldAtmosphere för fyra ljuslägen. Bilden och den fristående rutan delar
+kamera och simulering. Träning på Aquarius-material kräver fortsatt eget val.
+Samordningen innebär ingen sammanslagning av alla vikter eller hela spelmotorn.
+
+Fältkameran följer den grova terrängytan och vattennivån. Den saknar kollision
+med enskilda objekt. Den validerar v5-kamerans layout vid varje bild och
+använder banrotation vid okänd layout. Elden har en egen bana runt härden.
+World behåller upp till sju bakåtsteg i arbetsminnet. Bara de tre fälten för
+bildritningen överförs parallellt efter kontroll mot originalbilden. Den extra
+WASM-arenan på 4 521 984 byte frigörs vid paus. Bildstorleken anpassas
+från 320 × 180 till som lägst 128 × 72 och återställs vid paus.
+
+I separat Qt-prov gav den tidiga seriella vägen cirka 8–11 bilder/s.
+Att låta bildritningen överlappa varje enskilt fysiksteg gav 19,1–21,9
+bilder/s i ett längre prov och 20,8–23,1 i det sista, där tio mätfönster
+visade 0,91–1,02× simuleringstid. Under samtidig träning visade enskilda
+fönster 15,5 respektive 18,9 eldbilder/s och 27,1 respektive 28,8
+landskapsbilder/s. Hastigheten varierar. Värdena gäller leverans till
+bildytan i testmiljön. De bevisar varken skärmens frekvens eller 60 Hz.
+
+24 unika godkända fall inklusive tre för patchmarkör och titel. En tidig
+teststart läste resultatvariabeln för tidigt. En utfälld panel flyttade
+mätvärdena 870 px. Båda felen rättades och slutprovet visade 80 stabila
+rader med 0 px drift. Kontrollerna jämförde 24 bilder i fem upplösningar
+och flera vinklar exakt mot den seriella motorn och provade återspolning,
+gång, kamerans återställning, ljusbyte, kön under scenbygge, vindbyte,
+flikbyte samt huvudpaus och återupptagning under pågående träning.
+Sex JS-moduler klarade syntaxkontrollen. Separat QJSEngine-prov verifierade
+de fyra ljuslägena och de delade kamerahastigheterna.
+
+Ytterligare två breda kontroller stannade vid saknade spelresurser.
+test_game_engine_atmosphere.py saknade vattenfallskatalogen på rad 64.
+test_game_engine_qml_camera.py passerade musstyrningen men fick en tom
+figurkälla på rad 131. Lokala authored/world/landscape och
+authored/characters saknades. Inga ersättningsresurser skapades.
+De sista yttre Qt-testkatalogerna för scenen och mätlistan städades
+och frigjorde 202 811 respektive 83 022 byte. Endast testfallen och denna
+notering behålls som provunderlag. Ingen användarmodell ändrades av proven.
+Huvudprogrammet observerades på 147. En separat import gav 148.
+
+Reproduktion med installerad Aquarius v5 från projektroten
+
+```powershell
+$py='.\.venv-windows\Scripts\python.exe'
+$env:GG_TEST_AQUARIUS='1';$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_context_live_readout
+$env:GG_TEST_AQUARIUS='1'
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_world_parallel_fire_matches_serial_pixels_and_bounded_rewind tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_gg_field_camera_uses_original_coordinates_and_perspective tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_pinned_crystal_sparsity_and_every_distinct_lesson_with_fixed_controls tests.test_floating_panel_focus tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_missing_webgl_explains_failure_and_preserves_benchmark_navigation tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_actual_cloud_render_edit_readback_and_pause tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_inspector_keeps_fixed_rows_and_scroll_during_real_causal_work
+& $py -X utf8 -B -m unittest tests.test_app_patch
+& $py -X utf8 -B -c "from backend.app_patch import LOADED_PATCH
+assert LOADED_PATCH.number == 148
+print('Diskpatch',LOADED_PATCH.number)"
+```
+
+## Patch 147 · Flytande modell och Aquarius-bild, 16 december 2026
+
+Logiklabb flyttar den redan laddade WebEngine-vyn till samma lager i GG
+som Wallet. Bildrutan visar den senaste lokala 320 × 180-bilden med
+bevarade proportioner. Nya bilder överförs bara när rutan är öppen.
+Ingen bildfil, extra modell eller extra träningskörning skapas.
+
+Qt-provet öppnade båda rutorna, ändrade läge och storlek och jämförde
+bilden med källan vid varje steg framåt och bakåt i World. Det verifierade
+minst två ytterligare träningspass med labbet dolt, samma webbläsarinstans
+efter dockning och exakt återläsning efter paus. Windows-webbytans placering
+kontrollerades med den verkliga arbetsytan och ett kontrollerat webbinnehåll.
+Den installerade webbläsarens bild på användarens skärm och den körande
+Main-processen ingick inte. Det sista kombinerade bild- och modellprovet
+frigjorde 194 611 byte i sin yttre testkatalog. Inga provbilder eller
+råmodeller behölls. Endast testfallen och denna sammanfattning behövs.
+
+35 unika kontroller gick igenom inklusive tre patchkontroller. Under arbetet
+rättades en QML-namnkrock, avbrutna drag, en bindningsslinga vid stängning
+och ett prov som väntade på ett returvärde från click(). En separat generell
+källkontroll för dimning faller på OsintSurface.qml. Samma regel träffar
+även ResearchExperimentSurface.qml och ResearchProsePane.qml. Dessa tre
+dialoger är oförändrade. De nya rutorna är icke-modala.
+
+Kör från GG Desktop 147 med Aquarius-installationen från 146. Sista kommandot
+nedan reproducerar den separata avvikelsen.
+
+```powershell
+$py = '.\.venv-windows\Scripts\python.exe'
+& $py -X utf8 -B -m unittest tests.test_floating_panel_focus tests.test_popup_backdrop.PopupBackdropQtTests tests.test_game_engine_workspace tests.test_web_workspace_retention.WebWorkspaceRetentionTests.test_native_web_layout_keeps_the_same_pane_beside_a_floating_lab
+& $py -X utf8 -B -m unittest tests.test_floating_panel_focus tests.test_window_chrome tests.test_web_workspace_retention.WebWorkspaceRetentionTests.test_native_web_layout_keeps_the_same_pane_beside_a_floating_lab
+$env:GG_TEST_AQUARIUS='1';$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'; & $py -X utf8 -B -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_context_live_readout tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_missing_webgl_explains_failure_and_preserves_benchmark_navigation tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_actual_cloud_render_edit_readback_and_pause tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_flat_dashboard_tabs_real_telemetry_and_theme
+& $py -X utf8 -B -m unittest tests.test_app_patch
+& $py -X utf8 -B -m unittest tests.test_popup_backdrop.PopupBackdropSourceTests.test_every_explicit_modal_disables_desktop_dimming
+```
+
+## Patch 146 · Aquarius och GG i Logiklabb, 16 december 2026
+
+Målet var att göra hela [aquariuslab/computer](https://github.com/aquariuslab/computer)
+tillgängligt lokalt och kombinera dess beräkningar med GG:s nio klot.
+Källversionen är låst i `config/dependencies.json`. Git kontrollerade
+objekten och byggsteget jämförde alla 1 298 arbetsfiler med trädet.
+Den grunda utcheckningen innehåller hela denna version. Den behålls för
+lokal läsning och ombyggnad. 191 504 510 byte inklusive Git och 9 000 735
+byte för den härledda kördelen. Licenser följer originalen. 1 223 UTF-8-filer
+(27 272 505 byte) kunde läsas genom GG:s register med kontroll av varje fil.
+Övriga 75 filer finns i källträdet och förteckningen. Filnamn från
+webbvyn öppnas aldrig som lokala sökvägar.
+
+**Modell → Textminne → LADDA AQUARIUS · PLATO** läser kristallversion 5
+vid behov. Identitetskontrollen gick igenom. 253 av 256 individuella
+kopplingar klarade originalets kontroll. De tre avvikande ingår inte i
+GG:s övningar. Orsaken är okänd. Operatorgrafen har 419 poster. Uppgiften
+om 365 exekveringsverifierade operatorer kommer från originalet.
+419 beskrivningar, 253 kopplingar och elva komponentbeskrivningar ger
+683 rader och 676 unika träningstexter. Alla 676 kunde var för sig ge
+ett extra exempel i första varvet på provpanelen. Kryssrutan roterar
+ett teckenmål per vanligt pass med plats. Faktorsvep hålls fasta.
+Alla ordinarie valideringsgrindar kvarstår. Varaktig kvalitetsvinst är
+omätt. Lägg till en enskild övning för beständig repetition. En vald
+källfil används som textminne tillsammans med operatörerna.
+
+Aquarius väljer operatorer och genererar sitt svar. GG väger in sina
+nio kontextblock och, när de finns, de laddade språkvikterna för att
+välja en övning bland kandidaterna via de första fyra namnbyten.
+Detta är en enkel rangordning. I provet gav en sorteringsfråga fel
+operatörer. Kontrollen av namn mot sökord markerade missen och spärrade
+övningsförslaget. Genererad kod visas som text. Ingen kompilering eller
+korrekthetsgaranti. Kontrollen kan fortfarande missa felmatchningar.
+
+I isolerad Qt med den ordinarie CPU-motorn gav ett prov 962 ms för
+inläsning och 137,5 ms för en 320 × 180-bild av ängen inklusive
+fråga och val av övning. Elva anrop till WASM-lagarna. Lins och
+vätskeuppslag provades också. World gav en annan bild efter sex steg
+och identiska bilddata efter återgång med dess ändliga XOR-historik.
+Testet verifierade ett blandat lärpass, frigöring, bevarad övning och
+exakt återläsning. 515 lyckade svar från den lokala CPU-motorn.
+Medianen 43,3 ms och maximum 859,6 ms gäller de 155 visade passen i
+hela provet, där även ett separat dokument på 4 000 000 byte byggdes.
+Inget belägg för 60 Hz, funktionell likhet med samtliga verktyg eller
+150 biljoner oberoende tränade vikter.
+
+Gles radlagring upp till 131 072 nycklar i stället för 65 536 gav
+7 158 128 mot 52 648 676 byte för samma 188 564 byte text inklusive
+koordinater och index. I Node jämfördes de båda gränserna i RAM vid
+var 217:e byte från position 1 i nio block med identitetsramar. Samtliga
+7 821 svar och hela projektionen var identiska. 5,88 MiB WASM tillkom vid
+start och WASM uppgick till 22,19 MiB efter World i det sista Qt-provet.
+JS-objekt, moduldata och tillfälliga kopior tillkommer. Ursprungskoden
+ändrades inte. Ingen användarmodell eller Main-process ändrades i proven.
+
+### Reproduktion från GG Desktop 146
+
+Kör från projektroten i PowerShell med den befintliga installationen.
+Vid nyinstallation finns instruktionerna i README. Kört med Node 24.
+De externa komponentproven använder originalets lokala demonstrationer.
+
+```powershell
+node packaging/build_aquarius.mjs
+node .runtime/aquarius-computer/components/verify.mjs
+$py = '.\.venv-windows\Scripts\python.exe'
+$env:GG_TEST_AQUARIUS='1'
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_omni tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_sparse_and_direct_sphere_readout_match_matrix_products_after_rotation tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_pinned_crystal_sparsity_and_every_distinct_lesson_with_fixed_controls
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_inspector_keeps_fixed_rows_and_scroll_during_real_causal_work tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_coordinate_memory_learning_readout_and_exact_geometric_checkpoint_resume
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_store.RelationCloudStoreTests.test_aquarius_only_reads_pinned_numeric_entries_and_never_touches_user_storage tests.test_game_engine_cloud_store.RelationCloudStoreTests.test_missing_read_requests_and_invalid_save_do_not_create_store tests.test_application_bundle.BundleTests.test_private_data_and_game_content_are_outside_source
+$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_context_live_readout
+& $py -X utf8 -B -m unittest tests.test_app_patch
+```
+
+33 unika GG-kontroller godkända över de berörda grupperna inklusive
+tre metadatafall. Ett namn i testfixturen kolliderade vid första
+körningen och rättades. De elva externa demonstrationerna gick igenom
+med `runAllComponentDemos()`, samma ingång som originalets verifierare.
+Separata verktyg, installerare, nätverkstjänster och samtliga
+plattformsspecifika motorer täcks inte av dessa prov. En färsk import
+visade 146. Omstart av användarens app återstår. De sex mätta Qt-proven
+frigjorde sammanlagt 643 952 byte i ägda temporärkataloger. Inga
+rådumpar eller separata modellkopior sparades.
+
+## Patch 145 · Kortare modellvy i Logiklabb, 14 december 2026
+
+I **Modell** syns sex av 80 mätvärden direkt. De övriga 74 har åtta
+öppningsbara avsnitt. Träning, spel, modellprov och textminne kommer före
+detaljerna. Molndata, arkiv och vald punkt använder de befintliga reglagen
+med samma skrivspärrar under drift. Andra beräkningsuppgifter behåller
+sin dataflik. **Avancerat → AI** visar program och extern referens.
+
+27 unika kontroller godkända, varav nio i isolerad Qt. Första
+synlighetstestet räknade även rader innanför stängda avsnitt med
+getClientRects. Med checkVisibility visades sex. Med alla mätgrupper
+öppna prövades samma 80 rader, långa värden och rullningsläge under
+verklig träning. Byte av vy bevarade inmatningsfältet. Avbruten läsning
+av en testfil behöll laddat textminne. Även start, paus, spel, lagring och
+återläsning prövades. Separata förhandsvisningar vid 256 och 330 pixlars
+bredd använde exempelvärden. Ingen omstart av Main eller mätning av
+ny träningshastighet. Ingen fullständig 70B-fil användes.
+
+### Reproduktion från GG Desktop 145
+
+Urvalet nedan samlar körningarna utan att räkna omprov flera gånger.
+
+```powershell
+$py = '.\.venv-windows\Scripts\python.exe'
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_computer_view tests.test_app_patch
+$wb = 'tests.test_game_engine_cloud_geometric_workbench.RelationCloudGeometricWorkbenchTests'
+& $py -X utf8 -B -m unittest "$wb.test_four_real_improvements_schedule_one_matched_growth_iteration_with_fixed_holdouts" "$wb.test_rejected_growth_has_cooldown_and_does_not_duplicate_the_normal_learner" "$wb.test_inspector_coalesces_paints_but_keeps_all_progress_and_selected_geometry_rate"
+$ui = 'tests.test_game_engine_cloud_ui.RelationCloudUiTests'
+& $py -X utf8 -B -m unittest "$ui.test_geometric_inspector_keeps_fixed_rows_and_scroll_during_real_causal_work"
+& $py -X utf8 -B -m unittest "$ui.test_geometric_context_live_readout"
+& $py -X utf8 -B -m unittest "$ui.test_same_geometric_model_program_native_checkpoint_and_reload"
+& $py -X utf8 -B -m unittest "$ui.test_guest_frame_keyboard_and_primary_pause_resume_use_the_same_native_checkpoint"
+& $py -X utf8 -B -m unittest "$ui.test_flat_dashboard_tabs_real_telemetry_and_theme"
+& $py -X utf8 -B -m unittest "$ui.test_one_computer_keeps_running_across_inspectors_and_drains_common_pause"
+& $py -X utf8 -B -m unittest "$ui.test_coordinate_memory_learning_readout_and_exact_geometric_checkpoint_resume"
+& $py -X utf8 -B -m unittest "$ui.test_xyz_volume_preserves_legacy_learning_and_moves_one_real_memory_point"
+& $py -X utf8 -B -m unittest "$ui.test_zero_budget_common_pause_structured_learning_and_real_checkpoint_reload"
+```
+
+Ägda testkataloger städades. Minst 485 678 byte redovisades i fyra
+delresultat. Exakt totalsumma saknas. Bara källor, regressionstester
+och denna korta notering bevaras för reproduktion.
+
+## Patch 144 · Textminne i Logiklabb, 14 december 2026
+
+Öppna **Modell → Textminne · nio klot**. Välj modellens träningstext
+eller en lokal UTF-8-fil. Prova **Fortsätt texten**, **Mät hela matrisen**,
+**Läs hela texten** och **Jämför på kontrolltext**. Textminnet byggs vid
+valet och finns i RAM. Välj om texten efter en ändring. Ett svar använder
+en kopia av språkvikterna vid frågetillfället. Inga nya faktorer sparas i
+modellfilen. Stäng vyn eller frigör textminnet för att släppa dess arrayer.
+
+### Vad som faktiskt kördes
+
+I en separat Qt-instans med vanlig Start, kompilerad lokal motor och
+339 godkända motorsvar mätte vi följande. Testet skapade ett eget
+användartillstånd och skickade en File genom filväljarens ändringshändelse.
+Det provade inte Windows dialogruta eller användarens pågående process.
+
+| Prov | Resultat | Avgränsning |
+| --- | --- | --- |
+| 4 221 byte från modellens träningsurval | 40 717 faktorplatser med data. 0,18 MiB koordinater och 0,14 MiB index och text | Första versionens utspridda sidor tog 6,57 MiB enbart för koordinaterna. |
+| Fortsättning, 32 läsningar | 55,2 ms totalt, 1,72 ms per steg i snitt | Separata körningar med samma slags ny modell gav även 2,37 och 2,55 ms per steg. |
+| Kontroll av nästa byte vid 32 fasta positioner | AI 1 rätt, AI med textminne 8 rätt | Ny AI vid steg 0. Litet urval ur valideringstexten. Egen fil kan överlappa kontrollen. Generell förbättring återstår att visa. |
+| 4 000 000 varierade ASCII-byte | 9,462 s bygge, 200 468 152 byte kvar i koordinater, index och källtext | 191,18 MiB. Processens topp, arbetskopior och JS tillkommer. Testet använde reproducerbara tecken från en slumptalsgenerator. |
+| Multiplikation med ettor | 1,227 s. 12 544 958 127 071 nollskilda värden och 2 770 248 rader med utslag | Stödmaskerna för de två positiva faktorerna ger ett exakt antal utan att skriva ut matrisen. |
+| Hel läsning | 1,789 s för en fråga | Första blockets sista fråga ser samtliga byte och inledningen. Andra frågor och senare block arbetar i ordinarie fönster. |
+| Vanlig träning under provet | 92 observerade uppdateringar av passtiden. Median 67,5 ms, högsta 872,4 ms | Panelen kan utelämna pass. Hela träningspass når ännu inte 5–15 ms. |
+
+De nio blocken med rang två använder befintlig sidkodning och aktuell
+geometrisk orientering. Rader och kolumner väljs med hashade suffix.
+Kollisioner kan förekomma. Två räknare per nyckel representerar observationer
+före respektive efter en tidsgräns. Vid mättnad halveras räknarna uppåt.
+Små uppsättningar packas med ett sorterat adressindex. Större texter
+byggs i tre parallella grupper. Koordinatsidorna överförs en gång och alla
+nio uppslag för nästa byte sker sedan i samma bakgrundsarbetare.
+150 biljoner härledda matrisvärden delar 147 miljoner möjliga faktorplatser.
+Detta ger varken 150 biljoner oberoende tränade vikter eller bevis på
+språkförståelse över fyra miljoner token.
+
+Den valfria referensen läser två positioner med
+[Llama 3.1 70B:s dimensioner](https://huggingface.co/NousResearch/Meta-Llama-3.1-70B-Instruct/blob/main/config.json),
+[Transformers rotationsordning](https://github.com/huggingface/transformers/blob/main/src/transformers/models/llama/modeling_llama.py)
+och [safetensors](https://github.com/safetensors/safetensors).
+Alla BF16-delar krävs. En körning läser 139 006 099 456 nyttobyte i
+delar på högst 4 MiB. Testet kontrollerade små kända vikter och avvisade
+ofullständiga filer. Förtränade 70B-vikter saknades. Denna separata
+referens ändrar inga GG-vikter.
+
+### Reproduktion från GG Desktop 144
+
+Kör i PowerShell från projektroten med installerade verktyg.
+
+```powershell
+$py = '.\.venv-windows\Scripts\python.exe'
+& $py -X utf8 -B -m unittest tests.test_game_engine_cloud_causal_language tests.test_game_engine_cloud_geometric_workbench tests.test_game_engine_cloud_causal_register_integration
+$ui = 'tests.test_game_engine_cloud_ui.RelationCloudUiTests'
+& $py -X utf8 -B -m unittest "$ui.test_geometric_inspector_keeps_fixed_rows_and_scroll_during_real_causal_work" "$ui.test_coordinate_memory_learning_readout_and_exact_geometric_checkpoint_resume"
+$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL = '1'
+& $py -X utf8 -B -m unittest "$ui.test_geometric_context_live_readout" "$ui.test_flat_dashboard_tabs_real_telemetry_and_theme"
+& $py -X utf8 -B -m unittest tests.test_app_patch
+& $py -X utf8 -B packaging/catalog.py verify
+```
+
+130 unika godkända fall sammanlagt i berörda grupper efter riktade
+omkörningar. Referensläsarens syntaxfel rättades. Stoppknappen fick en
+stabil plats när rader ändras under bygge. Två registerprov fick börja
+med färdig anslutning eftersom de först fångade migreringens sparning.
+Det äldre sjusektionsprovet väntade på grundnätets koordinatändringar
+under språkmodellens EMBED. Just det provet väljer nu uttryckligen
+grundnätets befintliga startalternativ i en temporär testkopia av
+startskriptet. Vanlig Start med språkmodell kördes separat utan den
+ändringen, med paus, exakt återläsning av modell och övningar samt
+fortsatt verifierat AI-arbete. Sista textminnesprovet frigjorde 202 492
+byte temporärdata. Enbart källkod, kontroller och denna sammanfattning
+behålls. En separat färsk import läste 144. Main startades inte om.
+
+## Nine spheres and two independent decoder checks, 14 December 2026
+
+These are separate experiments using the [GG Desktop 143](https://github.com/GoldGoblins/GG)
+source tree. No production code, runtime limits, user checkpoints or installed
+models changed. Runs used Windows, Node 24.20.0, an AMD Ryzen 7 7735HS and
+the project's Python with NumPy 2.5.4. Use a fresh release checkout with the
+companion scripts under tests. Run each command separately from the root.
+The 150T test needs several GiB of free RAM. The optional 70B script writes
+8,819,048,448 temporary bytes and requires another 10 GiB of free space.
+
+```text
+node --max-old-space-size=512 tests/verify_geometric_150t.mjs
+node --max-old-space-size=512 tests/verify_geometric_independence.mjs
+node --max-old-space-size=512 tests/verify_geometric_long_context.mjs
+.\.venv-windows\Scripts\python.exe -X utf8 -B tests/probe_geometric_70b.py
+```
+
+### One matrix with 150,000,000,000,000 coupled entries
+
+The nine simultaneous Node workers each own a different sphere and one
+rank-two block. Three row groups of 4,000,000 outputs each share the input
+split into 4,166,667, 4,166,667 and 4,166,666 elements. Each block computes
+L(Rᵀx), and the main thread sums the three contributions to each output.
+The full matrix has rank at most 18. The 147,000,000 signed 16-bit factor
+slots use 294,000,000 payload bytes. All 71,784 allocated pages together used
+294,027,264 bytes. The entire process including snapshots peaked at
+2,222,992 KiB. No dense matrix was generated.
+
+The synthetic target per output sums 16 input signs, scales by 2³¹ and
+adds one half in numerator units to avoid zero residuals. Mean squared
+errors are computed after division of residuals by 2³⁰. One signSGD step
+using one training vector changed every factor by one. Training MSE fell
+from 1206.728828 to 472.581110. MSE for one separately seeded held-out
+vector went from 563.104406 to 562.802394. This single paired observation
+does not establish generalization. For each block the count of unchanged
+entries follows by taking dot products with the two update directions.
+If ΔLᵢ=sᵢu and ΔRⱼ=tⱼv with sᵢ,tⱼ in {-1,1}, then
+sᵢtⱼ ΔWᵢⱼ=sᵢ(Lᵢ·v)+tⱼ(Rⱼ·u)+u·v. Histogram matching gives 12,206,839,638
+cancellations and 149,987,793,160,362 changed entries. This counts derived
+effects algebraically. It does not claim that many independent gradients.
+
+All 36 million post-update block numerators matched GG's exact multiplyAsync
+with a new pose. Verification limited the extra snapshot calls to two
+at a time. One measured forward scan including factor checks took 972 ms.
+Updating, checking and evaluating again took 2,428 ms. The full run took
+45,165 ms. The first held-out check failed because its oracle reused the
+changed input for the old update. Fixing the oracle to regenerate training
+signs and rerunning the whole test gave PASS. The separate independence
+test changed one entry of a rank-two 3 × 3 minor and obtained determinant
+one, reproduced exactly at rank three. A rank-two block cannot encode
+that edit. Supporting all independent 16-bit assignments would require
+32 TiB for 2⁴⁴ entries or 300 TB for 150 trillion.
+
+### Four million byte positions in one final query
+
+A research evaluator for one dense block makes three exact-order passes
+over geometric byte pages and projects unrotated K and V by byte. Ten
+short oracle cases matched all 2,580 logits against C.forward. A controlled
+marker classifier used 4,572 parameters, designed features and 16 output
+coefficients trained on 64 short examples. Four special bytes were each
+tested at index 0, 2,000,000 and 3,999,998 on the same lowercase background
+ending in a question mark. The correct digit ranked first in 12/12 trials.
+Without the marker all scores tied. The minimum winning margin was only
+4.12 × 10⁻⁷. In a separate ordinary one-step-trained block, changing only
+the first byte changed the final logits by up to 1.14 × 10⁻⁶.
+Input pages occupied 4,001,792 bytes and peak Node RSS was 122,996 KiB.
+The 15 long queries took 58.52 s together. This does not establish a
+19 MB process, multiblock language comprehension or 4M on a 70B decoder.
+
+### Binary forward pass at 70B scale
+
+The experiment uses the [published 70B configuration](https://huggingface.co/NousResearch/Meta-Llama-3.1-70B-Instruct/blob/main/config.json)
+and [rotary scaling convention](https://github.com/meta-llama/llama-models/blob/main/models/llama3/model.py).
+The test decoder has binary signs initialized as random packed geometric
+cells and 1,318,912 float norm parameters. Its shape contains 70,553,706,496
+parameters. No pretrained tensors were used. At two positions, 80 blocks
+and 128,256 vocabulary entries, all 256,512 scores were finite. The test read
+8,687,722,496 bytes, including all projections and only the requested input
+embedding pages. It compared 9,088 row results with direct signed products.
+The decoder took 106.94 s and reached 193,440 KiB Node peak RSS excluding
+the separate Python launcher and OS file cache. At the same precision,
+two positions of grouped-query K,V used 2,621,440 bytes versus 10,354,688
+for 79 stored normalized inputs. Shared inputs cost 3.95 times more here.
+The first fixture incorrectly shared page buffers and failed admission.
+Separate 4 KiB buffers passed. Each attempt used an owned temporary bank
+with a 9 GiB cap and cleanup. The successful run verified removal of
+8,819,048,448 bytes. No weights, raw results or scratch files were kept.
+The scripts and short report are the reproducible record.
+
+## Reproducible checks of the Hyperspace report, 14 December 2026
+
+The [first page of the original report](https://x.com/GoldGoblinsHB/status/2132121886415008134/photo/1)
+specifies the shape, rank and scalar size. These checks use the Desktop 143
+engine, with no change to the running app. The factor, page, causal decoder
+and register modules match the published GG and GG-W patches line for line.
+Run from the GG root with Node 24.20.0.
+
+```text
+node --max-old-space-size=512 tests/verify_geometric_factor_storage.mjs
+node --max-old-space-size=512 tests/verify_geometric_kv.mjs
+```
+
+### Factor payload and geometric readout
+
+For W = L Rᵀ with m = n = 4,194,304 and rank r = 2, the signed 16-bit
+payload is 2r(m+n) = 33,554,432 bytes. W has 2⁴⁴ derived entries.
+At fixed mn the square minimizes m+n. A hypothetical 2²¹ by 2²³ matrix
+would cost 40 MiB at rank two and exceeds this implementation's side limit.
+The low rank explains the saving. A nonzero 2 by 2 minor with determinant
+5 before scaling rules out rank one in the test fixture.
+
+The new deterministic fixture filled all 8,192 distinct 4 KiB page buffers
+in one sphere through the engine's bulk writer. The earlier corner test
+filled two pages. All 16,777,216 nonzero factors matched. In a separate
+literal projection of all 8,388,608 local cells to Float32 world positions,
+the matching inverse rotation recovered every cell. The old frame missed
+8,388,604 cells. Normal engine reads can use the certified packed shortcut.
+A full L(Rᵀx) visited every factor and matched all 4,194,304 exact integer
+numerators computed from source pairs. One run took 9.163 s for multiplication
+and reached 432,880 KiB process peak RSS including temporary copies. This
+does not enumerate 2⁴⁴ products or store that many independent weights.
+
+### Context memory in a separate incremental decoder experiment
+
+We initialized fixed-seed test weights, applied one training step and held
+weights constant for a prefix of distinct byte IDs. The reference was the
+unmodified causal forward pass. The incremental implementations kept full
+K and V, two latent vectors, or a shared normalized input per position in
+the geometric page store. The shared version rebuilt block one from token
+IDs and projected inputs from the other three blocks again on demand.
+RoPE used each source position. All variants matched every reference logit.
+
+| Width 16, 4 blocks, FFN 190 | Positions | Full K,V | Two latents | Shared input | Logits checked | Wrong key position mismatches |
+|---|---:|---:|---:|---:|---:|---:|
+| Rank 16, 52,016 parameters | 32 | 32 KiB | 32 KiB | 12 KiB | 8,256 | 7,998 |
+| Rank 16, 52,016 parameters | 256 | 256 KiB | 256 KiB | 96 KiB | 66,048 | 65,790 |
+| Rank 2, 10,240 parameters | 256 | 256 KiB | 32 KiB | 96 KiB | 66,048 | 65,790 |
+
+Each row compares a model only with itself. Byte counts cover persistent
+Float64 cache cells. All methods also use the same 64 or 512 bytes of IDs.
+Weights, allocator overhead, temporary arrays and oracle logits are excluded.
+The shared method exchanges compute for space. The result does not measure
+quality, a speedup, a four-million-token context or a 70B model. Production
+generation still recomputes the window. No user checkpoint was loaded.
+
+Both standalone experiments passed. Temporary scratch directories were
+removed with zero file bytes remaining at the final budget checks. No
+raw arrays were saved. All 28 related regression tests passed with
+the following command from the Windows source root.
+
+```text
+.\.venv-windows\Scripts\python.exe -X utf8 -B -m unittest tests.test_game_engine_cloud_factorized_geometry tests.test_game_engine_cloud_tensor_codec tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_factorized_projection_loss_matches_independent_dense_expansion_and_both_factor_gradients tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_full_rank_identity_factorization_preserves_learned_logits_and_owned_conversion tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_selected_output_is_the_exact_full_forward_slice_for_dense_and_factor_projections
+```
+
 ## Patch 143 — 102 egna ChatGPT-svar tillsammans med Qwen4, 2026-12-13
 
 ### Träning och avgränsning

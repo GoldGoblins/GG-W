@@ -567,6 +567,9 @@ return JSON.stringify({url:location.href,title:points(document.title).slice(0,20
         if visible != self._shown:
             library().ggwv_show(self._token[0], int(visible))
             self._shown = visible
+            # Retain form state and popup relationships, but don't poll an
+            # idle, hidden native tab on every frame. Resume immediately.
+            self._timer.setInterval(16 if visible else 250)
 
     def _fail(self, message):
         self._error = message
@@ -587,6 +590,9 @@ return JSON.stringify({url:location.href,title:points(document.title).slice(0,20
             return
         self._sync_geometry()
         lib = library()
+        interval = 16 if self._shown or self._callbacks or self._loading or not self._ready else 250
+        if self._timer.interval() != interval:
+            self._timer.setInterval(interval)
         for _ in range(32):
             size = lib.ggwv_poll(self._token[0], self._buffer, len(self._buffer))
             if not size:

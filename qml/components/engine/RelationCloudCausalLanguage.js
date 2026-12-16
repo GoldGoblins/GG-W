@@ -479,7 +479,7 @@ function* attentionBack(cache,dy,c,rows){const width=c.width,head=width/c.heads,
     }
     yield* rotate(dq,c,queryCount,true,queryStart);yield* rotate(dk,c,rows,true);return {dq,dk,dv};}
 const sigmoid=x=>x>=0?1/(1+Math.exp(-x)):Math.exp(x)/(1+Math.exp(x));
-function* evaluate(c,map,w,tokens,training=false,bridge=null,outputSelection=null){
+function* evaluate(c,map,w,tokens,training=false,bridge=null,outputSelection=null,documentRead=null){
     ({tokens}=yield* geometricState(bridge,'INPUT','enter',{tokens}));w=yield* geometricWeights(bridge,w);
     const rows=tokens.length,width=c.width,embedding=map.embedding,blocks=[],
         // Only the last block's selected outputs can reach the requested
@@ -500,6 +500,7 @@ function* evaluate(c,map,w,tokens,training=false,bridge=null,outputSelection=nul
             q=yield* linear(queryInput,w,part.q,queryRows),k=yield* linear(n1.y,w,part.k,rows),v=yield* linear(n1.y,w,part.v,rows);
         yield* rotate(q,c,queryRows,false,queryStart);yield* rotate(k,c,rows);
         let att=yield* attention(q,k,v,c,rows,queryStart,queryRows),h1=new Float64Array(queryRows*width);
+        if(documentRead&&part===map.blocks[0])att.y.set(documentRead,att.y.length-width);
         const projected=yield* linear(att.y,w,part.o,queryRows);
         for(let i=0;i<h1.length;i++)h1[i]=x[queryStart*width+i]+projected[i];
         // A scoring forward has no reverse pass. Only h1 is consumed at its
@@ -595,6 +596,56 @@ function drain(generator){let next;do{next=generator.next();}while(!next.done);r
 function prepared(input,weights,tokens,training=false,dequantized=false){const c=config(input),map=layout(c),sequence=ownedTokens(tokens,c,training);
     execution(c,map.parameterCount,sequence.length-(training?1:0));return {c,map,w:ownedWeights(weights,map,dequantized),sequence};}
 export function forward(input,weights,tokens){const p=prepared(input,weights,tokens);return drain(evaluate(p.c,p.map,p.w,p.sequence));}
+export function forwardNext(input,weights,tokens){
+    const p=prepared(input,weights,tokens);
+    return drain(evaluate(p.c,p.map,p.w,p.sequence,false,null,{start:p.sequence.length-1,count:1})).logits;
+}
+
+// Exact first-block final query over the complete byte sequence, up to
+// floating point reduction order. Other queries and subsequent blocks use
+// the normal local window. This read-only path never allocates a T x T cache.
+export function forwardDocument(input,weights,document,prompt=new Uint8Array(),progress=()=>{}){
+    need(document instanceof Uint8Array&&document.length>0&&document.length<=4000000
+        &&prompt instanceof Uint8Array&&prompt.length<=2048,'CAUSAL_DOCUMENT_INVALID');
+    const total=document.length+prompt.length,c=config(input);
+    const byte=i=>i<document.length?document[i]:prompt[i-document.length];
+    const n=Math.min(total,c.context);
+    const tokens=Uint16Array.from({length:n},(_,i)=>byte(total-n+i));
+    if(n===total)return forwardNext(c,weights,tokens);
+    const {w,map}=prepared(c,weights,tokens),part=map.blocks[0],d=c.width,head=d/c.heads;
+    // At depth zero K and V are functions of one byte before RoPE, even
+    // for a factorized projection. Reuse the exact decoder arithmetic.
+    const embeddings=w.subarray(map.embedding.offset,map.embedding.offset+256*d);
+    const norm=drain(rms(embeddings,w,part.attentionNorm,256)).y;
+    const keys=drain(linear(norm,w,part.k,256)),values=drain(linear(norm,w,part.v,256));
+    const last=byte(total-1)*d,q=drain(linear(norm.subarray(last,last+d),w,part.q,1));
+    drain(rotate(q,c,1,false,total-1));
+    const max=new Float64Array(c.heads).fill(-Infinity),sums=new Float64Array(c.heads);
+    const y=new Float64Array(d),scale=1/Math.sqrt(head);
+    const freq=Float64Array.from({length:head/2},(_,i)=>10000**(-2*i/head));
+    const cos=new Float64Array(freq.length),sin=new Float64Array(freq.length);
+    for(let t=0;t<total;t++){
+        if(!(t&65535))progress(t/total);
+        const base=byte(t)*d;
+        for(let j=0;j<freq.length;j++){
+            const angle=t*freq[j];cos[j]=Math.cos(angle);sin[j]=Math.sin(angle);
+        }
+        for(let h=0;h<c.heads;h++){
+            const off=h*head;
+            let dot=0;
+            for(let j=0;j<freq.length;j++){
+                const i=off+2*j,a=keys[base+i],b=keys[base+i+1];
+                dot+=q[i]*(a*cos[j]-b*sin[j]);dot+=q[i+1]*(a*sin[j]+b*cos[j]);
+            }
+            const score=dot*scale,top=Math.max(max[h],score);
+            const carry=Math.exp(max[h]-top),add=Math.exp(score-top);
+            sums[h]=sums[h]*carry+add;max[h]=top;
+            for(let i=off;i<off+head;i++)y[i]=y[i]*carry+add*values[base+i];
+        }
+    }
+    for(let i=0;i<d;i++)y[i]/=sums[Math.floor(i/head)];
+    return drain(evaluate(c,map,w,tokens,false,null,{start:n-1,count:1},y)).logits;
+}
 export function lossAndGradients(input,weights,tokens,options={}){
     fields(options,['targetStart','targetCount'],'CAUSAL_TARGET_OPTIONS_INVALID');
     const settings={targetStart:options.targetStart,targetCount:options.targetCount},p=prepared(input,weights,tokens,true,true),

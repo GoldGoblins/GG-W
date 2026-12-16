@@ -22,6 +22,7 @@ Item {
     property bool siteOnly: false
     property int reloadNonce: 0
     property bool wantEngine: false
+    property bool keepPopupActive: false
     property bool engineArmed: false
     property bool _applyingUrl: false
     readonly property string profileStoragePath: {
@@ -1312,6 +1313,12 @@ Item {
         id: view
         anchors.fill: parent
         profile: sessionProfile
+        // Only freeze retained tabs when the browser considers it safe.
+        // Never discard drafts or suspend the opener of a login popup.
+        lifecycleState: !root.visible && !root.siteOnly && !root.keepPopupActive
+                        && !root.operatorBusy && !view.loading && !view.recentlyAudible
+                        && view.recommendedState !== WebEngineView.LifecycleState.Active
+                        ? WebEngineView.LifecycleState.Frozen : WebEngineView.LifecycleState.Active
         backgroundColor: RuntimeTheme.GGTheme.panel
         settings.javascriptEnabled: true
         settings.localContentCanAccessFileUrls: true

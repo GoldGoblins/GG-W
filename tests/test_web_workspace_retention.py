@@ -28,7 +28,8 @@ class WebWorkspaceRetentionTests(unittest.TestCase):
                     'GG_USER_CODEX_HOME': str(budget.path / 'codex'),
                     'GG_WEBVIEW_LIBRARY': str(LIBRARY_PATH),
                     'GG_WEB_BLOCKER_PATH': str(extension_directory()),
-                    'QT_QPA_PLATFORM': 'windows', 'QT_QUICK_CONTROLS_STYLE': 'Basic',
+                    'QT_QPA_PLATFORM': 'offscreen' if scenario == 'lab-panels' else 'windows',
+                    'QT_QUICK_CONTROLS_STYLE': 'Basic',
                     'QML_DISABLE_DISK_CACHE': '1', 'PYTHONUTF8': '1',
                     'TEMP': str(budget.path), 'TMP': str(budget.path)}
                 code, out, err, reason = run_bounded(
@@ -51,6 +52,9 @@ class WebWorkspaceRetentionTests(unittest.TestCase):
 
     def test_late_host_attach_preserves_tabs_opened_by_user(self):
         self.run_probe('early')
+
+    def test_native_web_layout_keeps_the_same_pane_beside_a_floating_lab(self):
+        self.run_probe('lab-panels')
 
 
 def probe(scenario):
@@ -98,7 +102,7 @@ def probe(scenario):
             return json.dumps({'command_id': value['command_id'], 'state': 'COMPLETED'})
     bridge = Bridge()
     window_component = QQmlComponent(engine)
-    window_component.setData(b'''import QtQuick; import QtQuick.Window
+    window_source = '''import QtQuick; import QtQuick.Window
 Window {
     width: 1050; height: 760; visible: true
     property var surfaceHost: null
@@ -109,7 +113,18 @@ Window {
     property real deskX: -30
     property real deskY: -30
     function setDeskCursor(item,x,y,shape) {}
-}''', QUrl.fromLocalFile(str(scratch / 'window.qml')))
+}'''
+    if scenario == 'lab-panels':
+        from tests.test_floating_panel_focus import main_function, MAIN_PATH
+        window_source = ('import "' + (PROJECT / 'qml/components').as_uri() + '" as GG\n'
+                         + window_source[:-1] + '''
+    readonly property Item floatingPanelLayer: contentItem
+    GG.LabFloatingPanel {
+        objectName: "labPanel"; title: "Model"
+        savedX: 0; savedY: 0; panelWidth: 620; panelHeight: 760
+    }
+''' + main_function(MAIN_PATH.read_text(encoding="utf-8"), "nativeWebArea") + '\n}')
+    window_component.setData(window_source.encode('utf-8'), QUrl.fromLocalFile(str(scratch / 'window.qml')))
     window = window_component.create()
     assert window is not None, [row.toString() for row in window_component.errors()]
     workspace_path = PROJECT / 'qml/components/WorkspaceSurface.qml'
@@ -119,7 +134,9 @@ Window {
         controlled = '''Component {
 id: controlledWebPane
 Item {
+    property bool useNativeBrowser: true
     property bool siteOnly: false
+    property bool keepPopupActive: false
     property url pageUrl: "about:blank"
     property bool wantEngine: false
     property bool blockerAvailable: false
@@ -225,6 +242,21 @@ Item {
             ready()
             assert workspace.property('currentObjectId') == seed['active_id']
             assert js('workspace.webPaneFor("ws.web.stub.42") === null')
+            if scenario == 'lab-panels':
+                panel = window.findChild(QObject, 'labPanel')
+                pane = workspace.property('liveWebPane')
+                initial = pane.width()
+                panel.setProperty('opened', True)
+                wait(lambda: 0 < pane.width() < initial, 'Web did not make room for the model')
+                assert js('workspace.liveWebPane.mapToItem(null,0,0).x') >= 620
+                panel.setProperty('maximized', True)
+                wait(lambda: not pane.isVisible(), 'A maximized lab must cover the native pane')
+                panel.setProperty('opened', False)
+                wait(lambda: pane.isVisible() and pane.width() == initial, 'Web bounds were not restored')
+                assert workspace.property('liveWebPane') == pane
+                assert not warnings, warnings[:3]
+                print('WEB_RETENTION_PASS ' + scenario, flush=True)
+                return
             # Read the existing address-field tooltip, not only a backing property.
             from PySide6.QtCore import QPointF
             from PySide6.QtTest import QTest
@@ -286,6 +318,16 @@ Item {
             server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
             origin = 'http://127.0.0.1:' + str(server.server_port)
+            # Observe the real timer inside the isolated probe. Keeping a
+            # Python wrapper for a tab changes its Qt teardown lifetime.
+            from backend.windows_webview import WindowsFilteredWebView
+            original_pump = WindowsFilteredWebView._pump
+            intervals = []
+            def observe_pump(view):
+                original_pump(view)
+                if view._url.toString().startswith(origin + '/original'):
+                    intervals[:] = [view._timer.interval()]
+            WindowsFilteredWebView._pump = observe_pump
             window.setProperty('surfaceHost', bridge)
             wait(lambda: workspace.property('webSessionReady'), 'Session bridge not ready')
             call('setHostKind', 'WEB')
@@ -295,6 +337,7 @@ Item {
             ready()
             first = workspace.property('currentObjectId')
             js('var firstPane = workspace.liveWebPane')
+            wait(lambda: intervals == [16], 'Missing foreground timer')
             html = '<title>Retained original</title><input id="f"><div style="height:4000px">Document</div>'
             page('document.open();document.write(' + json.dumps(html) + ');document.close();true')
             page("window.sentinel='retained';document.querySelector('#f').value='draft';scrollTo(0,420);history.pushState({},'', '#one');history.pushState({},'', '#two');true")
@@ -302,9 +345,11 @@ Item {
             call('openWebTab', '')
             ready()
             second = workspace.property('currentObjectId')
+            wait(lambda: intervals == [250], 'Idle tab still polling every frame')
             call('activate', call('webIndex', first))
             ready()
             assert js('workspace.liveWebPane === firstPane')
+            wait(lambda: intervals == [16], 'Foreground tab did not resume')
             assert page('JSON.stringify({sentinel:sentinel,form:f.value,y:scrollY,history:history.length,href:location.href})') == before
             # Native popup state is structural and must keep its exact opener alive.
             page("window.popupReply=null;addEventListener('message',function(e){popupReply=e.data});Boolean(window.open(" + json.dumps(origin + '/popup') + ",'owned-popup'))")

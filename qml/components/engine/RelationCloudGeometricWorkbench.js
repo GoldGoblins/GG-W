@@ -2,6 +2,7 @@
  * belong to a bounded core call; only the seven scene arrays are retained and
  * checkpointed with the bounded rehearsal session. */
 import * as G from './RelationCloudGeometricComputer.js';
+import {createContextWorkbench} from './RelationCloudContextWorkbench.js';
 import * as FactorizedTensor from './RelationCloudFactorizedGeometry.js';
 import {factorComponentCount} from './RelationCloudCausalLanguage.js';
 import * as O from './RelationCloudOmni.js';
@@ -77,6 +78,23 @@ export function createGeometricWorkbench(hooks){
     const clock=hooks.now??(()=>performance.now()),timer=hooks.setTimer??((fn,ms)=>setTimeout(fn,ms)),untimer=hooks.clearTimer??(id=>clearTimeout(id));
     let visible=false,running=false,generation=0,model=null,session=O.initSession(),resumed=false,preparing=null;
     let uncertain=false,lastFile=null,receipt=null,service=null,pending=[],storageAbort=null,storageWrite=false;
+    let coastPending=null;
+    const textMemory=createContextWorkbench({
+        coastPolicy:()=>coastPending??session.coast,
+        retainCoast:policy=>{
+            if(!resumed||uncertain||liveControl?.stopRequested||!O.withCoast(session,policy))return false;
+            coastPending=policy;
+            return true;
+        },
+        ready:()=>visible&&resumed&&!uncertain&&hooks.isActive(),
+        corpus:split=>O.languageCorpus(session,{split}),
+        learn:value=>addMaterial(value,true),
+        readSource:slot=>hooks.storage('aquarius-source',slot),
+        previewAquarius:hooks.previewAquarius,
+        fireState:hooks.fireState,hasPreview:hooks.hasPreview,environment:hooks.environment,clearPreview:hooks.clearPreview,
+        snapshot:(check,poseOnly)=>G.contextSnapshot(model,check,poseOnly)
+    });
+    hooks.bindFire?.(play=>textMemory?.fireCommand(play),(...args)=>textMemory?.cameraInput(...args));
     let describedModel=null,describedNumbers=null;
     // Reports belong to exact private, admitted snapshots. They are display
     // data only; execution and exported mutable models retain full checks.
@@ -434,6 +452,7 @@ export function createGeometricWorkbench(hooks){
         return {visible,running,ready:resumed,hidden:model?.hidden??16,neurons:model?.hidden??16,context:model?.context??O.CONTEXT,
             vocabulary:model?.vocab.length??O.OMNI_VOCAB.length,steps:info.steps,transitions:info.transitions,
             modelBytes:info.geometryBytes,geometryBytes:info.geometryBytes,encodedBytes:info.encodedBytes,parameterCount:info.parameterCount,
+            textMemoryBytes:textMemory?.retainedBytes??0,
             factorLearning:!!model?.tensorBinding,
             ...(model?.sharedFeatures?{sharedFeatures:{...model.sharedFeatures},sharedNetwork:info.sharedNetwork?{...info.sharedNetwork}:null}:{}),
             ...(info.language?{language:{...info.language,...(info.language.knowledgeAnchors?{knowledgeAnchors:{...info.language.knowledgeAnchors}}:{})}}:{}),
@@ -624,13 +643,15 @@ export function createGeometricWorkbench(hooks){
         put('geom-primary-heading',value.sharedFeatures?'Gemensam AI · symboluppgift':'Grundnätets lärande');
         put('geom-state',uncertain?'SPARNING OVISS · ÅTERLÄS':liveControl?.transition==='load'?'ÖPPNAR DOOM I SAMMA MASKIN':liveControl?.transition==='close'?'STÄNGER SPELET · MASKINEN FORTSÄTTER':liveControl?.transition==='query'?'PROVAR INDATA · SAMMA MODELL':programRunning?(isGuest()?'GÄSTPROGRAM · CPU':'PROGRAM · CPU'):running?(s?.pauseRequested?'AVSLUTAR ARBETSSTEG':s?.activity==='VALIDATING'?'VALIDERAR PROV · CPU':s?.activity==='SAVING'?'SPARAR BÄSTA · CPU':s?'TRÄNAR PROV · CPU':'FÖRBEREDER'):resumed?(lastFile?.matchesModel?'REDO · SPARAD MODELL':'REDO · MODELL I MINNET'):'LÄSER MODELL');
         showFacts(value,s);
-        put('geom-material-status',message+(pending.length?' · '+pending.length+' material väntar till passgränsen.':''));
+        const feedback=message+(pending.length?' · '+pending.length+' material väntar till passgränsen.':'');
+        put('geom-material-status',feedback);
+        const statusLine=$('geom-material-status');
+        if(statusLine&&statusLine.title!==feedback)statusLine.title=feedback;
         const growth=s?.lastGrowthReceipt,reason={RUNNING:'jämförs',AWAITING_SAVE:'sparas',GROWTH_RETAINED:'större nät behållet',CONTROL_RETAINED:'ordinarie förbättring behållen',
             NO_VALIDATED_GAIN:'ingen tillräcklig förbättring',RETENTION_REJECTED:'tidigare kunskapsområde skyddat',BUDGET:'ofullständigt prov · tidigare modell kvar',CANCELLED:'avbrutet · tidigare modell kvar',SAVE_UNCERTAIN:'sparning oviss',NO_CAPACITY:'punktkapaciteten räckte inte'};
-        const aiGrowth=s?.lastLanguageGrowth;
-        put('geom-growth-result',value.language?(aiGrowth?'AI-tillväxt · '+aiGrowth.reason
-            +'\n'+aiGrowth.beforeParameters+' → '+(aiGrowth.candidateParameters??'—')+' prövade parametrar · '+value.language.parameterCount+' behållna'
-            +'\nKontroll '+finite(aiGrowth.controlLoss)+' · kandidat '+finite(aiGrowth.candidateLoss):'AI-tillväxt provas efter 16 behållna AI-steg eller fyra avvisade prov. Alla sex kunskapsområden kontrolleras.')
+        // The AI comparison already has fixed rows. Earlier symbol-only
+        // checkpoints still need their own width and validation result.
+        put('geom-growth-result',value.language?'AI-tillväxt provas efter 16 behållna AI-steg eller fyra avvisade prov. Alla sex kunskapsområden kontrolleras.'
             :growth?'Tillväxtprov · '+(reason[growth.acceptedReason]??growth.acceptedReason)
             +'\nValidering: före '+finite(growth.beforeLoss)+' · kontroll '+finite(growth.controlLoss)+' · kandidat '+finite(growth.candidateLoss)
             +'\n'+growth.widthBefore+' → '+growth.widthCandidate+' prövade neuroner · '+growth.widthRetained+' behållna':'Tillväxt prövas automatiskt efter fyra förbättringar eller fyra fullständigt förkastade träningsprov.');
@@ -758,9 +779,14 @@ export function createGeometricWorkbench(hooks){
             label:result.label,matchesModel:true,learningState:true,schema:candidate.schema};
     }
     async function commitSaved(candidate,replay,token,event,deadline=Infinity,mayWrite=null,preserveSampling=false,preserveWorkingPreview=false){
+        // Join the existing atomic writer. A newer survey can arrive while
+        // the writer waits for the host, so only retire the submitted one.
+        const coast=coastPending;
+        if(coast)replay=O.withCoast(replay,coast)??replay;
         const file=await persist(candidate,replay,token,deadline,mayWrite);active(token);if(!file)return null;
         try{await publishAsync(candidate,event,token,preserveSampling,preserveWorkingPreview);}catch(error){uncertain=true;throw error;}
         if(session.revision!==replay.revision)resetTraining();session=replay;lastFile=file;primaryDirty=false;
+        if(coastPending===coast)coastPending=null;
         doomPolicy?.setReplayAvailable(session.materials.some(row=>row.owner===O.DOOM_REPLAY_OWNER));
         const family=event?.learningTask??(event?.operation==='GEOMETRISK INLÄRNING'?'primary':event?.operation==='GEMENSAM KUNSKAPSINLÄRNING'?'causal':null);
         if(family&&Object.hasOwn(learningTotals,family)&&event.status==='PASS'){
@@ -810,6 +836,7 @@ export function createGeometricWorkbench(hooks){
                     restored=await preparePrimary(await prepareContext(migrated,token),token),upgraded=restored.schema!==loadedSchema,expanded=restored.context!==unpacked.model.context,
                     allocated=restored.scene.geometry.count!==unpacked.model.scene.geometry.count;
                 const replay=O.cloneSession(unpacked.learningState);
+                coastPending=null;
                 // Admission includes dataset compatibility before either the
                 // live geometry or bounded replay session is replaced.
                 O.prepareDataset(learnerReplay(replay,restored),{vocab:restored.vocab,context:restored.context,maxExamples:MAX_EXAMPLES});
@@ -851,10 +878,11 @@ export function createGeometricWorkbench(hooks){
     async function flush(token){
         if(!pending.length)return false;return commitPending(G.cloneModel(model),token);
     }
-    async function addMaterial(value=$('geom-material')?.value){
+    async function addMaterial(value=$('geom-material')?.value,keepExisting=false){
         available();need(resumed,'GEOMETRIC_RESUME_REQUIRED');need(!uncertain,'GEOMETRIC_SAVE_UNCERTAIN_RELOAD_REQUIRED');
         need(!liveControl?.stopRequested,'GEOMETRIC_PAUSING');
         const proposal=proposed(value);if(!proposal.admission.accepted)return {status:'UNCHANGED',admission:proposal.admission,...status()};
+        if(keepExisting&&proposal.admission.evictedMaterials)return {status:'FULL'};
         need(pending.length<MAX_PENDING&&queuedBytes()+utf8.encode(value).byteLength<=MAX_PENDING_BYTES,'GEOMETRIC_QUEUE_FULL');
         if(liveControl||service?.running&&!service.pauseRequested){pending.push(value);
             if(liveControl&&service?.running&&service.kind!=='guest'){liveControl.materialBoundary=true;drainCurrent();}
@@ -1332,6 +1360,7 @@ export function createGeometricWorkbench(hooks){
         const execute=async()=>{
             let result={status:'PASS'};
             const prepared=await prepare();if(prepared.status==='CANCELLED')return prepared;
+            if(options.liveScene&&!control.cancelled&&!control.stopRequested)textMemory?.start();
             while(control===liveControl&&!control.cancelled&&visible&&hooks.isActive()){
                 if((control.stopRequested||clock()>=control.deadline)&&control.desiredGuest!==false)break;
                 if(control.desiredGuest!==null){
@@ -1413,7 +1442,11 @@ export function createGeometricWorkbench(hooks){
                 // same lifetime too. Seal new input before its final flush;
                 // stopping a read-only action must not strand knowledge in RAM.
                 control.stopRequested=true;control.query=null;show();
-                if(pending.length)await perform(async token=>{await flush(token);return {status:'PASS'};});
+                if(pending.length||coastPending)await perform(async token=>{
+                    if(pending.length)await flush(token);
+                    else await commitSaved(G.cloneModel(model),O.cloneSession(session),token);
+                    return {status:'PASS'};
+                });
                 // Closing remains a permitted cleanup while PAUSA drains,
                 // including a close request received during that final save.
                 if(control.desiredGuest===false&&isGuest()){
@@ -1426,6 +1459,7 @@ export function createGeometricWorkbench(hooks){
         const execution=execute();liveExecution=execution;let result;
         try{result=await execution;}
         finally{if(liveControl===control){computeLane.dispose('GEOMETRIC_CANCELLED');stopCausal('GEOMETRIC_CANCELLED',true);
+            if(options.liveScene&&!control.cancelled)textMemory?.pause();
             liveControl=null;liveExecution=null;show();}}
         return {...result,...status(),status:result?.status??'PASS'};
     }
@@ -2002,6 +2036,7 @@ export function createGeometricWorkbench(hooks){
     }
     function drainCurrent(){if(service?.running){service.pauseRequested=true;computeJob?.cancel('GEOMETRIC_CANCELLED');stopCausal();}return status();}
     function pause(){
+        textMemory?.pause();
         stopDoomAI('PAUSED');
         if(liveControl){liveControl.stopRequested=true;liveControl.query=null;if(liveControl.desiredGuest!==false)liveControl.desiredGuest=null;}
         if(liveControl&&service?.kind==='guest')service.closeRequested=liveControl.desiredGuest===false;
@@ -2012,6 +2047,7 @@ export function createGeometricWorkbench(hooks){
         message='Avslutar pågående arbetssteg och sparar köat material före paus.';show();return status();
     }
     function cancel(reason='CANCELLED'){
+        textMemory?.close();
         stopDoomAI(reason);
         if(liveControl){liveControl.stopRequested=true;liveControl.cancelled=true;liveControl.desiredGuest=null;liveControl.query=null;}
         const owned=running,motion=!!service?.running||programRunning;++generation;storageAbort?.('GEOMETRIC_CANCELLED');
@@ -2257,8 +2293,9 @@ export function createGeometricWorkbench(hooks){
         if(components&&factorSweep?.shape!==shape)factorSweep={shape,total:components,tested:0,cycles:0,accepted:0};
         const teach=$('geom-qwen4')?.checked===true&&source.language.context>=O.QWEN4_CONTEXT,
             chatgpt=$('geom-chatgpt')?.checked===true&&source.language.context>=O.CHATGPT_CONTEXT,
-            parameterCount=description().language.parameterCount,domainCount=O.CAUSAL_KNOWLEDGE_DOMAINS.length+Number(teach||session.materials.length>0),
-            balanceKey=[parameterCount,source.language.context,source.language.layers,source.language.ffn,session.revision,teach,chatgpt].join('/'),
+            aqua=textMemory?.teaching===true,
+            parameterCount=description().language.parameterCount,domainCount=O.CAUSAL_KNOWLEDGE_DOMAINS.length+Number(teach||aqua||session.materials.length>0),
+            balanceKey=[parameterCount,source.language.context,source.language.layers,source.language.ffn,session.revision,teach,chatgpt,aqua].join('/'),
             balanced=languageSearch.balanced&&languageSearch.balanceBlockedKey!==balanceKey
                 &&parameterCount*domainCount*8<=G.MAX_CAUSAL_GRADIENT_BYTES,
             trainingSelection=balanced?'spread':'sequential',
@@ -2270,7 +2307,8 @@ export function createGeometricWorkbench(hooks){
                 &&requestPlan.phase%2===1&&requestPlan.trialSteps===1&&(!due||!planGrowth().plan),
             factorMask=factorTrial?'factor-'+(factorSweep.tested%components):null,
             qwen4=teach?(factorTrial?'all':'one'):undefined,
-            examplesPerDomain=qwen4==='all'?2:balanced?4:1,
+            ordinaryExamples=balanced?(aqua&&teach&&session.materials.length?3:4):1,
+            examplesPerDomain=qwen4==='all'?2:ordinaryExamples,
             normRecovery=!factorTrial&&requestPlan.gradientMask==='norm',
             gradientOptions=balanced?{gradientStrategy:'domain-minnorm',...(factorTrial?{gradientMask:factorMask}:normRecovery?{gradientMask:'norm'}:{})}:{},
             trialSteps=requestPlan.trialSteps,progressiveStage=languageSearch.curriculumStage;
@@ -2306,6 +2344,10 @@ export function createGeometricWorkbench(hooks){
         }
         catch(error){if(error.message==='OMNI_CANCELLED')throw new Error('GEOMETRIC_CANCELLED');throw error;}
         finally{task.close();}
+        // A factor sweep compares masks against a fixed training set. Introduce
+        // new crystal samples only on ordinary passes, after consuming prefetch.
+        const aquaSample=aqua&&!factorTrial&&data.train.length<32&&
+            O.includeAquariusExample(data,source.language.context,textMemory.nextExample());
         const computeBegan=clock();timings.preparationMs=Math.max(0,computeBegan-began);timings.phase='COMPUTE';
         // Learning-rate and request-plan cursors are independent of TRAIN
         // phase; neither an odd round nor a rejected growth consumes a mode.
@@ -2518,7 +2560,7 @@ export function createGeometricWorkbench(hooks){
             })());}
         if(parallel&&due&&laneLimit>=3&&clock()<trialDeadline)beginGrowth();
         if(parallel)controlPending=beginControl();
-        prefetchCausalDataset(pass+1,source.language.context,token,wanted,balanced?4:1,trainingSelection,progressiveStage,teach?'one':undefined,chatgpt);
+        prefetchCausalDataset(pass+1,source.language.context,token,wanted,ordinaryExamples,trainingSelection,progressiveStage,teach?'one':undefined,chatgpt);
         const baseline=await beforePending,before=baseline.wide,beforeAnchor=baseline.anchor,beforeDiscovery=baseline.discovery,beforeRetention=baseline.retention;
         active(token);if(before.status!=='PASS')return before;if(beforeAnchor.status!=='PASS')return beforeAnchor;
         if(hasDiscovery&&beforeDiscovery?.status!=='PASS')return beforeDiscovery??{status:'BUDGET',model:null,updates:0};
@@ -2681,7 +2723,7 @@ export function createGeometricWorkbench(hooks){
                 :controlCheck.retention?.status==='PASS'&&controlCheck.retention.accuracy!==1?'DISCOVERY_RETENTION'
                 :controlCheck.anchor?.status==='BUDGET'||controlCheck.discovery?.status==='BUDGET'||controlCheck.retention?.status==='BUDGET'?'VALIDATION_BUDGET':'VALIDATION_REGRESSION',
                 rejectedGroups:[...protection.rejected],controlRejectedGroups:[...knowledgeProtection(controlWide).rejected],
-                anchorRejectedGroups:[...(controlCheck.anchorGate?.rejected??[])],examples:data.train.length,round:datasetRound,trialSteps,trainingSelection,
+                anchorRejectedGroups:[...(controlCheck.anchorGate?.rejected??[])],examples:data.train.length,aquariusExample:aquaSample,round:datasetRound,trialSteps,trainingSelection,
                 progressiveStage,gradientStrategy:gradientOptions.gradientStrategy??'mean',
                 gradientMask:controlResult!==trained?'all':gradientOptions.gradientMask??'all'};
             service.registerTransitions=(service.registerTransitions??0)+registerTransitions;}

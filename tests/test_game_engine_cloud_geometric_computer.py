@@ -1211,7 +1211,12 @@ const load=source=>import('data:text/javascript;base64,'+Buffer.from(source).toS
  base=C.createModel(installation(64),O.OMNI_VOCAB,{hidden:8,context:16,seed:42}),
  dataset=O.prepareDataset(O.initSession(),{vocab:base.vocab,context:16,maxExamples:64});
 try{
- for(const model of [base,C.enableFactorLearning(base)])for(const count of [63,64,65]){
+ const bound=C.enableFactorLearning(base),
+  language=await C.enableCausalLanguageAsync(bound,{width:8,layers:1,heads:2,ffn:8,context:8,factorRank:2,seed:42}),
+  shared=await C.enableSharedFeaturesAsync(language.model),
+  trained=await C.trainAsync(shared.model,dataset,{steps:2,validationExecution:'sequential'});
+ assert.ok(C.describe(trained.model).sharedNetwork.connected);
+ for(const model of [base,bound,trained.model])for(const count of [63,64,65]){
   const before=plain(model),split={count,context:16,contexts:new Uint16Array(count*16),targets:new Uint16Array(count),groups:[]};
   for(let i=0;i<count;i++){const j=i%64;split.contexts.set(dataset.validation.contexts.subarray(j*16,(j+1)*16),i*16);
    split.targets[i]=dataset.validation.targets[j];split.groups.push(dataset.validation.groups[j]);}

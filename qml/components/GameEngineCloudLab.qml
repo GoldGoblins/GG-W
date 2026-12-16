@@ -2,20 +2,171 @@ import QtQuick
 import QtWebChannel
 import QtWebEngine
 import "." as RuntimeTheme
+import "engine/WorldAtmosphere.js" as WorldAtmosphere
 
 Rectangle {
     id: root
     objectName: "gameEngineCloudLab"
 
     property bool paneLive: true
+    property real navigationHeight: 0
     property var surfaceHost: null
     property bool ready: false
     property bool failed: false
     property string errorText: ""
     readonly property url scenePage: Qt.resolvedUrl("engine/RelationCloud.html")
-    readonly property bool sceneActive: paneLive && visible && ready && !failed
+    readonly property var shellWindow: root.Window.window
+    readonly property Item panelLayer: shellWindow ? (shellWindow.floatingPanelLayer || shellWindow.contentItem) : null
+    readonly property bool modelFloating: modelPanel.opened
+    readonly property bool panelsOpen: modelFloating || imagePanel.opened
+    readonly property bool sceneActive: (modelFloating || (paneLive && visible)) && ready && !failed
     color: RuntimeTheme.GGTheme.canvas
     border.width: 0
+
+    function floatModel() {
+        if (!panelLayer || !ready || failed) return
+        // Move the existing view between visible parents. Hiding it even
+        // briefly would send a visibilitychange and stop the running work.
+        modelPanel.present()
+        browser.parent = modelPanel.body
+        browser.forceActiveFocus()
+    }
+
+    LabFloatingPanel {
+        id: modelPanel
+        objectName: "cloudModelPanel"
+        parent: root.panelLayer
+        title: "LOGIKLABB · GEOMETRISK MODELL"
+        closeLabel: "DOCKA"
+        minimumWidth: 620
+        minimumHeight: 450
+        panelWidth: Math.max(minimumWidth, Math.min(1120, availableWidth * 0.78))
+        panelHeight: Math.max(minimumHeight, Math.min(740, availableHeight * 0.8))
+        onDismissed: browser.parent = root
+    }
+    LabFloatingPanel {
+        id: imagePanel
+        objectName: "cloudImagePanel"
+        parent: root.panelLayer
+        title: bridge.fireAvailable ? (bridge.fireScene ? "GG · ELD · WASD · DRA · R" : "GG · WASD · SPACE ↑ CTRL ↓ · HÖGERDRA") : "AQUARIUS"
+        actionLabel: bridge.fireAvailable && !root.failed ? (bridge.firePlaying ? "Ⅱ PAUSA" : "▶ SPELA") : ""
+        actionEnabled: bridge.fireEnabled
+        onActionRequested: bridge.fireRequested(!bridge.firePlaying)
+        onDismissed: {
+            bridge.cameraInput("stop", 0, 0, "")
+            preview.source = ""
+        }
+    }
+    Image {
+        id: preview
+        objectName: "cloudImagePreview"
+        parent: imagePanel.body
+        anchors.fill: parent
+        fillMode: Image.PreserveAspectFit
+        cache: false
+        smooth: true
+        focus: true
+        function cameraKey(event, down) {
+            if (!bridge.fireAvailable || (down && event.modifiers & (Qt.AltModifier | Qt.MetaModifier))) return
+            var name = event.key === Qt.Key_Left ? "a" : event.key === Qt.Key_Right ? "d"
+                     : event.key === Qt.Key_Up ? "w" : event.key === Qt.Key_Down ? "s"
+                     : event.key === Qt.Key_Space ? "space" : event.key === Qt.Key_Control ? "control"
+                     : String.fromCharCode(event.key).toLowerCase()
+            if (!/^([wasdr]|space|control)$/.test(name)) return
+            if (bridge.fireScene && (name === "space" || name === "control")) return
+            event.accepted = true
+            if (!event.isAutoRepeat) bridge.cameraInput("key", down ? 1 : 0, 0, name)
+        }
+        Keys.onPressed: event => cameraKey(event, true)
+        Keys.onReleased: event => cameraKey(event, false)
+        onActiveFocusChanged: if (!activeFocus && imagePanel.opened) bridge.cameraInput("stop", 0, 0, "")
+        // Keep input and focus on the original panel. The projection receives
+        // optical data only, with no WebChannel or second model instance.
+        Loader {
+            id: projection
+            anchors.centerIn: parent
+            width: Math.min(parent.width, parent.height * 16 / 9)
+            height: width * 9 / 16
+            active: bridge.hdActive && imagePanel.opened && !root.failed
+            enabled: false
+            sourceComponent: WebEngineView {
+                objectName: "cloudImageProjection"
+                profile: sceneProfile
+                readonly property url page: Qt.resolvedUrl("engine/RelationCloudDisplay.html")
+                url: page
+                settings.focusOnNavigationEnabled: false
+                settings.webGLEnabled: true
+                settings.localContentCanAccessRemoteUrls: false
+                settings.localContentCanAccessFileUrls: true
+                settings.javascriptCanOpenWindows: false
+                settings.pluginsEnabled: false
+                onNavigationRequested: function(request) {
+                    if (String(request.url) === String(page)) request.accept()
+                    else request.reject()
+                }
+                onPermissionRequested: function(permission) { permission.deny() }
+            }
+        }
+        MouseArea {
+            anchors.fill: parent
+            enabled: bridge.fireAvailable
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            property real px: 0
+            property real py: 0
+            onPressed: function(mouse) {
+                preview.forceActiveFocus()
+                bridge.cameraInput("steer", mouse.button === Qt.RightButton ? 1 : -1, 0, "")
+                px = mouse.x
+                py = mouse.y
+            }
+            onReleased: bridge.cameraInput("steer", 0, 0, "")
+            onCanceled: bridge.cameraInput("stop", 0, 0, "")
+            onPositionChanged: function(mouse) {
+                if (!pressed) return
+                bridge.cameraInput("look", mouse.x - px, mouse.y - py, "")
+                px = mouse.x
+                py = mouse.y
+            }
+            onWheel: function(wheel) {
+                bridge.cameraInput("wheel", 0, wheel.angleDelta.y / 120, "")
+                wheel.accepted = true
+            }
+        }
+    }
+    // Sample the projected Qt texture for the inline view. No second 3D
+    // scene, JS pixel transport or input owner. Clip to the scrolling panel.
+    Item {
+        parent: browser
+        // QtWebEngine adds its own render delegate after component creation.
+        // Keep the mirror above that delegate, including after a reparent.
+        z: 1
+        readonly property real scaleFactor: browser.zoomFactor
+        readonly property rect area: bridge.insetArea
+        visible: root.sceneActive && projection.active && !!projection.item
+                 && width > 0 && height > 0
+        enabled: false
+        clip: true
+        x: area.x * scaleFactor
+        y: Math.max(area.y, bridge.insetTop) * scaleFactor
+        width: area.width * scaleFactor
+        height: Math.max(0, Math.min(area.y + area.height, bridge.insetBottom) * scaleFactor - y)
+        ShaderEffectSource {
+            objectName: "cloudImageInset"
+            sourceItem: parent.visible ? projection.item : null
+            width: parent.width
+            height: parent.area.height * parent.scaleFactor
+            y: parent.area.y * parent.scaleFactor - parent.y
+            textureSize: Qt.size(384, 216)
+            smooth: true
+        }
+    }
+    GgButton {
+        anchors.centerIn: parent
+        visible: root.modelFloating && !root.failed
+        text: "DOCKA MODELLEN HÄR"
+        onClicked: modelPanel.dismiss()
+    }
 
     function syncActive() {
         if (ready)
@@ -60,8 +211,53 @@ Rectangle {
     QtObject {
         id: bridge
         WebChannel.id: "cloudBridge"
+        readonly property int navigationInset: root.modelFloating ? 0 : Math.ceil(root.navigationHeight / browser.zoomFactor)
         signal nativeFinished(string requestId, string result)
         signal checkpointReady(string job)
+        signal fireRequested(bool play)
+        signal cameraInput(string kind, real dx, real dy, string key)
+        readonly property var sceneEnvironment: WorldAtmosphere.labEnvironment()
+        property bool fireScene: false
+        property bool fireAvailable: false
+        property bool firePlaying: false
+        property bool fireEnabled: false
+        property bool hdActive: false
+        readonly property bool imageOpen: imagePanel.opened
+        property rect insetArea: Qt.rect(0,0,0,0)
+        property real insetTop: 0
+        property real insetBottom: 0
+        function inset(x: real, y: real, w: real, h: real, top: real, bottom: real) {
+            if (!imageOpen || !hdActive) return
+            insetArea = Qt.rect(x,y,w,h)
+            insetTop = top
+            insetBottom = bottom
+        }
+        onImageOpenChanged: if (!imageOpen) insetArea = Qt.rect(0,0,0,0)
+        onHdActiveChanged: if (!hdActive) insetArea = Qt.rect(0,0,0,0)
+
+        function setFireControls(available: bool, playing: bool, enabled: bool, fire: bool, hd: bool) {
+            hdActive = hd
+            fireScene = fire
+            fireAvailable = available
+            firePlaying = playing
+            fireEnabled = enabled
+        }
+        function clearAquariusImage() {
+            if (imagePanel.opened) imagePanel.dismiss()
+        }
+
+        function aquariusImage(data: string, open: bool) {
+            if (!root.panelLayer || (!open && !imageOpen)) return
+            // PNG signature and IHDR for exactly the five local 16:9 sizes,
+            // widths 320, 256, 192, 160 and 128. No file or network URLs.
+            if (data.length > 330000 || !data.startsWith("data:image/png;base64,")
+                    || !/^iVBORw0KGgoAAAANSUhEUgAAA(UAAAAC0|QAAAACQ|MAAAABs|KAAAABa|IAAAABI)[A-Za-z0-9+/]+={0,2}$/.test(data.slice(22))) return
+            preview.source = data
+            if (open) {
+                imagePanel.present()
+                preview.forceActiveFocus()
+            }
+        }
         readonly property bool checkpointEvents: !!root.surfaceHost
             && typeof root.surfaceHost.gameEngineCloudCheckpointReady === "function"
 
@@ -161,6 +357,7 @@ Rectangle {
         width: Math.max(0, parent.width - 32)
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.Wrap
+        parent: root.modelFloating ? modelPanel.body : root
         visible: !root.ready || root.failed
         text: root.failed ? "RELATIONSMOLN · " + root.errorText : "Öppnar 3D-relationsmolnet…"
         color: root.failed ? RuntimeTheme.GGTheme.warning : RuntimeTheme.GGTheme.text

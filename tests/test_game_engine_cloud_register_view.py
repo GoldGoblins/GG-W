@@ -81,6 +81,7 @@ const {env,api}=renderEnvironment(),mem=memory(),initial=S.cloneScene(primary),e
 api.showGeometricPhase(event);
 assert.equal(env.guestPointMesh.visible,true);assert.equal(env.guestPointMesh.material.size,13);
 assert.deepEqual(env.guestPointGeometry.attributes.position.array,positions);assert.notEqual(env.guestPointGeometry.attributes.position.array,event.registerSample.positions);
+assert.equal(env.geometricPreview.registerSample.positions,env.guestPointGeometry.attributes.position.array);
 assert.deepEqual(env.geometricPreview.registerSample.addresses,event.registerSample.addresses);
 assert.deepEqual(env.geometricPreview.registerSample.clouds,event.registerSample.clouds);assert.ok(env.geometricPreview.registerSample.clouds.every(cloud=>cloud===0));
 assert.deepEqual(env.guestPointGeometry.drawRange,{start:0,count:8});assert.deepEqual(primary,initial);assert.equal(env.geometryTime,primary.time);
@@ -90,6 +91,8 @@ const h=P.prepareMemory(mem,pose);try{P.write32(h,0,0x12345678);}finally{P.relea
 const next=observedEvent(mem,{phase:'UPDATE',updates:1,transitions:4}),attribute=env.guestPointGeometry.attributes.position;
 api.showGeometricPhase(next);
 assert.equal(env.guestPointGeometry.attributes.position,attribute,'A same-sized sample reuses the bounded draw buffer');
+assert.equal(env.geometricPreview.registerSample.positions,attribute.array);
+assert.notEqual(attribute.array,next.registerSample.positions);
 assert.deepEqual(attribute.array,next.registerSample.positions);assert.notDeepEqual(attribute.array,positions);
 assert.deepEqual(env.geometricPreview.registerSample.addresses,Uint32Array.from({length:8},(_,i)=>i*4));assert.deepEqual(primary,initial);
 const info=api.geometricMemoryDetails();assert.equal(info.executor,'CPU');assert.equal(info.stage,'UPDATE');assert.equal(info.points,8);

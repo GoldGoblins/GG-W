@@ -211,20 +211,24 @@ function bindingAddress(m,name,index){
     return 2*(right+(t.columns-(name==='hiddenBias'?2:1))*r+index);
 }
 function bindingPlan(m,names=WEIGHT_SEGMENTS){
-    const parts=names.filter(name=>WEIGHT_SEGMENTS.includes(name)),l=layout(m),length=parts.reduce((sum,name)=>sum+l.segments[name].length,0),
+    const parts=['outputW','inputW','hiddenBias','outputBias'].filter(name=>names.includes(name)),l=preparedRuns.get(m)?.layout??layout(m),length=parts.reduce((sum,name)=>sum+l.segments[name].length,0),
         addresses=new Uint32Array(length),slots=new Uint16Array(length);let at=0;
+    // Visit physical pages in order. The input matrix is transposed in the
+    // binding, so scatter its observations back to their logical slots.
     for(const name of parts){const part=l.segments[name];for(let i=0;i<part.length;i++){
-        addresses[at]=bindingAddress(m,name,i);slots[at++]=part.offset+i;
+        const logical=name==='inputW'?(i%m.hidden)*(2*m.context)+Math.floor(i/m.hidden):i;
+        addresses[at]=bindingAddress(m,name,logical);slots[at++]=part.offset+logical;
     }}
     return {addresses,slots};
 }
 function bindingReservedAddresses(m){
-    const t=m.tensor,r=t.rank,right=t.rows*r,addresses=[];
-    for(let row=0;row<64;row++)for(let k=0;k<128;k++)addresses.push(2*(row*r+k));
-    for(let row=0;row<32;row++)for(let k=0;k<128;k++)addresses.push(2*(right+row*r+k));
-    for(let k=0;k<128;k++)addresses.push(2*(right+(t.columns-2)*r+k));
-    for(let k=0;k<64;k++)addresses.push(2*(right+(t.columns-1)*r+k));
-    return Uint32Array.from(addresses);
+    const t=m.tensor,r=t.rank,right=t.rows*r,addresses=new Uint32Array(97*128+64);
+    let at=0;
+    for(let row=0;row<64;row++)for(let k=0;k<128;k++)addresses[at++]=2*(row*r+k);
+    for(let row=0;row<32;row++)for(let k=0;k<128;k++)addresses[at++]=2*(right+row*r+k);
+    for(let k=0;k<128;k++)addresses[at++]=2*(right+(t.columns-2)*r+k);
+    for(let k=0;k<64;k++)addresses[at++]=2*(right+(t.columns-1)*r+k);
+    return addresses;
 }
 function boundWords(m,source,names=WEIGHT_SEGMENTS,pose=source.snapshot?.pose){
     if(!factorLearning(m))return source;
@@ -241,7 +245,7 @@ function zeroPhysicalWeights(m,words){
     const physical=words.slice();physical.fill(0,0,layout(m).segments.outputBias.offset+m.vocab.length);return physical;
 }
 function stageBoundWeights(m,words,names,pose){
-    if(!factorLearning(m))return m.tensor;
+    if(!names.length||!factorLearning(m))return m.tensor;
     const plan=bindingPlan(m,names);if(!plan.addresses.length)return m.tensor;
     const handle=Paged.prepareMemory(m.tensor.memory,pose,{admitted:true});let prior;
     try{prior=Paged.read16Batch(handle,plan.addresses);}finally{Paged.releaseMemory(handle);}
@@ -277,7 +281,7 @@ function sharedNetworkReport(m,pose){
 function sharedInput(m,ids,legacy,source){
     if(!m.sharedFeatures)return {features:legacy};
     const pose=source.prepared?.bindingPose??source.snapshot?.pose??observeGeometry(m.scene.geometry,m.scene.time).pose,
-        bank=source.prepared?.panelShared??sharedBank(m,pose),encoder=new TextEncoder(),
+        bank=sharedBank(m,pose),encoder=new TextEncoder(),
         tokenBytes=Array.from(ids,id=>encoder.encode(m.vocab[id]));
     return {...CausalLanguage.sharedByteInputFeatures(m.sharedFeatures.width,bank.embedding,bank.adapter,tokenBytes,legacy),bank};
 }
@@ -310,9 +314,15 @@ function stageSharedWrites(m,tensor,writes,pose){
 }
 function checkInactiveBinding(m,pose){
     if(!factorLearning(m))return;
-    const active=new Set(bindingPlan(m).addresses),all=bindingReservedAddresses(m),handle=Paged.prepareMemory(m.tensor.memory,pose,{admitted:true});
-    try{const values=Paged.read16Batch(handle,all);for(let i=0;i<all.length;i++)
-        need(active.has(all[i])||values[i]===0,'GEOMETRIC_TENSOR_RESERVED_NONZERO');}
+    const active=bindingPlan(m).addresses,all=bindingReservedAddresses(m),handle=Paged.prepareMemory(m.tensor.memory,pose,{admitted:true});
+    try{
+        const values=Paged.read16Batch(handle,all);let next=0;
+        for(let i=0;i<all.length;i++){
+            if(all[i]===active[next])next++;
+            else need(values[i]===0,'GEOMETRIC_TENSOR_RESERVED_NONZERO');
+        }
+        need(next===active.length,'GEOMETRIC_TENSOR_BINDING_INVALID');
+    }
     finally{Paged.releaseMemory(handle);}
 }
 function cellId(m,slot){const g=m.scene.geometry;return (slot%g.clouds)*g.pointsPerCloud+Math.floor(slot/g.clouds);}
@@ -392,9 +402,10 @@ function ownedAddressTemplates(m){
     while(owner.addressTemplates.size>2)owner.addressTemplates.delete(owner.addressTemplates.keys().next().value);
     return templates;
 }
-function prepareRun(m,o,timings=null,reuseWords=false,scorePanel=false){
+function prepareRun(m,o,timings=null,reuseWords=false,scorePanel=false,preserveHistory=false){
     if(o.execution==='reference'||!volume(m))return ()=>{};
-    const l=layout(m),plan=V.prepareOwnedOperation(m.scene.geometry,m.scene.time,{wordCount:l.requiredCells}),
+    const l=layout(m),plan=V.prepareOwnedOperation(m.scene.geometry,m.scene.time,{wordCount:l.requiredCells,
+        recyclePositions:scorePanel&&!preserveHistory}),
         context={plan,geometry:m.scene.geometry,time:m.scene.time,hidden:m.hidden,inputContext:m.context,vocabulary:m.vocab.length,
             schema:m.schema,ramBytes:m.machine?.ramBytes??0,layout:l,wordWorkspace:reuseWords?new Uint32Array(l.requiredCells):null,scopes:new Map(),templates:ownedAddressTemplates(m),timings,
             ...(factorLearning(m)||m.sharedFeatures?{bindingPose:observeGeometry(m.scene.geometry,m.scene.time).pose}:{})};
@@ -405,11 +416,22 @@ function prepareRun(m,o,timings=null,reuseWords=false,scorePanel=false){
         // another training update. Every dynamic write still checks all36
         // bits of its points, including any shared parameter-neighbor bits.
         if(scorePanel){const observed=read(m).words;
-            context.panelWeights=new Map(WEIGHT_SEGMENTS.map(name=>[name,segment(m,observed,name,l).slice()]));
-            if(m.sharedFeatures)context.panelShared=sharedBank(m,context.bindingPose);}
+            // Read fixed coefficients once per admitted panel. Each dynamic
+            // register still has to be decoded and verified on every row.
+            context.panelWeights={};
+            for(const name of WEIGHT_SEGMENTS){
+                const src=segment(m,observed,name,l),dst=new Float64Array(src.length);
+                for(let i=0;i<src.length;i++)dst[i]=signed(src[i]);
+                context.panelWeights[name]=dst;
+            }
+            context.features=new Float64Array(m.context*2);
+            context.hiddenValues=new Float64Array(m.hidden);
+            context.exponentials=new Float64Array(m.vocab.length);
+            context.codebook=m.sharedFeatures?panelFeatureTable(m,context.bindingPose):tokenFeatures;
+        }
         need(!preparedRuns.has(m),'GEOMETRIC_PREPARED_OWNER_INVALID');preparedRuns.set(m,context);
     }catch(error){V.releasePreparedOperation(plan);throw error;}
-    return ()=>{V.releasePreparedOperation(plan);context.panelWeights?.clear();delete context.panelShared;preparedRuns.delete(m);};
+    return ()=>{V.releasePreparedOperation(plan);preparedRuns.delete(m);};
 }
 function readPhase(m,key,reads,writes=[]){
     const context=preparedRuns.get(m);if(!context)return read(m);
@@ -417,9 +439,9 @@ function readPhase(m,key,reads,writes=[]){
     need(m.scene.geometry===context.geometry&&m.scene.time===context.time&&m.hidden===context.hidden&&m.context===context.inputContext&&m.vocab.length===context.vocabulary
         &&m.schema===context.schema&&(m.machine?.ramBytes??0)===context.ramBytes,'GEOMETRIC_STALE_OBSERVATION');
     if(context.panelWeights)need(!writes.some(name=>WEIGHT_SEGMENTS.includes(name)),'GEOMETRIC_SCORE_WEIGHT_WRITE');
-    const actualReads=context.panelWeights?reads.filter(name=>!WEIGHT_SEGMENTS.includes(name)):reads;
     let scope=context.scopes.get(key);
     if(!scope){
+        const actualReads=context.panelWeights?reads.filter(name=>!WEIGHT_SEGMENTS.includes(name)):reads;
         const addressKey=JSON.stringify([key,actualReads,writes]),retained=context.templates?.get(addressKey);
         if(retained)scope={read:V.prepareWordScope(context.plan,retained.read),write:V.prepareWordScope(context.plan,retained.write)};
         else{
@@ -431,8 +453,7 @@ function readPhase(m,key,reads,writes=[]){
         context.scopes.set(key,scope);
     }
     const source=V.readPrepared(context.plan,scope.read,{readOnly:writes.length===0,wordTarget:context.wordWorkspace});source.prepared=context;source.writeIndices=scope.write;
-    if(context.panelWeights){source.weightWrites=[];
-        for(const name of reads)if(context.panelWeights.has(name))segment(m,source.words,name,context.layout).set(context.panelWeights.get(name));}
+    if(context.panelWeights)source.weightWrites=[];
     else if(factorLearning(m)){source.weightWrites=writes.filter(name=>WEIGHT_SEGMENTS.includes(name));
         boundWords(m,source,[...new Set([...reads,...writes])],context.bindingPose);}
     if(context.timings)context.timings.coordinateReadMs+=clock()-began;return source;
@@ -447,7 +468,9 @@ function writePhase(m,source,{countTransition=false,stage}={}){
     const logical=source.words,previous=m.scene.geometry.localPositions,previousTensor=m.tensor,
         proposedTensor=stageSharedWrites(m,stageBoundWeights(m,logical,source.weightWrites??[],context.bindingPose),source.sharedWrites,context.bindingPose);
     try{
-        source.words=zeroPhysicalWeights(m,logical);
+        // A scoring scratch contains only registers. All physical weight
+        // slots were already zeroed by the scoped read.
+        source.words=context.panelWeights?logical:zeroPhysicalWeights(m,logical);
         const positions=V.projectPrepared(context.plan,source,source.writeIndices);
         m.scene.geometry.localPositions=positions;if(factorLearning(m)||m.sharedFeatures)m.tensor=proposedTensor;
         // The factor batch independently observed every changed value before
@@ -1019,6 +1042,20 @@ async function languageRead(m,op){
         for(let i=0;i<n;i++)out[first+i]=(words[(skip+i)>>>1]>>>(((skip+i)&1)*16))&65535;
         await op.tick();}return out;
     }finally{Paged.releaseMemory(h);}
+}
+// Capture the published model only. Training owns a different draft and may
+// publish it while the reader yields. Never transfer live memory to a worker.
+export async function contextSnapshot(m,check,poseOnly=false){
+    check();
+    const pose=observeGeometry(m.scene.geometry,m.scene.time).pose;
+    if(poseOnly||!m.language)return {pose,neural:null};
+    const {c,count}=executableLanguage(m);
+    const first=2*m.language.offset,end=first+2*count,memory=m.tensor.memory;
+    const pages=memory.pages.filter(({index})=>index*Paged.PAGE_BYTES<end&&(index+1)*Paged.PAGE_BYTES>first);
+    const snapshot={language:{...m.language},scene:m.scene,
+        tensor:{memory:Paged.cloneMemory({...memory,pages},{admitted:true})}};
+    const weights=await languageRead(snapshot,{check,tick:()=>Promise.resolve()});
+    return {pose,neural:{config:c,weights,steps:snapshot.language.steps}};
 }
 async function languageWrite(m,weights,op){
     const {count}=executableLanguage(m);need(weights instanceof Int16Array&&weights.length===count,'GEOMETRIC_LANGUAGE_WEIGHTS_INVALID');
@@ -2166,19 +2203,46 @@ function tokens(m,values){
 // This immutable token codebook contains no learned state. Reuse its exact
 // quantized values instead of repeating trigonometry during every phase.
 const tokenFeatures=Float64Array.from({length:128},(_,i)=>{const a=2*Math.PI*17*Math.floor(i/2)/64;return quantize(i%2?Math.cos(a):Math.sin(a))/SCALE;});
-function features(ids){const out=new Float64Array(ids.length*2);for(let i=0;i<ids.length;i++){out[2*i]=tokenFeatures[2*ids[i]];out[2*i+1]=tokenFeatures[2*ids[i]+1];}return out;}
+function features(ids,out=new Float64Array(ids.length*2),table=tokenFeatures){
+    for(let i=0;i<ids.length;i++){out[2*i]=table[2*ids[i]];out[2*i+1]=table[2*ids[i]+1];}return out;
+}
+function panelFeatureTable(m,pose){
+    // The adapter acts independently on each token. Use its existing exact
+    // byte/mean transform, in groups of at most the supported 16 tokens.
+    const table=new Float64Array(2*m.vocab.length),bank=sharedBank(m,pose),encoder=new TextEncoder();
+    for(let at=0;at<m.vocab.length;at+=16){
+        const bytes=m.vocab.slice(at,at+16).map(symbol=>encoder.encode(symbol));
+        const legacy=tokenFeatures.subarray(2*at,2*(at+bytes.length));
+        table.set(CausalLanguage.sharedByteInputFeatures(m.sharedFeatures.width,bank.embedding,bank.adapter,bytes,legacy).features,2*at);
+    }
+    return table;
+}
 function phaseInput(m,ids,target=65535){const source=readPhase(m,'INPUT',[],['input','target','stage','transitions']),{words}=source;segment(m,words,'input').set(ids);segment(m,words,'target')[0]=target;return writePhase(m,source,{stage:1,countTransition:true});}
 function phaseHidden(m){
     const source=readPhase(m,'HIDDEN',['input','inputW','hiddenBias'],['hidden','stage','transitions']),{words}=source,
-        x=sharedInput(m,segment(m,words,'input'),features(segment(m,words,'input')),source).features,
-        weights=segment(m,words,'inputW'),bias=segment(m,words,'hiddenBias'),hidden=segment(m,words,'hidden');
-    for(let i=0;i<m.hidden;i++){let sum=signed(bias[i]);for(let d=0;d<x.length;d++)sum+=signed(weights[i*x.length+d])*x[d];hidden[i]=word(Math.tanh(sum));}
+        panel=source.prepared?.panelWeights,ids=segment(m,words,'input'),hidden=segment(m,words,'hidden');
+    if(panel){
+        const x=features(ids,source.prepared.features,source.prepared.codebook);
+        for(let i=0;i<m.hidden;i++){let sum=panel.hiddenBias[i];for(let d=0;d<x.length;d++)sum+=panel.inputW[i*x.length+d]*x[d];hidden[i]=word(Math.tanh(sum));}
+    }else{
+        const x=sharedInput(m,ids,features(ids),source).features,weights=segment(m,words,'inputW'),bias=segment(m,words,'hiddenBias');
+        for(let i=0;i<m.hidden;i++){let sum=signed(bias[i]);for(let d=0;d<x.length;d++)sum+=signed(weights[i*x.length+d])*x[d];hidden[i]=word(Math.tanh(sum));}
+    }
     return writePhase(m,source,{stage:2,countTransition:true});
 }
 function phaseOutput(m){
     const source=readPhase(m,'OUTPUT',['hidden','outputW','outputBias'],['logits','probabilities','answer','stage','transitions']),{words}=source,h=m.hidden,v=m.vocab.length,hidden=segment(m,words,'hidden'),weights=segment(m,words,'outputW'),bias=segment(m,words,'outputBias'),logits=segment(m,words,'logits'),probs=segment(m,words,'probabilities');
-    let best=0,max=-Infinity;for(let j=0;j<v;j++){let value=signed(bias[j]);for(let i=0;i<h;i++)value+=signed(weights[j*h+i])*signed(hidden[i]);logits[j]=word(value);value=signed(logits[j]);if(value>max){max=value;best=j;}}
-    let total=0;const raw=Float64Array.from(logits,x=>Math.exp(signed(x)-max));for(const p of raw)total+=p;
+    const panel=source.prepared?.panelWeights,values=source.prepared?.hiddenValues;
+    if(panel)for(let i=0;i<h;i++)values[i]=signed(hidden[i]);
+    let best=0,max=-Infinity;
+    for(let j=0;j<v;j++){
+        let value=panel?panel.outputBias[j]:signed(bias[j]);
+        if(panel){for(let i=0;i<h;i++)value+=panel.outputW[j*h+i]*values[i];}
+        else for(let i=0;i<h;i++)value+=signed(weights[j*h+i])*signed(hidden[i]);
+        logits[j]=word(value);value=signed(logits[j]);if(value>max){max=value;best=j;}
+    }
+    let total=0;const raw=source.prepared?.exponentials??new Float64Array(v);
+    for(let j=0;j<v;j++){raw[j]=Math.exp(signed(logits[j])-max);total+=raw[j];}
     for(let j=0;j<v;j++)probs[j]=quantize(raw[j]/total);segment(m,words,'answer')[0]=best;
     return writePhase(m,source,{stage:3,countTransition:true});
 }
@@ -2341,7 +2405,7 @@ export async function withPrimaryPredictorAsync(original,callback,opts={}){
         // tensor's canonical descriptor/pages need one complete observer,
         // rather than cloneMatrix repeating it before copying identical bits.
         validateModel(original);m=cloneUnchecked(original,true,true);context.check();
-        release=prepareRun(m,o,context.timings,true,true);context.check();
+        release=prepareRun(m,o,context.timings,true,true,true);context.check();
         const workingBytes=working(m);
         const predict=values=>{
             need(accepting&&!closed,'GEOMETRIC_PREDICTOR_CLOSED');

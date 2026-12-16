@@ -813,7 +813,13 @@ def _learning_state(value):
     """Independent admission for bounded, literal TRAIN rehearsal material."""
     # Match String.trim rather than Python's broader Unicode whitespace set.
     trim_chars='\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
-    _keys(value,('schema','revision','materials'))
+    coast = type(value) is dict and 'coast' in value
+    _keys(value,('schema','revision','materials') + (('coast',) if coast else ()))
+    if coast:
+        policy = value['coast']
+        _need(type(policy) is list and len(policy) == 18 and all(
+            type(n) is int and (abs(n) <= 48 if i < 9 else 1 <= abs(n) <= 8)
+            for i, n in enumerate(policy)), 'MODEL_LEARNING_STATE_COAST_INVALID')
     _need(value['schema']=='gg.cloud-omni.session.v1','MODEL_LEARNING_STATE_SCHEMA_INVALID')
     _integer(value['revision'],0,2**32-1)
     materials=value['materials']

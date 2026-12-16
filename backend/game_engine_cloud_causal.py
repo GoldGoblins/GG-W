@@ -26,6 +26,7 @@ _OPS = frozenset(('capability', 'seed', 'run', 'release'))
 _ID = re.compile(r'[A-Za-z0-9:_-]{1,96}\Z')
 _MAX_PENDING = 20
 _MAX_PENDING_BYTES = 24 * 1024**2
+_EMPTY_WORKER_GRACE = 3.0
 _BUILD_LOCK = threading.Lock()
 _FLAGS = ('/nologo', '/O2', '/MD', '/TC', '/fp:strict', '/LD')
 
@@ -186,8 +187,25 @@ class CloudCausalSession:
             pass
 
     def _serve(self):
+        # This thread serializes seed/run/release. A quiet lane can still own
+        # a model, so only arm retirement after the last explicit release.
+        resident_lanes = set()
+        retire = False
         while True:
-            job = self._queue.get()
+            try:
+                job = self._queue.get(timeout=_EMPTY_WORKER_GRACE if retire else None)
+            except queue.Empty:
+                with self._lock:
+                    if self._closed:
+                        return
+                    if self._pending:
+                        continue
+                    idle, self._worker = self._worker, None
+                retire = False
+                if idle is not None:
+                    idle.close()
+                idle = None
+                continue
             if job is None:
                 return
             with self._lock:
@@ -197,16 +215,16 @@ class CloudCausalSession:
                     job = None
                     continue
             try:
-                if self._worker is None:
-                    worker = self._factory()
-                    with self._lock:
-                        closed = self._closed
-                        if not closed:
-                            self._worker = worker
-                    if closed:
-                        worker.close()
-                        return
-                result = self._worker.request(job['op'], timeout=20, **job['data'])
+                if self._worker is None and job['op'] == 'release' and set(job['data']) == {'lane'}:
+                    result = {'released': True}
+                else:
+                    result = self._execute(job)
+                if job['op'] == 'seed':
+                    resident_lanes.add(job['data']['lane'])
+                    retire = False
+                elif job['op'] == 'release':
+                    resident_lanes.discard(job['data']['lane'])
+                    retire = not resident_lanes and self._worker is not None
                 answer = {'status': 'PASS', 'result': result}
             except Exception as error:
                 worker = self._worker
@@ -214,6 +232,8 @@ class CloudCausalSession:
                 # stopped child is never silently replaced for an in-flight job.
                 if worker is not None and getattr(worker, 'closed', False):
                     self._worker = None
+                    resident_lanes.clear()
+                    retire = False
                 code = str(error)
                 if not re.fullmatch(r'[A-Z][A-Z0-9_]{2,100}', code):
                     code = 'CAUSAL_NATIVE_UNAVAILABLE' if self._worker is None else 'CAUSAL_NATIVE_FAILED'
@@ -227,7 +247,20 @@ class CloudCausalSession:
             if publish:
                 self._emit(job['id'], answer)
             # Do not keep the last wire seed/result alive while idle on get().
-            job = result = answer = current = None
+            job = result = answer = current = worker = None
+
+    def _execute(self, job):
+        worker = self._worker
+        if worker is None:
+            worker = self._factory()
+            with self._lock:
+                closed = self._closed
+                if not closed:
+                    self._worker = worker
+            if closed:
+                worker.close()
+                return
+        return worker.request(job['op'], timeout=20, **job['data'])
 
     def cancel(self, lane):
         cancelled = []

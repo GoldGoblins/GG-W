@@ -1,5 +1,15 @@
 {
   "schema": "gg.ai-desktop.dependencies.v1",
+  "aquarius_computer": {
+    "source": "https://github.com/aquariuslab/computer.git",
+    "revision": "51f27bfc7b54120299b654bf82c97b37ea8039d6",
+    "files": 1298,
+    "sourceIndexSha256": "a9b681e1e13c035cddd1a0c760216032a4b3a419da7f42d269ee9c79493ad8ce",
+    "crystalRelease": 5,
+    "install": "node packaging/build_aquarius.mjs --fetch",
+    "license": "See LICENSE.md in the pinned source. MIT for TypeScript/Python, CC BY 4.0 for mathematical data, paper, scenes and figures. Component terms also apply.",
+    "scope": "Optional full local source snapshot. Offline worker uses the crystal, browser engine modules and freestanding WebAssembly on request."
+  },
   "platform": "Windows 10/11 or Linux with X11 or Wayland/XWayland",
   "python": {
     "minimum": "3.12",

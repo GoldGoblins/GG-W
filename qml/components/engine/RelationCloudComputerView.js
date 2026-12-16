@@ -10,12 +10,23 @@ const ERRORS={COMPUTER_ENGINE_UNSUPPORTED:'Uppgiften använder CPU. Välj Auto e
 export function createComputerView({computer,onInspect,notice,pack,release,isBusy=()=>false,document:doc=globalThis.document}){
     const $=id=>doc.getElementById(id),all=selector=>Array.from(doc.querySelectorAll(selector));
     let section='work',legacy=TASK_TOOL[computer.status().task]||'ai',lastTask=null,disposed=false;
-    const deck=doc.querySelector('.tool-deck');
+    const deck=doc.querySelector('.tool-deck'),lab=$('geometric-lab'),dataPanel=$('tool-system-data');
     for(const key of ['data','merkle','point'])$('tool-'+key).classList.toggle('data-inspection',true);
     function panel(id,shown){const p=$(id);if(!p)return;p.hidden=!shown;p.setAttribute('aria-hidden',shown?'false':'true');}
     function render(){
         if(disposed)return;
         const state=computer.status(),task=state.task;
+        // The geometric model has room for the original content, archive and
+        // relation controls. Other tasks still have a dedicated Data view.
+        const integrated=task==='geometric',inlineData=integrated&&section==='work';
+        $('section-data').hidden=integrated&&section!=='data';
+        const parent=inlineData?lab:deck;
+        if(dataPanel.parentElement!==parent)parent.appendChild(dataPanel);
+        dataPanel.setAttribute('role',inlineData?'group':'tabpanel');
+        dataPanel.setAttribute('aria-labelledby',inlineData?'geom-data-heading':'section-data');
+        if(task!==lastTask){
+            for(const key of ['data','storage'])$(key+'-main-details').open=!integrated;
+        }
         doc.body.classList.toggle('is-advanced',section==='advanced');
         for(const button of all('[data-section]')){
             const selected=button.dataset.section===section;
@@ -26,13 +37,14 @@ export function createComputerView({computer,onInspect,notice,pack,release,isBus
             button.setAttribute('aria-selected',selected?'true':'false');button.setAttribute('tabindex',selected?'0':'-1');
             button.classList.toggle('active',selected);
         }
+        const inspectData=inlineData||section==='data';
         for(const key of ['data','merkle','point']){
-            const host=section==='data'?$(key==='data'?'data-main-slot':key==='merkle'?'storage-main-slot':'point-main-slot'):deck;
+            const host=inspectData?$(key==='data'?'data-main-slot':key==='merkle'?'storage-main-slot':'point-main-slot'):deck;
             if($('tool-'+key).parentElement!==host)host.appendChild($('tool-'+key));
         }
         for(const tool of TOOLS)panel('tool-'+tool,section==='advanced'?tool===legacy:
-            section==='work'?tool===TASK_TOOL[task]:['data','merkle','point'].includes(tool));
-        panel('tool-system-data',section==='data');
+            (section==='work'&&tool===TASK_TOOL[task])||(inspectData&&['data','merkle','point'].includes(tool)));
+        panel('tool-system-data',inspectData);
         lastTask=task;onInspect({section,tool:section==='advanced'?legacy:section==='work'?TASK_TOOL[task]:'data',task});
     }
     function showSection(value){
@@ -78,7 +90,7 @@ export function createComputerView({computer,onInspect,notice,pack,release,isBus
         // Do not overwrite native disabled states (for example the fixed
         // centre's orbit). Inert is owned by this view and follows the original
         // nodes when moved, so switching sections cannot strand disabled inputs.
-        for(const node of all('.data-inspection input,.data-inspection select,.data-inspection textarea,.data-inspection button'))node.inert=section==='data'&&locked;
+        for(const node of all('.data-inspection input,.data-inspection select,.data-inspection textarea,.data-inspection button'))node.inert=!dataPanel.hidden&&locked;
         const engine=s.resolvedEngine?s.resolvedEngine.toUpperCase():s.requestedEngine==='auto'?'AUTO':s.requestedEngine.toUpperCase();
         const progress=s.progress;
         const detail=typeof progress==='string'?progress:progress&&typeof progress==='object'?
@@ -95,8 +107,8 @@ export function createComputerView({computer,onInspect,notice,pack,release,isBus
     for(const button of all('[data-section]')){
         button.addEventListener('click',safe(()=>showSection(button.dataset.section)));
         button.addEventListener('keydown',event=>{
-            const keys=['work','data','advanced'],at=keys.indexOf(section);
-            const next=event.key==='ArrowRight'?(at+1)%3:event.key==='ArrowLeft'?(at+2)%3:event.key==='Home'?0:event.key==='End'?2:null;
+            const keys=all('[data-section]').filter(node=>!node.hidden).map(node=>node.dataset.section),at=keys.indexOf(section);
+            const next=event.key==='ArrowRight'?(at+1)%keys.length:event.key==='ArrowLeft'?(at+keys.length-1)%keys.length:event.key==='Home'?0:event.key==='End'?keys.length-1:null;
             if(next!==null){event.preventDefault();showSection(keys[next]);$('section-'+keys[next]).focus();}
         });
     }

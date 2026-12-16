@@ -69,6 +69,28 @@ class RelationCloudStoreTests(unittest.TestCase):
     def tearDown(self):
         self.budget.check_budget()
 
+    def test_aquarius_only_reads_pinned_numeric_entries_and_never_touches_user_storage(self):
+        project = self.budget.path / "app"
+        registry = project / ".runtime/aquarius-v5/sources.json"
+        config = project / "config/dependencies.json"
+        data = project / ".runtime/aquarius-computer/engine/example.ts"
+        for path in (registry, config, data):
+            path.parent.mkdir(parents=True)
+        data.write_bytes(b'export const answer = 42;')
+        registry.write_text(json.dumps([['engine/example.ts', hashlib.sha256(data.read_bytes()).hexdigest()]]),
+                            encoding='utf-8')
+        pin = hashlib.sha256(registry.read_bytes()).hexdigest()
+        config.write_text(json.dumps({'aquarius_computer': {'sourceIndexSha256': pin}}), encoding='utf-8')
+        with patch.object(module, 'PROJECT_ROOT', project):
+            for value in ('../file', 'engine/example.ts', '-1', '1', '00', '0\n', 0, None):
+                self.assertEqual(self.store.request('aquarius-source', value)['status'], 'ERROR')
+            self.assertEqual(self.store.request('aquarius-source', '0')['text'], data.read_text(encoding='utf-8'))
+            data.write_bytes(b'different')
+            self.assertEqual(self.store.request('aquarius-source', '0')['error'], 'AQUARIUS_SOURCE_INVALID')
+            registry.write_bytes(b'[]')
+            self.assertEqual(self.store.request('aquarius-source', '0')['error'], 'AQUARIUS_INDEX_INVALID')
+        self.assertFalse(self.root.exists())
+
     def test_missing_read_requests_and_invalid_save_do_not_create_store(self):
         self.assertFalse(self.root.exists())
         result = self.store.request("list")

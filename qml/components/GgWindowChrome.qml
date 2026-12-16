@@ -20,6 +20,7 @@ Item {
     readonly property bool resizable: !root.desktopShell && !root.fullscreen
                                      && root.targetWindow.visibility === Window.Windowed
     readonly property int resizeMargin: 6
+    readonly property real captionBottom: titleDrag.y + titleDrag.height
     // Coordinates are relative to the title frame, for its border opening.
     readonly property real controlsStart: controlsPlate.x - root.titleFrame.x
     readonly property real controlsWidth: controlsPlate.width

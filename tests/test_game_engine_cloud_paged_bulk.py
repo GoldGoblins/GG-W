@@ -14,6 +14,28 @@ class RelationCloudPagedBulkTests(unittest.TestCase):
     def run_js(self, source):
         return fixture.RelationCloudTensorGeometryTests.run_js(self, source)
 
+    def test_ordered_halfwords_cross_sparse_pages_and_observe_new_coordinates(self):
+        self.run_js(r"""
+const positions=Uint32Array.of(0,0,2,4094,4096,4098,8192,8192,8194,12286,12288,16382);
+for(const fixedCloud of [0,5,8]){
+ const shared=pose(1.34),memory=P.createMemory({fixedCloud,byteLength:16384}),h=P.prepareMemory(memory,shared);
+ try{
+  P.write32(h,0,0xfedcba98);
+  P.write32(h,4092,0x76543210);
+  P.write32(h,8192,0x0ccba100);
+  const check=()=>assert.deepEqual(P.read16Batch(h,positions),Uint16Array.from(positions,x=>P.read16(h,x)));
+  check();
+  P.write16(h,8194,0xabcd);
+  P.write16(h,4096,0xc001);
+  check();
+  assert.throws(()=>P.read16Batch(h,Uint32Array.of(0,1)),/PAGED_ALIGNMENT_INVALID/);
+  const original=memory.pages[0];
+  memory.pages[0]=structuredClone(original);
+  assert.throws(()=>P.read16Batch(h,positions),/PAGED_MEMORY_STALE/);
+ }finally{P.releaseMemory(h);}
+}
+""")
+
     def test_packed_proposals_match_literal_float32_world_decoder_at_exact_margins(self):
         self.run_js(r"""
 const {readFile}=await import('node:fs/promises'),url=new URL('./qml/components/engine/RelationCloudPagedGeometry.js',import.meta.url),

@@ -663,7 +663,7 @@ for(const loseStart of [true,false]){
             capture_output=True,text=True,encoding='utf-8',timeout=15)
         self.assertEqual(result.returncode,0,result.stderr[-7000:])
 
-    def run_qt_check(self, scenario):
+    def run_qt_check(self, scenario, *, hd=False):
         summary = None
         def diagnostics(value):
             value=value.decode('utf-8','replace') if isinstance(value,bytes) else value
@@ -676,6 +676,7 @@ for(const loseStart of [true,false]){
             return value
         with ArtifactBudget(Path(tempfile.gettempdir()).resolve()) as scratch:
             frame_host_rhi=scenario=='geometric-frame-rate' and os.environ.get('GG_GEOMETRIC_FRAME_HOST_RHI')=='1'
+            frame_host_rhi |= hd
             if frame_host_rhi:self.assertEqual(os.name,'nt','Opt-in host RHI comparison requires installed Windows D3D11')
             env = dict(os.environ,
                        GG_DESKTOP_STATE_ROOT=str(scratch.path / 'state'),
@@ -694,7 +695,7 @@ for(const loseStart of [true,false]){
                 env.update(QT_QPA_PLATFORM='windows',QT_QUICK_BACKEND='rhi',QSG_RHI_BACKEND='d3d11')
             webgl = ('--disable-webgl' if scenario == 'unavailable' else
                      '--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader')
-            if scenario=='guest-compositor':
+            if scenario=='guest-compositor' or frame_host_rhi:
                 webgl='--use-gl=angle --use-angle=d3d11'
             if scenario=='geometric-frame-rate' and (os.environ.get('GG_GEOMETRIC_FRAME_NATIVE_GPU')=='1' or frame_host_rhi):
                 # Opt-in paired measurements use the installed graphics
@@ -705,14 +706,20 @@ for(const loseStart of [true,false]){
                 # the returned WebGL renderer identifies the actual device.
                 webgl='--use-gl=angle --use-angle=d3d11'
             env['QTWEBENGINE_CHROMIUM_FLAGS'] = '--disable-background-networking ' + webgl
+            env.pop('GG_TEST_AQUARIUS_HD',None)
+            if hd:
+                # Use the same WebEngine flags as the desktop default.
+                env.update(GG_TEST_AQUARIUS_HD='1',GG_TEST_AQUARIUS='1',
+                           QTWEBENGINE_CHROMIUM_FLAGS='--disable-extensions --disable-background-networking --disable-sync '
+                           '--ignore-gpu-blocklist --enable-webgl --enable-webgl2 --enable-unsafe-swiftshader --renderer-process-limit=4')
             command = [sys.executable, '-B', '-m', 'tests.test_game_engine_cloud_ui', '--qt-check', scenario]
-            if scenario in ('gpu-real', 'load-real', 'dynamics-real', 'ai-continuous-real', 'matrix-real', 'geometry-real', 'neural-real', 'rotor-real', 'computer-real','geometric-frame-rate') or scenario in GUEST_SCENARIOS:
+            if scenario in ('gpu-real', 'load-real', 'dynamics-real', 'ai-continuous-real', 'matrix-real', 'geometry-real', 'neural-real', 'rotor-real', 'computer-real','geometric-frame-rate','geometric-context') or scenario in GUEST_SCENARIOS:
                 # The optional hardware path can create a separate Chromium
                 # descendant. Its parent owns all scratch and kills the whole
                 # process tree on timeout, rather than only the Qt child.
                 from backend.platform_process import run_bounded
                 code, out, err, trigger = run_bounded(
-                    command, cwd=PROJECT, env=env, timeout=180 if scenario.startswith('guest-large-pause') else 60 if scenario in GUEST_SCENARIOS else 120, max_output_bytes=65536,
+                    command, cwd=PROJECT, env=env, timeout=180 if hd or scenario.startswith('guest-large-pause') else 60 if scenario in GUEST_SCENARIOS else 120, max_output_bytes=65536,
                 )
                 self.assertEqual(trigger, 'NONE', trigger+' '+diagnostics(out+err)[-7000:])
                 stdout, stderr = diagnostics(out), diagnostics(err)
@@ -979,6 +986,19 @@ for(const loseStart of [true,false]){
             self.assertTrue(summary[key], key)
         print('Geometric Qt/native evidence: '+json.dumps(summary,separators=(',',':')))
 
+    def test_geometric_context_live_readout(self):
+        summary=self.run_qt_check('geometric-context')
+        self.assertEqual(summary['status'],'PASS')
+        self.assertTrue(summary['outerScratchCleaned'])
+        print('Live context',summary)
+
+    @unittest.skipUnless(os.environ.get('GG_TEST_AQUARIUS_HD')=='1','Optional Windows GPU and Aquarius')
+    def test_aquarius_hd_projection(self):
+        summary=self.run_qt_check('geometric-context',hd=True)
+        self.assertEqual(summary['status'],'PASS')
+        self.assertTrue(summary['outerScratchCleaned'])
+        print('Live HD',summary)
+
     def test_geometric_inspector_keeps_fixed_rows_and_scroll_during_real_causal_work(self):
         summary=self.run_qt_check('geometric-facts')
         self.assertEqual(summary['status'],'PASS')
@@ -1053,11 +1073,26 @@ def check_qt(scenario):
     assert not frame_primary_compare or not frame_main_profile,'CADENCE_PROFILE_COMPARISON_EXCLUSIVE'
     frame_host_rhi = (scenario=='geometric-frame-rate'
                       and os.environ.get('GG_GEOMETRIC_FRAME_HOST_RHI')=='1')
+    frame_host_rhi |= scenario=='geometric-context' and os.environ.get('GG_TEST_AQUARIUS_HD')=='1'
     frame_host_exposed = os.environ.get('GG_GEOMETRIC_FRAME_HOST_EXPOSED')=='1'
     assert not frame_host_exposed or frame_host_rhi,'CADENCE_EXPOSED_REQUIRES_HOST_RHI'
     if frame_host_rhi:
         assert os.name=='nt' and os.environ.get('QT_QPA_PLATFORM')=='windows' and os.environ.get('QT_QUICK_BACKEND')=='rhi' and os.environ.get('QSG_RHI_BACKEND')=='d3d11','CADENCE_HOST_RHI_ENVIRONMENT'
     main_profile_sources=_causal_main_profile_sources(direct_reply=frame_direct_reply) if frame_main_profile else None
+    if scenario=='geometric':
+        # This legacy contract requires the primary-only seven-section
+        # checkpoint and a three-transition symbol probe. Select that existing
+        # Workbench option in the owned Qt fixture. The geometric-context and
+        # geometric-facts scenarios exercise the unmodified normal START.
+        import re
+        engine_dir=PROJECT/'qml/components/engine'
+        entry=(engine_dir/'RelationCloud.js').read_text(encoding='utf-8')
+        anchor='geometric.api.start({budgetSeconds,causalLanguage:true})'
+        assert entry.count(anchor)==1
+        entry=entry.replace(anchor,'geometric.api.start({budgetSeconds,causalLanguage:false})')
+        entry=re.sub(r"import\('(\.\.?/[^']+)'\)",
+                     lambda m:'import('+json.dumps((engine_dir/m[1]).resolve().as_uri())+')',entry)
+        main_profile_sources={'RelationCloud.js':entry}
     primary_original_source_bytes=0
     if frame_primary_compare:
         main_profile_sources,primary_original_source_bytes=_causal_primary_cadence_source(withhold_primary=frame_primary_reference,
@@ -1710,7 +1745,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             if value:
                 return value
             if scenario in ('load-real','dynamics-real','ai-continuous-real','matrix-real','geometry-real','neural-real','rotor-real','computer-real') or (
-                    scenario=='geometric-frame-rate' and os.environ.get('GG_GEOMETRIC_FRAME_NATIVE_CAUSAL')=='1'):
+                    scenario in ('geometric-frame-rate','geometric-context') and os.environ.get('GG_GEOMETRIC_FRAME_NATIVE_CAUSAL')=='1'):
                 # Use the same GIL-releasing Qt exec primitive as the real
                 # desktop, rather than starving its native Python GPU thread.
                 loop=QEventLoop()
@@ -1750,7 +1785,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             wait_for(lambda:view.isExposed(),'Owned RHI host did not become exposed',5)
             assert view.rendererInterface().graphicsApi()==QSGRendererInterface.GraphicsApi.Direct3D11,'CADENCE_HOST_D3D11_UNAVAILABLE'
             assert not view.isActive() and bool(view.flags()&Qt.WindowDoesNotAcceptFocus),'CADENCE_HOST_TOOK_FOCUS'
-        if frame_main_profile or frame_primary_compare:
+        if frame_main_profile or frame_primary_compare or scenario=='geometric':
             from PySide6.QtWebEngineCore import QWebEngineUrlRequestInterceptor
             main_profile_budget=ArtifactBudget(Path(tempfile.gettempdir()).resolve())
             main_profile_budget.__enter__()
@@ -1807,8 +1842,8 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
         })''')
         engine.evaluate('var __ggCloudTestValue;')
 
-        def browser_json(expression):
-            current_browser = wait_for(lambda: item('gameEngineCloudBrowser'), 'Local browser was missing')
+        def browser_json(expression, browser_name='gameEngineCloudBrowser'):
+            current_browser = wait_for(lambda: item(browser_name), 'Local browser was missing')
             call = read_browser.call([engine.newQObject(current_browser),
                                       engine.toScriptValue('JSON.stringify(' + expression + ')')])
             assert not call.isError(), call.toString()
@@ -2256,7 +2291,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
         def wait_model_lookup():
             wait_for(lambda:not status()['geometric']['running'] and status()['geometric']['ready'],
                      'Initial geometric model lookup did not settle',10)
-            if scenario in ('geometric','geometric-facts','geometric-frame-rate','geometric-migration','processor','prepared','parallel-validation') or scenario in GUEST_SCENARIOS:
+            if scenario in ('geometric','geometric-facts','geometric-context','geometric-frame-rate','geometric-migration','processor','prepared','parallel-validation') or scenario in GUEST_SCENARIOS:
                 return
             # Retained diagnostics are deliberately selected; the normal
             # entry point is now the coordinate-authoritative computer.
@@ -2286,7 +2321,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
         assert browser_json('document.querySelectorAll("canvas").length') == 1
         assert browser_json('document.getElementById("guest-screen")===null')
 
-        if scenario not in ('geometric','geometric-facts','geometric-frame-rate','geometric-migration','processor','prepared','parallel-validation','omni', 'computer', 'computer-real','continuous','learning-motion') and scenario not in GUEST_SCENARIOS:
+        if scenario not in ('geometric','geometric-facts','geometric-context','geometric-frame-rate','geometric-migration','processor','prepared','parallel-validation','omni', 'computer', 'computer-real','continuous','learning-motion') and scenario not in GUEST_SCENARIOS:
             # These scenarios exercise retained diagnostic implementations.
             # Select their old starting conditions explicitly; normal entry
             # now belongs to the single Omni model tested below.
@@ -2796,6 +2831,707 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             assert not host.gpu_requests and not warnings,(host.gpu_requests,warnings)
             print('GG_CLOUD_PREPARED:'+json.dumps(result['value']),flush=True)
             print('PASS prepared',flush=True)
+            return
+
+        if scenario == 'geometric-context':
+            def field(key):
+                return browser_json('document.getElementById("geom-context-'+key+'").textContent')
+            # The native navigation sits over the same full-size WebGL surface.
+            # Exercise the actual Qt pointer and the same composer across resizes.
+            assert browser_json('!!(window.__composer=document.querySelector("#geom-context-prompt"))')
+            for width,height in ((360,640),(740,466),(966,607),(960,720)):
+                view.resize(width,height)
+                QTest.qWait(150)
+                layout=browser_json('''(() => {
+                    const box=s=>document.querySelector(s).getBoundingClientRect();
+                    const scene=box('#scene'),area=box('#scene-frame'),tools=box('.tools'),
+                        meters=box('#model-metrics'),graphs=box('.telemetry'),chat=box('#scene-composer'),
+                        start=box('#computer-start'),focus=box('#scene-focus');
+                    const input=getComputedStyle(window.__composer),
+                        lines=getComputedStyle(document.querySelector('.context-chat'));
+                    return {surface:scene.x===0&&scene.y===0&&Math.abs(scene.width-innerWidth)<1&&
+                            Math.abs(scene.height-innerHeight)<1,
+                        clear:[...document.querySelectorAll('.scene-controls,.tools,.metric-grid,.telemetry,.chart-card,'+
+                            '.footer,#scene-composer,.context-chat,.context-chat input,.context-chat button,#computer-start')]
+                            .every(node=>{const style=getComputedStyle(node);return style.backgroundImage==='none'&&
+                                style.backgroundColor==='rgba(0, 0, 0, 0)'&&style.borderLeftWidth==='0px'&&style.borderRightWidth==='0px'}),
+                        twoLines:input.borderTopWidth==='0px'&&input.borderBottomWidth==='0px'&&
+                            lines.borderTopWidth===lines.borderBottomWidth&&parseFloat(lines.borderTopWidth)>0&&
+                            parseFloat(lines.borderTopWidth)<=1&&parseFloat(lines.borderTopWidth)*devicePixelRatio>=.99,
+                        reachable:document.elementFromPoint(area.x+area.width/2,area.y+area.height/2)?.id==='scene',
+                        controls:start.y>=28&&focus.right<=innerWidth&&start.right<focus.left,
+                        sameInput:window.__composer===document.querySelector('#geom-context-prompt'),
+                        chat:innerWidth<=680?chat.left>=tools.left&&chat.right<=tools.right:
+                            chat.right<=tools.left&&chat.bottom<=meters.y,
+                        bottom:tools.bottom<=meters.y&&meters.bottom<=graphs.y+1&&graphs.bottom<=innerHeight&&
+                            !!document.elementFromPoint(meters.x+10,meters.y+10)?.closest('.metric-grid'),
+                        width:area.width};
+                })()''')
+                assert all(layout.values()),(width,height,layout)
+            click_dom('#metric-details')
+            assert browser_json('document.querySelector("#model-metrics .metric > small").offsetHeight>0')
+            def lab_memory_matches():
+                return browser_json('''(()=>{
+                    const bytes=id=>{
+                        const [n,u]=document.getElementById(id).textContent.split(' ');
+                        return Number(n)*({B:1,KiB:1024,MiB:1048576})[u];
+                    };
+                    const arrays=bytes('resident'),graphics=bytes('render-bytes'),total=bytes('lab-ram');
+                    const rounding=n=>n>=1048576?5243:n>=1024?52:0;
+                    return !document.getElementById('desktop-ram')&&arrays>0&&graphics>0&&
+                        Math.abs(total-arrays-graphics)<=rounding(arrays)+rounding(graphics)+rounding(total);
+                })()''')
+            wait_for(lab_memory_matches,'Missing local model and render memory',5)
+            click_dom('#scene-focus')
+            assert browser_json('document.querySelector(".tools").offsetHeight===0&&document.querySelector("#scene-frame").offsetWidth')>layout['width']
+            click_dom('#scene-focus')
+            assert browser_json('document.querySelector(".tools").offsetHeight>0&&document.querySelector("#metric-details").ariaExpanded==="true"')
+            click_dom('#metric-details')
+            click_dom('#computer-start')
+            wait_for(lambda: (status()['geometric'].get('service') or {}).get('languageTrials',0)>=1,
+                     'Waiting for first normal neural job',20)
+            assert lab_memory_matches(),'Training memory must stay scoped to the lab'
+            browser_json('''(() => {
+                const el=document.getElementById('geom-fact-last-pass');
+                window.__passTimes=[];
+                window.__passObserver=new MutationObserver(()=>{
+                    const n=parseFloat(el.textContent);
+                    if(Number.isFinite(n))window.__passTimes.push(n);
+                });
+                window.__passObserver.observe(el,{childList:true});
+                return true;
+            })()''')
+            wait_for(lambda: browser_json('!document.getElementById("geom-context-train").disabled'),
+                     'STARTA did not prepare the chat',25)
+            if os.environ.get('GG_TEST_AQUARIUS')=='1':
+                assert field('live')=='SYSTEMET ÄR LIVE',field('status')
+                assert '419 operatorer' in field('source')
+            if frame_host_rhi:
+                # Opt-in hardware run. Observe actual worker completions while
+                # normal training continues. Never enable readbacks in production.
+                assert browser_json('''(()=>{
+                    window.hd=[];window.errors=[];
+                    const send=BroadcastChannel.prototype.postMessage;
+                    BroadcastChannel.prototype.postMessage=function(msg){
+                        if(msg?.change?.view)window.__view=structuredClone(msg.change.view);
+                        return send.call(this,msg);
+                    };
+                    const Original=window.Worker;
+                    window.__islandFieldFrames=0;
+                    const postWorker=Original.prototype.postMessage;
+                    Original.prototype.postMessage=function(msg,...args){
+                        if(msg?.op==='field'&&window.__islandActive)window.__islandFieldFrames++;
+                        if(msg?.op==='resolve')window.__islandActive=msg.query==='@strand';
+                        return postWorker.call(this,msg,...args);
+                    };
+                    window.Worker=class extends Original{
+                        constructor(url,...args){
+                            super(url,...args);
+                            if(!String(url).endsWith('RelationCloudDisplayWorker.js'))return;
+                            const post=this.postMessage.bind(this);
+                            this.postMessage=(msg,...args)=>{
+                                if(msg.state?.island||msg.view)window.__view=structuredClone(msg.view??msg.state.view);
+                                post(msg,...args);
+                            };
+                            const opened=performance.now();
+                            this.addEventListener('message',({data})=>{
+                                if(data.ready)data.firstFrameMs=performance.now()-opened;
+                                if(!data.accepted&&!data.still)hd.push(data);
+                            });
+                            this.addEventListener('error',e=>errors.push([e.message,e.lineno]));
+                        }
+                    };
+                    return true;
+                })()''')
+                def observe(ms):
+                    # A long QTest.qWait can hold the GIL through the native
+                    # service deadline. Pump Qt as the real host does.
+                    loop=QEventLoop()
+                    QTimer.singleShot(ms,loop.quit)
+                    loop.exec()
+                def projection_pixels(name='cloudImageProjection'):
+                    capture=item(name).grabToImage()
+                    wait_for(lambda:not capture.image().isNull(),'Missing Qt projection',4)
+                    shot=capture.image().scaledToWidth(128)
+                    colors=[shot.pixel(x,y) for x in range(shot.width()) for y in range(shot.height())]
+                    assert len(set(colors))>32,'Blank compositor'
+                    return colors
+                def check_composited_inset():
+                    # Sampling a ShaderEffectSource alone can pass while a
+                    # browser delegate paints an unrelated image over it.
+                    panel=item('cloudImagePanel')
+                    panel.setProperty('panelWidth',490)
+                    panel.setProperty('panelHeight',340)
+                    panel.setProperty('savedX',0)
+                    observe(500)
+                    x,y,w,h=browser_json('''(()=>{
+                        const r=document.getElementById("geom-context-image").getBoundingClientRect();
+                        return [r.x,r.y,r.width,r.height];
+                    })()''')
+                    browser=item('gameEngineCloudBrowser')
+                    zoom=browser.property('zoomFactor')
+                    top=browser.mapToScene(QPointF(x*zoom,y*zoom))
+                    assert top.x()>panel.x()+panel.width()
+                    large=item('cloudImageProjection')
+                    shot=view.grabWindow()
+                    scale=shot.width()/view.width()
+                    def crop(origin,width,height):
+                        return shot.copy(round(origin.x()*scale),round(origin.y()*scale),
+                                         round(width*scale),round(height*scale)).scaled(48,27,Qt.IgnoreAspectRatio,Qt.SmoothTransformation)
+                    inset=crop(top,w*zoom,h*zoom)
+                    main=crop(large.mapToScene(QPointF()),large.width(),large.height())
+                    errors=[]
+                    for j in range(5,22):
+                        for i in range(3,45):
+                            a,b=inset.pixelColor(i,j),main.pixelColor(i,j)
+                            errors.extend(abs(c-d) for c,d in zip(a.getRgb()[:3],b.getRgb()[:3]))
+                    assert sum(errors)/len(errors)<20,('Wrong inline scene',sum(errors)/len(errors),top,w,h)
+                result={}
+                for query in ('@landskap','@strand','@eld'):
+                    before=status()['geometric']['service']['languageTrials']
+                    assert browser_json('''(()=>{
+                        hd.length=0;__composer.value='''+json.dumps(query)+''';
+                        __composer.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+                        return true;
+                    })()''')
+                    if query=='@strand':
+                        # Measure cold shader startup independently, then
+                        # observe a full seven seconds at display cadence.
+                        wait_for(lambda:browser_json('hd.length>0'),'Missing island GPU frame',11)
+                    observe(7000 if query=='@strand' else 17000)
+                    rows=browser_json('hd')
+                    assert rows and rows[0].get('size')==[1280,720],(query,field('time'),field('status'),browser_json('errors'),rows)
+                    assert len(rows)>=3 and rows[-1]['frames']>rows[1]['frames'],rows
+                    assert '1280 × 720' in field('time'),(query,field('time'),field('status'),field('live'),
+                        status()['computer']['error'],browser_json('[errors,document.hidden]'),len(rows),rows[-1])
+                    assert browser_json('document.querySelector("#geom-context-image canvas[data-display]").offsetWidth')>0
+                    click_dom('#geom-context-image')
+                    observe(6000 if query=='@strand' else 14000)
+                    assert item('cloudImageProjection'),(field('time'),warnings)
+                    projection=browser_json('document.body.dataset','cloudImageProjection')
+                    assert projection.get('size')=='1280x720' and int(projection.get('frames',0))>0,projection
+                    assert 'Fönster' in field('time'),field('time')
+                    assert not browser_json('document.querySelector("#geom-context-image canvas[data-display]")!==null')
+                    inset_count=browser_json('hd.length')
+                    if query=='@strand':
+                        # Opening the panel must work without a manual scroll.
+                        check_composited_inset()
+                        assert 'RSI ' in field('coast') and 'förbättringar' in field('coast')
+                        assert browser_json('document.getElementById("geom-context-coast").title').startswith('GG provade sektor ')
+                        assert int(field('coast').split('RSI ')[1].split('/')[0])>9,field('coast')
+                        browser_json('(document.getElementById("geom-context-image").scrollIntoView({block:"center"}),true)')
+                        wait_for(lambda:item('cloudImageInset').isVisible(),'Missing inline projection',3)
+                        projection_pixels('cloudImageInset')
+                        check_composited_inset()
+                        preview=item('cloudImagePreview')
+                        mid=preview.mapToScene(QPointF(preview.width()/2,preview.height()/2)).toPoint()
+                        end=mid+QPointF(90,-45).toPoint()
+                        def pose():
+                            return browser_json('[__view.x,__view.y,__view.z,__view.yaw,__view.pitch]')
+                        home=pose()
+                        QTest.mousePress(view,Qt.RightButton,Qt.NoModifier,mid)
+                        QTest.mouseMove(view,end,40)
+                        QTest.keyPress(view,Qt.Key_W)
+                        observe(380)
+                        QTest.keyRelease(view,Qt.Key_W)
+                        QTest.mouseRelease(view,Qt.RightButton,Qt.NoModifier,end)
+                        walk=pose()
+                        assert walk[3]>home[3] and walk[4]>home[4] and walk[0]>home[0] and walk[2]<home[2],(home,walk)
+                        QTest.keyPress(view,Qt.Key_Space)
+                        observe(350)
+                        QTest.keyRelease(view,Qt.Key_Space)
+                        high=pose()
+                        assert high[1]>walk[1]+.3,(walk,high)
+                        QTest.keyPress(view,Qt.Key_Control)
+                        observe(380)
+                        QTest.keyRelease(view,Qt.Key_Control)
+                        assert pose()[1]<high[1]-.3,(high,pose())
+                        QTest.keyClick(view,Qt.Key_R)
+                        wait_for(lambda:pose()==home,'Shared camera failed to reset',3)
+                    colors=projection_pixels()
+                    command='@vind höger' if query=='@eld' else '@natt'
+                    assert browser_json('''(()=>{
+                        __composer.value='''+json.dumps(command)+''';
+                        __composer.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+                        const key=document.getElementById('geom-context-image');
+                        key.dispatchEvent(new KeyboardEvent('keydown',{key:'d'}));return true;
+                    })()''')
+                    observe(500)
+                    browser_json('document.getElementById("geom-context-image").dispatchEvent(new KeyboardEvent("keyup",{key:"d"}))')
+                    observe(200)
+                    assert projection_pixels()!=colors and command.split()[-1].strip('@') in field('status'),field('status')
+                    if query=='@strand':
+                        check_composited_inset()
+                    assert browser_json('hd.length')==inset_count,'Hidden renderer kept drawing during projection'
+                    assert not browser_json('errors')
+                    samples=browser_json('hd.slice(1)')
+                    rates=[r['fps'] for r in samples]
+                    times=[r['gpuMs'] for r in samples[1:] if 'gpuMs' in r]
+                    result[query]=dict(firstFrameMs=round(rows[0]['firstFrameMs']),intervals=len(rates),
+                        fps=[round(r,1) for r in rates],popup=field('time'),
+                        meanAfterStartup=round(sum(rates[1:])/(len(rates)-1),2),
+                        medianGpu=sorted(times)[len(times)//2] if times else None,
+                        maxP95=max((r['p95'] for r in samples[1:] if 'p95' in r),default=None),
+                        training=status()['geometric']['service']['languageTrials']-before)
+                    assert result[query]['training']>0,result
+                    if query=='@eld':
+                        root.setProperty('paneLive',False)
+                        root.setVisible(False)
+                        hidden_pixels=projection_pixels()
+                        frames=int(browser_json('document.body.dataset.frames','cloudImageProjection'))
+                        observe(2300)
+                        assert projection_pixels()!=hidden_pixels
+                        assert int(browser_json('document.body.dataset.frames','cloudImageProjection'))>frames
+                        root.setVisible(True)
+                        root.setProperty('paneLive',True)
+                        observe(1000)
+                    item('cloudImagePanel').dismiss()
+                    wait_for(lambda:'Scen' in field('time'),'No inline cadence after close',5)
+                    click_dom('#geom-context-play')
+                    wait_for(lambda:'pausad' in field('time'),'No reference still after pause',5)
+                    if query=='@strand':
+                        assert browser_json('document.querySelector("#geom-context-image canvas[data-display]").width')==1280
+                        wait_for(lambda: browser_json('hd.at(-1).fps===0'),'Island clock did not stop',4)
+                        wait_for(lambda:browser_json('!!document.querySelector("#geom-context-image canvas[data-parked]")'),
+                                 'Frozen island did not release its renderer',6)
+                        assert browser_json('''(()=>{
+                            const ctx=new OffscreenCanvas(32,18).getContext("2d");
+                            ctx.drawImage(document.querySelector("#geom-context-image canvas[data-parked]"),0,0,32,18);
+                            return new Set(new Uint32Array(ctx.getImageData(0,0,32,18).data.buffer)).size;
+                        })()''')>32,'Blank frozen scene'
+                        click_dom('#geom-context-play')
+                        wait_for(lambda:browser_json('hd.at(-1).fps>0'),'Island clock did not resume',12)
+                        assert not browser_json('!!document.querySelector("#geom-context-image canvas[data-parked]")')
+                        browser_json('(document.getElementById("geom-context-image").hidden=true)')
+                        wait_for(lambda:browser_json('!!hd.at(-1).hidden'),'Offscreen draw loop still running',4)
+                        stopped=browser_json('hd.length')
+                        observe(1300)
+                        assert browser_json('hd.length')==stopped
+                        browser_json('(document.getElementById("geom-context-image").hidden=false)')
+                        wait_for(lambda:browser_json('hd.at(-1).fps>0'),'Inline view did not wake up',5)
+                        result[query]['freezeResume']=True
+                    else:
+                        assert browser_json('document.querySelector("#geom-context-image canvas:only-child").width')==320
+                assert browser_json('__islandFieldFrames')==0,'Island requested a separate Optics landscape'
+                if status()['geometric']['running']:
+                    click_dom('#computer-pause')
+                wait_for(lambda:not status()['geometric']['running'],'No training pause',15)
+                policy=browser_json('window.ggRelationCloud.geometricSession().coast')
+                assert len(policy)==18 and any(policy[:9]),policy
+                model_root=host.store.root.with_name(host.store.root.name+'-models')
+                raw=(model_root/'geometric-checkpoint.ggmodel').read_bytes()
+                length=int.from_bytes(raw[12:16],'little')
+                assert json.loads(raw[32:32+length])['learningState']['coast']==policy
+                assert not warnings,warnings
+                print('GG_CLOUD_GEOMETRIC:'+json.dumps(dict(status='PASS',**result)),flush=True)
+                print('PASS geometric-context',flush=True)
+                return
+            # Explicitly exercise the serial/parallel WASM fallback. Qt can
+            # still select D3D11 in the offscreen SwiftShader fixture.
+            if os.environ.get('GG_TEST_AQUARIUS')=='1':
+                assert browser_json('''(()=>{
+                    Object.defineProperty(window,'OffscreenCanvas',{value:undefined});
+                    return !window.OffscreenCanvas;
+                })()''')
+            click_dom('#geom-context-options > summary')
+            click_dom('#geom-context-train')
+            wait_for(lambda: browser_json('!document.getElementById("geom-context-train").disabled'),
+                     'Context build did not finish',20)
+            assert '9/9' in field('status'),field('status')
+            assert '150000000000000' in ''.join(field('size').split()),field('size')
+            assert '147000000' in ''.join(field('factors').split()),field('factors')
+            click_dom('#geom-context-generate')
+            wait_for(lambda: field('time')!='—',
+                     'Context inference did not finish',20)
+            assert 'ms/steg' in field('time') and 'AI vid steg' in field('decoder'),field('status')
+            assert field('output') not in ('—','','Inget förslag')
+            click_dom('#geom-context-check')
+            wait_for(lambda: field('score')!='—','Missing context comparison',20)
+            assert field('score').count('/32')==2,field('score')
+            result={key:field(key) for key in ('source','size','factors','time','decoder','score')}
+            if os.environ.get('GG_TEST_AQUARIUS')=='1':
+                result.update(automaticAquarius=True)
+            assert status()['geometric']['running']
+            # Use the actual chooser handler with a memory-only File. No
+            # external file, desktop interaction or profile is required.
+            def choose(size):
+                return browser_json('''(() => {
+                    const input=document.getElementById("geom-context-file"),transfer=new DataTransfer();
+                    let seed=737;
+                    const text=Uint8Array.from({length:'''+str(size)+'''},()=>{
+                        seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return 32+(seed>>>0)%95;
+                    });
+                    transfer.items.add(new File([text],"context.txt",{type:"text/plain"}));
+                    input.files=transfer.files;input.dispatchEvent(new Event('change'));
+                    return input.disabled;
+                })()''')
+            def complete():
+                return browser_json('!document.getElementById("geom-context-train").disabled')
+            assert choose(4000000)
+            wait_for(complete,'Long text build did not finish',40)
+            assert '4000000' in ''.join(field('source').split()),field('status')
+            result.update(build=field('status'),longMemory=field('size'))
+            result.update(retainedBytes=status()['geometric']['textMemoryBytes'])
+            assert 4000000<result['retainedBytes']<294027264,result
+            click_dom('#geom-context-project')
+            wait_for(lambda:'nollskilda' in field('projection'),'Missing matrix projection',20)
+            result.update(projection=field('projection'),projectionTime=field('status'))
+            click_dom('#geom-context-document')
+            wait_for(complete,'Document inference did not finish',45)
+            assert field('output').count('%')==3 and 'hel läsning' in field('time'),field('status')
+            result.update(longRead=field('time'))
+            assert choose(4000000)
+            wait_for(lambda:'Bygger' in field('status'),'Second build did not start',5)
+            click_dom('#geom-context-stop')
+            wait_for(complete,'Stop did not cancel the context build',2)
+            assert field('size')=='—' and 'frigjort' in field('status'),field('status')
+            choose(4000001)
+            wait_for(complete,'Oversized file was not rejected',5)
+            assert 'UTF-8' in field('status'),field('status')
+            click_dom('#geom-context-train')
+            wait_for(complete,'Context rebuild did not finish',20)
+            click_dom('#computer-pause')
+            wait_for(lambda: not status()['geometric']['running'],'Pause did not settle',15)
+            retained=field('size')
+            click_dom('#section-advanced')
+            click_dom('#geom-reference > summary')
+            assert browser_json('''(() => {
+                const input=document.getElementById('geom-context-weights'),transfer=new DataTransfer(),
+                    cancel=document.getElementById('geom-context-cancel-reference');
+                if(!input.checkVisibility()||!cancel.hidden)return false;
+                transfer.items.add(new File([new Uint8Array(8)],'cancel.safetensors'));
+                input.files=transfer.files;input.dispatchEvent(new Event('change'));
+                if(!cancel.checkVisibility())return false;
+                cancel.click();
+                return cancel.hidden&&!input.disabled;
+            })()''')
+            assert field('reference')=='Avbruten.' and field('size')==retained!='—'
+            click_dom('#section-work')
+            click_dom('#geom-context-stop')
+            assert field('size')=='—' and browser_json('document.getElementById("geom-context-generate").disabled')
+            assert status()['geometric']['textMemoryBytes']==0
+            click_dom('#section-advanced')
+            assert browser_json('''(() => {
+                const input=document.getElementById("geom-context-weights"),transfer=new DataTransfer();
+                transfer.items.add(new File([new Uint8Array(8)],"incomplete.safetensors"));
+                input.files=transfer.files;input.dispatchEvent(new Event('change'));
+                return input.disabled;
+            })()''')
+            wait_for(lambda:'BF16' in field('reference'),'Incomplete reference accepted',5)
+            click_dom('#section-work')
+            if os.environ.get('GG_TEST_AQUARIUS')=='1':
+                def ask(query):
+                    browser_json('document.getElementById("geom-context-prompt").value='+json.dumps(query))
+                    click_dom('#geom-context-resolve')
+                    wait_for(complete,'Aquarius request did not settle',25)
+
+                def pixels():
+                    return browser_json('''(() => {
+                        const c=document.querySelector('#geom-context-image canvas');
+                        if(!c||c.width!==320||c.height!==180)return null;
+                        const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+                        return new Set(data).size>16?c.toDataURL():null;
+                    })()''')
+
+                click_dom('#geom-context-aquarius')
+                wait_for(complete,'Aquarius did not load',30)
+                assert '419 operatorer' in field('source') and '253/256' in field('source'),field('status')
+                assert '9/9' in field('status') and 'WASM' in field('size'),field('size')
+                result.update(aquariusBuild=field('status'),aquariusMemory=field('size'))
+                ask('sunlit meadow with wildflowers and a stream')
+                assert 'WASM-laganrop' in field('time') and pixels(),(field('time'),field('status'))
+                assert browser_json('''(() => {
+                    const image=document.getElementById('geom-context-image'),b=image.getBoundingClientRect(),
+                        panel=image.closest('.tool-panel').getBoundingClientRect();
+                    return b.top>=panel.top-1&&b.bottom<=panel.bottom+1;
+                })()'''), 'New preview was left outside the visible panel after using the chat'
+                assert 'GG:s övningsförslag' in field('lesson') and 'AI vid steg' in field('decoder')
+                result.update(aquariusField=field('time'))
+                before=browser_json('window.ggRelationCloud.geometricSession().materials.length')
+                click_dom('#geom-context-learn')
+                wait_for(complete,'Aquarius lesson did not settle',20)
+                assert browser_json('window.ggRelationCloud.geometricSession().materials.length')==before+1,field('status')
+                ask('write a C function to sort integers')
+                assert len(field('code'))>100 and 'program' in field('time'),field('status')
+                assert 'Ingen tydlig träff' in field('output') and not field('lesson')
+                ask('a glass of water')
+                assert 'fluid' in field('output') and not field('code')
+                ask('design a sapphire lens 25.4mm diameter with 100mm focal length')
+                assert 'lens' in field('time') and pixels() and 'WASM-laganrop' not in field('time')
+                ask('@crystallizeQuery')
+                assert 'engine/src/crystalCore.ts' in field('output') and not field('code')
+                click_dom('#geom-context-import')
+                wait_for(complete,'Source did not load into the nine spheres',30)
+                assert 'engine/src/crystalCore.ts' in field('source') and '9/9' in field('status'),field('status')
+                click_dom('#geom-context-generate')
+                wait_for(complete,'No readout after source load',20)
+                assert 'AI vid steg' in field('decoder') and 'ms/steg' in field('time')
+                result.update(aquariusSource=True)
+                click_dom('#geom-context-aquarius')
+                wait_for(complete,'Aquarius did not reload',30)
+                assert 'crystalCore' not in field('source') and '9/9' in field('status')
+                ask('@eld')
+                frame=pixels()
+                assert frame and browser_json('document.getElementById("geom-context-back").disabled')
+                def panel_point(name):
+                    target=item(name)
+                    assert target and target.isVisible(),name
+                    return target.mapToScene(QPointF(target.width()/2,target.height()/2)).toPoint()
+                def panel_click(name):
+                    QTest.mouseClick(view,Qt.LeftButton,Qt.NoModifier,panel_point(name))
+                    QTest.qWait(40)
+                def panel_drag(name,dx,dy):
+                    origin=panel_point(name)
+                    end=origin+QPointF(dx,dy).toPoint()
+                    QTest.mousePress(view,Qt.LeftButton,Qt.NoModifier,origin)
+                    QTest.mouseMove(view,end,30)
+                    QTest.mouseRelease(view,Qt.LeftButton,Qt.NoModifier,end)
+                    QTest.qWait(30)
+                image_panel=item('cloudImagePanel')
+                preview=item('cloudImagePreview')
+                def matches_frame():
+                    return preview.property('source').toString()==pixels() and preview.property('paintedWidth')>320
+                click_dom('#geom-context-image')
+                wait_for(lambda:image_panel.isVisible() and matches_frame(),'Aquarius preview did not open')
+                panel_drag('cloudImagePreview',80,35)
+                wait_for(lambda:pixels()!=frame and matches_frame(),'Orbit did not change the preview')
+                QTest.keyClick(view,Qt.Key_R)
+                wait_for(lambda:pixels()==frame and matches_frame(),'Orbit reset changed the simulation')
+                result.update(fireOrbit=True)
+                assert abs(preview.property('paintedWidth')/preview.property('paintedHeight')-16/9)<.01
+                initial=(image_panel.x(),image_panel.y(),image_panel.width(),image_panel.height())
+                panel_drag('cloudImagePanelTitle',-20,-20)
+                panel_drag('cloudImagePanelGrip',-48,-32)
+                assert image_panel.x()<initial[0] and image_panel.y()<initial[1]
+                assert image_panel.width()<initial[2] and image_panel.height()<initial[3],(
+                    initial,image_panel.x(),image_panel.y(),image_panel.width(),image_panel.height(),warnings)
+                panel_click('cloudImagePanelMaximize')
+                assert image_panel.width()==view.width() and image_panel.height()==view.height()
+                panel_click('cloudImagePanelMaximize')
+                assert image_panel.width()<initial[2]
+                # The preview overlaps the World controls in this small fixture.
+                browser_json('(document.getElementById("geom-context-forward").click(),true)')
+                wait_for(complete,'World did not advance',20)
+                assert pixels()!=frame
+                wait_for(matches_frame,'Preview did not follow World')
+                browser_json('(document.getElementById("geom-context-back").click(),true)')
+                wait_for(complete,'World did not rewind',20)
+                assert pixels()==frame
+                wait_for(matches_frame,'Preview did not rewind with World')
+                play=item('cloudImagePanelAction')
+                baseline_bytes=status()['geometric']['textMemoryBytes']
+                wait_for(lambda:play.isVisible() and play.isEnabled(),'Missing floating play control')
+                assert 'SPELA' in play.property('text')
+                assert browser_json('''(() => {
+                    const c=document.querySelector('#geom-context-image canvas'),ctx=c.getContext('2d');
+                    const draw=ctx.putImageData.bind(ctx);
+                    window.__fire={count:0};
+                    ctx.putImageData=(...args)=>{window.__fire.count++;return draw(...args);};
+                    return true;
+                })()''')
+                panel_click('cloudImagePanelAction')
+                wait_for(lambda:'PAUSA' in play.property('text'),'Floating play did not start')
+                wait_for(lambda:'× realtid' in field('time'),'No live simulation clock',8)
+                assert browser_json('document.getElementById("geom-context-play").getAttribute("aria-pressed")')=='true'
+                rates=[field('time')]
+                for _ in range(9):
+                    QTest.qWait(1100)
+                    rates.append(field('time'))
+                painter_bytes=status()['geometric']['textMemoryBytes']-baseline_bytes
+                assert 0<painter_bytes<6*1024*1024,painter_bytes
+                delivered=browser_json('window.__fire.count')
+                assert delivered>5 and all('× realtid' in r for r in rates),rates
+                assert preview.property('source').toString()!=frame
+                root.setProperty('paneLive',False)
+                root.setVisible(False)
+                last=preview.property('source')
+                wait_for(lambda:preview.property('source')!=last,'Floating fire froze away from lab',6)
+                panel_click('cloudImagePanelAction')
+                wait_for(lambda:'SPELA' in play.property('text') and play.isEnabled(),'Floating pause did not settle',5)
+                root.setVisible(True)
+                root.setProperty('paneLive',True)
+                wait_for(matches_frame,'Pause did not restore full resolution')
+                frozen=pixels()
+                count=browser_json('window.__fire.count')
+                QTest.qWait(350)
+                assert pixels()==frozen and browser_json('window.__fire.count')==count
+                assert status()['geometric']['textMemoryBytes']==baseline_bytes
+                result.update(firePreview=True,fireRates=rates,fireFrames=delivered,firePainterBytes=painter_bytes)
+                panel_click('gameEngineFloatModel')
+                root.setVisible(False)
+                assert image_panel.isVisible() and item('cloudModelPanel').isVisible()
+                assert item('cloudModelPanel').z()>image_panel.z() and matches_frame()
+                root.setVisible(True)
+                panel_click('cloudModelPanelClose')
+                panel_click('cloudImagePanelClose')
+                assert not image_panel.isVisible() and preview.property('source').isEmpty()
+                result.update(imagePanel=True)
+                click_dom('#geom-context-back')
+                wait_for(complete,'Rewind after playback did not finish',8)
+                assert pixels() and pixels()!=frozen
+                click_dom('#geom-context-play')
+                wait_for(lambda:browser_json('window.__fire.count')>count+3,'Inline playback did not resume',5)
+                click_dom('#geom-context-play')
+                wait_for(lambda:'pausad' in field('time') and pixels(),'Inline pause did not settle',5)
+                assert not status()['geometric']['running']
+                result.update(inlineFire=True)
+                result.update(aquariusRewind=True,aquariusLesson=True,worldMemory=field('size'))
+                count=browser_json('window.__fire.count')
+                click_dom('#geom-context-play')
+                wait_for(lambda: browser_json('window.__fire.count')>count+2,'Playback did not restart',6)
+                ask('@komponenter')
+                QTest.qWait(250)
+                assert not pixels() and browser_json('document.getElementById("geom-context-motion").hidden')
+                assert status()['geometric']['textMemoryBytes']==baseline_bytes
+                assert len(field('output').split('\n\n'))==11 and 'morphosoftspace' in field('output')
+                assert status()['geometric']['textMemoryBytes']<40*1024*1024,field('size')
+                # All three training sources stay together even with Textminne closed.
+                click_dom('#geom-context-options > summary')
+                assert browser_json('''(() => {
+                    const sources=document.querySelector('.geometric-teaching .geometric-sources');
+                    const boxes=Array.from(sources.querySelectorAll('input[type=checkbox]'));
+                    const counter=document.getElementById('geom-context-rounds').getBoundingClientRect();
+                    const box=boxes[2].getBoundingClientRect();
+                    return !document.getElementById('geom-context-options').open &&
+                        boxes.map(x=>x.id).join(',')==='geom-qwen4,geom-chatgpt,geom-context-coach' &&
+                        document.querySelectorAll('#geom-context-coach').length===1 &&
+                        !boxes[2].disabled && !boxes[2].checked && box.width>0 &&
+                        box.top>boxes[1].getBoundingClientRect().bottom && counter.left>box.right &&
+                        Math.abs((counter.top+counter.bottom)-(box.top+box.bottom))<3;
+                })()''')
+                click_dom('#geom-context-mix')
+                assert browser_json('document.getElementById("geom-context-coach").checked')
+                click_dom('#geom-context-options > summary')
+                click_dom('#computer-start')
+                wait_for(lambda:((status()['geometric'].get('service') or {}).get('lastLanguageDecision') or {}).get('aquariusExample'),
+                         'No mixed GG + Aquarius pass completed',25)
+                assert '/676' in field('rounds')
+                # The light command arrives while the first scene is still being built.
+                assert browser_json('''(() => {
+                    const input=document.getElementById('geom-context-prompt');
+                    for(const q of ['@landskap','@skymning']){
+                        input.value=q;
+                        input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+                    }
+                    return true;
+                })()''')
+                wait_for(lambda:'× realtid' in field('time'),'Field did not start with the live model',8)
+                assert 'skymning' in field('status'),field('status')
+                assert 'WASD' in field('nav') and 'AI vid steg' in field('decoder')
+                result.update(fieldRate=field('time'))
+                click_dom('#geom-context-play')
+                wait_for(lambda:'pausad' in field('time') and pixels(),'Field did not pause',6)
+                home=pixels()
+                ask('@natt')
+                wait_for(lambda:pixels()!=home,'GG night light had no effect',5)
+                night=pixels()
+                click_dom('#geom-context-image')
+                wait_for(lambda:image_panel.isVisible() and matches_frame(),'Field preview did not open')
+                panel_click('cloudImagePreview')
+                QTest.keyPress(view,Qt.Key_W)
+                QTest.qWait(420)
+                QTest.keyRelease(view,Qt.Key_W)
+                wait_for(lambda:pixels()!=night and matches_frame(),'Walking did not move the camera',5)
+                QTest.keyClick(view,Qt.Key_R)
+                wait_for(lambda:pixels()==night and matches_frame(),'Walking reset lost the active sky',5)
+                panel_click('cloudImagePanelClose')
+                result.update(walkAndLights=True)
+                ask('@strand')
+                # The software-only fixture cannot display the archipelago.
+                # Keep the query and allow a retry without starting @landskap.
+                wait_for(lambda:'försöka igen' in field('time'),'No island retry',8)
+                assert 'WebGL 2' in field('time'),field('time')
+                assert browser_json('document.querySelector("#geom-context-image canvas").hasAttribute("data-awaiting-island")')
+                click_dom('#geom-context-play')
+                wait_for(lambda:'försöka igen' in field('time'),'Island retry failed',6)
+                assert browser_json('document.querySelector("#geom-context-image canvas").hasAttribute("data-awaiting-island")')
+                result.update(islandRetry=True)
+                ask('@eld')
+                wait_for(lambda:'× realtid' in field('time'),'Chat did not start fire',8)
+                assert 'GG valde vind' in field('status'),field('status')
+                assert status()['geometric']['running']
+                result.update(jointFireRate=field('time'))
+                assert browser_json('''(() => {
+                    window.__sameFire=document.querySelector('#geom-context-image canvas');
+                    const input=document.getElementById('geom-context-prompt');
+                    input.value='@vind vänster';
+                    input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+                    return true;
+                })()''')
+                wait_for(lambda:'Vind · vänster' in field('status'),'Wind command missing')
+                assert browser_json('window.__sameFire===document.querySelector("#geom-context-image canvas")')
+                assert '× realtid' in field('time')
+                panel_click('gameEngineFloatModel')
+                model_panel=item('cloudModelPanel')
+                assert model_panel.isVisible() and browser.isVisible()
+                assert browser.parentItem()!=cloud
+                before_float=status()['geometric']['service']['passes']
+                root.setProperty('paneLive',False)
+                root.setVisible(False)
+                root.setProperty('experiment','relations')
+                wait_for(lambda:status()['geometric']['service']['passes']>=before_float+2,
+                         'Model stopped on workspace switch',15)
+                assert model_panel.isVisible() and cloud.property('sceneActive') and browser.isVisible()
+                assert not browser_json('document.hidden') and status()['geometric']['running']
+                root.setProperty('experiment','cloud')
+                root.setVisible(True)
+                root.setProperty('paneLive',True)
+                panel_click('cloudModelPanelClose')
+                assert not model_panel.isVisible() and browser==item('gameEngineCloudBrowser')
+                assert browser.parentItem()==cloud and status()['geometric']['running']
+                result.update(liveModelPanel=True)
+                click_dom('#computer-pause')
+                wait_for(lambda:not status()['geometric']['running'],'Mixed learning did not pause',15)
+                wait_for(lambda:'pausad' in field('time') and pixels(),'Master pause did not settle the image',6)
+                assert field('live')=='PAUSAD'
+                frozen=pixels()
+                click_dom('#computer-start')
+                wait_for(lambda:'× realtid' in field('time') and status()['geometric']['running'],
+                         'Master resume did not restore both workers',10)
+                click_dom('#computer-pause')
+                wait_for(lambda:not status()['geometric']['running'] and 'pausad' in field('time') and pixels(),
+                         'Second master pause did not settle',15)
+                assert frozen!=pixels() and 'Vind · vänster' in field('status')
+                result.update(continuousScene=True)
+                result.update(aquariusPass=True)
+                click_dom('#geom-context-stop')
+                assert status()['geometric']['textMemoryBytes']==0 and not pixels()
+                assert not field('code') and not field('lesson')
+                assert browser_json('''(() => {
+                    const box=document.getElementById('geom-context-coach');
+                    return box.disabled && !box.checked && box.offsetWidth>0;
+                })()''')
+                assert field('rounds')=='ej laddad'
+            times=sorted(browser_json('''(() => {
+                window.__passObserver.disconnect();return window.__passTimes;
+            })()'''))
+            assert times
+            result.update(displayedPasses=len(times),medianPassMs=times[len(times)//2],maxPassMs=max(times))
+            result.update(nativeReplies=sum(reply['status']=='PASS' for reply in host.causal_completions))
+            if os.environ.get('GG_GEOMETRIC_FRAME_NATIVE_CAUSAL')=='1':
+                assert result['nativeReplies']>0,result
+            held_model=browser_json('window.ggRelationCloud.geometricModel()')
+            held_session=browser_json('window.ggRelationCloud.geometricSession()')
+            root.setProperty('experiment','relations')
+            wait_for(lambda:item('gameEngineCloudLab') is None,'Geometric page did not unload')
+            root.setProperty('experiment','cloud')
+            cloud=wait_for(lambda:item('gameEngineCloudLab'),'Geometric page did not recreate')
+            wait_for(lambda:cloud.property('ready'),'Geometric page did not become ready after reload')
+            wait_model_lookup()
+            assert browser_json('window.ggRelationCloud.geometricModel()')==held_model
+            assert browser_json('window.ggRelationCloud.geometricSession()')==held_session
+            assert status()['geometric']['textMemoryBytes']==0
+            result.update(exactResume=True)
+            click_dom('#computer-start')
+            wait_for(lambda: (status()['geometric'].get('service') or {}).get('languageTrials',0)>=1
+                     and status()['geometricVisualization']['verified'],
+                     'Normal START did not resume verified AI work after loading the checkpoint',20)
+            click_dom('#computer-pause')
+            wait_for(lambda:not status()['geometric']['running'],'Resumed AI did not pause',15)
+            result.update(resumedAI=True)
+            assert not warnings,warnings
+            print('GG_CLOUD_GEOMETRIC:'+json.dumps(dict(status='PASS',**result)),flush=True)
+            print('PASS geometric-context',flush=True)
             return
 
         if scenario == 'processor':
@@ -3639,6 +4375,34 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             assert contract['fileLabel']=='SCENARRAYER · RAM' and 'Vikter' in contract['memoryDetails'] and 'Ledigt' in contract['memoryDetails'],contract
             assert 'inte uppmätt' in contract['comparison'],contract
             if scenario=='geometric-facts':
+                compact=browser_json('''(() => {
+                    const byId=id=>document.getElementById(id);
+                    const panel=byId('tool-ai'),data=byId('tool-system-data');
+                    const metrics=[...panel.querySelectorAll('.geometric-fact-section')];
+                    return {tabs:[...document.querySelectorAll('[data-section]')].filter(e=>!e.hidden).map(e=>e.dataset.section),
+                        inline:panel.contains(data)&&!data.hidden,
+                        closed:[...data.querySelectorAll(':scope > details')].filter(e=>!e.open).length,
+                        overview:[...panel.querySelectorAll('.geometric-fact')].filter(e=>e.checkVisibility()).length,
+                        early:byId('geom-add').getBoundingClientRect().top<metrics[0].getBoundingClientRect().top,
+                        sections:metrics.length,overflow:panel.scrollWidth-panel.clientWidth};
+                })()''')
+                assert compact==dict(tabs=['work','advanced'],inline=True,closed=3,overview=6,
+                                     early=True,sections=8,overflow=0),compact
+                click_dom('#data-main-details > summary')
+                assert browser_json('''(() => {
+                    const input=document.getElementById('payload-input');
+                    window.__payloadNode=input;
+                    return input.getClientRects().length>0&&!input.inert;
+                })()''')
+                click_dom('#section-advanced')
+                click_dom('#tab-data')
+                assert browser_json('window.__payloadNode===document.querySelector(".tool-deck > #tool-data #payload-input")')
+                click_dom('#section-work')
+                assert browser_json('''window.__payloadNode===document.querySelector("#geometric-lab #data-main-slot #payload-input")
+                    &&document.getElementById("data-main-details").open''')
+                click_dom('#data-main-details > summary')
+                for _ in range(compact['sections']):
+                    click_dom('#geom-summary .geometric-fact-section:not([open]) > summary')
                 facts=browser_json('''(() => {
                     const summary=document.getElementById('geom-summary'),panel=summary.closest('.tool-panel'),
                         phase=document.getElementById('geom-state'),header=phase.parentElement,
@@ -3735,6 +4499,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 click_dom('#computer-start')
                 wait_for(lambda:managed()['active'] and (status()['geometric'].get('service') or {}).get('running'),
                          'Causal inspector START did not admit its normal learner',10)
+                assert browser_json('window.__payloadNode.inert && !document.getElementById("geom-material").inert')
                 wait_for(lambda:browser_json('document.getElementById("geom-fact-improvements").textContent')=='0',
                          'Initial zero improvement count was not presented by the live learner',5)
                 register_frames=set();register_samples=[]
@@ -3769,6 +4534,8 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                         &&document.getElementById('geom-fact-base-trial').textContent===p.lastTrialMs.toFixed(1)+' ms';
                 })()''')
                 assert primary_facts,primary
+                assert browser_json('!window.__payloadNode.inert')
+                browser_json('delete window.__payloadNode')
                 shared_facts=browser_json('''(() => {
                     const g=window.ggRelationCloud.geometricStatus(),n=new Intl.NumberFormat('sv-SE'),
                         text=id=>document.getElementById(id).textContent;
@@ -3937,7 +4704,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 geometricPhasesExecuted=True,mixedLearningImproved=True,materialQueuedAndSaved=True,
                 verifiedWorkingCoordinates=True,noUnrelatedCarrierClock=True,workingPreviewCleared=True,
                 sharedCanvasCoordinatesMatch=True,exactAutomaticResume=True,continuedAfterResume=True,
-                legacyCheckpointPreserved=True,hidden=paused['hidden'],stepsSaved=held_steps,stepsResumed=resumed['steps'],
+                legacyCheckpointPreserved=True,fixture='primary-only START',hidden=paused['hidden'],stepsSaved=held_steps,stepsResumed=resumed['steps'],
                 transitionsSaved=before_probe+3,checkpointBytes=len(raw),minMargin=shared['value']['minMargin'],
                 validationBefore=service['initialValidationLoss'],validationAfter=service['validationLoss'],
                 nativeGpuJobs=0,mainRestarted=False)),flush=True)

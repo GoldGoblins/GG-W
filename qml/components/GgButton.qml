@@ -10,6 +10,7 @@ Item {
     property bool wrapText: false
     property bool checkable: false
     property bool checked: false
+    property bool textOnly: false
     signal clicked()
     activeFocusOnTab: enabled && visible
     Accessible.role: checkable ? Accessible.CheckBox : Accessible.Button
@@ -33,6 +34,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
+        visible: !root.textOnly
         color: pressArea.pressed
             ? RuntimeTheme.GGTheme.raised
             : (root.checked ? RuntimeTheme.GGTheme.raised : RuntimeTheme.GGTheme.panel)
@@ -58,6 +60,7 @@ Item {
         font.family: "monospace"
         font.pixelSize: 12
         font.bold: root.checked
+        font.underline: root.textOnly && (root.activeFocus || pressArea.containsMouse)
     }
 
     MouseArea {

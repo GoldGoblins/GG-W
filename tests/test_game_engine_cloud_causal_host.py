@@ -93,6 +93,26 @@ class CloudCausalHostTests(unittest.TestCase):
         return session.request('submit', json.dumps({'id': identifier, 'op': operation,
                                                    'data': {'lane': lane, **data}}, ensure_ascii=False))
 
+    def test_only_the_last_release_retires_an_idle_worker_and_the_next_seed_starts_fresh(self):
+        first, second = FakeWorker(), FakeWorker()
+        workers = iter((first, second))
+        with patch.object(host, '_EMPTY_WORKER_GRACE', .04):
+            session, _, mailbox = self.session(worker=first, factory=lambda: next(workers))
+            for name, lane in [('one', 'a'), ('two', 'b')]:
+                self.submit(session, name, operation='seed', lane=lane)
+            self.submit(session, 'three', operation='release', lane='a')
+            mailbox.wait(3)
+            self.assertFalse(first.close_started.wait(.15))
+            self.submit(session, 'four', operation='release', lane='b')
+            mailbox.wait(4)
+            self.assertTrue(first.close_started.wait(2))
+            self.submit(session, 'late', operation='release', lane='a')
+            self.assertTrue(mailbox.wait(5)[-1][1]['result']['released'])
+            self.assertIsNone(session._worker)
+            self.submit(session, 'fresh', operation='seed', lane='a')
+            self.assertEqual(mailbox.wait(6)[-1][1]['status'], 'PASS')
+            self.assertEqual([x[0] for x in second.requests], ['seed'])
+
     def test_submit_returns_before_worker_completion_and_callbacks_can_reenter(self):
         session, worker, mailbox = self.session()
         began = time.monotonic()

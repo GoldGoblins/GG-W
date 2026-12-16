@@ -186,14 +186,15 @@ export const capture=read;
 // operand. Default observations remain independently owned. Writable targets
 // cannot be reused until their independent projection witness is consumed.
 const ownedOperations=new WeakMap(),preparedSources=new WeakMap(),preparedScopes=new WeakMap(),retainedScopeAddresses=new WeakMap(),wordTargetLeases=new WeakMap();
-export function prepareOwnedOperation(geometry,time,{wordCount}={}){
+export function prepareOwnedOperation(geometry,time,{wordCount,recyclePositions=false}={}){
     const observation=prepareOwnedObservation(geometry,time);
     try{
         const snapshot=observePreparedPoints(observation),s=shape(snapshot);
         read(snapshot,{wordCount,details:false});
         const handle=Object.freeze({});
         const inverse=inversePose(snapshot.pose,s),constants=poseConstants(snapshot.pose,inverse,s.clouds);
-        ownedOperations.set(handle,{geometry,observation,s,wordCount,inverse,...constants,closed:false});
+        ownedOperations.set(handle,{geometry,observation,s,wordCount,inverse,...constants,closed:false,
+            recyclePositions:recyclePositions===true,revision:0,back:null});
         ownedOperations.get(handle).wordTargets=new Set();
         return handle;
     }catch(error){releaseOwnedObservation(observation);throw error;}
@@ -280,7 +281,7 @@ export function readPrepared(handle,indices,{readOnly=false,wordTarget=null}={})
         const compactOriginal=set.wordIndices.length<plan.wordCount/2,
             originalWords=compactOriginal?Uint32Array.from(set.wordIndices,index=>observed.words[index])
                 :wordTarget?new Uint32Array(observed.words):observed.words.slice();
-        preparedSources.set(source,{handle,positions,set,axisWords:observed.axisWords,originalWords,compactOriginal});
+        preparedSources.set(source,{handle,positions,set,revision:plan.revision,axisWords:observed.axisWords,originalWords,compactOriginal});
         if(targetBuffer){preparedSources.get(source).wordTarget=targetBuffer;
             wordTargetLeases.set(targetBuffer,{plan,source});plan.wordTargets.add(targetBuffer);}
     }
@@ -288,7 +289,8 @@ export function readPrepared(handle,indices,{readOnly=false,wordTarget=null}={})
 }
 export function projectPrepared(handle,source,indices){
     const plan=ownedOperation(handle),previous=preparedSources.get(source);
-    need(previous&&previous.handle===handle&&previous.positions===plan.geometry.localPositions,'VOLUME_PREPARED_STALE');
+    need(previous&&previous.handle===handle&&previous.positions===plan.geometry.localPositions
+        &&previous.revision===plan.revision,'VOLUME_PREPARED_STALE');
     array(source.words,Uint32Array,plan.wordCount,'VOLUME_WORDS_INVALID');
     const writes=wordSet(plan,indices),axes=previous.axisWords.slice();
     for(const index of writes.wordIndices)need(previous.set.wordSlots[index]!==65535,'VOLUME_PREPARED_COVERAGE_INVALID');
@@ -303,7 +305,14 @@ export function projectPrepared(handle,source,indices){
         axes[first]=(axes[first]&~mask)|((value&lowMask)<<shift);
         axes[second]=(axes[second]&~highMask)|((value>>>take)&highMask);
     }
-    const positions=previous.positions.slice(),dirty=[];
+    // Only an exclusive score operation can opt in. Never recycle its input,
+    // an outstanding observation, or the currently published coordinates.
+    const reuse=plan.back;
+    const positions=reuse??previous.positions.slice(),dirty=[];
+    if(reuse){
+        need(reuse.buffer!==previous.positions.buffer&&reuse.length===previous.positions.length,'VOLUME_ALIAS');
+        reuse.set(previous.positions);
+    }
     for(const point of writes.points){
         const at=previous.set.pointSlots[point]*3;
         if(axes[at]===previous.axisWords[at]&&axes[at+1]===previous.axisWords[at+1]&&axes[at+2]===previous.axisWords[at+2])continue;
@@ -322,6 +331,10 @@ export function projectPrepared(handle,source,indices){
         // neighboring words and the final point's padding.
         for(let n=0;n<dirty.length;n++)for(let axis=0;axis<3;axis++)
             need(verified.axisWords[n*3+axis]===axes[previous.set.pointSlots[dirty[n]]*3+axis],'VOLUME_PREPARED_WRITE_MISMATCH');
+    }
+    if(plan.recyclePositions){
+        plan.back=plan.revision&&previous.positions===plan.front?previous.positions:null;
+        plan.front=positions;plan.revision++;
     }
     if(previous.wordTarget){wordTargetLeases.delete(previous.wordTarget);plan.wordTargets.delete(previous.wordTarget);}
     preparedSources.delete(source);return positions;

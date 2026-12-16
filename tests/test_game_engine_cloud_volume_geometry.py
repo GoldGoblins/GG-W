@@ -431,10 +431,28 @@ for(const reads of [scattered,wider,all,[]]){
 }
 """)
 
+    def test_private_projection_reuses_two_buffers_and_rejects_recycled_witnesses(self):
+        self.run_js(r"""
+const g=installation(),wordCount=101,initial=g.localPositions,before=initial.slice(),
+ plan=V.prepareOwnedOperation(g,.2,{wordCount,recyclePositions:true}),buffers=new Set();
+let stale;
+for(let i=0;i<9;i++){
+ const source=V.readPrepared(plan,[0,1]),full=V.read(G.observeGeometry(g,.2),{wordCount});
+ source.words[0]^=123;full.words[0]^=123;
+ const expected=V.projectLocal(full.words,full.layout,g.localPositions,{preserveUnchanged:true});
+ g.localPositions=V.projectPrepared(plan,source,[0]);buffers.add(g.localPositions.buffer);
+ assert.deepEqual(g.localPositions,expected);
+ if(i===0)stale=V.readPrepared(plan,[0]);
+ if(i===2)assert.throws(()=>V.projectPrepared(plan,stale,[0]),/STALE/);
+}
+assert.equal(buffers.size,2);assert.ok(!buffers.has(initial.buffer));assert.deepEqual(initial,before);
+V.releasePreparedOperation(plan);
+""")
+
     def test_sparse_phase_and_dirty_verification_allocate_only_the_observed_axis_subset(self):
         self.run_js(r"""
 const {readFile}=await import('node:fs/promises'),url=new URL('./qml/components/engine/RelationCloudVolumeGeometry.js',import.meta.url),
- marker='return {words,axisWords,physicalGrid,localPositions,cubePositions,',rollback='preparedSources.set(source,{handle,positions,set,axisWords:observed.axisWords,originalWords,compactOriginal});';
+ marker='return {words,axisWords,physicalGrid,localPositions,cubePositions,',rollback='preparedSources.set(source,{handle,positions,set,';
 let code=await readFile(url,'utf8');assert.ok(code.includes(marker));assert.ok(code.includes(rollback));
 code=code.replace(/from '(\.\/[^']+)'/g,(_,path)=>'from '+JSON.stringify(new URL(path,url).href))
  .replace(marker,'globalThis.__axisAllocationAudit.push({subset:!!subset,axisBytes:axisWords.byteLength,wordBytes:words.byteLength});'+marker)

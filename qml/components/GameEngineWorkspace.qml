@@ -37,7 +37,9 @@ Item {
             return true
         }
         if (mode === root.selectedMode) return false
-        var oldItem = gameLoader.item || labLoader.item
+        // A floating lab still belongs to this workspace. Switching away
+        // must not wait for the release of a surface that stays loaded.
+        var oldItem = gameLoader.item || (labLoader.pinned ? null : labLoader.item)
         root.leaveSelected()
         if (oldItem && typeof oldItem.surfaceReleased === "function") {
             root._pendingMode = mode
@@ -193,12 +195,17 @@ Item {
     DeferredSurface {
         id: labLoader
         objectName: "gameEngineLabLoader"
+        // A direct binding to item would feed back into Loader.active when
+        // the last floating panel closes away from the lab.
+        property bool pinned: false
+        function syncPanels() { pinned = !!item && !!item.panelsOpen }
         anchors.fill: parent
         anchors.topMargin: 0
-        active: root.selectedMode === "LOGIKLABB"
-        visible: active
+        active: root.selectedMode === "LOGIKLABB" || pinned
+        visible: root.selectedMode === "LOGIKLABB"
         surfaceUrl: root.logicSurfaceUrl
         onLoaded: {
+            syncPanels()
             if (typeof item.surfaceReleased === "function") item.surfaceReleased.connect(root.finishRelease)
             if (typeof item.workspaceNavigation !== "undefined") item.workspaceNavigation = true
             if (typeof item.backRequested === "function") item.backRequested.connect(root.goHome)
@@ -207,6 +214,11 @@ Item {
             surfaceHost: Qt.binding(function() { return root.surfaceHost }),
             paneLive: Qt.binding(function() { return root.paneLive && root.visible && root.selectedMode === "LOGIKLABB" })
         })
+    }
+    Connections {
+        target: labLoader.item
+        ignoreUnknownSignals: true
+        function onPanelsOpenChanged() { labLoader.syncPanels() }
     }
     GGText {
         colorKey: "ui.GameEngineWorkspace.loadError"

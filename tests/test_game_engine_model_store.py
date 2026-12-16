@@ -396,6 +396,20 @@ class ModelStoreTests(unittest.TestCase):
             M.validate_model_file(assemble(bad,ternary_payload))
         self.assertFalse(self.root.exists())
 
+    def test_coast_policy_roundtrips_in_geometric_checkpoint_and_rejects_bad_deltas(self):
+        manifest,payload=parsed(geometric_fixture())
+        state=learning_state_fixture()
+        policy=[-48,48]+[0]*7+[8,-8]+[1]*7
+        manifest['learningState']=dict(state,coast=policy)
+        raw=assemble(manifest,payload)
+        self.assertEqual(self.geometric_checkpoint(raw)['status'],'PASS')
+        for invalid in [None,policy[:-1],[0]*18,[49]+policy[1:],policy[:-1]+[9],policy[:-1]+[True]]:
+            manifest['learningState']['coast']=invalid
+            with self.assertRaises(M.ModelStoreError):
+                M.validate_model_file(assemble(manifest,payload))
+        loaded=self.store.request('model-load',M.GEOMETRIC_CHECKPOINT_ID)
+        self.assertEqual(base64.b64decode(loaded['file']),raw)
+
     def test_owned_doom_replay_roundtrips_with_returns_without_mutating_user_materials(self):
         manifest,payload=parsed(geometric_fixture())
         user=learning_state_fixture()

@@ -276,6 +276,7 @@ try{
  const expectedResident=M.storageBytes(payload).typedArrayBytes+arrayBytes(liveEnv.geometryState)+report.modelBytes+15
   +arrayBytes(preview.geometry)+observationBytes+3072;
  assert.equal(liveEnv.nodes.get('resident').textContent,String(expectedResident));
+ assert.equal(liveEnv.nodes.get('lab-ram').textContent,String(expectedResident+16384));
  for(const mode of ['geometry','neural','language','rotor']){
   const left=environment(),right=environment();
   for(const env of [left,right]){
@@ -322,6 +323,9 @@ try{
   const left=modeEnvironment(mode),right=modeEnvironment(mode),current=build(right);let old;
   if(priorMetrics){old=build(left,false,true);old.syncSceneMetrics();}
   current.syncSceneMetrics();
+  const arrays=Number(right.nodes.get('resident').textContent);
+  assert.equal(right.nodes.get('render-bytes').textContent,'16384',mode);
+  assert.equal(right.nodes.get('lab-ram').textContent,String(arrays+16384),mode);
   if(old)for(const [id,value]of left.nodes)for(const key of ['textContent','title','hidden','dataset','style'])
    assert.deepEqual(right.nodes.get(id)?.[key],value[key],mode+':prior:'+id+':'+key);
   assert.match(right.nodes.get('scene-label').textContent,/GEMENSAMMA PUNKTER$/);
@@ -332,6 +336,7 @@ try{
   if(mode==='geometric'){
    const value=right.nodes.get('resident').textContent;right.geometric.status().service.workerInputArrayBytes+=37;
    current.syncSceneMetrics();assert.equal(Number(right.nodes.get('resident').textContent),Number(value)+37,'Fresh working bytes change immediately');
+   assert.equal(Number(right.nodes.get('lab-ram').textContent),arrays+16384+37,'Count new work once');
   }
  }
  // Byte lengths are sampled, never cached: changing a private owned buffer's

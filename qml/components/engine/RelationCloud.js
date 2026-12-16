@@ -5,6 +5,7 @@
     'use strict';
     const $ = id => document.getElementById(id);
     let bridge = null, ready = false, failure = '', active = true, resumeWhenConnected=()=>{};
+    let fireCommand=()=>{},cameraInput=()=>{};
     const nativeRequests=new Map(),nativePrefix=globalThis.crypto?.randomUUID?.()
         ??Date.now().toString(36)+Math.random().toString(36).slice(2);let nativeSequence=0;
     function nativeFinished(id,raw){const pending=nativeRequests.get(id);if(!pending)return;
@@ -28,6 +29,34 @@
     if (typeof QWebChannel !== 'undefined' && window.qt && qt.webChannelTransport)
         new QWebChannel(qt.webChannelTransport, channel => {
             bridge = channel.objects.cloudBridge;
+            const alignNavigation=()=>document.documentElement.style.setProperty('--navigation',
+                Math.max(0,Number(bridge.navigationInset)||0)+'px');
+            bridge.navigationInsetChanged?.connect(alignNavigation);
+            alignNavigation();
+            bridge.fireRequested?.connect(play=>fireCommand(play));
+            bridge.cameraInput?.connect((...args)=>cameraInput(...args));
+            const image=$('geom-context-image'),panel=image?.closest('.tool-panel');
+            let insetFrame=0;
+            function alignInset(){
+                if(!panel||!bridge.imageOpen||!bridge.hdActive||insetFrame)return;
+                insetFrame=requestAnimationFrame(()=>{
+                    insetFrame=0;
+                    if(!bridge.imageOpen||!bridge.hdActive)return;
+                    const r=image.getBoundingClientRect(),clip=panel.getBoundingClientRect();
+                    bridge.inset?.(r.x,r.y,r.width,r.height,clip.top,clip.bottom);
+                });
+            }
+            if(panel){
+                const watch=new ResizeObserver(alignInset);
+                watch.observe(panel);watch.observe(image);
+                panel.addEventListener('scroll',alignInset,{passive:true});
+                window.addEventListener('resize',alignInset);
+                bridge.hdActiveChanged?.connect(alignInset);
+            }
+            bridge.imageOpenChanged?.connect(()=>{
+                if(!bridge.imageOpen)fireCommand(null);
+                else alignInset();
+            });
             if(bridge.nativeFinished?.connect)bridge.nativeFinished.connect(nativeFinished);
             if(bridge.checkpointReady?.connect)bridge.checkpointReady.connect(checkpointReady);
             if (ready || failure) announce();if(ready&&!failure)resumeWhenConnected();
@@ -93,6 +122,7 @@
         function showGuestMode(value){
             if(value)ensureGuestScreen();else if(guestScreen){guestScreen.remove();guestScreen=null;guestContext=null;guestImage=null;}
             $('stage').classList.toggle('guest-active',!!value);
+            placeComposer();
             if(value&&!guestFrameSequence){if(guestScreen.width!==320)guestScreen.width=320;if(guestScreen.height!==200)guestScreen.height=200;
                 const ctx=guestContext;ctx.fillStyle='#000';ctx.fillRect(0,0,320,200);
                 ctx.fillStyle='#b9b9b9';ctx.font='10px monospace';ctx.fillText('STARTA kör den geometriska datorn.',15,96);}
@@ -294,9 +324,9 @@
                     ||!sample.clouds.every(value=>value<9))throw new Error('GEOMETRIC_REGISTER_SAMPLE_INVALID');
                 for(const name of ['virtualTransitions','registerBytes','registerCacheBytes','observedScalars','aiSteps'])if(Object.hasOwn(event,name)
                     &&(!Number.isSafeInteger(event[name])||event[name]<0))throw new Error('GEOMETRIC_REGISTER_EVENT_INVALID');
-                return {source:event.source,positions:positions.slice(),addresses:sample.addresses.slice(),clouds:sample.clouds.slice()};
+                return {source:event.source,positions,addresses:sample.addresses.slice(),clouds:sample.clouds.slice()};
             }
-            return {source:'geometric-paged-memory',positions:positions.slice()};
+            return {source:'geometric-paged-memory',positions};
         }
         function installGeometricScene(value,{preserveWorkingPreview=false}={}){
             // The learner's coordinate cells are the actual shared point store.
@@ -328,9 +358,12 @@
             geometricPreview=sample?.source==='geometric-registers'?{...event,registerSample:sample}:event;
             geometricPreviewHold=null;geometricPreviewFrames++;
             if(sample){
+                // One owned copy for both the live preview and its draw buffer.
+                // The caller can immediately reuse its packet.
                 const current=guestPointGeometry.attributes.position;
                 if(current?.array.length===sample.positions.length){current.array.set(sample.positions);current.needsUpdate=true;}
-                else guestPointGeometry.setAttribute('position',new THREE.BufferAttribute(sample.positions,3));
+                else guestPointGeometry.setAttribute('position',new THREE.BufferAttribute(sample.positions.slice(),3));
+                sample.positions=guestPointGeometry.attributes.position.array;
                 guestPointGeometry.setDrawRange(0,sample.positions.length/3);guestPointGeometry.computeBoundingSphere();
                 styleGeometricMemorySample(sample);guestPointMesh.visible=sample.positions.length>0;
             }else clearGeometricMemorySample();
@@ -420,6 +453,32 @@
             clouds:['#87afd7','#87afaf','#af87d7','#d78787','#d7af87','#87af87','#d7d787','#d787af']};
         let yaw = .62, pitch = .35, distance = 15, lastInspector = 0;
         const canvas = $('scene'), stage = $('stage');
+        const viewport=$('cloud-view'),sceneFrame=$('scene-frame'),composer=$('scene-composer');
+        const dockChat=matchMedia('(max-width:680px), (max-height:400px)');
+        let showChat=false;
+        function placeComposer(){
+            const separate=showChat&&!dockChat.matches&&!stage.classList.contains('guest-active');
+            const parent=separate?stage.parentElement:$('geom-context');
+            if(composer.parentElement===parent)return;
+            if(separate)parent.appendChild(composer);else parent.prepend(composer);
+        }
+        dockChat.addEventListener('change',placeComposer);
+        function focusScene(on){
+            viewport.classList.toggle('focus-scene',on);
+            const button=$('scene-focus');
+            button.setAttribute('aria-pressed',String(on));
+            button.textContent=on?'VISA ALLT':'FOKUS';
+            button.title=on?'Visa paneler och mätare (Esc)':'Dölj paneler och mätare';
+        }
+        $('scene-focus').addEventListener('click',()=>focusScene(!viewport.classList.contains('focus-scene')));
+        document.addEventListener('keydown',event=>{
+            if(event.key==='Escape'&&!event.defaultPrevented&&event.target!==guestScreen)focusScene(false);
+        });
+        $('metric-details').addEventListener('click',event=>{
+            const expanded=viewport.classList.toggle('expanded-metrics');
+            event.currentTarget.setAttribute('aria-expanded',String(expanded));
+            event.currentTarget.textContent=expanded?'Dölj detaljer':'Visa detaljer';
+        });
         const presentationContext=canvas.getContext('webgl2',{alpha:true,antialias:false,
             powerPreference:'high-performance',desynchronized:true});
         const renderer = new THREE.WebGLRenderer({canvas, context:presentationContext, antialias: false, alpha: true,
@@ -533,8 +592,16 @@
         }
         function invalidate() { changed = true; schedule(); }
         function resize() {
-            const w = Math.max(1,stage.clientWidth*(!guestScreen||guestScreen.hidden?1:.4)), h = Math.max(1,stage.clientHeight);
-            renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix();
+            const w=Math.max(1,canvas.clientWidth),h=Math.max(1,canvas.clientHeight);
+            const bounds=canvas.getBoundingClientRect();
+            const area=stage.classList.contains('guest-active')?bounds:sceneFrame.getBoundingClientRect();
+            // Shift the perspective into the unobstructed area. Picking and
+            // drawing use the same camera and the entire canvas rectangle.
+            const cx=area.left-bounds.left+area.width/2,cy=area.top-bounds.top+area.height/2;
+            const scale=renderer.getPixelRatio();
+            if(canvas.width!==Math.floor(w*scale)||canvas.height!==Math.floor(h*scale))renderer.setSize(w,h,false);
+            camera.zoom=Math.max(1,Math.min(area.width,area.height))/h;
+            camera.setViewOffset(w,h,w/2-cx,h/2-cy,w,h);
             invalidate();
         }
         function releaseNode(mesh, geometry) {
@@ -593,11 +660,10 @@
             metricText['payload']=d?(d.request.nodeCount*d.request.caseCount).toLocaleString('sv-SE')+' rotorer':b.payloadBits.toLocaleString('sv-SE')+' bit';
             metricText['per-point']=d?'360 vinkellägen · hela grader per rörelsesteg':(model.phaseBits+2)+' bit/punkt · '+model.count.toLocaleString('sv-SE')+' punkter';
             const extra=d?d.degrees.byteLength+d.positions.byteLength:0;
-            metricText['resident']=formatBytes(b.typedArrayBytes+extra);
+            let residentBytes=b.typedArrayBytes+extra;
             metricText['state-scope']=d?'Data + rotorarrayer · vybuffertar och JS-objekt tillkommer':'Varav facit '+formatBytes(b.truthBytes)+', referenser '+formatBytes(b.referenceBytes)+'.';
             metricText['packed']=formatBytes(d?d.degrees.byteLength:b.packedPayloadBytes);
             metricText['packed-scope']=d?'Uint32 · separat från datamolnets paket':'Samma fas- och hastighetssymboler';
-            metricText['render-bytes']=formatBytes(renderBytes());
             const receipt=d?(isAI?ai?.status().lastReceipt:dynamics?.status().lastReceipt):null,observation=$('dynamics-observation');
             let observationHidden=!d,observationText;
             const readout=receipt?.completedTicks===d?.completedTicks?receipt?.readout:null;
@@ -611,7 +677,7 @@
                 metricText['metric-symbol-label']='GEOMETRI · XYZ';
                 metricText['payload']=model.count.toLocaleString('sv-SE')+' punkter';
                 metricText['per-point']='Lokala lägen, XYZ-rörelse och klotens poser';
-                metricText['resident']=formatBytes(b.typedArrayBytes+stateBytes);
+                residentBytes=b.typedArrayBytes+stateBytes;
                 metricText['state-scope']='Data + geometrins arrayer; vy, JS/JSON och matrisarbete tillkommer';
                 metricText['metric-packed-label']='GEOMETRITILLSTÅND';
                 metricText['packed']=formatBytes(stateBytes);
@@ -625,7 +691,7 @@
                 metricText['metric-symbol-label']='NEURONER · TRE LÄGEN';
                 metricText['payload']=n.toLocaleString('sv-SE')+' neuroner';
                 metricText['per-point']=p+' lärda faktorer · geometriska aktiveringar − / 0 / +';
-                metricText['resident']=formatBytes(b.typedArrayBytes+geometryArrayBytes(ensureGeometry())+modelBytes);
+                residentBytes=b.typedArrayBytes+geometryArrayBytes(ensureGeometry())+modelBytes;
                 metricText['state-scope']='Data + geometri + neural modell; vy/referenser, JS och jobbminne tillkommer';
                 metricText['metric-packed-label']='FAKTORER + NEURONER';
                 metricText['packed']=formatBytes(modelBytes);
@@ -637,7 +703,7 @@
                 const structured=state.curriculum&&state.curriculum!=='text';
                 metricText['metric-symbol-label']=state.omni?'OMNI · CPU':structured?'LÄRANDE · CPU':'SPRÅKNÄT · CPU';metricText['payload']=h+' inre neuroner';
                 metricText['per-point']=state.running?'Provtillstånd · kvarhållen modell '+state.hidden+' neuroner':(state.vocabulary||view.vocabulary||0)+(structured?' symboler · ':' tecken · ')+(state.context||view.context||0)+(structured?' indata per uppgift':' teckens kontext');
-                metricText['resident']=formatBytes(b.typedArrayBytes+bytes+geometryArrayBytes(ensureGeometry()));
+                residentBytes=b.typedArrayBytes+bytes+geometryArrayBytes(ensureGeometry());
                 metricText['state-scope']='Data + gemensam geometri + modellens fångst; arbete, övningsdata och vy tillkommer';
                 metricText['metric-packed-label']='MODELLDATA';metricText['packed']=formatBytes(bytes);
                 metricText['packed-scope']='Vikter, geometri och hastigheter; sparad fil mäts under AI';
@@ -660,16 +726,17 @@
                 const stored=geometryArrayBytes(ensureGeometry());
                 const admitted=geometricPreview?.admittedObservation;
                 const observationBytes=admitted?admitted.positions.byteLength+admitted.references.byteLength+admitted.pose.centers.byteLength+admitted.pose.frames.byteLength:0;
+                // renderBytes already includes the shared register positions.
                 const registers=geometricPreview?.source==='geometric-registers'?geometricPreview:null,
-                    registerSampleBytes=registers?registers.registerSample.positions.byteLength+registers.registerSample.addresses.byteLength+registers.registerSample.clouds.byteLength:0,
+                    registerSampleBytes=registers?registers.registerSample.addresses.byteLength+registers.registerSample.clouds.byteLength:0,
                     registerWorkBytes=registers&&!registers.workerObserved?(registers.registerBytes??0)+(registers.registerCacheBytes??0):0;
                 const previewBytes=(geometricPreview?geometryArrayBytes(geometricPreview.scene.geometry):0)+observationBytes+registerSampleBytes+registerWorkBytes;
                 const workerInputBytes=(state.service?.workerInputArrayBytes??0)+(state.service?.causalWorkerArrayBytes??0);
                 const retainedBytes=b.typedArrayBytes+stored+(state.modelBytes||0)+(state.guest?.assetBytes??0)+(state.guest?.kernelBytes??0)+(state.guest?.nativeMemoryBytes??0),
-                    workingBytes=previewBytes+workerInputBytes;
-                metricText['resident']=formatBytes(retainedBytes+workingBytes);
+                    workingBytes=previewBytes+workerInputBytes+(state.textMemoryBytes??0);
+                residentBytes=retainedBytes+workingBytes;
                 metricText['state-scope']='Behållet '+formatBytes(retainedBytes)+' · arbetskopior '+formatBytes(workingBytes);
-                titles['state-scope']='Räknade scen-, modell- och programarrayer, aktuell provvy, geometriska arbetsregister/cache, parent-underlag och senast rapporterade worker-källor/kandidater. Worker-register räknas en gång. Senaste fas är en observation, inte heaptelemetri. Dolda Core-kopior, numeriska operander, checkpointens tillfälliga kopior, JS/runtime och GC-retinerat minne tillkommer.';
+                titles['state-scope']='Räknade scen-, modell- och programarrayer, laddat textminne med index, aktuell provvy, geometriska arbetsregister/cache, parent-underlag och senast rapporterade worker-källor/kandidater. Worker-register räknas en gång. Dolda Core-kopior, byggbuffertar, numeriska operander, checkpointens tillfälliga kopior, JS/runtime och GC-retinerat minne tillkommer.';
                 const fileBytes=state.fileBytes||state.modelFile?.bytes||0;
                 metricText['metric-packed-label']=fileBytes?'MODELLFIL · DISK':'SCENARRAYER · RAM';
                 metricText['packed']=formatBytes(fileBytes||state.modelBytes||stored);
@@ -720,7 +787,7 @@
             if(rotorVisible&&rotor?.status().bound){
                 const r=rotor.status();metricText['metric-symbol-label']='FASREGISTER';metricText['payload']=r.count.toLocaleString('sv-SE')+' punkter';
                 metricText['per-point']=r.bits+' bit/punkt · '+(2**r.bits).toLocaleString('sv-SE')+' faslägen';
-                metricText['resident']=formatBytes(b.typedArrayBytes+geometryArrayBytes(ensureGeometry())+r.codecLayoutBytes+r.cpuCheckpointBytes);
+                residentBytes=b.typedArrayBytes+geometryArrayBytes(ensureGeometry())+r.codecLayoutBytes+r.cpuCheckpointBytes;
                 metricText['state-scope']='Data + geometri + avläsningslayout + CPU-checkpoint; arbetskopior och JS tillkommer';
                 metricText['metric-packed-label']='EXAKTA FASORD';metricText['packed']=formatBytes(r.phaseRegisterBytes);
                 metricText['packed-scope']='Uint32-register; samma punkters kvantiserade lägen';
@@ -730,8 +797,15 @@
             legend.forEach((node,i)=>{if(node.textContent!==labels[i])node.textContent=labels[i];});
             metricText['scene-label']=(model.clouds===9?'8 + 1 MITTKLOT':model.clouds+' KLOT')+' · '+model.count.toLocaleString('sv-SE')+' GEMENSAMMA PUNKTER';
             metricText['pair-count']=(model.count*(model.count-1)/2).toLocaleString('sv-SE')+' punktpar · en geometri för data, rörelse, matris och AI';
+            const graphicsBytes=renderBytes();
+            metricText['resident']=formatBytes(residentBytes);
+            metricText['render-bytes']=formatBytes(graphicsBytes);
+            metricText['lab-ram']=formatBytes(residentBytes+graphicsBytes);
             for(const [id,value] of Object.entries(metricText)){
-                const node=$(id),text=String(value);if(node.textContent!==text)node.textContent=text;
+                const node=$(id),text=String(value);
+                if(node.textContent===text)continue;
+                node.textContent=text;
+                if(node.className==='value')node.title=text;
             }
             for(const [id,value] of Object.entries(titles)){
                 const node=$(id),title=String(value);if(node.title!==title)node.title=title;
@@ -774,6 +848,8 @@
         }
         function applyInspector({section,tool:key,task}){
             inspectorSection=section;inspectorTool=key;
+            showChat=section==='work'&&task==='geometric';
+            placeComposer();
             if(section==='work'){
                 if(task==='rotor')dynamicsKind='rotor';
                 if(task==='neural')aiKind='scalable';if(task==='language')aiKind='language';
@@ -931,7 +1007,9 @@
             $('resident').textContent=formatBytes(b.typedArrayBytes);
             $('state-scope').textContent='Varav facit '+formatBytes(b.truthBytes)+', referenser '+formatBytes(b.referenceBytes)+'.';
             $('packed').textContent=formatBytes(b.packedPayloadBytes);
-            $('render-bytes').textContent=formatBytes(renderBytes());
+            const graphicsBytes=renderBytes();
+            $('render-bytes').textContent=formatBytes(graphicsBytes);
+            $('lab-ram').textContent=formatBytes(b.typedArrayBytes+graphicsBytes);
             $('scene-label').textContent=(model.motion?model.clouds-1+' + 1 MITTKLOT':model.clouds+' MOLN')+' · '+model.pointsPerCloud+' PUNKTER/MOLN · '+(viewDistribution==='volume'?'VOLYM':viewDistribution==='shell'?'SKAL':'LADDAD GEOMETRI');
             $('pair-count').textContent=(model.count*(model.count-1)/2).toLocaleString('sv-SE')+' härledda punktpar · mellan och inom alla '+model.clouds+' moln';
             trailPoses=[];
@@ -1433,7 +1511,7 @@
         canvas.addEventListener('wheel',event=>{event.preventDefault();distance=Math.max(3,Math.min(maxDistance,distance*Math.exp(event.deltaY*.001)));invalidate();},{passive:false});
         canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();failure='WebGL-kontexten förlorades. Öppna LOGIKLABB igen.';setActive(false);notice(failure);announce();});
         document.addEventListener('visibilitychange',()=>{lastTick=0;framePacer.reset();dashboard?.setActive(active&&!document.hidden);if(document.hidden){showGeometricPhase(null);computer?.cancel('HIDDEN');workbench?.cancel();dynamics?.cancel();ai?.cancel();neural?.cancel();language?.cancel();geometric?.cancel();languagePresented=false;languageView.setVisible(false);matrix?.cancel();rotor?.cancel();dynamicsView.cancelWorkMotion();if(raf)cancelAnimationFrame(raf);raf=0;}else{if(isLanguageView())language?.setVisible(true);if(isGeometricView())geometric?.setVisible(true);invalidate();if(ready&&bridge)resumeWhenConnected();}});
-        const observer=new ResizeObserver(resize);observer.observe(stage);
+        const observer=new ResizeObserver(resize);observer.observe(stage);observer.observe(sceneFrame);
         window.addEventListener('pagehide',()=>{setActive(false);dynamicsView.dispose();neuralView.dispose();languageView.dispose();dashboard?.dispose();observer.disconnect();renderer.dispose();});
         configure();
         function rawGpuCall(action,payload){return new Promise(resolve=>{
@@ -1576,6 +1654,15 @@
             isActive:()=>active&&!document.hidden,isBusy:()=>systemBusy('geometric'),targetHz:()=>targetHz,
             busy(value){busy=!!value;toggleBusy();if(!value)syncSceneMetrics();},notice,storage:storageCall,nativeTransport,
             requestDoom:requestGeometricDoom,
+            bindFire:(fn,input)=>{fireCommand=fn;cameraInput=input;},
+            environment:()=>bridge?.sceneEnvironment,
+            clearPreview:()=>bridge?.clearAquariusImage?.(),
+            fireState:(...state)=>bridge?.setFireControls?.(...state),
+            hasPreview:()=>!!bridge?.imageOpen,
+            previewAquarius(canvas,open){
+                if(bridge?.aquariusImage && (open || bridge.imageOpen))
+                    bridge.aquariusImage(canvas.toDataURL('image/png'),open);
+            },
             continuous:value=>continuous('geometric',value),
             captureScene(){updateGeometry();return sceneModule.captureScene(ensureGeometry(),geometryTime);},
             ensureCapacity:geometricCapacity,restoreScene:installGeometricScene,
@@ -1698,7 +1785,7 @@
                 geometric:{engines:['cpu'],count:()=>{const s=geometric.status();return s.sharedFeatures
                         ?s.language.parameterCount+s.parameterCount+2*s.sharedFeatures.width:s.language?.parameterCount??s.hidden??16;},
                     prepare:()=>geometric.api.prepare(),
-                    start:(_engine,{budgetSeconds})=>geometric.api.start({budgetSeconds,causalLanguage:true}),
+                    start:(_engine,{budgetSeconds})=>geometric.api.start({budgetSeconds,causalLanguage:true,liveScene:true}),
                     pause:()=>geometric.api.pause(),cancel:()=>geometric.cancel(),status:()=>geometric.status(),
                     // Large coordinate checkpoints include final admission,
                     // packing and a bounded30s native acknowledgement.

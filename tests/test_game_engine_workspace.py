@@ -227,6 +227,32 @@ class GameEngineWorkspaceTests(unittest.TestCase):
         self.assert_no_game()
         self.assertEqual(self.host.game_events, [])
 
+    def test_floating_lab_survives_chooser_and_other_mode_until_last_panel_closes(self):
+        self.lab_fixture.write_text('''import QtQuick
+Item {
+    property var surfaceHost
+    property bool paneLive
+    property bool running: false
+    property bool panelsOpen: true
+    signal surfaceReleased()
+    Component.onDestruction: surfaceReleased()
+}''', encoding='utf-8')
+        self.create_workspace()
+        self.assertTrue(self.choose("LOGIKLABB"))
+        lab = self.loaded("gameEngineLabLoader")
+        self.assertIsNotNone(lab)
+        self.assertTrue(self.choose("HOME"))
+        self.assertFalse(lab.property("paneLive"))
+        self.assertTrue(self.choose("SPEL"))
+        self.wait(lambda: self.host.game_created == 1)
+        self.assertTrue(self.choose("LOGIKLABB"))
+        self.wait(lambda: lab.property("paneLive"))
+        self.assertIs(self.loaded("gameEngineLabLoader"), lab)
+        self.assertTrue(self.choose("HOME"))
+        lab.setProperty("panelsOpen", False)
+        self.wait(lambda: self.loaded("gameEngineLabLoader") is None)
+        self.assertEqual(self.warnings, [])
+
     def test_switching_from_game_pauses_and_unloads_before_lab(self):
         self.create_workspace()
         self.assertTrue(self.choose("SPEL"))

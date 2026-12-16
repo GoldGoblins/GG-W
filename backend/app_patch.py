@@ -13,11 +13,11 @@ class AppPatch:
 # One number per completed, coherent update. Keep the README patch ledger in
 # sync before refreshing FILE-CATALOG.json. Existing processes keep their copy.
 LOADED_PATCH = AppPatch(
-    number=143,
+    number=160,
     changes=(
-        'Logiklabb kan träna samma AI på 102 korta svar skrivna av ChatGPT och 12 svar från Qwen4. Båda kan väljas var för sig under Modell.',
-        'Vanliga AI-pass tar med ett ChatGPT-svar per kunskapsområde. Riktade faktorprov med Qwen4 använder en ledig plats för ett roterande ChatGPT-svar.',
-        'Svaren finns lokalt. Egna kodade rättningar har företräde. Kunskapskontroller och sparformat är kvar.',
+        'I @strand driver molnen genom ett tredimensionellt fält som också syns i vattnet.',
+        'Buskar och strandväxter har böjda blad, finare nerver och mer dämpade färger.',
+        'Vid fyrarna syns en tätare gräsyta. Prova @skymning för att se kvällsljuset i molnen.',
     ),
 )
 

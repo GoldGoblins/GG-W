@@ -41,8 +41,11 @@ function fixture(initial={},create=createComputerView){
  for(const key of ['point','dynamics','ai','matrix','data','program','merkle']){
   const tab=add('tab-'+key,'BUTTON');tab.dataset.tool=key;tabs.push(tab);deck.appendChild(add('tool-'+key));
  }
+ nodes.get('tool-ai').appendChild(add('geometric-lab'));
  const system=add('tool-system-data');deck.appendChild(system);
- for(const key of ['data','storage','point'])system.appendChild(add(key+'-main-slot'));
+ for(const key of ['data','storage','point']){
+  const details=add(key+'-main-details','DETAILS');system.appendChild(details);details.appendChild(add(key+'-main-slot'));
+ }
  for(const id of ['computer-task','computer-engine','computer-budget','computer-start','computer-pause','computer-train','computer-pack','computer-release','computer-status',
   'computer-task-field','computer-engine-field','computer-budget-field'])add(id);
  for(const [id,tag] of [['omni-material','TEXTAREA'],['omni-add','BUTTON'],['omni-status','P'],['omni-model','P']])nodes.get('tool-ai').appendChild(add(id,tag));
@@ -157,6 +160,31 @@ assert.equal(f.nodes.get('computer-start').disabled,true);
 f.view.showSection('data');f.view.showSection('work');
 assert.equal(f.state.task,'geometric');assert.deepEqual(f.calls,[]);
 f.state.phase='pausing';f.view.refresh();assert.equal(f.nodes.get('omni-material').inert,true);
+""")
+
+    def test_geometric_data_and_keyboard_follow_the_visible_workspace(self):
+        self.run_js("""
+const f=fixture({task:'geometric'}),get=id=>f.nodes.get(id),input=get('payload-text');
+const press=(tab,key)=>get('section-'+tab).emit('keydown',{key,preventDefault(){}});
+assert.ok(get('section-data').hidden&&get('geometric-lab').contains(input));
+assert.ok(!get('data-main-details').open&&!get('storage-main-details').open);
+get('storage-main-details').open=true;input.value='Osparad text';
+press('work','ArrowRight');
+assert.equal(f.document.activeElement,get('section-advanced'));
+assert.equal(get('tool-data').parentElement,f.deck);
+press('advanced','ArrowLeft');
+assert.equal(f.document.activeElement,get('section-work'));
+assert.ok(get('geometric-lab').contains(input)&&get('storage-main-details').open);
+assert.equal(input.value,'Osparad text');
+f.state.active=true;f.view.refresh();
+assert.ok(input.inert&&get('save').inert&&get('computer-pack').disabled);
+f.state.active=false;f.view.refresh();
+assert.ok(!input.inert&&!get('save').inert&&!get('computer-pack').disabled);
+assert.deepEqual(f.calls,[]);
+f.view.configure({task:'rotor'});press('work','ArrowRight');
+assert.equal(f.document.activeElement,get('section-data'));
+assert.ok(!get('section-data').hidden&&get('data-main-details').open);
+assert.ok(get('tool-system-data').contains(input)&&!get('geometric-lab').contains(input));
 """)
 
     def test_knowledge_input_stays_available_to_its_language_owner_and_locks_for_other_work(self):

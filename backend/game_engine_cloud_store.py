@@ -18,7 +18,7 @@ import stat
 import struct
 import threading
 
-from backend.application_paths import STATE_ROOT
+from backend.application_paths import PROJECT_ROOT, STATE_ROOT
 from backend.platform_files import atomic_replace, secure_open, set_private_mode, sync_directory
 from backend.platform_support import file_locks
 
@@ -335,6 +335,32 @@ def _regular(info):
              "STORE_LINK_OR_TYPE_INVALID")
 
 
+def _aquarius_source(slot):
+    """Only numeric entries in the pinned public tree. Never accept a browser path."""
+    _require(type(slot) is str and re.fullmatch(r'0|[1-9][0-9]{0,3}', slot), 'AQUARIUS_SLOT_INVALID')
+
+    def read(path, limit):
+        _directory(path.parent)
+        _regular(path.lstat())
+        with os.fdopen(secure_open(path, os.O_RDONLY), 'rb') as stream:
+            _regular(os.fstat(stream.fileno()))
+            data = stream.read(limit + 1)
+        _require(0 < len(data) <= limit, 'AQUARIUS_SIZE_INVALID')
+        return data
+
+    runtime = PROJECT_ROOT / '.runtime'
+    pin = json.loads(read(PROJECT_ROOT / 'config' / 'dependencies.json', 1024**2))['aquarius_computer']
+    raw = read(runtime / 'aquarius-v5' / 'sources.json', 256 * 1024)
+    _require(hashlib.sha256(raw).hexdigest() == pin['sourceIndexSha256'], 'AQUARIUS_INDEX_INVALID')
+    entries = json.loads(raw)
+    _require(int(slot) < len(entries), 'AQUARIUS_SLOT_INVALID')
+    name, expected = entries[int(slot)]
+    _require(not Path(name).anchor and '..' not in Path(name).parts and ':' not in name, 'AQUARIUS_PATH_INVALID')
+    data = read(runtime / 'aquarius-computer' / name, 4_000_000)
+    _require(hashlib.sha256(data).hexdigest() == expected, 'AQUARIUS_SOURCE_INVALID')
+    return {'status': 'PASS', 'name': name, 'text': data.decode('utf-8')}
+
+
 class CloudStore:
     def __init__(self, root=None, *, checkpoint_ready=None):
         _require(checkpoint_ready is None or callable(checkpoint_ready),'MODEL_CHECKPOINT_CALLBACK_INVALID')
@@ -443,6 +469,8 @@ class CloudStore:
                 return self._checkpoint_start(payload)
             if action == 'model-geometric-checkpoint-poll':
                 return self._checkpoint_poll(payload)
+            if action == 'aquarius-source':
+                return _aquarius_source(payload)
             with self._lock:
                 if action == 'guest-doom-load':
                     _require(payload == '', 'GUEST_ASSET_PAYLOAD_INVALID')

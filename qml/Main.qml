@@ -1500,12 +1500,55 @@ ApplicationWindow {
             : root.commandPaletteRows()
     }
 
+    readonly property Item floatingPanelLayer: walletPopup.parent
+    readonly property real floatingPanelTop: windowChrome.captionBottom
+    readonly property real floatingPanelEdge: windowChrome.resizable ? windowChrome.resizeMargin : 0
+
+    // A native Windows web view always covers QML. Use the largest remaining
+    // rectangle so the browser, pointer and capture all share one viewport.
+    function nativeWebArea(view) {
+        var choices = [Qt.rect(0, 0, view.width, view.height)]
+        var siblings = floatingPanelLayer.children
+        for (var i = 0; i < siblings.length; ++i) {
+            var panel = siblings[i]
+            if (!panel.labPanel || !panel.visible) continue
+            var at = view.mapFromItem(floatingPanelLayer, panel.x, panel.y)
+            var remaining = []
+            for (var j = 0; j < choices.length; ++j) {
+                var r = choices[j]
+                var right = r.x + r.width, bottom = r.y + r.height
+                var x1 = Math.max(r.x, Math.floor(at.x)), y1 = Math.max(r.y, Math.floor(at.y))
+                var x2 = Math.min(right, Math.ceil(at.x + panel.width))
+                var y2 = Math.min(bottom, Math.ceil(at.y + panel.height))
+                if (x1 >= x2 || y1 >= y2) {
+                    remaining.push(r)
+                    continue
+                }
+                if (x1 > r.x) remaining.push(Qt.rect(r.x, r.y, x1 - r.x, r.height))
+                if (x2 < right) remaining.push(Qt.rect(x2, r.y, right - x2, r.height))
+                if (y1 > r.y) remaining.push(Qt.rect(r.x, r.y, r.width, y1 - r.y))
+                if (y2 < bottom) remaining.push(Qt.rect(r.x, y2, r.width, bottom - y2))
+            }
+            choices = remaining
+        }
+        return choices.reduce(function(best, r) {
+            return r.width * r.height > best.width * best.height ? r : best
+        }, Qt.rect(0, 0, 0, 0))
+    }
+
     function raiseFloatingPanel(panel) {
         if (!panel)
             return
         var panels = [walletPopup, settingsPopup, commandPalette]
+        // Logiklabb creates its panels lazily, in this same visual layer.
+        var siblings = panel.parent ? panel.parent.children : []
+        for (var j = 0; j < siblings.length; ++j) {
+            var other = siblings[j]
+            if (other.labPanel && other.visible)
+                panels.push(other)
+        }
         panels.sort(function(a, b) { return a.z - b.z })
-        var nextZ = 9997
+        var nextZ = 10000 - panels.length
         for (var i = 0; i < panels.length; i++) {
             if (panels[i] !== panel)
                 panels[i].z = nextZ++

@@ -557,8 +557,35 @@ export function read16Batch(handle,addresses){
     const state=owned(handle);
     need(addresses instanceof Uint32Array&&addresses.buffer instanceof ArrayBuffer
         &&addresses.length<=65536,'PAGED_BATCH_INVALID');
-    for(const address of addresses){range(state,address,2);need(address%2===0,'PAGED_ALIGNMENT_INVALID');}
-    const result=new Uint16Array(addresses.length),words=new Map();
+    let ordered=singleCloud(state.memory);
+    for(let i=0;i<addresses.length;i++){
+        const address=addresses[i];
+        range(state,address,2);need(address%2===0,'PAGED_ALIGNMENT_INVALID');
+        if(i&&address<addresses[i-1])ordered=false;
+    }
+    const result=new Uint16Array(addresses.length);
+    if(ordered){
+        // A sorted run visits a page only once. The pose certificate spans
+        // the page, but each packed cell still comes from this observation.
+        let lastPage=-1,lastWord=-1,cells,certified,cloud,value;
+        for(let i=0;i<addresses.length;i++){
+            const address=addresses[i],word=address>>>2,index=Math.floor(word/WORDS_PER_PAGE);
+            if(index!==lastPage){
+                cells=find(state,index)?.cells;
+                cloud=cloudAt(state,word);certified=certifiedPackedCloud(state,cloud);
+                lastPage=index;
+            }
+            if(word!==lastWord){
+                const cell=cells?cells[word%WORDS_PER_PAGE]:encodePacked(0,word);
+                value=certified?observeCertifiedPacked(cell,word)
+                    :observePackedValue(cell,word,state.pose,state.noise,state.minMargin,cloud);
+                lastWord=word;
+            }
+            result[i]=(value>>>((address&2)*8))&65535;
+        }
+        return result;
+    }
+    const words=new Map();
     for(let i=0;i<addresses.length;i++){
         const address=addresses[i],word=Math.floor(address/4);let value=words.get(word);
         if(value===undefined){value=valueAt(state,word);words.set(word,value);}

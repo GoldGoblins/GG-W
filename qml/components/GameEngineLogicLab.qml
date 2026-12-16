@@ -11,6 +11,7 @@ Rectangle {
     property bool paneLive: true
     property bool workspaceNavigation: false
     property string experiment: "cloud"
+    property bool panelsOpen: false
     signal surfaceReleased()
     signal backRequested()
     Component.onDestruction: root.surfaceReleased()
@@ -105,18 +106,21 @@ Rectangle {
     Flow {
         id: labHeader
         objectName: "gameEngineLabNavigation"
+        z: 2
+        readonly property bool compact: root.width < 630
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.margins: 0
+        anchors.margins: root.experiment === "cloud" ? 7 : 0
         spacing: 4
 
         GgButton {
             objectName: "gameEngineLabBack"
+            textOnly: root.experiment === "cloud"
             property string uiColorScope: "ui.control.GameEngineLogicLab.back"
             text: "‹ VAL"
             visible: root.workspaceNavigation
-            width: 66
+            width: labHeader.compact ? 48 : 66
             implicitHeight: 28
             onClicked: root.backRequested()
         }
@@ -126,20 +130,33 @@ Rectangle {
                     {key: "addition", label: "ADDITIONSKRETSAR"}]
                 delegate: GgButton {
                     required property var modelData
+                    textOnly: root.experiment === "cloud"
                     property string uiColorScope: "ui.control.GameEngineLogicLab.experiment"
-                    text: modelData.label
+                    text: !labHeader.compact ? modelData.label
+                          : modelData.key === "cloud" ? "3D" : modelData.key === "relations" ? "LAGER" : "ADDITION"
+                    Accessible.name: modelData.label
                     implicitHeight: 28
                     checked: root.experiment === modelData.key
                     enabled: !root.running
                     onClicked: root.experiment = modelData.key
                 }
         }
+        GgButton {
+            objectName: "gameEngineFloatModel"
+            textOnly: true
+            visible: root.experiment === "cloud"
+            enabled: !!cloudLoader.item && cloudLoader.item.ready && !cloudLoader.item.failed
+            text: cloudLoader.item && cloudLoader.item.modelFloating ? (labHeader.compact ? "VISA" : "VISA MODELLFÖNSTRET")
+                  : (labHeader.compact ? "↗ UT" : "↗ POPPA UT MODELLEN")
+            Accessible.name: "Poppa ut eller visa modellen"
+            onClicked: cloudLoader.item.floatModel()
+        }
     }
 
     Loader {
         id: cloudLoader
         objectName: "gameEngineCloudLoader"
-        anchors.top: labHeader.bottom
+        anchors.top: parent.top
         anchors.topMargin: 0
         anchors.left: parent.left
         anchors.right: parent.right
@@ -147,15 +164,25 @@ Rectangle {
         anchors.leftMargin: 0
         anchors.rightMargin: 0
         anchors.bottomMargin: 0
-        active: root.experiment === "cloud"
-        visible: active
+        active: root.experiment === "cloud" || root.panelsOpen
+        visible: root.experiment === "cloud"
         asynchronous: true
         source: active ? Qt.resolvedUrl("GameEngineCloudLab.qml") : ""
         onLoaded: {
+            item.navigationHeight = Qt.binding(function() { return labHeader.y + labHeader.height })
             item.paneLive = Qt.binding(function() { return root.paneLive && root.visible && root.experiment === "cloud" })
             item.surfaceHost = Qt.binding(function() { return root.surfaceHost })
         }
     }
+    Connections {
+        target: cloudLoader.item
+        function onPanelsOpenChanged() {
+            // Allow the panel's dismiss handler to finish before unload.
+            if (cloudLoader.item.panelsOpen) root.panelsOpen = true
+            else Qt.callLater(root.syncPanels)
+        }
+    }
+    function syncPanels() { panelsOpen = !!cloudLoader.item && cloudLoader.item.panelsOpen }
 
     GGText {
         objectName: "gameEngineCloudLoaderNotice"

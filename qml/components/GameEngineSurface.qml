@@ -2674,11 +2674,12 @@ Item {
 
     function dragCameraLook(dx, dy) {
         // GgEngine's normal pitch and yaw rate law, adapted to our +Z facing.
+        var rates = WorldAtmosphere.lookRates
         if (root.mouseRightHeld)
-            root.mouseLookHeading = root.wrapDegrees(root.mouseLookHeading - dx * 0.225)
+            root.mouseLookHeading = root.wrapDegrees(root.mouseLookHeading - dx * rates.yaw)
         else
-            root.leftLookHeading = root.wrapDegrees(root.leftLookHeading - dx * 0.225)
-        root.orbitPitch = Math.max(-75, Math.min(75, root.orbitPitch - dy * 0.15))
+            root.leftLookHeading = root.wrapDegrees(root.leftLookHeading - dx * rates.yaw)
+        root.orbitPitch = Math.max(-rates.limit, Math.min(rates.limit, root.orbitPitch - dy * rates.pitch))
         root.sendInput()
     }
 

@@ -39,6 +39,25 @@ class RelationCloudOmniTests(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr[-7000:])
         return result.stdout
 
+    def test_aquarius_supplement_never_replaces_controls_user_material_or_a_full_panel(self):
+        self.run_js(r"""
+const session=O.initSession(),before=plain(session),context=32,
+    panel=O.causalKnowledgeDataset(session,{context,anchorValidation:true,progressiveStage:0,examplesPerDomain:4}),
+    original=plain(panel),text='Optical depth determines how far light travels in a medium.';
+assert.equal(O.includeAquariusExample(panel,context,{text:panel.discoveryValidation[0].input,tour:0}),false);
+assert.equal(O.includeAquariusExample(panel,context,{text,tour:0}),true);
+const first=panel.train.at(-1);
+assert.equal(first.group,'replay');
+assert.equal(O.includeAquariusExample(panel,context,{text,tour:0}),false);
+assert.equal(O.includeAquariusExample(panel,context,{text,tour:1}),true);
+assert.notEqual(first.input,panel.train.at(-1).input);
+assert.equal(panel.train.length,32);
+assert.equal(O.includeAquariusExample(panel,context,{text,tour:2}),false);
+panel.train.length-=2;
+assert.deepEqual(plain(panel),original);
+assert.deepEqual(plain(session),before);
+""")
+
     def test_game_replay_training_rotates_actual_rows_and_balances_roles(self):
         self.run_js(r"""
 const row=(index,role='a',score=.095)=>({input:['d',role,'l','9','1','a','4','1',String(index%10),String(Math.floor(index/10)),...'000000'],

@@ -1,5 +1,19 @@
 .pragma library
 
+// Shared by the native surface and the Logiklabb viewport, in degrees per pixel.
+var lookRates = { yaw: 0.225, pitch: 0.15, limit: 75 }
+
+function labEnvironment() {
+    var times = { gryning: 9, dag: 36, skymning: 74, natt: 95 }
+    var lights = {}
+    Object.keys(times).forEach(function(phase) {
+        var p = palette("TEMPERATE", times[phase], 100)
+        lights[phase] = { sky: color(p.sky), horizon: color(p.horizon),
+                          key: color(p.key), energy: p.keyEnergy, night:p.night, twilight:p.twilight }
+    })
+    return { rates: lookRates, lights: lights }
+}
+
 // One palette for the sky, distance fog, water and lights. The clock belongs
 // to the simulation; camera rotation never chooses a different atmosphere.
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }

@@ -4851,7 +4851,18 @@ Item {
                         z: webTab.isCurrent ? 2 : 0
 
                         Column {
-                            anchors.fill: parent
+                            readonly property rect area: {
+                                var win = root.Window.window
+                                if (webTab.visible && webTab.pane && webTab.pane.useNativeBrowser
+                                        && win && typeof win.nativeWebArea === "function")
+                                    return win.nativeWebArea(webTab)
+                                return Qt.rect(0, 0, webTab.width, webTab.height)
+                            }
+                            x: area.x
+                            y: area.y
+                            width: area.width
+                            height: area.height
+                            visible: width > 0 && height > tabBrowseBar.height + spacing
                             spacing: 6
 
                             Row {
@@ -4863,7 +4874,7 @@ Item {
                                 GgField { property string uiColorScope: "ui.widget.WorkspaceSurface.GgField.20";
                                     id: tabBrowseBar
                                     objectName: "workspaceWebAddress"
-                                    width: parent.width - (webBlocker.visible ? webBlocker.width + webBlockerSettings.width + 12 : 0)
+                                    width: Math.max(0, parent.width - (webBlocker.visible ? webBlocker.width + webBlockerSettings.width + 12 : 0))
                                     height: parent.height
                                     text: webTab.isCurrent && root.addressTyping
                                         ? root.addressDraft
@@ -4924,11 +4935,12 @@ Item {
                             Loader {
                                 id: webPaneLoader
                                 width: parent.width
-                                height: parent.height - tabBrowseBar.height - 6
+                                height: Math.max(0, parent.height - tabBrowseBar.height - 6)
                                 active: webTab.isWebTab && webTab.holdWebEngine
                                 source: active ? root.webPaneSource : ""
                                 onLoaded: {
                                     item.siteOnly = false
+                                    item.keepPopupActive = Qt.binding(function() { return webTab.retainForPopup })
                                     if (webTab.isCurrent && root.pendingNativePopup) {
                                         webTab.popupOwner = root.pendingNativePopup.owner
                                         item.nativePopupOpener = root.pendingNativePopup.opener

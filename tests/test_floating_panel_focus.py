@@ -72,7 +72,7 @@ class FloatingPanelFocusTests(unittest.TestCase):
         self.components, self.extra_windows = [], []
         names = ('settingsContainsItem','floatingFocusCandidate','restoreFloatingFocus',
                  'openWallet','closeWallet','closeCommandPalette',
-                 'openCommandPalette','openQuickOpen','raiseFloatingPanel','executeCommand')
+                 'openCommandPalette','openQuickOpen','raiseFloatingPanel','nativeWebArea','executeCommand')
         functions = '\n'.join(main_function(self.main, name) for name in names)
         wallet_handler = installed_handler(self.main, 'onRequestClose', 'closeWallet')
         command_handler = installed_handler(self.main, 'onDismissed', 'closeCommandPalette')
@@ -93,6 +93,15 @@ Window {
  TextInput{id:sibling;objectName:"sibling";x:750;y:10;width:200;height:30;text:"sibling"}
  Item{id:workspace;objectName:"destination";x:750;y:660;width:150;height:40;activeFocusOnTab:true}
  Item{id:settingsPopup;visible:false}
+ readonly property Item floatingPanelLayer: walletPopup.parent
+ property real floatingPanelTop: 0
+ property real floatingPanelEdge: 0
+ Item {
+  id:webTab;objectName:"webTab";x:100;y:60;width:800;height:600
+  readonly property rect area: root.nativeWebArea(webTab)
+ }
+ GG.LabFloatingPanel { id:modelPanel;objectName:"labModel";title:"Model" }
+ GG.LabFloatingPanel { id:imagePanel;objectName:"labImage";title:"Aquarius" }
  GG.WalletPopup {
   id:walletPopup;objectName:"wallet";x:40;y:90;visible:root.walletOpen
   onActivated:root.raiseFloatingPanel(walletPopup)
@@ -179,6 +188,52 @@ FUNCTIONS
         self.assertEqual(dispatch.count('root.commandPaletteOpen = false'),3)
         self.assertIn('if (workspace && workspace.forceActiveFocus)',dispatch)
         self.assertIn('            root.commandPaletteOpen = false\n        }\n    }',self.main)
+
+    def test_lab_panels_share_the_stack_and_return_focus(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        model,image=self.item('labModel'),self.item('labImage')
+        self.js('modelPanel.present()')
+        self.open('wallet')
+        self.assertGreater(self.wallet.z(),model.z())
+        self.js('imagePanel.present()')
+        self.pump()
+        self.assertGreater(image.z(),self.wallet.z())
+        self.assertEqual(len({image.z(),self.wallet.z(),model.z()}),3)
+        QTest.keyClick(self.window,Qt.Key_Escape)
+        self.pump()
+        self.assertFalse(image.isVisible())
+        self.assertTrue(self.wallet.hasActiveFocus())
+        self.assertTrue(model.isVisible())
+        self.js('modelPanel.present()')
+        self.assertGreater(model.z(),self.wallet.z())
+
+    def test_maximized_panel_clears_the_window_chrome_after_resize(self):
+        self.js('floatingPanelTop=28;floatingPanelEdge=6;modelPanel.present();modelPanel.maximized=true')
+        panel=self.item('labModel')
+        self.assertEqual((panel.x(),panel.y(),panel.width(),panel.height()),(6,28,988,726))
+        self.window.resize(760,560)
+        self.pump()
+        self.assertEqual((panel.width(),panel.height()),(748,526))
+        self.js('modelPanel.maximized=false;modelPanel.savedX=999;modelPanel.savedY=999')
+        self.assertLessEqual(panel.x()+panel.width(),754)
+        self.assertLessEqual(panel.y()+panel.height(),554)
+
+    def test_native_web_bounds_follow_both_lab_panels(self):
+        area=lambda:self.item('webTab').property('area').getRect()
+        self.assertEqual(area(),(0,0,800,600))
+        self.js('modelPanel.savedX=500;modelPanel.savedY=60;modelPanel.panelWidth=400;'
+                'modelPanel.panelHeight=600;modelPanel.present()')
+        self.assertEqual(area(),(0,0,400,600))
+        self.js('imagePanel.savedX=100;imagePanel.savedY=60;imagePanel.panelWidth=400;'
+                'imagePanel.panelHeight=220;imagePanel.present()')
+        self.assertEqual(area(),(0,220,400,380))
+        self.js('imagePanel.maximized=true')
+        self.assertEqual(area(),(0,0,0,0))
+        self.js('imagePanel.dismiss();modelPanel.savedX=0')
+        self.assertEqual(area(),(300,0,500,600))
+        self.js('modelPanel.dismiss()')
+        self.assertEqual(area(),(0,0,800,600))
 
     def test_wallet_escape_restores_origin_and_accepts_real_following_key(self):
         from PySide6.QtCore import Qt

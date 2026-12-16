@@ -235,6 +235,13 @@ const exports=`
  export async function generateCausalLanguageAsync(model,text,options){return core.generateCausalLanguageAsync(model,text,traced(options));}
 `;
 globalThis.__knowledgeCore=knowledgeCore;
+// Exercise the learning ACK on an already-connected checkpoint. Otherwise
+// START's one-time adapter migration writes first and trips the wrong gate.
+async function connectedFiles(model){
+ const result=await C.enableSharedFeaturesAsync(model);
+ assert.equal(result.status,'PASS');assert.ok(result.model.sharedFeatures);
+ return sharedFiles(result.model);
+}
 function forwarded(event){
  assert.equal(event.verified,true);assert.equal(event.source,'geometric-registers');
  assert.ok(event.registerSample.positions.length<=256*3);assert.equal(event.updates,0);
@@ -262,7 +269,7 @@ try{
  assert.equal(plain(h.wb.api.model()),source);assert.equal(writes(h).length,initialWrites);
  let paused=false,pausedAt=-1;
  // A fresh factory hook pauses from inside the first actual knowledge phase.
- const secondPhases=[],next=await ready({factory,files:h.files,geometryPhase:event=>{
+ const secondPhases=[],next=await ready({factory,files:await connectedFiles(h.wb.api.model()),geometryPhase:event=>{
   secondPhases.push(event);if(event){forwarded(event);if(!paused){paused=true;next.wb.api.pause();pausedAt=secondPhases.length-1;
    assert.equal(secondPhases.at(-1),null,'PAUSA clears an active register sample synchronously');}}
  }});
@@ -284,14 +291,19 @@ const train=[{group:'language',input:'@l:r vid bordet. en=',target:' '},{group:'
  shim='import * as actual from '+JSON.stringify(omniURL)+';export * from '+JSON.stringify(omniURL)+';'
  +'export async function causalKnowledgeDatasetAsync(...args){const data=await actual.causalKnowledgeDatasetAsync(...args);return {...data,train:'+JSON.stringify(train)+'};}',
  factory=await controlledFactory('throw Error("LEGACY_LEARNER_MUST_NOT_RUN");',skipGrowth,null,exports,shim),phases=[],holds=[],
- h=await ready({factory,geometryPhase:event=>{phases.push(event);if(event)forwarded(event);},geometryHold:value=>holds.push(value)});
+ initial=await ready({factory});
+let files;
+try{
+ await initial.wb.api.enableLanguage({width:8,layers:1,heads:2,ffn:8,context:32,factorRank:8,seed:1});
+ files=await connectedFiles(initial.wb.api.model());
+}finally{initial.wb.cancel('TEST_DONE');}
+const h=await ready({factory,files,geometryPhase:event=>{phases.push(event);if(event)forwarded(event);},geometryHold:value=>holds.push(value)});
 let execution=null,gate=deferred();
 try{
  // The authored six-domain curriculum requires context32. Other dimensions
  // remain the smallest production configuration; seed1's real update also
  // passes every stronger current-area guard on the fixed authored TRAIN rows,
  // with the current twelve held-out rows, so this tests the training ACK.
- await h.wb.api.enableLanguage({width:8,layers:1,heads:2,ffn:8,context:32,factorRank:8,seed:1});
  const source=plain(h.wb.api.model()),before=h.wb.status().language.steps;
  let stored=false;h.options.writeGate=gate.promise;h.options.onStored=()=>stored=true;phases.length=0;
  execution=h.wb.api.start({maxPasses:1});await until(()=>stored||!h.wb.status().machine.live,30);
