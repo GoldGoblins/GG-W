@@ -166,11 +166,12 @@ function compute(addon,source,description,examples,validation,options,check,dire
         heldout=scoreOnly?rowsOf(examples,config,labels):rowsOf(validation,config,labels,{optional:true}),rows=[...train,...heldout],G=labels.length,
         strategy=scoreOnly?'mean':options.gradientStrategy??'mean',rate=scoreOnly?.1:options.learningRate??.1,clip=scoreOnly?1:options.clipNorm??1;
     need(strategy==='mean'||strategy==='domain-minnorm','CAUSAL_BATCH_GRADIENT_STRATEGY_INVALID');
-    need(nativeBatchCapacity(config,examples,scoreOnly?[]:validation??[],strategy).supported,'NATIVE_CAUSAL_REQUEST_CAPACITY');
     need(Number.isFinite(rate)&&rate>0&&rate<=1&&Number.isFinite(clip)&&clip>0&&clip<=100,'NATIVE_CAUSAL_RATE_INVALID');
     if(!scoreOnly)need(source.language.steps<2**48-1,'GEOMETRIC_COUNTER_OVERFLOW');
     const requested={gradientMask:scoreOnly?'all':options.gradientMask??'all',...(!scoreOnly&&Object.hasOwn(options,'growthBase')?{growthBase:options.growthBase}:{})},
-        suppliedMask=L.batchParameterMask(config,requested),mask=suppliedMask??new Uint8Array(N).fill(1),
+        suppliedMask=L.batchParameterMask(config,requested);
+    need(nativeBatchCapacity(config,examples,scoreOnly?[]:validation??[],strategy,suppliedMask).supported,'NATIVE_CAUSAL_REQUEST_CAPACITY');
+    const mask=suppliedMask??new Uint8Array(N).fill(1),
         T=Math.max(...rows.map(r=>r.tokens.length-1)),head=config.width/config.heads,rc=T*head/2,rope=new Float64Array(rc*4);
     for(let t=0;t<T;t++)for(let i=0;i<head;i+=2){const angle=t*10000**(-i/head),at=t*head/2+i/2;rope[at]=Math.cos(angle);rope[rc+at]=Math.sin(angle);rope[rc*2+at]=Math.cos(-angle);rope[rc*3+at]=Math.sin(-angle);}
     const packed=packedPrefix(source,N),tokens=Uint16Array.from(rows.flatMap(r=>Array.from(r.tokens))),infos=[];let offset=0;

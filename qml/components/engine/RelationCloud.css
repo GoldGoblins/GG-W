@@ -64,7 +64,7 @@ body.is-advanced .primary-only { display: none !important; }
 #geom-context { gap: 5px; min-width: 0; overflow-wrap: anywhere; padding-bottom: 5px; border-bottom: 1px solid var(--line); }
 #geom-context-time { line-height: 14px; height: 28px; overflow-y: auto; }
 #geom-context-time.live-display { height: auto; min-height: 28px; font-variant-numeric: tabular-nums; }
-#geom-context-coast { font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; color: var(--bright); }
+#geom-context-coast, #geom-context-prediction { font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; color: var(--bright); }
 #geom-context p { margin: 0; color: var(--muted); line-height: 1.5; }
 #geom-context input { min-width: 0; max-width: 100%; }
 #geom-context-files { min-width: 0; width: 100%; }

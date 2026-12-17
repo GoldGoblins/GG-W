@@ -1,14 +1,17 @@
 // Original GG archipelago. A single packed mesh, relief, contact shade and
-// a one-channel light projection. No external assets or per-frame rebuild.
+// a one-channel light projection. All assets ship with the application.
+export {spaceView} from './RelationCloudSpaceView.js';
 import * as T from '../../knowledge-cell/vendor/three.module.js';
-import {islandHeight,pier,cottages,reefPoint,beaconPoint,reefs,outerIslands} from './RelationCloudSceneCamera.js';
-import {surfSize,coastalModes,mooredHull,wakeField,wakeSize,seaSpan} from './RelationCloudSurf.js';
+import {radius,planetFrame} from './RelationCloudPlanet.js';
+import {beacon,eaves,sloop,berth,islandHeight,pier,cottages,reefPoint,beaconPoint,reefs,outerIslands} from './RelationCloudSceneCamera.js';
+import {surfSize,coastalModes,deckFrame,mooredHull,wakeField,wakeSize,seaSpan,columnSize,columnLayers} from './RelationCloudSurf.js';
 import {beachFire,lagoonLife} from './RelationCloudLagoon.js';
 import {reefArrival} from './RelationCloudCoast.js';
 import {islandMaterials} from './RelationCloudIslandMaterials.js';
 import {canopyField} from './RelationCloudIslandCanopy.js';
 import {graniteMass} from './RelationCloudIslandGranite.js';
 
+import {curvature} from './RelationCloudPlanetView.js';
 const tau=2*Math.PI;
 const v=(x,y,z)=>new T.Vector3(x,y,z);
 const at=(p,a,r,h=0)=>v(p.x+r*Math.cos(a),p.y+h,p.z+r*Math.sin(a));
@@ -130,6 +133,15 @@ function shelter(points,colors,count,kinds,sea){
 }
 
 const reliefSize=768;
+// The packed bed covers [-72,72) on each axis. A single keel sample
+// beyond an edge used to wrap rows or return NaN, hiding hull and rider.
+// Three metres is the solver's open-water limit outside the lagoon.
+export function reliefDepth(bed,sea,x,z){
+    const u=Math.floor((x+72)*reliefSize/144),v=Math.floor((z+72)*reliefSize/144);
+    if(u<0||v<0||u>=reliefSize||v>=reliefSize)return 3;
+    const i=2*(u+v*reliefSize);
+    return sea+4-(256*bed[i]+bed[i+1])/4096;
+}
 function relief(g){
     const size=reliefSize,bytes=new Uint8Array(size*size*2);
     // Outside the central coast and all offshore falloffs the bed is
@@ -166,13 +178,14 @@ function reliefMap(bytes){
 function coastalTiles(geo,shader,scene,mirror,sea,kinds){
     const p=geo.attributes.position.array,m=geo.attributes.pigment.array;
     const order=geo.index.array;
-    const tiles=Array.from({length:197},()=>({length:0,box:new T.Box3()}));
+    const tiles=Array.from({length:198},()=>({length:0,box:new T.Box3()}));
     const tileOf=new Uint8Array(order.length/3);
     for(let i=0;i<order.length;i+=3){
         const k=order[i],kind=m[4*k+3];
         const moving=kind>=kinds.FLOAT||kind===kinds.HULL||kind===kinds.RIG||kind===kinds.SAIL;
         const x=Math.floor(p[k*3]/5000)+7,z=Math.floor(p[k*3+2]/5000)+7;
-        const id=moving?196:x+14*z;
+        const vessel=kind===kinds.HULL||kind===kinds.RIG||kind===kinds.SAIL;
+        const id=vessel?197:moving?196:x+14*z;
         const tile=tiles[id];
         tileOf[i/3]=id;
         tile.length+=3;
@@ -203,10 +216,11 @@ function coastalTiles(geo,shader,scene,mirror,sea,kinds){
             part.boundingSphere=new T.Sphere(v(0,0,0),64);
         }else{
             tile.box.min.multiplyScalar(.002);tile.box.max.multiplyScalar(.002);
-            normal.boundingSphere=tile.box.expandByScalar(.07).getBoundingSphere(new T.Sphere());
+            normal.boundingSphere=tile.box.expandByScalar(.98).getBoundingSphere(new T.Sphere());
             reflection.boundingSphere=normal.boundingSphere.clone();
             reflection.boundingSphere.center.y=2*sea-normal.boundingSphere.center.y;
         }
+        if(tile===tiles[197])scene.userData.sloop=normal;
         scene.add(normal);mirror.add(reflection);
     }
     const sorted=new Uint32Array(order.length);
@@ -221,7 +235,7 @@ function coastalTiles(geo,shader,scene,mirror,sea,kinds){
     // after upload. The program and clock regenerate them on a new context.
     for(const attribute of [geo.index,...Object.values(geo.attributes)])
         attribute.onUpload(function(){this.array=null;});
-    return order.length-tiles[196].length;
+    return order.length-tiles[196].length-tiles[197].length;
 }
 
 // Solve the fixed shallow-water response while the display worker builds
@@ -249,6 +263,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
         MASONRY:17,OPTIC:18,FLOAT:19,GULL:24};
     const {cast,shader}=islandShaders(uniforms,kinds,optics);
     const g=coast??program.subarray(16,48),sea=g[17];
+    uniforms.shoreHeight=(x,z)=>islandHeight(g,x,z)-sea;
     // These passes share the uniform objects. Queue their programs while
     // building the coast. The fish query the bed only at simulation time.
     beachFire(scene,mirror,uniforms);
@@ -261,9 +276,9 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
         &&fields.modes instanceof Uint8ClampedArray&&fields.modes.length===4*surfSize*surfSize;
     const bed=reuse?fields.bed:relief(g);
     uniforms.heights={value:reliefMap(bed)};
+    const signedDepth=(x,z)=>reliefDepth(bed,sea,x,z);
     function bottom(x,z){
-        const i=2*(Math.floor((x+72)*16/3)+768*Math.floor((z+72)*16/3));
-        return Math.max(0,Math.min(3,sea+4-(256*bed[i]+bed[i+1])/4096));
+        return Math.max(0,Math.min(3,signedDepth(x,z)));
     }
     // Two resolutions of the same seabed. Fixed scenery restricts the
     // faces on both grids before either of the water solvers is started.
@@ -446,7 +461,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
         const crown=trunk(1);
         shadow(p,.48);
         material=kinds.BARK;
-        surface(reef===2?10:18,reef===2?24:56,(s,t)=>{
+        surface(reef===2?12:26,reef===2?26:64,(s,t)=>{
             const buttress=.039+.013*Math.sin(7*tau*s+6*t);
             const r=size*(.043-.016*t+buttress*Math.exp(-t*25)+.009*Math.pow(t,9));
             const bark=1+.026*Math.sin(6*tau*s+3*t)+.031*Math.cos(t*18*tau+.61*Math.sin(s*tau*3));
@@ -457,9 +472,20 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
             const start=trunk(.041+.009*Math.sin(i));
             const end=at(p,a,reach);
             end.y=floorAt(end.x,end.z)-.045;
-            const bend=at(start.clone().lerp(end,.66),a+1.57,.026,.027);
-            log(start,bend,.033,0x8c6441,.019,6);
-            log(bend,end,.019,0x745038,.006,5);
+            // Continuous taper from a flared foot into the soil. Place the
+            // ridges on a curved tube, avoiding separate, open cylinders.
+            const reachAxis=v(-Math.sin(a),0,Math.cos(a));
+            const lift=.021+.012*Math.sin(7.31*i);
+            surface(9,8,(u,t)=>{
+                const root=start.clone().lerp(end,t);
+                const bulge=Math.sin(Math.PI*t);
+                root.y+=bulge*lift;
+                root.addScaledVector(reachAxis,.032*bulge*Math.sin(2.7*t+i));
+                const r=(.044*(1-t)**1.35+.005)*(1+.083*Math.sin(3*tau*u+4*t));
+                root.addScaledVector(reachAxis,r*Math.sin(u*tau));
+                root.y+=r*1.23*Math.cos(u*tau);
+                return root;
+            },i%3?0x956b4c:0x80634c,true);
         }
         // Coconut fronds: arched rachis and two rows of independently
         // tapered pinnae. The gaps and folds survive a view from below.
@@ -568,7 +594,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
             const rgb=grow<.39?0x798442:
                 [0x47702e,0x769636,0x4f8231,0x688330,0x356538][j%5];
             material=kinds.LEAF;
-            surface(s>.61?4:2,s>.61?12:9,(u,t)=>{
+            surface(s>.61?8:6,s>.61?18:13,(u,t)=>{
                 const side=u*2-1;
                 const z=Math.max(0,(t-.09)/.91);
                 const margin=1+side*(.053*Math.sin(t*26+a)+.046*Math.cos(t*13-a))+.018*Math.sin(t*57+a);
@@ -584,11 +610,12 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
             material=kinds.PETAL;
             for(let l=0;l<5;l++){
                 const angle=l*tau/5+a+.091*Math.sin(6.7*l+p.x);
-                surface(8,8,(u,t)=>{
+                surface(16,12,(u,t)=>{
                     const rim=t*t*t*(.11*Math.sin(21*u+l)+.076*Math.cos(8*u-2*l));
                     const mid=at(blossom,angle,.135*(t+rim),.067*Math.sin(t*2.29));
-                    const span=.095*Math.pow(Math.sin(Math.PI*t*.95),.83);
-                    const flounce=.011*Math.sin(16*u+l)*t*t+.005*Math.cos(23*u+l*2)*t;
+                    const span=.096*Math.pow(Math.sin(Math.PI*t*.92),.69)*(1+.052*Math.sin(11*t+l));
+                    const flounce=.007*Math.sin(15*u+1.9*l)*t*t+.003*Math.cos(24*u+l*2)*t
+                        +.038*(u-.5)**2*t-.012*Math.sin(Math.PI*t)*Math.cos(6*u+l);
                     const q=at(mid,angle+1.57,(2*u-1)*span,flounce+.017*(u-.5)*t);
                     q.y+=tilt*(q.x-blossom.x)-roll*(q.z-blossom.z);
                     return q.sub(blossom).multiplyScalar(scale).add(blossom);
@@ -640,11 +667,12 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
                 for(let j=0;j<12;j+=4){
                     const a=turn+j*2.4,tilt=Math.sin(a*7);
                     const span=r*(.19+.052*tilt),height=r*(.03*j-.093);
-                    surface(2,5,(u,t)=>{
+                    surface(4,8,(u,t)=>{
                         const side=u*2-1;
                         const mid=at(end,a,span*t,height*t+span*.23*Math.sin(Math.PI*t));
                         const w=span*(.012+.245*Math.pow(Math.sin(t*Math.PI),.72)*(.83+.31*t));
-                        return at(mid,a+1.57,side*w,-w*(.27*Math.abs(side)+tilt*side*(t-.35)));
+                        const curled=.16*side*side+.14*Math.abs(side)+tilt*side*(t-.35);
+                        return at(mid,a+1.57+.19*tilt*t,side*w,-w*(curled+.043*side*Math.sin(12*t+a)));
                     },tint);
                 }
             }
@@ -696,7 +724,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     const wood=0xb87b4d,lamps=[];
     function cottage(x,z,r,heading){
         const p=land(x,z);p.y+=.16;
-        const roof=1.69,step=tau/16;
+        const roof=eaves,step=tau/16;
         const rim=(i,h=0,scale=1)=>at(p,heading+step*i,r*scale,h);
         shadow(p,r*1.28,r*1.27);
         for(let i=-1;i<15;i++){
@@ -717,8 +745,16 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
             if(window){
                 for(let j=0;j<7;j++){
                     const h=.68+.096*j;
-                    quad(rim(i,h,1.08),rim(i+1,h,1.08),rim(i+1,h+.071,1.01),
-                        rim(i,h+.071,1.01),0x26978b);
+                    const left=rim(i,h,1.08),right=rim(i+1,h,1.08);
+                    const high=rim(i,h+.071,1.01),far=rim(i+1,h+.071,1.01);
+                    const low=point=>point.clone().addScaledVector(up,-.014);
+                    material=kinds.BOARD;
+                    quad(left,right,far,high,j%3?0x397d75:0x44877c);
+                    quad(low(left),low(right),right,left,0x24574e);
+                    quad(low(high),low(far),low(right),low(left),0x204539);
+                    quad(left,high,low(high),low(left),0x356859);
+                    quad(right,low(right),low(far),far,0x356859);
+                    material=kinds.WOOD;
                 }
                 log(rim(i,1.38),rim(i+1,1.38),.044,0xc6733d);
             }
@@ -871,20 +907,32 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     uniforms.beamDir={value:beamDir};
 
     // One rigid, moored hull. Only the cloth billows between its seams.
-    const boat=v(-7.82,sea+.065,-3.48);
-    const deck=(u,h,w=0)=>at(at(boat,.25,u,h),.25+Math.PI/2,w);
+    const boat=v(berth.x,sea+sloop.waterline,berth.z);
+    const deck=(u,h,w=0)=>at(at(boat,.25,u*sloop.scale,h*sloop.scale),.25+Math.PI/2,w*sloop.scale);
     const hull=(s,t)=>deck((1.1+.23*t)*Math.cos(s*tau),-.22+.44*t+.112*t*Math.cos(s*tau)**4,
         (.21+.24*t)*Math.sin(s*tau));
     material=kinds.HULL;
-    surface(44,8,hull,0xac4c25,true);
-    for(let j=0;j<44;j++){
-        const a=hull(j/44,1),b=hull((j+1)/44,1);
-        material=kinds.RIG;
-        tri(deck(0,.14),a,b,0xc18450);
-        log(a,b,.024,0xffde9c,.024,6);
-        log(hull(j/44,.93),hull((j+1)/44,.93),.017,0x744126,.017,6);
+    const rails=88;
+    surface(rails,12,hull,0xac4c25,true);
+    // One chart across the whole cap. Repeating the complete wood map
+    // in every narrow fan triangle made the foredeck look corrugated.
+    material=kinds.RIG;
+    const floor=vertex(deck(0,.14),0xc18450,1,.5,.5);
+    function rim(i){
+        const angle=i*tau/rails;
+        return vertex(hull(i/rails,1),0xc18450,1,.5+.5*Math.cos(angle),.5+.5*Math.sin(angle));
     }
-    for(const u of [-.65,-.37,.38,.66]){
+    const first=rim(0);
+    let last=first;
+    for(let j=0;j<rails;j++){
+        const a=hull(j/rails,1),b=hull((j+1)/rails,1);
+        const next=j+1===rails?first:rim(j+1);
+        face(floor,last,next);
+        last=next;
+        log(a,b,.024,0xe8c795,.024,10);
+        log(hull(j/rails,.93),hull((j+1)/rails,.93),.017,0x744126,.017,8);
+    }
+    for(const u of [-.65,-.37,.26,.81]){
         const w=.43*Math.sqrt(1-u*u/1.76);
         quad(deck(u-.083,.259,-w),deck(u-.083,.259,w),deck(u+.083,.259,w),deck(u+.083,.259,-w),0xd49856);
         log(deck(u-.083,.25,-w),deck(u-.083,.25,w),.019,wood);
@@ -893,8 +941,16 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     // rolling frame. Keep the ropes out of the cloth deformation path.
     for(let i=-4;i<=4;i++){
         const w=i*.084,span=1.16*Math.sqrt(1-w*w/.178);
-        quad(deck(-span,.237,w-.04),deck(span,.237,w-.04),
-            deck(span,.237,w+.04),deck(-span,.237,w+.04),i%2?0xa57452:0xb58153);
+        surface(10,6,(s,t)=>{
+            const z=w+.081*(t-.5);
+            const end=1.16*Math.sqrt(1-z*z/.178);
+            const bevel=.005*Math.pow(Math.abs(2*t-1),7);
+            return deck((2*s-1)*end,.237-bevel+.002*Math.sin(Math.PI*s),z);
+        },i%2?0xa57452:0xb58153);
+        for(const side of [-1,1]){
+            const top=deck(.90*span*side,.241,w);
+            log(deck(.90*span*side,.236,w),top,.007,0x62452c,.006,8);
+        }
     }
     for(const side of [-1,1]){
         log(deck(0,2.57),deck(.12,.25,side*.437),.006,0xd4c59f,.006,5);
@@ -904,12 +960,12 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     }
     for(let i=0;i<4;i++){
         const r=.055+i*.018;
-        surface(30,5,(s,t)=>deck(.67+1.52*(r+.008*Math.cos(t*tau))*Math.cos(s*tau),
+        surface(30,5,(s,t)=>deck(-.67+1.52*(r+.008*Math.cos(t*tau))*Math.cos(s*tau),
             .268+.009*Math.sin(t*tau),.082+(r+.008*Math.cos(t*tau))*Math.sin(s*tau)),0xe7d5a5,true);
     }
-    log(boat,deck(0,2.95),.038,0x713524,.021);
-    log(deck(0,.427),deck(-1.16,.427),.027,wood);
-    log(deck(0,2.86),deck(1.21,.27),.009,0xecc78d,.009,5);
+    log(boat,deck(0,2.95),.073,0x713524,.041);
+    log(deck(0,.427),deck(-1.16,.427),.046,wood);
+    log(deck(0,2.86),deck(1.21,.27,.25),.009,0xecc78d,.009,5);
     log(deck(0,2.86),deck(-1.19,.27),.009,0xecc78d,.009,5);
     material=kinds.SAIL;
     for(let i=0;i<5;i++){
@@ -918,26 +974,38 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
             return deck((.04+s*1.1)*(k-1),.43+k*2.43,.17*Math.sin(Math.PI*s)*(1-k));
         },i%2?0xf9522a:0xffe6a3);
     }
-    surface(8,10,(s,t)=>deck((.055+s*.94)*(1-t),.465+t*2.10,.10*Math.sin(Math.PI*s)*(1-t)),0xfffcf0);
+    surface(8,10,(s,t)=>deck((.055+s*.94)*(1-t),.465+t*2.10,(.105+.14*s+.08*Math.sin(Math.PI*s))*(1-t)),0xfffcf0);
     surface(6,2,(s,t)=>deck(-.39*s,2.97-.16*t*(1-s)-.045*s,.055*Math.sin(s*tau)),0xff4732);
-    shadow(boat,1.33,.58,.41);
+    // Moving hull contact comes from the live wake and light projection.
     // Rest pose looks along -Z. The shoulders and primaries flex in flight.
     for(let i=0;i<8;i++){
         material=kinds.GULL+i;
-        oval(v(0,0,0),.087,.078,.199,0xf6f5eb);
-        oval(v(0,.049,-.152),.069,.071,.074,0xfffcf4);
-        log(v(0,.033,-.195),v(0,.027,-.305),.026,0xffad25,.006,7);
+        oval(v(0,0,.006),.083,.076,.195,0xe5e8e4,22,14);
+        oval(v(0,.026,-.099),.072,.068,.106,0xf0f0ea,18,12);
+        oval(v(0,.052,-.155),.065,.063,.078,0xfffcf4,24,16);
+        // Flat-sided upper mandible with a curved tip and a lower lip.
+        surface(14,12,(s,t)=>{
+            const r=.021*(1-.83*t*t),hook=.014*t**5;
+            return v(r*Math.cos(s*tau),.043+.78*r*Math.sin(s*tau)-hook,-.205-.102*t);
+        },0xe5a335,true);
+        log(v(0,.028,-.204),v(0,.028,-.297),.014,0xc9801e,.003,10);
         for(const side of [-1,1]){
-            oval(v(side*.058,.066,-.184),.009,.009,.009,0x211c12,6,4);
-            tri(v(0,0,.082),v(side*.122,.015,.291),v(0,.033,.269),0xd9e1eb);
+            oval(v(side*.057,.062,-.188),.006,.007,.008,0x211c12,12,8);
+            for(let f=0;f<6;f++){
+                const turn=side*(f+.5)*.084;
+                surface(5,6,(s,t)=>{
+                    const w=.018*(2*s-1)*Math.pow(1-t**6,.43);
+                    return v(turn*t*.244+w,-.017+.051*t*t-.01*turn*turn,.105+.19*t-.009*t*f);
+                },f<5?0xe9ebe9:0xc2cbd5);
+            }
             const wing=(s,t)=>v(side*(.049+.537*s),.159*Math.sin(3.43*s)+.036*Math.sin(Math.PI*t),
                 -.11-.062*Math.sin(4.6*s)+.156*s*s+t*(.202-.102*s*s));
             surface(21,8,wing,0xc0cddb);
             // Layered secondaries and a splayed fan of dark primaries.
             for(let f=0;f<18;f++){
                 surface(4,5,(s,t)=>{
-                    const w=Math.pow(Math.max(0,1-t*t*t),.58);
-                    const feather=wing(.065+.048*f+.038*w*(2*s-1)+.047*t,.49+.68*t);
+                    const w=Math.pow(Math.max(0,1-t**5),.44);
+                    const feather=wing(.065+.048*f+.033*w*(2*s-1)+.047*t,.49+(.68+.044*Math.sin(f*2.7))*t);
                     feather.y+=.006-.014*t+.005*Math.sin(Math.PI*s);
                     return feather;
                 },f%2?0xe1e7eb:0xd3dfe7);
@@ -952,9 +1020,8 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
                     return q;
                 },f<5?0x34394b:0x8594a5);
             }
-            for(let j=0;j<4;j++)oval(v(side*(.037+.014*j),-.036,.087+j*.036),
-                .026,.017,.106,0xedeee9,7,5);
-            oval(v(side*.064,.069,-.188),.003,.003,.003,0xffffff,5,3);
+
+            oval(v(side*.062,.065,-.191),.0014,.0014,.0014,0xffffff,6,4);
         }
     }
     // Place objects against the same solved reef used by the walker. Keep
@@ -968,26 +1035,29 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
             material=kinds.MASONRY;
             log(lift(y),lift(y+h),r,color,r,40);
         };
-        shadow(base,1.26,1.13,.91);
-        ring(-1.22,1.01,0x806f60,1.36);
-        ring(.14,.94,0xddd2b9,.12);
-        const width=y=>.79-.073*y;
+        const {foot,wall:width,gallery,top}=beacon;
+        shadow(base,foot*1.21,foot*1.15,.91);
+        ring(-3.8,foot,0x806f60,3.98);
+        ring(.18,foot-.09,0xddd2b9,.12);
+        const storey=(gallery-.3)/5;
         for(let i=0;i<5;i++){
-            const floor=.26+i*.86;
-            log(lift(floor),lift(floor+.862),width(floor),i%2?red:white,width(floor+.86),40);
+            const floor=.30+i*storey;
+            log(lift(floor),lift(floor+storey),width(floor),i%2?red:white,width(floor+storey),56);
+            ring(floor,width(floor)+.035,0xe4cfad,.062);
         }
-        ring(4.56,.64,trim,.085);
-        ring(4.645,.78,white,.1);
+        ring(gallery,1.47,trim,.19);
+        ring(gallery+.19,1.88,white,.21);
         material=kinds.BRASS;
-        for(let j=0;j<20;j++){
-            const a=tau*j/20;
-            log(at(base,a,.717,4.73),at(base,a,.717,5.15),.015,trim,.015,6);
-            for(const h of [4.94,5.15])log(at(base,a,.717,h),at(base,a+tau/20,.717,h),.014,trim,.014,6);
+        for(let j=0;j<28;j++){
+            const a=tau*j/28;
+            log(at(base,a,1.78,13.3),at(base,a,1.78,14.4),.026,trim,.026,8);
+            for(const h of [13.84,14.4])log(at(base,a,1.78,h),at(base,a+tau/28,1.78,h),.03,trim,.03,8);
+            if(j%2===0)log(at(base,a,1.15,12.12),at(base,a,1.75,13.1),.072,trim,.088,8);
         }
         // Recessed planks follow the taper, with an arch facing the lagoon.
         const heading=Math.atan2(reefs[id][1]-base.z,reefs[id][0]-base.x);
-        const door=(u,y,r=.028)=>at(base,heading+.45*u,width(y)+r,y);
-        const arch=u=>door(u,1.52+.28*Math.sqrt(Math.max(0,1-u*u)));
+        const door=(u,y,r=.028)=>at(base,heading+.308*u,width(y)+r,y);
+        const arch=u=>door(u,2.34+.42*Math.sqrt(Math.max(0,1-u*u)));
         for(let j=0;j<12;j++){
             const u=j/6-1,w=(j+1)/6-1;
             material=kinds.WOOD;
@@ -1002,31 +1072,31 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
         }
         oval(door(.65,.91,.085),.042,.042,.042,0xe5af5d);
         for(let i=0;i<4;i++){
-            const y=.77+i*.96;
+            const y=1.7+i*2.95;
             for(let j=0;j<4;j++){
                 const a=tau*j/4+.4;
                 if(i<2&&Math.cos(a-heading)>.74)continue;
                 const p=at(base,a,width(y)-.028,y);
                 material=kinds.BRASS;
-                oval(p,.113,.19,.113,trim);
+                oval(p,.244,.45,.244,trim);
                 material=kinds.LAMP;
-                oval(at(p,a,.034),.096,.158,.096,0xffdc87);
+                oval(at(p,a,.070),.214,.387,.214,0xffdc87);
             }
         }
-        ring(4.74,.44,trim,.24);
+        ring(13.3,1.07,trim,.61);
         material=kinds.OPTIC;
-        log(lift(4.98),lift(5.58),.38,0xc0dfdc,.38,16);
-        beacons[id]=lift(5.29);
+        log(lift(13.91),lift(15.43),.98,0xc0dfdc,.98,24);
+        beacons[id]=lift(14.68);
         material=kinds.BRASS;
-        for(let j=0;j<8;j++){
-            const a=tau*j/8;
-            log(at(base,a,.39,4.96),at(base,a,.39,5.59),.022,trim,.022,6);
+        for(let j=0;j<12;j++){
+            const a=tau*j/12;
+            log(at(base,a,1,13.90),at(base,a,1,15.46),.046,trim,.046,8);
         }
-        ring(5.57,.54,trim,.075);
-        log(lift(5.64),lift(5.99),.53,red,.048,32);
+        ring(15.43,1.27,trim,.16);
+        log(lift(15.59),lift(16.51),1.25,red,.11,40);
         material=kinds.BRASS;
-        log(lift(5.95),lift(6.43),.022,0xd1a057,.012);
-        oval(lift(6.06),.068,.068,.068,0xfebb58);
+        log(lift(16.48),lift(top),.046,0xd1a057,.022);
+        oval(lift(16.62),.135,.135,.135,0xfebb58);
     }
     if(g.length===42){
         for(let id=0;id<2;id++){
@@ -1055,7 +1125,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
             for(let j=0;j<85;j++){
                 const a=(random()-.5)*(id?tau:4.7);
                 const p=place(a,.51+1.76*random());
-                if(p.y<sea+.25||Math.hypot(p.x-beacons[id].x,p.z-beacons[id].z)<1.07)continue;
+                if(p.y<sea+.25||Math.hypot(p.x-beacons[id].x,p.z-beacons[id].z)<beacon.foot+.28)continue;
                 rosette(p,.21+random()*.57,7,false);
                 if(j%2===0)grassClump(p,true,.22,14);
             }
@@ -1091,7 +1161,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     const beforeGrass=seed;
     if(g.length===42)for(let id=0;id<2;id++)for(let i=0;i<360;i++){
         const q=land(...reefPoint(g,id,random()*tau,random()*3.8-.9));
-        if(q.y<sea+.49||Math.hypot(q.x-beacons[id].x,q.z-beacons[id].z)<1.07)continue;
+        if(q.y<sea+.49||Math.hypot(q.x-beacons[id].x,q.z-beacons[id].z)<beacon.foot+.28)continue;
         grassClump(q,true,.09,9);
     }
     seed=beforeGrass;
@@ -1179,15 +1249,50 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     uniforms.amplitude={value:Math.max(.038,Math.min(.066,g[18]))};
     uniforms.seaLevel={value:sea};
     uniforms.reflected={value:false};
+    const berthPoint=boat.clone(),course=new T.Vector2(Math.cos(.25),Math.sin(.25));
     uniforms.mooring={value:boat};
+    const tangent=new T.Matrix3(),anchor=new T.Vector3(),homeFrame=planetFrame(boat.x,boat.z);
+    uniforms.hullBasis={value:tangent};
+    uniforms.hullAnchor={value:anchor};
+    scene.userData.placeBoat=camera=>{
+        const b=uniforms.life?.boat??berth,[e,n,s]=b.frame??homeFrame;
+        tangent.fromArray([...e,...n,...s]);
+        anchor.fromArray(n).multiplyScalar(radius+sloop.waterline).sub(uniforms.chartOrigin.value);
+        anchor.y+=sea;
+        const visible=anchor.distanceToSquared(camera.position)<650**2;
+        scene.userData.sloop.visible=visible;
+        if(visible){
+            sail();
+            uniforms.hullPose.value=pose(uniforms.clockS.value);
+        }
+    };
+    uniforms.berthPoint={value:berthPoint};
+    uniforms.hullAxis={value:course};
+    uniforms.hullTurn={value:new T.Vector2(1,0)};
+    let hullYaw=NaN;
+    function sail(){
+        const b=uniforms.life?.boat??berth;
+        if(b.x===boat.x&&b.z===boat.z&&b.yaw===hullYaw)return;
+        boat.set(b.x,berthPoint.y,b.z);hullYaw=b.yaw;
+        const heading=hullYaw+Math.PI/2;
+        course.set(Math.cos(heading),Math.sin(heading));
+        uniforms.hullTurn.value.set(Math.cos(heading-.25),Math.sin(heading-.25));
+        pose=mooredHull(modes,uniforms.amplitude.value,b.x,b.z,heading,sloop.keel,bottom);
+        uniforms.hullPose.value=pose(uniforms.clockS.value);
+    }
     let pose,heave;
     uniforms.hullPose={value:null};
     function rig(){
-        pose=mooredHull(modes,uniforms.amplitude.value,boat.x,boat.z,.25);
+        uniforms.sampleKeel=(x,z,heading,length)=>mooredHull(modes,uniforms.amplitude.value,x,z,heading,length);
+        pose=mooredHull(modes,uniforms.amplitude.value,boat.x,boat.z,.25,sloop.keel,bottom);
         uniforms.hullPose.value=pose(0);
-        heave=markers.map((p,i)=>mooredHull(modes,uniforms.amplitude.value,p.x,p.z,0,i===4?.23:.18));
+        heave=markers.map((p,i)=>mooredHull(modes,uniforms.amplitude.value,p.x,p.z,0,i===4?.23:.18,bottom));
     }
-    const wake=wakeField(liveDepth,modes,uniforms.amplitude.value);
+    const wake=wakeField(liveDepth,modes,uniforms.amplitude.value,signedDepth);
+    const volume=new T.Data3DTexture(wake.column.packed,columnSize,columnSize,columnLayers);
+    volume.magFilter=volume.minFilter=T.LinearFilter;
+    volume.needsUpdate=true;
+    uniforms.suspension={value:volume};
     const texture=new T.DataTexture(wake.packed,wakeSize,wakeSize,T.RGBAFormat);
     texture.magFilter=texture.minFilter=T.LinearFilter;
     uniforms.wakes={value:texture};
@@ -1215,6 +1320,46 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     caster.frustumCulled=false;
     const fixedCount=coastalTiles(geo,shader,scene,mirror,sea,kinds);
     const projectShade=shadowPass(caster,fixedCount,uniforms,target);
+    // Store first sunlit surfaces on the static coast independently of the
+    // main view. Only the lighting, never the moving hull, enters this cache.
+    const atlas=new T.WebGLRenderTarget(512,512,{depthTexture:new T.DepthTexture(512,512)});
+    const lamp=new T.OrthographicCamera(-36,36,36,-36,.2,122);
+    const receiver=new T.Mesh(geo,new T.ShaderMaterial({side:T.DoubleSide,
+        vertexShader:curvature+`
+            attribute vec4 pigment;
+            varying vec3 colour,sunView;
+            uniform float seaLevel;
+            void main(){
+                colour=pigment.rgb/255.;
+                sunView=(viewMatrix*vec4(bendPoint(position/500.,seaLevel),1.)).xyz;
+                gl_Position=projectionMatrix*vec4(sunView,1.);
+            }`,uniforms:{seaLevel:uniforms.seaLevel},
+        fragmentShader:`varying vec3 colour,sunView;
+            void main(){
+                vec3 n=cross(dFdx(sunView),dFdy(sunView));
+                float cosine=abs(n.z)/max(length(n),1.e-10);
+                gl_FragColor=vec4(colour*colour*vec3(1.,.91,.79)*cosine,1.);
+            }`}));
+    receiver.frustumCulled=false;
+    const indirect={projection:new T.Matrix4(),depth:atlas.depthTexture,flux:atlas.texture,span:lamp.far-lamp.near,energy:0};
+    let priorSun=NaN;
+    function sunlight(renderer){
+        const sun=uniforms.solarVector?.value;
+        const y=sun?.y??0;
+        if(y<.01)return;
+        if(!(Math.abs(y-priorSun)<.009)){
+            lamp.position.copy(sun).multiplyScalar(61);
+            lamp.lookAt(0,0,0);lamp.updateMatrixWorld();
+            indirect.projection.multiplyMatrices(lamp.projectionMatrix,lamp.matrixWorldInverse);
+            const {start,count}=geo.drawRange;
+            geo.setDrawRange(0,fixedCount);
+            renderer.setRenderTarget(atlas);
+            try{renderer.render(receiver,lamp);}finally{geo.setDrawRange(start,count);}
+            priorSun=y;
+        }
+        indirect.energy=1.35*T.MathUtils.smoothstep(y,0,.4);
+        scene.userData.incident=indirect;
+    }
     canopy.draw(scene,mirror,uniforms,projection);
     function contacts(t,touch){
         shoal.move(t,touch);
@@ -1230,17 +1375,23 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
         }
         const b=pose(t);
         for(let j=-2;j<=2;j++){
-            const u=j*.49,dx=u*Math.cos(.25),dz=u*Math.sin(.25);
-            touch(200+j,boat.x+dx,boat.y-sea+b[1]+b[0]*dx+b[2]*dz,boat.z+dz,.26,.22);
+            const u=j*.49*sloop.scale,dx=u*course.x,dz=u*course.y;
+            touch(200+j,boat.x+dx,boat.y-sea+b[1]+b[0]*dx+b[2]*dz,boat.z+dz,.26*sloop.scale,.22*sloop.scale);
         }
         for(let i=0;i<markers.length;i++){
             const p=markers[i];
             touch(210+i,p.x,p.y-sea+heave[i](t)[1],p.z,i===4?.23:.15,i===4?.195:.133);
         }
     }
-    const reflectedScene=new T.WebGLRenderTarget(640,360);
+    const reflectedScene=new T.WebGLRenderTarget(640,360,{type:uniforms.colourType?.value??T.UnsignedByteType});
     uniforms.reflectionMap={value:reflectedScene.texture};
-    function castFrame(renderer,camera){
+    function advanceWater(){
+        const revision=wake.column.revision;
+        if(wake.update(uniforms.clockS.value,contacts))texture.needsUpdate=true;
+        if(wake.column.revision!==revision)volume.needsUpdate=true;
+    }
+    scene.userData.advanceWater=advanceWater;
+    function castFrame(renderer,camera,detail=true){
         bake(renderer);
         // Share the flame flicker and lighthouse headings across pixels,
         // materials and both views of this instant.
@@ -1254,16 +1405,31 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
             const a=clock*.78+i;
             beamDir[i*2]=Math.cos(a);beamDir[i*2+1]=Math.sin(a);
         }
-        if(wake.update(uniforms.clockS.value,contacts))texture.needsUpdate=true;
-        pose(uniforms.clockS.value);
+        sail();
+        if(detail)advanceWater();
+        const hull=pose(clock);
+        const samples=uniforms.life?.samples;
+        if(samples&&detail){
+            samples.observe(6,clock,hull[0],hull[1],hull[2]);
+            const i=wakeSize*(wakeSize/2)+wakeSize/2;
+            samples.observe(7,clock,wake.level[i],wake.level[i+1],wake.level[i+wakeSize]);
+        }
         shoal.move(uniforms.clockS.value);
         for(let i=0;i<heave.length;i++)roll.set(heave[i](uniforms.clockS.value),i*3);
-        shoal.draw(renderer,camera);
+        shoal.flight(clock);
+        if(detail)shoal.draw(renderer,camera);
         projectShade(renderer,camera);
+        if(!detail){renderer.setRenderTarget(null);return;}
+        sunlight(renderer);
         uniforms.reflected.value=true;
+        const size=uniforms.sceneSize?.value,w=size?.x,h=size?.y;
+        size?.set(reflectedScene.width,reflectedScene.height);
         renderer.setRenderTarget(reflectedScene);
-        renderer.render(mirror,camera);
-        uniforms.reflected.value=false;
+        try{renderer.render(mirror,camera);}
+        finally{
+            size?.set(w,h);
+            uniforms.reflected.value=false;
+        }
         renderer.setRenderTarget(null);
     }
     if(response instanceof Promise){
@@ -1275,9 +1441,11 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
 }
 
 function islandShaders(uniforms,kinds,optics){
-    const vertexShader=projection+`
+    const vertexShader=projection+curvature+deckFrame+`
             uniform float clockS;
-            uniform vec3 mooring;
+            uniform vec3 mooring,berthPoint,hullAnchor;
+            uniform mat3 hullBasis;
+            uniform vec2 hullTurn;
             uniform vec3 hullPose;
             uniform vec3 markers[5];
             uniform vec3 floatPose[5];
@@ -1290,6 +1458,8 @@ function islandShaders(uniforms,kinds,optics){
             centroid varying vec3 paint,world,local,axis;
             centroid varying vec2 st;
             varying float kind;
+            uniform vec4 windTrack;
+            uniform float rainCloud;
             void main(){
                 paint=pigment.rgb/255.;kind=pigment.w;
                 st=flow;axis=shading;
@@ -1297,9 +1467,9 @@ function islandShaders(uniforms,kinds,optics){
                 world=local;
                 int m=int(kind);
                 if(m==LEAF||m==PETAL||m==GRASS){
-                    vec2 flowDir=vec2(.86,.51);
+                    vec2 flowDir=normalize(windTrack.zw+vec2(.001));
                     float front=dot(local.xz,flowDir);
-                    float gust=.62+.38*sin(.78*clockS-front*.57);
+                    float gust=(.62+.38*sin(.78*clockS-front*.57))*(.6+.24*length(windTrack.zw)+rainCloud*.74);
                     float wind=(.031*sin(1.64*clockS-front*1.77)+.012*sin(3.83*clockS-local.z*4.1))*gust;
                     wind*=m==GRASS?st.y:smoothstep(.04,.79,st.y);
                     world.xz+=wind*flowDir;
@@ -1310,11 +1480,13 @@ function islandShaders(uniforms,kinds,optics){
                     int slot=clamp(m-FLOAT,0,4);
                     vec3 motion=marker?floatPose[slot]:hullPose;
                     vec3 anchor=marker?markers[slot]:mooring;
-                    vec2 slope=motion.xz;
-                    vec3 normalSea=normalize(vec3(-slope.x,1.,-slope.y));
-                    vec3 along=normalize(vec3(1.,slope.x,0.));
-                    mat3 attitude=mat3(along,normalSea,cross(along,normalSea));
-                    world=anchor+attitude*(local-anchor);
+                    mat3 attitude=deckAttitude(motion);
+                    vec3 offset=local-(marker?anchor:berthPoint);
+                    if(!marker){
+                        mat2 turn=mat2(hullTurn.x,hullTurn.y,-hullTurn.y,hullTurn.x);
+                        offset.xz=turn*offset.xz;axis.xz=turn*axis.xz;
+                    }
+                    world=anchor+attitude*offset;
                     axis=attitude*axis;
                     world.y+=motion.y;
                     if(m==SAIL)world.z+=.021*sin(2.4*clockS+local.y)*sin(st.x*3.14159);
@@ -1337,7 +1509,12 @@ function islandShaders(uniforms,kinds,optics){
                 #else
                 vec3 projected=world;
                 if(reflected)projected.y=2.*seaLevel-world.y;
-                gl_Position=projectionMatrix*viewMatrix*vec4(projected,1.);
+                vec3 positionOnGlobe=bendPoint(projected,seaLevel);
+                if(!reflected&&(m==HULL||m==RIG||m==SAIL)){
+                    positionOnGlobe=hullAnchor+hullBasis*(world-mooring);
+                    axis=hullBasis*axis;
+                }
+                gl_Position=projectionMatrix*viewMatrix*vec4(positionOnGlobe,1.);
                 #endif
             }`;
     const cast=new T.ShaderMaterial({uniforms,defines:{...kinds,CAST:1},
@@ -1351,6 +1528,9 @@ function islandShaders(uniforms,kinds,optics){
             centroid varying vec2 st;
             varying float kind;
             uniform sampler2D heights;
+            uniform vec3 mooring,hullAnchor;
+            uniform mat3 hullBasis;
+            uniform highp sampler2DArray botany;
             uniform bool reflected;
             // Keep grain attached to the rest pose. Attenuate detail above
             // the pixel footprint instead of letting patterns shimmer.
@@ -1364,7 +1544,10 @@ function islandShaders(uniforms,kinds,optics){
             void main(){
                 int m=int(kind+.5);
                 if(reflected&&world.y<p[33])discard;
-                vec3 toEye=cameraPosition-world;
+                vec3 toEye=cameraPosition-bendPoint(world,p[33]);
+                if(m==HULL||m==RIG||m==SAIL){
+                    toEye=cameraPosition-hullAnchor-hullBasis*(world-mooring);
+                }
                 if(reflected)toEye.y=2.*p[33]-cameraPosition.y-world.y;
                 float dist=length(toEye);
                 vec3 eye=normalize(toEye),sun=sunDir();
@@ -1382,19 +1565,31 @@ function islandShaders(uniforms,kinds,optics){
                 vec3 albedo=clamp(paint,0.,1.);
                 float gloss=.025,wrap=.0,occlusion=.71+.29*contact;
                 vec3 emission=vec3(0.);
+                // Material height is independent of pigment. A paint stripe
+                // should not become a groove in a plank or a feather.
+                float relief=0.,translucency=0.;
+                vec3 transmissionTint=vec3(1.,.84,.56);
+                vec2 flowAxis=vec2(0.,1.);
+                float anisotropy=0.;
                 float fine=fibre(q*124.,px*124.);
                 if(m==LEAF||m==GRASS||m==PETAL){
                     float mid=abs(2.*u-1.);
                     float grooves=fibre(st*vec2(69.,3.),aa.x*69.);
                     if(m==PETAL){
-                        float fan=(u+.042*sin(t*4.+u*8.)+.16*(u-.5)*t)*18.;
+                        float fan=(u+.042*sin(t*4.+u*8.)+.16*(u-.5)*t)*9.4;
+                        fan+=.22*grain(vec2(u*19.,t*2.7))+.073*sin(t*8.+u*37.);
                         float folds=cos(fan*6.283)*band(aa.x*24.);
                         float edge=smoothstep(.75,1.,max(t,mid));
                         vec3 bloom=mix(vec3(.38,.008,.048),paint,smoothstep(.08,.82,t));
                         float capillary=fibre(vec2(54.*u+folds,t*4.),aa.x*54.);
                         albedo=bloom*(.89+.31*grooves+.109*folds+.19*fine+.21*capillary)+vec3(.15,.077,.051)*edge;
                         albedo.g+=.083*pow(t,3.)+.029*capillary;
-                        if(paint.g>.56)albedo=paint*(.98+.12*fine);
+                        float vessels=line(fract(fan*2.)-.5,.015,.057+aa.x*22.)*band(aa.x*21.);
+                        albedo+=vec3(.041,.024,.021)*vessels;
+                        relief=.36*folds+.18*capillary+.07*vessels;
+                        transmissionTint=vec3(1.,.36,.19);
+                        translucency=.78*smoothstep(.03,.46,t);
+                        if(paint.g>.56){albedo=paint*(.98+.12*fine);relief=.14*fine;translucency=.12;}
                     }
                     if(m==LEAF){
                         // Narrow secondary veins fork and fade towards the
@@ -1418,13 +1613,26 @@ function islandShaders(uniforms,kinds,optics){
                         albedo=mix(albedo,vec3(.49,.353,.135),aged*.69);
                         albedo+=vec3(.13,.115,.041)*(.76*capillary*(1.-mid*mid)+central*(1.-.67*t));
                         albedo+=vec3(.04,.029,.007)*lip;
-                        n=normalize(n+vec3(.092*wax,.052*capillary,.116*speckle.x));
+                        float fork=line(fract(3.*ribY+mid*7.+.4*curl)-.5,.018,.092+veinAA)*band(veinAA*3.);
+                        float veins=central+.57*capillary*(1.-mid)+.28*fork;
+                        float thin=clamp(.65+.33*t+.19*wax-.55*veins,.05,1.);
+                        vec4 tissue=texture(botany,vec3(.5+.43*(u-.5),.09+.79*t,4.));
+                        float pores=tissue.g-.52*tissue.a;
+                        albedo*=1.+.39*pores;
+                        relief=.18*wax+.51*veins+.22*network+.062*fan+.41*pores;
+                        albedo*=vec3(1.02,.97,.94)*(.94+.095*thin+.062*fork);
+                        transmissionTint=mix(vec3(.71,.95,.32),vec3(1.,.66,.25),aged);
+                        translucency=.77*thin;
+                        anisotropy=.32;
+                        n=normalize(n+vec3(.042*wax,.033*capillary,.051*speckle.x));
                         occlusion*=.82+.18*smoothstep(.05,.81,t);
                     }
                     if(m==GRASS){
                         albedo*=.89+.31*t+.20*grooves;
                         albedo+=vec3(.11,.088,.015)*smoothstep(.68,.95,t);
-                        occlusion=.90+.10*t;
+                        occlusion=.72+.28*t;
+                        relief=.17*grooves;translucency=.61*t;
+                        transmissionTint=vec3(.86,1.,.35);
                     }
                     wrap=m==LEAF?.45:.39;
                     gloss=(m==LEAF?.216:.055)*(1.-.94*night())*band(px*6.);
@@ -1432,6 +1640,10 @@ function islandShaders(uniforms,kinds,optics){
                     vec4 rock=outcrop(local*.61,n);
                     float strata=grain(local.xz*1.25+local.y*vec2(.73,3.8));
                     float pit=rock.w-.42;
+                    vec3 granite=stoneSample(local*.49,n,vec2(0.,1.));
+                    float faceWeight=samplesReady*(1.-smoothstep(10.,35.,dist));
+                    n=microNormal(local,n,.024*grainHeight(granite)*faceWeight);
+                    albedo=mix(albedo,albedo*.4+granite*vec3(.69,.66,.64),.8*faceWeight);
                     vec3 planes=local*vec3(4.14,3.8,4.14)+rock.xyz*.27+.20*strata;
                     float crystal=dot(n*n,vec3(texture2D(coastGrain,planes.zy).b,
                         texture2D(coastGrain,planes.xz).b,texture2D(coastGrain,planes.xy).b))-.5;
@@ -1445,6 +1657,7 @@ function islandShaders(uniforms,kinds,optics){
                     float moss=smoothstep(.77,1.03,strata+.33*n.y+pit)*dry;
                     albedo=mix(albedo,vec3(.32,.391,.143)*(.91+.78*pit+.28*fine),moss*.52);
                     albedo*=mix(vec3(.58,.50,.44),vec3(1.),dry);gloss+=.41*(1.-dry);
+                    relief=.68*pit+.19*crystal-.67*split+.07*fine;
                     n=normalize(n+rock.xyz*(.64-.19*moss));
                 }else if(m==STRAW){
                     float bend=u+.0026*sin(37.7*u+2.7*t)+.0007*sin(194.*u+t);
@@ -1455,6 +1668,7 @@ function islandShaders(uniforms,kinds,optics){
                     albedo*=vec3(.89,.84,.83)*(.9+.16*t+.53*straw+.43*bunch+.31*reed+
                         .58*(strawMat.g-.5)+.29*(strawMat.r-.5)+.13*fine);
                     occlusion*=.62+.38*smoothstep(.12,.49,t);
+                    relief=.35*straw+.7*bunch+.19*reed;anisotropy=.53;
                     wrap=.14;
                 }else if(m==BARK){
                     float knot=grain(vec2(u*19.,t*9.));
@@ -1472,7 +1686,12 @@ function islandShaders(uniforms,kinds,optics){
                     float scarsFine=texture2D(coastGrain,stem*2.).r-.5;
                     albedo*=1.01+.31*(bark.r-.5)+.21*(bark.g-.5)-.19*bark.a+.66*scars+.23*scarsFine;
                     albedo+=vec3(.14,.07,.009)*smoothstep(.59,.83,grain(q*4.6));
-                    n=normalize(n+.15*vec3(split,strand-.8*seam,fine));
+                    float fibreCrack=smoothstep(.71,.91,grain(vec2(u*72.,t*13.)+.35*knot));
+                    float lenticel=band(60.*aa.x)*fibreCrack*seam;
+                    albedo*=1.-.33*lenticel;
+                    relief=.27*husk+.43*scars-.42*seam-.36*lenticel+.17*strand;
+                    anisotropy=.28;
+                    n=normalize(n+.081*vec3(split,strand-.8*seam,fine));
                     albedo=mix(albedo,vec3(.39,.42,.12),.51*smoothstep(.89,.99,t));
                 }else if(m==WICKER){
                     vec2 tile=st*vec2(22.,39.);
@@ -1481,11 +1700,13 @@ function islandShaders(uniforms,kinds,optics){
                     float gap=(.5-abs(cord-.5));
                     albedo*=1.+band(max(aa.x*22.,aa.y*39.))*(.15*sin(3.14*cord)-.27*line(gap,0.,.17)-.08*weave);
                     albedo*=.91+.28*(texture2D(heartwood,vec2(u,t*.56)).g-.5)+.15*fine;
+                    relief=.46*sin(3.14*cord)*band(max(aa.x*22.,aa.y*39.));
                     occlusion*=.62+.23*sin(3.14*u);
                 }else if(m==ROPE){
                     float helix=6.283*(u*3.-t*42.);
                     albedo*=.84+.13*sin(t*3.14)+.18*fibre(vec2(u*71.,t*18.),aa.x*71.);
-                    albedo*=.91+.28*cos(helix)*band(aa.x*3.+aa.y*42.)+.23*fine;
+                    relief=.48*cos(helix)*band(aa.x*3.+aa.y*42.)+.17*fine;
+                    albedo*=.95+.37*relief+.11*fine;
                 }else if(m==CLOTH||m==SAIL){
                     float border=min(min(u,1.-u),min(t,1.-t));
                     float stitch=line(border,.004,.009)*band(length(aa)*9.);
@@ -1496,7 +1717,10 @@ function islandShaders(uniforms,kinds,optics){
                     float crease=.045*tension*band(aa.y*6.);
                     albedo+=.035*sin(25.13*u+.34*t)*band(aa.x*8.)+crease;
                     n=normalize(n+vec3(crease,.063*tension*band(aa.y*9.),0.));
-                    wrap=.39;
+                    float thread=band(aa.x*253.+aa.y*188.)*sin(u*1589.)*sin(1181.*t);
+                    relief=.055*thread-.38*stitch+.041*tension;
+                    albedo*=1.+.058*thread;
+                    translucency=.39;wrap=.29;
                 }else if(m==MASONRY){
                     float salt=fibre(q*29.,px*29.)+.51*fine;
                     float row=local.y*6.+.035*salt;
@@ -1523,13 +1747,20 @@ function islandShaders(uniforms,kinds,optics){
                     gloss=.56-.36*stain+.21*enamel;
                 }else if(m>=GULL){
                     float wing=smoothstep(.074,.17,abs(local.x));
-                    float barbs=(t-.23*abs(u-.5))*31.;
-                    float plume=line(fract(barbs)-.5,.034,.14)*band(aa.y*36.+aa.x*9.);
-                    float shaft=line(u-.5,.012,.04)*band(aa.x*9.);
-                    float trim=smoothstep(.76,.985,t);
-                    albedo*=.94+.06*t+wing*(.26*shaft-.25*plume+.08*trim)+.11*fine;
-                    if(paint.b<.4&&paint.r<.4)albedo+=vec3(.6,.64,.59)*trim*wing;
-                    wrap=.35;
+                    float vane=abs(2.*u-1.);
+                    float rake=t-.22*vane+.042*sin(5.*t+local.x*9.);
+                    float barbAA=(aa.y+.58*aa.x)*49.;
+                    float shaft=line(u-.49,.006,.014+aa.x)*band(aa.x*14.);
+                    float plume=line(fract(49.*rake+.35*grain(local.xz*123.))-.5,.023,.14+barbAA)*band(barbAA);
+                    float feather=wing*smoothstep(-.116,.056,local.z);
+                    float down=fibre(vec2(196.*local.x,46.*local.z),px*169.);
+                    float trim=smoothstep(.85,1.,t);
+                    albedo*=.94+.08*t+.095*down+feather*(.19*shaft-.19*plume+.048*trim);
+                    if(paint.b<.4&&paint.r<.4)albedo+=vec3(.57,.61,.62)*trim*wing;
+                    relief=.19*down+feather*(.35*shaft-.092*plume);
+                    gloss=.115;anisotropy=.62*feather;
+                    flowAxis=normalize(vec2(.51*sign(u-.49),1.));
+                    translucency=.26*feather;wrap=.28;
                 }else if(m==LAMP){
                     float frame=line(fract(u*8.)-.5,.03,.063)*band(aa.x*8.);
                     albedo*=1.-.52*frame;
@@ -1550,7 +1781,25 @@ function islandShaders(uniforms,kinds,optics){
                     float soak=1.-smoothstep(.04,.40,world.y-p[33]+.08*warp);
                     albedo*=.96+.14*(warp-.5)+.29*oak+.14*fine+
                         .54*(timber.r-.5)+.31*(timber.g-.5)-.17*timber.a-.36*soak;
-                    gloss+=.42*soak;
+                    // Pores follow the length of sawn planks. The knot
+                    // shears the fibres on either side of the growth ring.
+                    bool along=m==BOARD||m==RIG||m==HULL;
+                    vec2 uv=along?st:st.yx;
+                    vec2 duv=along?aa:aa.yx;
+                    vec2 knotUV=(uv-vec2(.31,.57))*vec2(41.,8.);
+                    float knot=dot(knotUV,knotUV);
+                    float fibreY=uv.y+.043*exp(-knot*.23)*tanh(3.*knotUV.y)+.034*(warp-.5);
+                    float phaseY=209.*fibreY+2.3*timber.g+3.1*warp;
+                    float rings=sin(phaseY)*band(fwidth(phaseY)*.15915);
+                    float grainWidth=fwidth(fibreY);
+                    float streak=fibre(vec2(uv.x*19.,fibreY*163.),grainWidth*163.+duv.x*19.);
+                    float pores=fibre(vec2(uv.x*53.,fibreY*391.),grainWidth*391.+duv.x*53.);
+                    float wear=band(duv.y*39.)*exp(-knot*.55);
+                    relief=.23*streak+.14*pores+.068*rings-.34*wear+.17*(timber.r-.5);
+                    albedo*=1.+.085*rings+.22*streak+.16*pores-.26*wear;
+                    flowAxis=along?vec2(1.,0.):vec2(0.,1.);
+                    anisotropy=.52;
+                    gloss+=.42*soak+(m==RIG?.16:.054);
                     if(m==BOARD){
                         float bevel=line(abs(t-.5)-.5,.009,.021)*band(aa.y*5.);
                         albedo=mix(albedo,vec3(.655,.591,.514),.21+.28*timber.b);
@@ -1592,9 +1841,9 @@ function islandShaders(uniforms,kinds,optics){
                 vec3 dx=dFdx(world),dy=dFdy(world);
                 vec3 du=cross(dy,n),dv=cross(n,dx);
                 float det=dot(dx,du);
-                float relief=dot(albedo,vec3(.27,.62,.11));
+                relief+=.26*dot(albedo,vec3(.27,.62,.11));
                 vec3 gradient=dFdx(relief)*du+dFdy(relief)*dv;
-                float rough=m==BRASS||m==OPTIC?.09:m==ROCK?.75:.43;
+                float rough=m==BRASS||m==OPTIC?.09:m==ROCK?.93:m==PETAL?.18:.47;
                 n=normalize(n-clamp(gradient*sign(det)/max(1.e-7,abs(det)),vec3(-92.),vec3(92.))*
                     (.0046*rough*band(px*14.)));
                 float lit=dot(n,sun);
@@ -1606,20 +1855,45 @@ function islandShaders(uniforms,kinds,optics){
                 // Diffuse and GGX specular in linear light. A leaf also
                 // transmits warm light on the side facing away from the sun.
                 float forward=pow(max(0.,dot(-eye,sun)),4.);
-                direct+=vec3(1.76,1.53,.81)*wrap*max(0.,-lit)*(.78+forward*1.24);
+                direct+=transmissionTint*max(0.,-lit)*(wrap+translucency*(.91+1.57*forward));
                 vec3 h=normalize(eye+sun);
                 float nv=clamp(dot(n,eye),.002,1.),nh=clamp(dot(n,h),0.,1.);
                 float nl=max(0.,lit);
-                float alpha=mix(.54,.075,clamp(gloss*1.6,0.,1.));
-                float a2=alpha*alpha,f=1.+nh*nh*(a2-1.);
+                float alpha=mix(.54,.088,clamp(gloss*1.6,0.,1.));
+                // Broaden glints when a pixel spans a distribution of normals.
+                vec3 nx=dFdx(n),ny=dFdy(n);
+                float variance=min(.16,.18*(dot(nx,nx)+dot(ny,ny)));
+                float a2=alpha*alpha+variance;
+                alpha=sqrt(a2);
+                // UV-oriented highlight. Degenerate caps use an isotropic
+                // lobe, and unresolved fibres converge to the same limit.
+                vec2 across=vec2(-flowAxis.y,flowAxis.x);
+                vec3 tangent=dx*dot(dFdy(st),across)-dy*dot(dFdx(st),across);
+                tangent-=n*dot(n,tangent);
+                float lt=dot(tangent,tangent);
+                tangent*=inversesqrt(max(lt,1.e-24));
+                float stretch=1.+anisotropy*band(px*42.)*smoothstep(1.e-24,1.e-18,lt);
+                float ht=dot(h,tangent),hb=dot(h,cross(n,tangent));
+                float f=1.+nh*nh*(a2-1.)+ht*ht*(stretch-1.)+hb*hb*(1./stretch-1.);
                 float fresnel=.032+.968*pow(1.-clamp(dot(eye,h),0.,1.),5.);
                 float visibilityTerm=.5/max(.01,nl*mix(nv,1.,alpha)+nv*mix(nl,1.,alpha));
                 float spec=nl*visibilityTerm*fresnel*a2/max(.0001,f*f);
-                vec3 radiance=albedo*albedo*(ambient+direct*openSky);
-                radiance+=vec3(1.,.96,.89)*min(2.,spec)*(.16+gloss)*openSky;
-                vec3 c=sqrt(max(radiance,vec3(0.)))*tint()*occlusion+emission;
-                c+=albedo*lamplight(world);
-                gl_FragColor=vec4(aerial(film(c),-eye,dist),1.);
+                vec3 radiance=albedo*albedo*(ambient+direct*openSky*(1.-fresnel));
+                vec3 env=reflect(-eye,n);
+                float wetEdge=.038+.41*pow(1.-nv,5.);
+                radiance+=ambient*gloss*wetEdge*(.42+.58*max(env.y,0.))*sky;
+                vec3 reflectedSun=vec3(1.,.949,.844)*min(12.,spec)*openSky;
+                if(m==BRASS){
+                    // Metal reflects coloured light in the highlight and the
+                    // environment. The underside sees warm sand and cool water.
+                    vec3 F=mix(paintLight(albedo),vec3(1.),pow(1.-nv,5.));
+                    vec3 panorama=mix(.41*paintLight(bounce),paintLight(skyScatter(env,observer.w,1.)),
+                        smoothstep(-.24,.24,env.y));
+                    radiance=F*(panorama*(.31+.69*sky)+4.8*reflectedSun);
+                }else radiance+=reflectedSun*(.16+gloss);
+                vec3 c=radiance*paintLight(tint())*occlusion+2.25*paintLight(emission);
+                c+=paintLight(albedo)*lamplight(world);
+                gl_FragColor=vec4(aerial(c,-eye,dist),1.);
             }`});
     return {cast,shader};
 }

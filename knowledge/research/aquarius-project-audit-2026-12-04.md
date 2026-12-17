@@ -1,5 +1,503 @@
 # Aquarius: mekanism, evidens och återbruk för GG
 
+## Patch 164 · Ljus och material i närbild, 16 december 2026
+
+### Mål och bildkontroll
+
+De inskickade referenserna visar hur ljus fångas av borst, blank metall,
+glas, ojämna brottytor och dimma mellan berg. En trovärdig närbild behöver
+både små former som bryter konturen och material som svarar olika på ljus.
+I [sex bilder från GG](../../docs/gg-logiklabb-material-164.jpg) syns
+stranden och skogen överst, vargen och fjorden i mitten, forumet och ett
+marknadsstånd nederst. Samma lokala WebGL-arbetare ritade varje vy i
+1280 × 720 med fryst tid 1,25 s. Bildarket visar 800 × 450 per vy.
+Starta med `@strand`, `@skog`, `@fjord` eller `@rom`. Gå fram mot flocken
+eller fram till stånden på torgets högra sida för närbilderna.
+
+Skogsmarken har större färgvariation och granarna fler synliga mellanrum.
+Lågt dis mellan bergssidorna gör det lättare att läsa avståndet.
+Granarnas upprepade växtsätt, vargens ben och byggnadernas raka kanter
+avslöjar fortfarande förenklingar. Detta är en visuell granskning av ett
+urval. Bilderna visar varken rörelsestabilitet eller motsvarande kvalitet
+i varje biom.
+
+### Teknik och källor
+
+- [Open Scenes](https://github.com/egeozin/open-scenes/blob/main/docs/BUILDING_A_SCENE.md)
+  visar hur djup, normaler och strävhet kan separeras för ny belysning.
+  GG har redan djup från geometrin. Ett nytt pass återskapar positioner
+  och ytriktningar, uppskattar skymt omgivningsljus och lokala färgreflexer
+  med tolv prov per pixel i halv upplösning och väger ihop dem mot djupet
+  i full upplösning. [XeGTAO](https://github.com/GameTechDev/XeGTAO)
+  och [Alchemy](https://research.nvidia.com/sites/default/files/pubs/2011-08_The-Alchemy-Screen-space/paper.pdf)
+  var metodreferenser. Information utanför bilden saknas i det passet.
+- Vid laddning av en modell bakas även sikt mot himlen från tio riktningar
+  in i vertexfärgen på utvalda objekt. Solskuggor beräknas under rörelse.
+  Skogens ljusspridning följer trädkronornas skuggkarta och stoppas vid
+  den första synliga ytan. Bergsdis använder tolv prov i ett rörligt
+  tredimensionellt täthetsfält. Se MengTo om
+  [ljus i trädkronor](https://github.com/MengTo/Skills/blob/main/agent-skills/3d/light-shallow-focus-groves/SKILL.md)
+  och [ormbunkar](https://github.com/MengTo/Skills/blob/main/agent-skills/3d/forest-floor-specimen/SKILL.md).
+- Fyra AI-genererade materialprover i `RelationCloudSurfaces.png` ger
+  ytstruktur till skogsmark, travertin, granit och sand. De är syntetiska.
+  Nära skogsmarken förankras upp till 24 576 Gauss-ellipsoider i triangel-
+  ytorna. Färg och höjd styrs av bilden. Pälsens fibrer får riktade reflexer
+  och tar emot solskuggor. Bildlagret är procedurgenererat. De tre
+  tidigare statiska 3DGS-objekten har oförändrade källor i patch 163.
+- [Filament](https://google.github.io/filament/Materials.html) gav
+  underlag för olika ytors ljussvar. Brons, väv, fruktskal och keramik
+  har separata material. [Any Water](https://github.com/apekshik/anywater/blob/main/interactions/README.md)
+  granskades för framtida skrovkontakt. Ingen vattenmotor byttes ut.
+  Beräkningen använder WebGL 2 och extra färg- och djupbuffertar på GPU.
+  Den tränar inget neuralt ljusnät och använder ingen DLSS-modul.
+
+### Verifiering på Windows i patch 164
+
+Återskapa med PowerShell-blocket under patch 161 från GG 164. Hoppa
+över de två raderna för basic och använd Qt:s ordinarie renderingsloop
+med `GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'`. Alla 19 riktade tester gick
+igenom på 34,57 s. De omfattar bland annat skymd himmel, djupbuffert,
+växling av ljuspass, terrängförankring och avstånd i en simulerad flock
+med 14 bytesdjur och ett rovdjur under 300 steg. Trängsel vid hinder
+kan fortfarande ge överlappande kroppar.
+
+Två HD-körningar överskred gränsen på 11 s till första strandbild.
+I en separat mätning av förhandsvyn hade de förberedda shaderprogrammen
+andra vertexattribut än objekten som ritades. När attributen matchade
+sjönk antalet WebGL-länkningar från 28 till 19. En separat bildkörning
+missade även sidladdningen. Efter tillägg av feldiagnostik gick den att
+genomföra. Orsaken till det enskilda sidfelet är okänd.
+
+Hela HD-provet passerade på 123,61 s med samma tidsgränser.
+Strandens första bild tog 6,255 s från start av bildarbetaren. Sju
+efterföljande intervall gav 54,32 bilder/s i snitt och 12,39 ms
+GPU-median. Fönstret visade 40,6 bilder/s och 18,33 ms i ett stickprov.
+Paus, återupptagning, gemensam bild, rörelse och scenbyten passerade.
+Efter ändringen av förberedda program kördes också kusttestet separat.
+Vid den sista närbilden av ståndet ändrades bland annat korgar, tyg,
+frukter och brons. De två berörda modell- och ljustesterna passerade
+på nytt, och bildarket renderades om. HD-provet mäter stranden,
+landskapet och elden. Bildfrekvensen i Rom och skogen är inte verifierad
+över tid. Den godkända HD-körningens yttre temporära katalog frigjorde
+247 646 byte. Endast sammanfattningen, testkoden och det slutliga
+bildarket på 708 051 byte sparas som provunderlag.
+
+## Patch 163 · Material, djur och tre objekt med 3DGS, 16 december 2026
+
+### Mål och jämförelse
+
+Målet är att kunna gå nära föremålen och röra sig runt dem med samma
+trovärdighet som i strandfotona. Granskningen gäller renderade vyer i
+motorn, de inskickade fotona av kust, vatten, klippor och växtlighet
+samt bildsökningens motivbeskrivningar och källor för övriga miljöer.
+Bildsökningen gav textbeskrivningar här. Det är en kvalitativ jämförelse.
+Den mäter varken bildfel mot en kalibrerad kamera eller hela planetens kvalitet.
+
+| Motiv och underlag | Vad som syns i GG och vad som återstår |
+| --- | --- |
+| Strandfotona, [rev i Mentawai](https://www.luex.com/surf/places/togat-nusa-retreat.html) | De vita punktraderna över djupt vatten försvann när havsdyningen slutade ge skum över hela djupfältet. På flygbilden syns ännu riktningen på vågorna. Skum, färgbrytning och stranddetalj är approximationer. |
+| [Gråvarg](https://www.the06legacy.com/wolf-stories-926f), [rådjur](https://a-z-animals.com/animals/roe-deer/), [vithövdad havsörn i flykt](https://www.featheredphotography.com/blog/2021/01/22/adult-bald-eagle-in-flight-2/) | Fylligare svans, markerad nos, separata öron och horn, ledade ben, böjd näbb och individuella vingpennor ändrar silhuetten. Övergångar vid bog och höft, klövarnas kontakt och vingarnas veck syns ännu som modellering. |
+| [Skogsbryn](https://www.aquabilbor.ro/citeste/bilbor-abundenta-apelor-minerale-pure), [regnskog](https://www.gov.br/suframa/pt-br/assuntos/invest-pt/zfm/diferencial), [fjord](https://www.piqsels.com/en/public-domain-photo-jnnrj) | Trädkronor syns även ovanför 100 m. I skog, nordisk dal, berg, Amazonas och fjord upprepas trädformer och luckorna mellan krontaken är stora. |
+| [Havsis vid polerna](https://woods.stanford.edu/research/funding-opportunities/big-ideas-oceans/documenting-antarctic-sea-ice-floes), [öken](https://passportranker.org/visa/visa-for-egypt), [oas](https://www.nosybe-travel.pl/wyprawy/afryka/1/wyprawa-algieria-sahara-algieria-objazd-sahara-algieria-ghardaia-oazy) | Vid båda polerna saknas den spruckna havsisen. Pyramidernas sluttningar och oasens palmer syns tydligt medan sandens relief och byggnadernas kanter är enkla. |
+| [Vingård](https://sommy.wine/blog/tuscany-wine-region-guide/), [havre](https://depositphotos.com/tr/photos/yulaf-otu.html), [stäpp](https://pixers.be/fotobehang/steppe-mongolie-33383859) | Vingård, åker och äng har murar, rader eller betesdjur. Stäppen ser gles ut och fältens kanter är för raka. |
+| [Ostias forum](https://ostiaforumproject.com/virtual-3d-reconstruction-of-ancient-architecture-in-the-ostia-forum-project/), [Parthenon](https://www.traveladventures.org/continents/europe/acropolis-athens06.html) | I Rom finns ett stenlagt torg, tempel, bad, bostadshus, pelargångar och en amfiteater med 30 sektioner. Både Rom och Grekland är fria kompositioner. Patina och byggnadsvariation kan förbättras. |
+| [Fiskstim](https://www.businessinsider.com/un-world-oceans-day-award-winning-photos-2021-7) | Den separata undervattensvyn visar tätheten i stimmet. En fryst vy säger inget om hela jakten. |
+| [Snäcka](https://commons.wikimedia.org/wiki/File%3AHaliotis_rufescens_22a.jpg), [krukväxt](https://emedelynas.lt/kambariniai/3357-ficus-lyrata-bambino-fikusas.html), [byst](https://day.kyiv.ua/blog/polityka/uroky-vid-demosfena) | Två kameravinklar per modell visar skilda silhuetter. Pärlemorns vinkelskiftning, skuggor mellan blad och marmor under ändrat ljus återges bara delvis. |
+
+### Metod, källa och licens
+
+[3D Gaussian Splatting](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/)
+beskriver projektion av anisotropa Gaussiska volymer. GG projicerar lokal
+kovarians, djuptestar mot scenen och sorterar de tre statiska modellerna i
+djupintervall när kameran roterar. Färgerna är bakade med en anpassning för
+dygnsljus. Modulen laddas lokalt först nära föremålen. Den innehåller 126 520
+punkter. Högre ordningens riktningsberoende färg ingår inte.
+
+* [Gaussian Splat Objects Dataset](https://github.com/marcelpadilla/splats)
+  av Marcel Padilla. Houseplant (41 991) och Abalone shell (44 508)
+  är fotografiska rekonstruktioner. Demosthenes (40 021) utgår från en
+  [modell av ryanfb via odedstein/meshes](https://github.com/odedstein/meshes/tree/master/objects/demosthenes)
+  som Marcel Padilla omvandlat till Gaussiska punkter. Alla tre används
+  enligt [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+  GG gallrar punkter efter vikt, kvantiserar positioner, rotation och
+  radier, justerar färg och opacitet och placerar modellerna i scenen.
+  Källangivelser finns även i RelationCloudCaptured.js.
+* [RigGS](https://openaccess.thecvf.com/content/CVPR2025/papers/Yao_RigGS_Rigging_of_3D_Gaussians_for_Modeling_Articulated_Objects_in_CVPR_2025_paper.pdf)
+  belyser problemet med att få statiska punkter att följa leder.
+  GG använder en enklare egen metod. Högst fyra djur inom sex meter får ett
+  tunt lager procedurgenererade Gaussiska fibrer på kroppsytan. De rör sig
+  med kroppens deformation och använder djupbufferten. Lagret är osorterat
+  med låg opacitet. Djuren är modellerade och har ingen fotoskannad rigg.
+* Volymtexturen har 64³ texlar i fyra kanaler, 1 MiB på grundnivån.
+  Filtrering över tre axlar ger detaljer på olika djup i mark, trä, sten
+  och päls. Minnessiffran avser själva texturen före mipnivåer.
+
+### Verifiering på Windows i patch 163
+
+Kör PowerShell-blocket under patch 161 med källan för 163. Hoppa över
+de två raderna för basic och kör HD med `QSG_RENDER_LOOP` avstängd som
+åsidosättning och `GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'`. Samma urval tar nu
+med 18 tester. Två föll på saknad ljusfas och ett namnlöst testdjur.
+Båda godkändes efter rättning, liksom de fyra berörda tester som kördes
+efter ändrad shaderstart. Sammanlagt 18 godkända i urvalet efter rättelser.
+
+Två HD-körningar överskred gränsen på 11 sekunder till första strandbild.
+Efter tidigarelagd kompilering av planetens material gick standardprovet
+igenom på 128 sekunder, inklusive paus, återupptagning och vybyten.
+Stranden tog 10,509 s till första bilden och gav 50,13 bilder/s i snitt
+efter start. Fönstret visade 39,5 bilder/s vid avläsningen. Motsvarande
+snitt för landskap och eld var 60,07 och 59,93. Det finns liten marginal
+vid kallstart. Hastighet vid närkontakt med djur och vid samtliga resmål
+är inte uppmätt i en långkörning.
+
+För visuell kontroll, starta `@strand`, besök de 15 platserna i `@biomer`
+och `@stim`, undersök djuren vid `@skog` och gå runt de tre objekten.
+Kontrollen använde `RelationCloudDisplayWorker.js` i Qt WebEngine, 1280 × 720,
+första kustfröet, fryst tid 1,25 s och nedskalade bilder i minnet. Jämför
+även från 76 m över havet vid x = −27, z = 102 med yaw 0,22 och pitch −0,57.
+Den första provvyn utan ett Qt-fönster gav inga bilder. Med QWebEngineView
+fungerade kontrollerna. Inga provbilder eller råa modellarkiv sparades.
+Tillfälliga kataloger för källdata och det godkända HD-provet frigjorde
+tillsammans minst 31,4 MiB. Endast lokala scenmoduler, tester och
+dokumentation behövs för fortsatt användning.
+
+## Patch 162 · Från skärgård till levande planet, 16 december 2026
+
+### Mål och utgångsläge
+
+Målet är att kunna lämna den detaljrika stranden, landa var som helst och
+komma nära växter, djur, vatten och hus med samma känsla av skala. De egna
+skärmbilderna visade en skarp kant vid kontinenten och gles vegetation.
+I koden hade varje kubsida 96 markceller i bredd. Nära mitten motsvarade
+en cell 85,3 meter. En fin sandtextur kan inte ändra den silhuetten.
+GG Research användes för kodöversikten. GG Knowledge gav bakgrund om
+terräng. Sökningen efter stimlogik gav ingen direkt träff där.
+
+**Vad som ändrats.** Kameran styr ett fyrträd på sex kubsidor. Varje
+yta innehåller 16 × 16 celler. Sju förfiningar ger högst cirka 0,67 m
+mellan punkter närmast fotgängaren. Tätare kanter ansluts till grannens
+grövre rutnät. Höjdprovet för gång använder samma diagonal på den finaste
+nivån. Bottenhöjd och havsnivå är separata. På land tar marken emot.
+I vatten går det att dyka med Ctrl och simma upp med Space. Tangenten R tar kameran till scenens startläge.
+
+[Hoppe och Asirvathams terrängrendering](https://hhoppe.com/gpugcm.pdf)
+visar värdet av regelbundna nät och olika upplösning nära och långt bort.
+[Planetary Terrain](https://ralith.com/blog/planetary-terrain/) tar upp
+geometri över kubkanter. GG använder återanvändbara ytor och diskreta
+nivåer. Täthetsbyten kan fortfarande synas vid snabb flygning. Kontrollera
+strandlinje, skuggor och trädbaser genom att passera samma kant i båda
+riktningarna.
+
+### Biomer, odlingslandskap och kust
+
+[Dinerstein med flera](https://anthroecology.org/wp-content/uploads/2020/09/dinerstein_2017.pdf)
+och [UNEP-WCMC:s ekoregioner](https://resources.unep-wcmc.org/products/WCMC_PT023)
+ger en jämförelse med 14 landbiomer och 846 ekoregioner. GG:s 15 resmål
+är miljöprov på en egen planet. Indelningen nedan är en granskningsmall.
+Den beskriver både nuläge och vad som skulle krävas för högre trohet.
+
+| Referensbiom | Stöd i GG 162 | Vad närbilden bör visa vid fortsatt utveckling |
+|---|---|---|
+| Fuktig tropisk och subtropisk lövskog | @amazonas, flod, palmer, lövkronor | Flera kronskikt, rotben, lianer, lövförna och fuktig bark |
+| Torr tropisk och subtropisk lövskog | Fuktstyrd övergång med glesare träd | Årstidsstyrd bladfällning och torra flodbäddar |
+| Tropisk och subtropisk barrskog | Ingen särskild tallskog för varma berg | Tallarter och ljusöppningar som följer höjd och brandhistorik |
+| Tempererad lövskog och blandskog | Lövträd, popplar och bryn | Åldersvariation, fröplantor, död ved, färgskifte |
+| Tempererad barrskog | @skog, barrgrenar och svampgrupper | Grenkransar, ojämn stamtäthet och mossor |
+| Boreal skog | @norden, barrträd och dalgång | Myrkanter, torv och snö som fastnar på grenar |
+| Tropisk gräsmark, savann och buskmark | Torra tuvor och öppna trädgrupper | Betesstråk, separata grässorter och övergång till buskmark |
+| Tempererad gräsmark, savann och buskmark | @stäpp och @äng med flockar | Sammanhängande gräs, vindbyar och nedtrampade stigar |
+| Översvämmad gräsmark och savann | Lågt liggande fuktiga ytor | Periodiska vattenstånd, vass och sediment |
+| Bergsgräsmark och buskmark | @berg och @fjord med sluttningar | Trädgräns, blockfält, rasbranter och låg vindpinad vegetation |
+| Tundra | Kalla, glesa delar av polarregionerna | Dvärgbuskar, lavar och tövatten. Polarisen är en egen yta |
+| Medelhavsskog och buskmark | @grekland, @rom och @vingård | Silvergröna olivblad, torra buskmarker och terrasser |
+| Öken och torr buskmark | @öken och @aggraba, dyner, sand och oas | Skilda vind- och läsidor, sandtransport och lokal växtlighet |
+| Mangrove | Ingen egen mangrovebiom | Stödrötter, tidvattenrännor och grumligt bräckt vatten |
+
+[Deussen med flera](https://algorithmicbotany.org/papers/ecosys.sig98.pdf)
+visar hur växternas omgivning påverkar deras fördelning.
+[Guerrillas system för placering](https://www.guerrilla-games.com/read/gpu-based-procedural-placement-in-horizon-zero-dawn)
+och [NVIDIAs vegetationskapitel](https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-16-vegetation-procedural-animation-and-shading-crysis)
+motiverar återanvänd geometri, avståndsfiltrering och bladens rörelse i
+vinden. GG kombinerar latitud, en fuktighetsindikator, brus på flera skalor,
+höjd och uppmätt lutning. Samma världscell får samma grundplacering.
+Barr och lövsamlingar sitter på vikta ytor med filtrerade utskärningar.
+Ett nästa prov bör mäta skillnaden mellan två bildrutor vid en långsam
+sidoförflyttning genom skogen. Små grenar ska varken blinka eller flytta
+sig med kameran. Trädkonkurrens, årstider och vattenbalans är öppna frågor.
+
+### Bebyggelse och material
+
+[Parish och Müller](https://people.eecs.berkeley.edu/~sequin/CS285/PAPERS/Parish_Muller01.pdf)
+skiljer gatunät och tomter från byggnader. [Müller med flera](https://www.peterwonka.net/Publications/pdfs/2006.SG.Mueller.ProceduralModelingOfBuildings.final.pdf)
+beskriver hur volymer och fasaddetaljer kan följa gemensamma formregler.
+I GG finns små grupper av hus, fria siktlinjer vid monument, pelarrader,
+valv, kupoler, stenmurar, vinrankor och havre. Dessa är stiliserade
+byggnadsstudier. Det saknas ett vägnät som själv följer terräng, kompletta
+städer, historiskt uppmätta byggnader, interiörer och trafiksimulering.
+Närbilder vid en port bör visa fogar runt öppningen, kontakt mot marken
+och konsekvent storlek på trappsteg, karmar och beslag.
+
+[Filaments materialmodell](https://google.github.io/filament/main/filament.html)
+beskriver hur glans, ytans ojämnhet och betraktningsvinkel samverkar.
+De nya objektens shader använder GGX, varierande grovhet, detaljfiltrering,
+genomlysning för löv samt en lokal djupkarta för solskuggan. Det är en
+förenkling med befintliga färger i GG. En referens för fortsatt arbete
+är att jämföra samma våta sten, torra sten, blad och puts i sol, skugga
+och motljus. Det kräver enhetligt ljus i linjär färgrymd och uppmätta
+material för att kunna bedöma absoluta avvikelser.
+
+För gator ger [Chen med flera](https://www2.cs.uh.edu/~chengu/Publications/streetModeling/street_modeling.html)
+ett sätt att styra kvarterens riktning över större ytor. Tre lämpliga
+prov är ett tätt kvarter runt en gård i oasen, en terrasserad hamn med
+trappor i den grekiska miljön och en romersk huvudgata mot ett torg.
+Välj först en gångväg från entré till entré. Granska sedan om takavrinning,
+siktlinjer, dörrhöjder och grundernas anslutning håller längs hela vägen.
+
+[Disneys materialstudie](https://www.disneyanimation.com/publications/physically-based-shading-at-disney/)
+utgår från uppmätt ljusrespons. [Filtrering av små högdagrar](https://www.jcgt.org/published/0010/02/02/)
+och [översikten över temporal kantutjämning](https://research.nvidia.com/labs/rtr/publication/yang2020survey/)
+ger två separata prov för glittret på bladen. Lås vinden och jämför en
+långsam panorering med och utan ytans glans. Finns flimret kvar i silhuetten,
+granska bladmaskernas täckning i mipnivåerna. Syns det bara i högdagrarna,
+granska fördelningen av normaler inom pixeln. Om tidigare bildrutor används
+måste nya bakgrunder bakom ett rörligt blad få färsk färg direkt.
+
+### Djur, flyktvågor och rörelse
+
+[Skaparens inlägg](https://x.com/nachat_dayo/status/2133087638030872587)
+och [akvariets lista](https://cda-social.github.io/aquarium/) identifierar
+[Kuroshio Tank](https://cda-social.github.io/aquarium/kuroshio-tank.html)
+med 20 000 sardiner och jagande tonfiskar. Två korta sekvenser visade
+föränderlig täthet, öppningar och ljusa vågor i stimmets vändningar.
+[Modellgalleriet](https://cda-social.github.io/aquarium/models-gallery.html)
+beskriver nedladdningsbara fiskmodeller. Kontots publika GitHub-lista
+visade två andra projekt. Koden för just Kuroshios stim kunde inte
+verifieras. Djurmodeller och rörelsekod i GG är egen implementation.
+
+[Reynolds](https://www.red3d.com/cwr/boids/) beskriver separation,
+gemensam riktning och sammanhållning. [Three.js eget exempel](https://github.com/mrdoob/three.js/blob/dev/examples/webgl_gpgpu_birds.html)
+visar hur dessa regler och flykt kan användas i en shader.
+[Herbert-Read med flera](https://pmc.ncbi.nlm.nih.gov/articles/PMC4448869/)
+och [studien av flockar av starar](https://link.springer.com/article/10.1007/s00265-018-2609-0)
+motiverar att testa hur en lokal störning sprids genom en tät flock.
+GG:s regler är visuella approximationer. De är inte kalibrerade mot
+artspecifika mätningar.
+
+I @stim har 200 styrpunkter 100 fiskinstanser var. De delar en rumslig
+grannlista med fast tidssteg, 30 Hz. Larm läses från föregående steg.
+Varje instans får egen placering, storlek, stjärtrörelse och ljusrespons.
+Tre tonfiskar väljer mål, följer dem och avbryter jakten. Samma styrning
+används för fåglar, rovfåglar, insekter och flockar på land. Höjd och
+rörelseområde varierar. Utanför lagunen har undervattensvyn mindre stim.
+Djur uppdateras lokalt. En ny arbetstråd kan starta om en flock. Simuleringen
+saknar bestående populationer, fortplantning och näringskedjor. Ben och
+vingar behöver mer anatomisk rörelse och fötterna behöver individuella
+markkontakter i branta sluttningar.
+
+### Vatten, atmosfär och volym
+
+[Transmets beskrivning](https://x.com/transmet64/status/2133266186557133242)
+anger spektrala vågor i flera skalor, dynamisk indelning och ett separat
+lager för lokala händelser. Den publika beskrivningen avser DX12.
+[Tessendorfs havsmodell](https://jtessen.people.clemson.edu/reports/papers_files/waterslides2001.pdf)
+och [GPU Gems om vatten](https://developer.nvidia.com/gpugems/gpugems/part-i-natural-effects/chapter-1-effective-water-simulation-physical-models)
+ger underlag för att skilja stora geometriska vågor från små ytnormaler.
+GG lägger tre riktade vågkomponenter med brantare toppar på befintligt
+flöde i grunt vatten i skärgården. Båt och bojar använder samma koefficienter.
+Lokala svall och skum finns kvar. Utanför skärgården används ett separat
+vågfält i planetens koordinater. Övergången till simning följer den
+genomsnittliga havsnivån. Undervattensvyn har eget ljus och bottennät.
+Det finns ingen kaskad av FFT-lösare, brytande volymvåg eller fullständig
+tvåvägskoppling till varje fisk.
+
+[IUCN:s ekosystemindelning](https://portals.iucn.org/library/efiles/documents/2020-037-En.pdf)
+ger en separat referens för kust, sötvatten och hav. Ett urval för GG är
+klart korallrev, skyddad lagun, grumlig flodmynning, rinnande vattendrag,
+djup fjord, tångskog och öppet hav. I patchen kan man jämföra lagunen
+med fjorden. Övriga vatten behöver egna prov av bottensubstrat, sikt,
+partiklar, växtzoner och djurens skydd. Ett stim som vänder nära en
+revvägg ska lämna utrymme för både vägg och jagande fisk.
+
+[Akkaynak och Treibitz](https://openaccess.thecvf.com/content_cvpr_2018/papers/Akkaynak_A_Revised_Underwater_CVPR_2018_paper.pdf)
+skiljer dämpningen av färg från föremålet från det spridda ljus som når
+kameran genom vattnet. [Spektral rendering under vatten](https://doi.org/10.1111/cgf.15009)
+ger en referens för ljusbrytning, ljusmönster på botten och färgskiftning.
+Ett lämpligt prov är en ljus sten på 1, 5 och 15 meters siktavstånd i samma
+ljus. Variera sedan djupet vid fast avstånd. Genom att skilja djup och
+siktavstånd kan man se om kameran bara får ett enhetligt färgfilter.
+Jämför också utsikten uppåt genom ytan och speglingen vid flack vinkel.
+
+[Hillaire](https://sebh.github.io/publications/egsr2020.pdf) behandlar
+spridning från mark till rymd. [Guerrillas moln](https://www.guerrilla-games.com/read/the-real-time-volumetric-cloudscapes-of-horizon-zero-dawn)
+visar hur begränsad sampling kan ge läsbara volymer. GG har ett
+volymetriskt molnfält, en ny polprojektion och en riktad komponent
+i diset. Ljuset är approximativt. Prova molnskuggan på samma sluttning
+från marken, molnbasen och omloppsbana. Jämför även rätt horisontfärg
+när solen ligger under den lokala horisonten.
+
+### Avvägning för realtid
+
+[3D Gaussian Splatting](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/3d_gaussian_splatting_low.pdf)
+utgår från kalibrerade bilder av samma scen. Referenserna i chatten visar
+olika stränder. De räcker som stöd för färg och form. En bra jämförelse
+skulle använda en separat fotoserie runt samma sten och granska osedda
+vinklar, rörelse, minne och ombelysning. Inga tränade splats, skanningar
+eller neurala uppskalare ingår i denna patch.
+
+[SIGGRAPH 2025](https://advances.realtimerendering.com/s2025/index.html)
+och [SIGGRAPH 2026](https://advances.realtimerendering.com/s2026/index.html)
+ger jämförelsepunkter för kostnadsstyrd belysning, adaptiv geometri
+och volymeffekter. För 60 bilder/s är hela bildbudgeten 16,67 ms.
+Första bilden, förflyttning, stillastående kamera och modellträning
+behöver mätas separat. De mest synliga kvarvarande problemen i GG är
+upprepade objekt, glesa sluttningar, växtsilhuetter på nära håll,
+finmaterial som saknar uppmätt skala och korta hack vid stora scenbyten.
+
+### Verifiering på Windows i patch 162
+
+De 16 riktade testerna passerade på 31,988 s i sista körningen.
+De kontrollerade bland annat omloppsbana, förflyttning över polerna,
+återbesök, stabil mark i öknen, dykning och uppstigning, havsbotten,
+vågor, flockarnas flykt och jakt, spegling och 96 kustlayouter.
+
+Två körningar av HD-provet med modellträning i 1280 × 720 passerade inom
+ordinarie tidsgränser. Den andra gjordes efter den sista ändringen av
+renderingen. Värdena gäller @strand. Förstorad vy är ett stickprov.
+
+| Version | Tid till bild | Medel efter start | Median GPU | Förstorad vy | Paus och fortsätt |
+|---|---:|---:|---:|---:|---|
+| Under utveckling | 7,43 s | 47,78 bilder/s | 12,49 ms | 40 bilder/s | Godkänt |
+| Slutligt prov | 9,40 s | 56,59 bilder/s | 11,15 ms | 44 bilder/s | Godkänt |
+
+Sista provet tog 135,220 s. Strandens medel omfattar sju intervall
+efter det första. @landskap och @eld gav 60,00 respektive 59,51 bilder/s
+efter start. Skillnaden mellan två körningar räcker inte för att avgöra
+hur mycket en enskild ändring sparade. Siffrorna täcker varken planetens
+alla miljöer eller en lång sammanhängande flygning.
+
+I ett separat bildprov i Qt WebEngine granskades de 15 resmålen under
+utvecklingen. Första försöket hittade inte modulerna. Absoluta
+moduladresser med scenens sida som bas löste det. Bildprovet ledde till
+ändrad vy i regnskogen, justerade isformationer, korrigerade skuggor och
+ny projektion vid polerna. Sista granskningen omfattade startvyn,
+@stim, @fjord ovan och 2,13 m under vatten, @sydpolen, @stäpp, @amazonas
+och ytan 1,6 m över stimmet. Nedskalade bilder användes för att granska
+former och synlighet. Det saknas jämförande fotomätning och ett
+fullständigt tidsprov av flimmer och vågövergångar.
+
+Återskapa med PowerShell-blocket under patch 161 nedan i samma källträd
+för 162. Hoppa över raden med `QSG_RENDER_LOOP='basic'` och dess HD-prov.
+Använd Qt:s vanliga renderingsloop med `GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'`.
+I scenchatten visar @biomer resmålen. Byt mellan platserna och kör Ctrl
+ned genom ytan, WASD under vattnet, Space upp och R hem.
+Testkod och denna sammanfattning är kvar. Inga bildserier sparades.
+HD-provens två yttre temporära kataloger frigjorde 470 689 byte totalt.
+Övriga tillfälliga testkatalogers storlek ingår inte i den siffran.
+
+## Patch 161 · Från stranden till rymden, 16 december 2026
+
+Utgångspunkten var de bifogade strandfotona och närbilderna från GG.
+Behåll lagunens färger och vattenspeglingen, låt fasta ytor stå still
+och gör det möjligt att flyga upp genom molnen. GG Research användes för
+att kartlägga renderingskoden. GG Knowledge gav bakgrund om bland annat
+ytreflexer. Följande externa källor styrde konkreta val i försöket.
+
+* [Guerrillas Nubis³](https://www.guerrilla-games.com/read/nubis-cubed)
+  behandlar moln som går att flyga igenom. Här fortsätter strålen genom
+  den befintliga täthetsvolymen längs ett sfäriskt skal på 113–321 m.
+  Stegen ligger tätare nära kameran när den befinner sig i volymen.
+  Vyn och speglingen använder samma väderfält. Formen och skuggan på
+  fjärrhavet använder samma förvrängda koordinater.
+* [Brunetons atmosfär](https://ebruneton.github.io/precomputed_atmospheric_scattering/atmosphere/demo/demo.glsl.html)
+  och [Hillaires arbete om himmel och luft](https://diglib.eg.org/server/api/core/bitstreams/f17c98cb-60c8-4a58-b459-181dd009ef4e/content)
+  gav stöd för att dela upp strålarna efter träff med mark och atmosfär.
+  GG använder en analytisk havsyta och förenklad ljusspridning. Sol,
+  måne och stjärnor har riktningsbaserad belysning och placering.
+  De saknar astronomiska banor.
+* [Filaments materialmodell](https://google.github.io/filament/main/filament.html),
+  [Cornells mätningar av trä](https://www.cs.cornell.edu/~srm/publications/SG05-wood.html)
+  och [fjädrars ljusrespons](https://doi.org/10.1111/cgf.15235) motiverade
+  att skilja glansriktning, pigment och ytstruktur åt. Träfibrer och
+  fjäderstrån får riktat ljus. Normalvariation över en bildpunkt breddar
+  högdagrar. Smala mönster tonas ned när de blir för täta.
+* [Mip-Splatting](https://arxiv.org/abs/2311.16493) beskriver hur
+  samplingsskalan påverkar detaljer i en Gaussisk representation.
+  Referensfotona visar olika platser och föremål. De ger ingen gemensam
+  kalibrerad serie för 3D-rekonstruktion. GG behåller sina procedurbyggda
+  blad, volymer och ytor för belysning, djup och animation. Ingen tränad
+  3DGS-modell, LiDAR-mätning eller DLSS ingår.
+
+Planetens radie är 4 096 m för att resan ska fungera i scenens skala.
+Kamerans lokala axlar följer storcirklar. Samma trianglar bestämmer
+markhöjd och synlig terräng på kontinenterna. Shift fyrdubblar farten.
+Höjdtillägget börjar 6 m över havet och accelerationen upphör vid drygt
+fyra planetradier. Avståndet har inget inställt stopp. Detaljerad
+vågmodell, byggnader och djur hör fortfarande till skärgården. Övriga
+områden har enklare hav, mark, stenar och växter. Flygning är fri
+kameraförflyttning utan gravitationssimulering.
+
+Vid bildkontroll av 1280 × 720 i separat Qt WebEngine syntes två
+fyrkantiga havsgränser på 460 m höjd. En mjukare bottenprofil och
+djupstyrd övergång tog bort dem. En molnmask över en närliggande
+bergssluttning korrigerades med hänsyn till siktsträckan. På båten
+ersattes upprepade triangulära texturkoordinater med en sammanhängande
+yta. Granskningen är kvalitativ. Fortfarande syns begränsad upplösning
+i molnen, glesare vegetation långt från stranden och förenklad geometri.
+För visuell jämförelse används startvyn, lodrätt ned över lagunen på
+460 och 7 050 m, och en molnvy vid x 145, z 143, höjd 188 m, yaw 0,2,
+pitch −0,18. Återbesökstestet använder samma kontinent som bildprovet
+efter 600 m västerut och 3 100 m norrut i ett enda storcirkelsteg.
+
+### Verifiering på Windows i patch 161
+
+De 15 valda testerna passerade. De omfattar bland annat ett helt varv
+på fyra höjder, passerade poler, styrning, höjdberoende fart, återbesök
+med identiska objektplaceringar, kustmodell, vågor och överföring till
+96 kustlayouter. Två tidiga körningar av HD-provet utan inställning av
+Qt:s renderingsloop eller den inbyggda beräkningsmotorn nådde gränsen
+180 s. Kortare diagnostik lokaliserade stoppet till Qt-uppstarten före
+scenprovet. Första diagnostikens utskriftsfilter hanterade inte byteföljder.
+I läget `basic` passerade hela HD-provet med ordinarie tidsgränser, även
+efter tillägget av tangentprovet Shift + Space. Förhandsvyn gav då
+57,29 bilder/s i snitt efter start och GPU-median 10,88 ms. Ett stickprov
+i fönstret visade 50,0 bilder/s. Samtidigt kördes de riktade testerna.
+Provet mäter korta intervall vid 1280 × 720. Det fastställer inte
+bildfrekvensen i en längre flygning eller i användarens huvudprocess.
+
+Med den inbyggda motorn och Qt:s förvalda renderingsloop passerade
+HD-provet med ordinarie gränser. Första bilden från visningsarbetaren
+tog 7,80 s. Förhandsvyn gav 57,86 bilder/s i snitt efter start och
+10,73 ms i GPU-median. Fönstret visade 43,0 bilder/s och 17,31 ms vid
+ett stickprov. Tio träningsförsök registrerades. Kamerastyrning inklusive
+Shift, gemensam bild, paus, återupptagning och scenbyten passerade.
+Bildprovens tillfälliga filer och de tre godkända HD-provens yttre
+testkataloger frigjorde sammanlagt cirka 31,2 MiB. Bara denna sammanfattning
+och provkoden bevarades som underlag för ny körning.
+
+Återskapa i en separat PowerShell från projektroten. Använd samma
+Python som för föregående patch. Sista gruppen använder den lokala
+beräkningsmotorn och Qt:s förvalda renderingsloop.
+
+```powershell
+$py='.\.venv-windows\Scripts\python.exe'
+$env:GG_TEST_AQUARIUS='1'
+$env:GG_TEST_AQUARIUS_HD='1'
+@'
+import re, unittest
+from tests.test_game_engine_cloud_causal_language import RelationCloudCausalLanguageTests as C
+selected = [C(k) for k in sorted(vars(C)) if re.match(r'^test_(?:island_|planet_|gg_field_camera|self_adapting_coast|coast_transfer|world_parallel)', k)]
+result = unittest.TextTestRunner().run(unittest.TestSuite(selected))
+raise SystemExit(not result.wasSuccessful())
+'@ | & $py -B -X utf8 -
+$env:QSG_RENDER_LOOP='basic'
+& $py -B -X utf8 -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
+$env:QSG_RENDER_LOOP=$null
+$env:GG_GEOMETRIC_FRAME_NATIVE_CAUSAL='1'
+& $py -B -X utf8 -m unittest tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
+& $py -B -X utf8 -m unittest tests.test_app_patch
+& $py -B -X utf8 packaging/catalog.py verify
+```
+
 ## Patch 160 · Molnvolym och vegetation i @strand, 16 december 2026
 
 Molnen låg i ett spegelvänt panoramafält. Den markerade symmetrin försvann
@@ -13245,7 +13743,7 @@ Automatic approval review then rejected both verified recursive cleanup and
 the fixed ten-file nonrecursive cleanup before either launched; the entire
 stated reason was `blocked by policy`. No alternative tool was used to bypass
 that rejection. Read-only inspection confirmed ten files/1,342,647B in
-Local scratch directory with old/new copies of doom.bin,
+C:\Users\johan\AppData\Local\Temp\gg-test-1ah2x6kt: old/new copies of doom.bin,
 doom.json,geometry_cpu.c,geometry_cpu.json,geometry_cpu.wasm. Those owned test
 artifacts were within the16MiB bound; no SDK or holder process remained.
 After the user's explicit cleanup clarification, a combined forced command

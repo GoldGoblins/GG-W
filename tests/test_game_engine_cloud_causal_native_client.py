@@ -572,7 +572,7 @@ try{
         self.run_js(r"""
 const base=C.createModel(S.captureScene(G.createGeometry(M.createModel({clouds:9,pointsPerCloud:128,
  layout:'central',distribution:'volume'}),{normalize:true}),.2),['\ufffd','a','b'],{hidden:5,seed:42}),
- large={width:32,layers:5,heads:4,ffn:128,context:32,factorRank:16},
+ large={width:32,layers:5,heads:4,ffn:160,context:32,factorRank:16},
  model=(await C.enableCausalLanguageAsync(base,{...large,seed:42})).model,
  examples=[...O.CAUSAL_KNOWLEDGE_DOMAINS,'replay'].map(group=>({group,input:'a',target:'b'.repeat(31)})),
  request={examples,validationExamples:structuredClone(rows)},
@@ -700,6 +700,48 @@ class RelationCloudCausalNativeCapacityTests(unittest.TestCase):
     tearDownClass=classmethod(native_fixture.RelationCloudCausalNativeTests.tearDownClass.__func__)
     run_js=native_fixture.RelationCloudCausalNativeTests.run_js
 
+    def test_projected_and_tiled_fifth_layer_match_core_in_seven_domains(self):
+        self.run_js(r"""
+const {nativeBatchCapacity,supportsNativeCausalRequest}=await import('./qml/components/engine/RelationCloudNativeClient.js'),
+ config={width:16,layers:5,heads:2,ffn:197,context:32,factorRank:16},
+ source=await nativeSource({...config,layers:4}),original=structuredClone(source),
+ groups=['language','arithmetic','logic','geometry','science','state','replay'],
+ examples=Array.from({length:32},(_,i)=>({group:groups[i%7],input:'a',target:'b'})),
+ validationExamples=groups.map(group=>({group,input:'b',target:'a'})),request={examples,validationExamples},
+ growth={kind:'layer',add:1,seed:7},growthBase={ffn:197,layers:4},
+ options={gradientMask:'norm-growth',gradientStrategy:'domain-minnorm',learningRate:.1,budgetMs:15000},
+ full={...options,gradientMask:'all'},
+ capacity=mask=>nativeBatchCapacity(config,examples,validationExamples,options.gradientStrategy,mask),
+ mask=L.batchParameterMask(config,{gradientMask:'norm-growth',growthBase}),
+ bound=capacity(mask),unmasked=capacity(null);
+assert.equal(mask.length,65664);
+assert.equal(16*mask.length-unmasked.arenaWords,2048,'The old full span overflowed by 8 KiB');
+assert.equal(unmasked.domainWords,14*mask.length);
+assert.equal(unmasked.rowWords,2*8192);
+assert.equal(unmasked.supported,true);
+assert.equal(bound.domainWords,14*mask.reduce((sum,v)=>sum+v,0));
+assert.equal(bound.supported,true);
+assert.throws(()=>capacity(mask.subarray(1)),/GRADIENT_MASK_INVALID/);
+assert.throws(()=>capacity(mask.slice().fill(2,0,1)),/GRADIENT_MASK_INVALID/);
+const grown=await C.growCausalLanguageAsync(source,growth);
+for(const params of [options,{...full,trialSteps:4}]){
+ assert.equal(supportsNativeCausalRequest('causal-grow-train',source,{...params,growth},request),true);
+ const expected=await C.trainCausalKnowledgeAsync(grown.model,examples,{...params,validationExamples,
+  ...(params.gradientMask==='norm-growth'?{growthBase}:{})});
+ for(const directMath of [false,true]){
+  const session=createNativeSession(NATIVE_BINARY,source,{directMath});
+  try{
+   const actual=await session.run('causal-grow-train',request,{...params,growth});
+   sameNativeResult(actual,expected);
+   assert.equal(actual.native.trainedRows,32*(params.trialSteps??1));assert.equal(actual.native.heldoutRows,7);
+   assert.ok(actual.native.coordinateUsedPeakBytes<=4*1024*1024);
+   assert.deepEqual(session.snapshot(),original);assert.deepEqual(source,original);
+  }finally{session.close();}
+ }
+}
+native.close();assert.equal(native.retainedBytes(),0);
+""",timeout=90)
+
     def test_client_bounds_match_c_at_full_context_and_unchanged_capacity_limits(self):
         self.run_js(r"""
 const {nativeBatchCapacity,NATIVE_CAUSAL_LIMITS}=await import('./qml/components/engine/RelationCloudNativeClient.js'),
@@ -715,17 +757,20 @@ for(const config of [{width:16,layers:4,heads:2,ffn:166,context:32,factorRank:16
  for(const [T,A]of [[1,1],[32,1],[32,32]])for(const gradientStrategy of ['mean','domain-minnorm'])for(const count of [1,6,7]){
   const examples=groups.slice(0,count).map(group=>({group,input:'a'.repeat(T-A),target:'b'.repeat(A)})),
    bound=nativeBatchCapacity(config,examples,[],gradientStrategy),
-   train=native.boundProbe(Int32Array.of(T,config.width,config.ffn,config.heads,config.layers,N,N,A,0))[0],
+   domain=2*N*(gradientStrategy==='mean'?1:count),spanK=domain+2*N>1048576?Math.min(8192,N):N,
+   train=native.boundProbe(Int32Array.of(T,config.width,config.ffn,config.heads,config.layers,N,spanK,A,0))[0],
    score=native.boundProbe(Int32Array.of(T,config.width,config.ffn,config.heads,config.layers,N,N,A,1))[0],
-   balance=2*Math.max(count*count,count,N),domain=2*N*(gradientStrategy==='mean'?1:count);
+   balance=2*Math.max(count*count,count,spanK);
   assert.equal(bound.rowWords,Math.max(train,score));assert.equal(bound.domainWords,domain);
   assert.equal(bound.workspaceWords,Math.max(train,score,balance));
   assert.equal(bound.requiredWords,domain+Math.max(train,score,balance));
   assert.equal(bound.supported,bound.requiredWords<=1048576);assert.ok(Object.isFrozen(bound));
  }
 }
-const large={width:32,layers:5,heads:4,ffn:128,context:32,factorRank:16},
+// At FFN 128 the full gradient now fits in tiles. At 160 even the domain means overflow.
+const large={width:32,layers:5,heads:4,ffn:160,context:32,factorRank:16},
  rows=groups.map(group=>({group,input:'a',target:'b'.repeat(31)}));
+assert.equal(nativeBatchCapacity({...large,ffn:128},rows,[],'domain-minnorm').supported,true);
 assert.equal(nativeBatchCapacity(large,rows,[],'domain-minnorm').supported,false);
 assert.equal(nativeBatchCapacity(large,rows.slice(0,6),[],'domain-minnorm').supported,true);
 native.close();assert.equal(native.retainedBytes(),0);

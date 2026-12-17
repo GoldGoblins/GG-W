@@ -592,6 +592,1421 @@ for(let i=0;i<120;i++)bake(renderer);
 assert.equal(seen.length,4);
 """)
 
+    def test_planet_fleets_relics_and_voluntary_affiliations(self):
+        self.run_js(r"""
+const {chronicle}=await import('./qml/components/engine/RelationCloudCities.js');
+const {visit,localSite,remoteGround,siteOffset}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const {nearby}=await import('./qml/components/engine/RelationCloudEncounters.js');
+const {harbours,fleets,harbour}=await import('./qml/components/engine/RelationCloudFleet.js');
+const {legends,relic}=await import('./qml/components/engine/RelationCloudLegends.js');
+const {model}=await import('./qml/components/engine/RelationCloudBiomeModels.js');
+const {propose}=await import('./qml/components/engine/RelationCloudGuilds.js');
+const {includeAquariusExample}=await import('./qml/components/engine/RelationCloudOmni.js');
+const socialModel=await import('./qml/components/engine/RelationCloudCausalLanguage.js');
+function interact(key){
+    const v=visit(key);assert.ok(v,key);
+    v.y=v.lift+remoteGround(v.frame[1]);
+    const e=nearby(v,0,1.25,null);
+    assert.ok(e,key);return e;
+}
+const targets=harbours.concat(legends);
+for(const q of targets){
+    assert.equal(interact(q.key).id,q.id??q.key,q.key);
+    if(q.model)assert.equal(localSite(visit(q.key).frame[1]).name,q.site);
+}
+assert.equal(interact('jollyroger').id,harbour('pirater').id);
+for(const kind of [...fleets.map(f=>'ship-'+f.id),'ship-chest','ship-treasure','kit-blackbeard','kit-tricorn','kit-kerchief',
+        ...legends.map(e=>'legend-'+e.model)]){
+    const mesh=model(kind);assert.ok(mesh.index.count>60,kind);
+    for(const a of Object.values(mesh.attributes))assert.ok(a.array.every(Number.isFinite),kind);
+    mesh.dispose();
+}
+const goal=relic('tidvatten'),to=siteOffset(goal.owner,goal.x,goal.z);
+for(const key of ['janus','isis','athena','melqart']){
+    const r=relic(key),e=r.owner.east.reduce((s,n,i)=>s+n*to[i],0),b=r.owner.south.reduce((s,n,i)=>s+n*to[i],0);
+    assert.ok(Math.cos(Math.atan2(e,b)-r.angle)>.999999,key);
+}
+const story=chronicle(),crew=story.fleet,t=story.tales;
+for(const key of ['skattkammarön','pirater','pirater','tempelriddare','skattkammarön'])crew.meet(interact(key).id);
+assert.equal(crew.items().length,2);assert.ok(!crew.opened());
+crew.meet(interact('morgan').id);crew.meet(interact('skattkammarön').id);crew.meet(interact('skattkammarön').id);
+assert.ok(crew.opened());assert.equal(crew.items().length,4);
+t.hear('tidvatten');assert.deepEqual(t.items(),[]);
+for(const r of legends)t.hear(r.key);
+assert.equal(t.items().length,3);assert.equal(story.items().length,7);
+assert.equal(story.next(),'nürnberg');
+const s=story.society;
+assert.ok(s.info().list.every(r=>!r.score&&!r.member));
+assert.equal(s.action('take',100),false);
+const stale=s.offer();
+assert.ok(s.action('take',0));assert.equal(s.action('take',1),false);
+assert.ok(!s.action('share',0));assert.ok(!s.action('back',0));
+s.visit('england');assert.equal(s.target(),'morgan');
+s.visit('morgan');s.visit('england');
+assert.ok(!s.action('share',0));assert.ok(s.action('rival',0));assert.ok(!s.action('rival',0));
+assert.equal(s.info().list[0].score,-1);assert.equal(s.info().list[1].score,2);
+assert.match(s.visit('morgan'),/Vi minns/);
+assert.ok(!s.advise(stale,new Float32Array(258)));
+const offer=s.offer(),config=socialModel.config({context:32}),weights=socialModel.initialize(config);
+const scores=await propose(offer,{config,weights});
+assert.ok(scores&&scores.length===258);
+assert.ok(s.advise(offer,scores));assert.ok(offer.eligible.includes(s.info().suggestion));
+assert.equal(await propose(offer,{config,weights},()=>true),null);
+const sample={tour:0,text:s.lesson(),guild:true},batch={train:[]};
+assert.ok(includeAquariusExample(batch,32,sample));
+assert.equal(batch.train[0].input,stale.input);
+assert.ok(!includeAquariusExample({train:[]},32,{...sample,text:'lag 6361=9'}));
+assert.ok(!s.lesson());
+for(let i=0;i<6;i++)assert.ok(s.action('join',i));
+assert.ok(s.info().list.every(r=>r.member));
+for(let i=0;i<6;i++){
+    while(s.info().list[i].job){
+        assert.ok(s.action('take',i));
+        for(let j=0;j<2;j++){
+            const key=s.target(),e=interact(key);
+            assert.equal(e.clue??(e.kind==='fleet'?harbours[e.id].key:e.id),key);
+            assert.ok(s.visit(key));
+        }
+        assert.ok(s.action('share',i));
+    }
+}
+assert.equal(s.offer(),null);assert.equal(s.journal().length,12);
+const reputation=s.info().list.map(r=>r.score);
+for(let i=0;i<6;i++)assert.ok(s.action('leave',i));
+assert.deepEqual(s.info().list.map(r=>r.score),reputation);
+assert.ok(s.info().list.every(r=>!r.member));
+assert.deepEqual(chronicle().items(),[]);
+""")
+
+    def test_planet_profiled_animals_and_landmarks(self):
+        self.run_js(r"""
+const {model}=await import('./qml/components/engine/RelationCloudBiomeModels.js');
+const {profileKinds}=await import('./qml/components/engine/RelationCloudWildlife.js');
+for(const kind of [...profileKinds,'cathedral','woodcut','starslab','portal','bough','visitor','racer','citizen','merlin','broom','cow']){
+    const m=model(kind);
+    assert.ok(m.index.count>60,kind);
+    for(const a of Object.values(m.attributes))assert.ok(a.array.every(Number.isFinite),kind);
+    if(profileKinds.includes(kind))assert.ok(m.attributes.uv.array.some(x=>x<0),kind);
+    m.dispose();
+}
+""")
+
+    def test_planet_neighbours_equipment_and_local_chart(self):
+        self.run_js(r"""
+const {townsfolk,neighbourhood,tale,chronicle,costumes}=await import('./qml/components/engine/RelationCloudCities.js');
+const {visit,settlements}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const {model}=await import('./qml/components/engine/RelationCloudBiomeModels.js');
+const {equipment}=await import('./qml/components/engine/RelationCloudEquipment.js');
+const {instruments}=await import('./qml/components/engine/RelationCloudAdventure.js');
+assert.equal(new Set(costumes).size,24);assert.equal(equipment.length,24);
+for(const [i,row] of equipment.entries()){
+    const [x,y,a,b]=row.slice(5);
+    assert.ok(x-a>=0&&x+a<=512&&y-b>=0&&y+b<=512);
+    for(const kind of ['shield','craft','weapon']){
+        const m=model('kit-'+kind+'-'+i);
+        assert.ok(m.index.count>0);
+        for(const [key,v] of Object.entries(m.attributes)){
+            assert.ok(v.array.every(Number.isFinite),[i,kind,key].join(' '));
+        }
+        m.dispose();
+    }
+}
+for(const s of settlements){
+    const crowd=[];
+    neighbourhood(s,0,15,12,null,p=>crowd.push(p));
+    assert.ok(crowd.length>=15&&crowd.length<48);
+    assert.equal(new Set(crowd.map(p=>p.id)).size,crowd.length);
+    assert.ok(new Set(crowd.map(p=>p.dye)).size>=4);
+    for(const p of crowd){
+        assert.equal(p.dye,townsfolk(p.id,312,s).dye);
+        assert.equal(p.outfit%24,costumes.indexOf(s.name));
+        assert.deepEqual(townsfolk(p.id,12,s),p);
+    }
+    const p=townsfolk(1,8,s);
+    const talk=tale(s,p.x+.23,p.z,8);
+    assert.equal(talk.id,1);
+    const pause=townsfolk(1,11,s,talk);
+    assert.equal(pause.speed,0);assert.equal(pause.z,p.z);
+    assert.equal(pause.yaw,0);
+    assert.deepEqual(townsfolk(1,26,s,talk),townsfolk(1,26,s));
+    assert.deepEqual(townsfolk(1,6,s,talk),townsfolk(1,6,s));
+    const village=[];
+    neighbourhood(s,491,260,11,null,q=>village.push(q));
+    assert.ok(village.length>0&&village.every(q=>q.id>=100));
+}
+const site=settlements[0],story=chronicle();
+const speak=id=>{
+    const p=townsfolk(id,8,site);
+    const e=tale(site,p.x,p.z,8);
+    assert.equal(e.id,id);
+    return story.meet(e);
+};
+assert.match(speak(5),/smeden/);
+assert.match(speak(4),/vakt/);
+assert.match(speak(1),/brickan/);
+assert.match(speak(1),/Fri passage/);
+assert.equal(story.items().length,1);
+assert.match(story.journal(),/Nattpasset/);
+const v={...visit('nürnberg'),yaw:0,actor:{}},packets=[];
+await new Promise(ok=>{
+    const hud=instruments(raw=>{
+        const packet=JSON.parse(raw);
+        packets.push(packet);
+        if(packet.world)ok();
+    },()=>v,()=>({island:true,ground:new Float32Array(20)}),story);
+    hud.action('panel','m');
+});
+assert.equal(packets[0].pixels.length,63*63);
+const dial=[];
+instruments(raw=>dial.push(JSON.parse(raw)),()=>({...visit('torget'),yaw:0,actor:{}}),
+    ()=>({island:true,ground:new Float32Array(20)}),story).paint(true);
+assert.equal(dial[0].area,'Forum');
+assert.ok(dial[0].pixels.includes('8')&&dial[0].pixels.includes('3'));
+assert.ok(packets[0].pixels.includes('8'));
+assert.equal(packets[1].gear.length,24);
+assert.equal(packets[2].world.length,480*240);
+assert.ok(packets[1].destinations.some(o=>o.id==='sommaräng'));
+const shelf=[];
+instruments(raw=>shelf.push(JSON.parse(raw)),()=>v,()=>({island:true,ground:new Float32Array(20)}),story).action('panel','l');
+const guide=shelf.at(-1),labels=new Set();
+assert.ok(JSON.stringify(guide).length<65536);
+assert.equal(guide.fieldGuide.length,10);
+for(const [title,rows] of guide.fieldGuide){
+    assert.equal(rows.length,12,title);
+    for(const [name,id,note] of rows){
+        assert.ok(note&&visit(id)&&guide.destinations.some(d=>d.id===id),name);
+        labels.add(name);
+    }
+}
+assert.equal(labels.size,120);
+""")
+
+    def test_planet_walk_ride_and_thirteenth_bell(self):
+        self.run_js(r"""
+const {openAquarius}=await import('./qml/components/engine/RelationCloudAquarius.js');
+const {sceneNavigation}=await import('./qml/components/engine/RelationCloudSceneCamera.js');
+const {visit,localSite,remoteGround,settlements}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const {nearby}=await import('./qml/components/engine/RelationCloudEncounters.js');
+const {chronicle,cityBlocks}=await import('./qml/components/engine/RelationCloudCities.js');
+const {bodies,au,ly,relative,starFor}=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {camera}=await (await openAquarius()).resolve('@strand',items=>items[0]);
+globalThis.window={addEventListener(){}};
+let now=5000,frame;
+Object.defineProperty(performance,'now',{value:()=>now});
+globalThis.requestAnimationFrame=f=>{frame=f;return 1;};
+globalThis.cancelAnimationFrame=()=>{frame=null;};
+const nav=sceneNavigation({addEventListener(){}},()=>null,()=>{});
+nav.set(camera);
+const key=(name,v=1)=>nav.input('key',v,0,name);
+const tap=name=>{key(name);key(name,0);};
+function run(n){for(let i=0;i<n;i++){now+=40;const f=frame;frame=null;f?.(now);}}
+// Same start, two inputs. The boat does not start on its own.
+function take(board){
+    assert.ok(nav.visit('båt'));
+    const {x,z}=nav.view;
+    if(board)tap('e');
+    key('w');run(26);key('w',0);run(10);
+    return [x,z,nav.view.actor.ride,nav.view.x,nav.view.z];
+}
+const first=take(true),second=take(false);
+assert.deepEqual(first.slice(0,2),second.slice(0,2));
+assert.equal(first[2],'boat');assert.equal(second[2],undefined);
+assert.notDeepEqual(first.slice(-2),second.slice(-2));
+assert.deepEqual(take(true),first);
+assert.ok(nav.visit('barnen'));
+const lights=nearby(nav.view,camera.ground[17],12);
+assert.equal(lights.kind,'lanterns');
+const {lanterns}=await import('./qml/components/engine/RelationCloudEncounters.js');
+assert.deepEqual(lanterns(12,lights),lanterns(11,lights));
+assert.ok(lanterns(17,lights).walking);
+assert.ok(nav.visit('grottan'));
+const {localXZ}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const [gx,gz]=localXZ(localSite(nav.view.frame[1]),nav.view.frame[1]),end=lanterns(31,lights);
+assert.ok(!end.walking&&Math.hypot(gx-end.x,gz-end.z)<1.5);
+const branch=chronicle();branch.followLights();branch.inspect('grottan');
+assert.match(branch.journal(),/handavtryck/);assert.match(branch.journal(),/1\/5/);
+assert.ok(nav.visit('torget'));tap('g');
+assert.equal(nav.view.actor.merlin,true);
+const base=nav.view.y;
+for(const [name,value] of [['shield',true],['outfit',69],['tool',7],['tint',6]]){
+    nav.input('gear',Number(value),0,name);assert.equal(nav.view.actor[name],value);
+}
+assert.equal(nav.view.actor.merlin,false);nav.input('gear',1,0,'merlin');
+tap('space');run(10);assert.ok(nav.view.y>base+1);run(25);
+assert.equal(nav.view.actor.jumps,0);assert.ok(Math.abs(nav.view.y-base)<1e-4);
+tap('space');run(7);key('space');run(18);assert.equal(nav.view.actor.jumps,2);
+run(9);key('space',0);assert.equal(nav.view.actor.flight,true);assert.ok(nav.view.actor.merlin);
+tap('space');run(3);tap('space');run(70);assert.equal(nav.view.actor.flight,false);assert.equal(nav.view.actor.jumps,0);
+for(const [place,toggle,ride] of [['passet','p','racer'],['båt','e','boat']]){
+    assert.ok(nav.visit(place));tap(toggle);assert.equal(nav.view.actor.ride,ride);
+    const {x,z}=nav.view;key('w');run(26);key('w',0);run(50);
+    assert.ok(Math.hypot(nav.view.x-x,nav.view.z-z)>.65,ride+' moved');
+    tap(toggle);assert.equal(nav.view.actor.ride,null);
+}
+// Leave the old 68 m patch from the actual berth, then keep sailing.
+assert.ok(nav.visit('båt'));tap('e');key('w');run(900);key('w',0);
+assert.ok(Math.hypot(nav.view.x,nav.view.z)>155&&nav.view.actor.velocity>4);
+key('shift');key('w');run(15000);key('w',0);key('shift',0);
+assert.ok(Math.hypot(nav.view.x,nav.view.z)>5300&&nav.view.actor.velocity>8);
+assert.equal(nav.view.actor.ride,'boat');
+assert.ok(nav.visit('sommaräng'));tap('p');key('space');key('w');
+run(60);const cruise=nav.view.actor.velocity;
+assert.ok(cruise>40&&cruise<59);
+key('d');key('shift');run(24);
+assert.ok(nav.view.actor.velocity>cruise+30&&nav.view.actor.boost);
+assert.ok(nav.view.yaw>0&&nav.view.actor.bank>0&&nav.view.actor.trim>0);
+for(const k of ['shift','space','d','w'])key(k,0);
+for(const body of ['solen','månen','jorden']){
+    assert.ok(nav.visit(body));tap('g');assert.ok(nav.view.space&&nav.view.actor?.flight,body);
+    const pilot=nav.view.actor,d=pilot.distance;
+    nav.input('steer',1);nav.input('look',83,-17);nav.input('steer',0);
+    assert.equal(pilot.yaw,nav.view.yaw);assert.equal(pilot.trim,nav.view.pitch);
+    const bearing=pilot.yaw;
+    nav.input('steer',-1);nav.input('look',-60,5);
+    assert.notEqual(nav.view.yaw,bearing);assert.equal(pilot.yaw,bearing);
+    nav.input('wheel',0,1);assert.ok(pilot.distance<d);nav.input('steer',0);
+    key('d');run(2);key('d',0);
+    assert.ok(Math.abs(pilot.yaw-nav.view.yaw-Math.PI/2)<1e-6);
+    key('space');run(2);key('space',0);assert.ok(pilot.trim>1.5);
+    tap('f');assert.equal(pilot.yaw,0);assert.equal(pilot.trim,0);
+}
+const {townPlan,planAt}=await import('./qml/components/engine/RelationCloudCities.js');
+for(const s of settlements){
+    assert.equal(localSite(visit(s.name).frame[1]),s);
+    const plan=townPlan(s.city);
+    assert.ok(s.name==='nördlingen'||plan.stops.length>=3);
+    for(const [x,z] of plan.stops)assert.ok(planAt(plan,x,z)>150);
+    assert.equal(planAt(plan,3200,0),0);
+    assert.ok(Math.abs(remoteGround(s.up)-11)<.01);
+    let houses=0;
+    cityBlocks(s,0,0,k=>{if(k.startsWith('distant-'))houses++;});
+    assert.ok(houses>700,s.name);
+}
+const journal=chronicle(),read=place=>{
+    assert.ok(nav.visit(place),place);
+    const clue=nearby(nav.view,camera.ground[17],5.95)?.clue;
+    assert.equal(clue,place);
+    return journal.inspect(clue);
+};
+read('grottan');read('nürnberg');read('kyrkan');read('kyrkan');
+assert.match(journal.journal(),/3\/5/);
+assert.ok(nav.visit('porten'));tap('e');assert.ok(nav.view.inside);
+read('agartha');
+// Walk 13.63 m back from the weavers to the exit ring.
+key('s');run(145);key('s',0);tap('e');
+assert.ok(!nav.view.inside,'leave the shell');
+assert.ok(nav.visit('zeta'));
+const star=bodies[nav.view.space.anchor];assert.equal(star.name,'zeta2');
+assert.ok(Math.abs(Math.hypot(...star.p)/ly-39)<1);
+const z1=bodies.find(o=>o.name==='zeta1'),sol=bodies[1];
+const binary=Math.hypot(...relative(z1,{anchor:nav.view.space.anchor,delta:[0,0,0]}))/au;
+const range=o=>Math.hypot(...o.p.map((x,i)=>x-sol.p[i]));
+// The old 12 pc shell captured only the projected separation. Keep that
+// check and check both distinct radii in the HYG snapshot as well.
+const depth=(range(star)-range(z1))/au;
+const projected=Math.sqrt(binary**2-depth**2);
+assert.ok(projected>3600&&projected<3900);
+assert.ok(binary>6200&&binary<6350);
+assert.ok(nav.visit('nara'));assert.equal(starFor(bodies[nav.view.space.anchor]),star);
+tap('e');assert.equal(nav.view.nara,true);
+read('lyshamn');assert.match(read('kyrkan'),/Else/);
+assert.match(journal.journal(),/tryckarens ställe/);
+assert.doesNotMatch(chronicle().journal(),/tryckarens ställe/);
+for(const key of ['passet','stup','glaciär','krater','vulkan','djungel','öar','ravin','savann'])
+    assert.ok(Number.isFinite(remoteGround(visit(key).frame[1])));
+""")
+
+    def test_planet_motion_fits_only_measured_transitions_and_drives_hunters(self):
+        self.run_js(r"""
+const {motionLearner,motionSampler,tracks}=await import('./qml/components/engine/RelationCloudMotion.js');
+const O=await import('./qml/components/engine/RelationCloudOmni.js');
+const {flock}=await import('./qml/components/engine/RelationCloudFlock.js');
+const sampler=motionSampler(),learner=motionLearner();
+// Two independent decelerations with twelve predictions each. After
+// one long decay the samples below the motion floor must not count.
+for(let j=0;j<26;j++)sampler.observe(0,j*.2,1-Math.pow(.5,j),2,3);
+assert.equal(sampler.flush()[11],6);
+sampler.reset();
+for(let s=0;s<2;s++)for(let j=0;j<14;j++)for(let i=0;i<tracks.length;i++)
+    sampler.observe(i,s*3+j*.2,1-Math.pow(.5,j),2,3,s);
+const evidence=sampler.flush();
+assert.equal(sampler.flush(),undefined);
+const reversed=evidence.slice();
+reversed[6]=1000;
+assert.ok(!learner.learn(reversed));
+assert.equal(learner.stats.intervals,0);
+const opposed=evidence.slice();
+opposed.set([8,2,0,2,8],6);
+assert.ok(learner.learn(opposed));
+assert.equal(learner.memory[0],2); // control disagrees
+assert.equal(learner.memory[1],1);
+assert.ok(learner.learn(evidence));
+assert.ok(learner.memory.every(n=>n===1));
+const memory=learner.memory,session=O.withMotion(O.initSession(),memory);
+const copy=O.cloneSession(session);
+assert.notEqual(copy.motion,memory);
+assert.deepEqual(JSON.parse(O.serializeSession(copy)),session);
+for(const bad of [memory.slice(1),[true,...memory.slice(1)],memory.map(()=>5),memory.map(()=>1.2)])
+    assert.throws(()=>O.cloneSession({...session,motion:bad}),/OMNI_MOTION/);
+const full=O.initSession();
+full.materials.push({kind:'text',value:'a'.repeat(4096)},{kind:'text',value:'b'});
+full.materials[1].value+='c'.repeat(O.MAX_SESSION_BYTES-O.sessionBytes(full));
+assert.equal(O.withMotion(full,memory),null);
+assert.equal(O.sessionBytes(full),O.MAX_SESSION_BYTES);
+const panel={train:[]},sample={text:learner.lesson(),tour:0,motion:true};
+assert.ok(O.includeAquariusExample(panel,32,sample));
+assert.deepEqual(panel.train,[{group:'replay',input:'@r:move 00=',target:'1'}]);
+assert.ok(!O.includeAquariusExample(panel,32,sample));
+assert.ok(!O.includeAquariusExample({train:[]},32,{...sample,text:'move 15=5'}));
+const hunt=(policy,player)=>{
+    const f=flock(11,1,737,{flat:true,speed:.24});
+    for(let i=0;i<20;i++)f.advance(i/30,{policy},0,player);
+    return f;
+};
+const control=hunt(),trained=hunt(memory);
+const stopped=trained.pos.slice();
+trained.advance(30,{frozen:true});trained.advance(5,{frozen:true});
+assert.deepEqual(trained.pos,stopped);
+assert.notDeepEqual(trained.pos.slice(-3),control.pos.slice(-3));
+const eye={w:12,d:8,x:0,z:0,y:0,h:0,range:5.5};
+assert.notDeepEqual(hunt(memory,eye).panic,trained.panic);
+assert.deepEqual(hunt(memory,{...eye,visible:()=>false}).pos,trained.pos);
+sampler.observe(0,100,0,0,0,'a');
+sampler.observe(0,100.2,0,0,0,'a');
+sampler.observe(0,100.4,190,20,20,'b');
+assert.equal(sampler.flush(),undefined);
+""")
+
+    def test_planet_rewind_and_branch_across_schedules_and_contact_poses(self):
+        result=self.run_js(r"""
+const {guide,nearby,resident,shiftTick}=await import('./qml/components/engine/RelationCloudEncounters.js');
+const {visit,localSite,remoteGround,siteOffset,localXZ}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const {podAt,gullAt,fishAt}=await import('./qml/components/engine/RelationCloudLagoon.js');
+const {mooredHull,surfSize}=await import('./qml/components/engine/RelationCloudSurf.js');
+const {reliefDepth}=await import('./qml/components/engine/RelationCloudIsland.js');
+const bedBytes=new Uint8Array(2*768*768),lagoonDepth=(x,z)=>reliefDepth(bedBytes,0,x,z);
+const swell=new Uint8Array(surfSize*surfSize*4).fill(128);
+assert.equal(lagoonDepth(-72,-72),4);
+for(const [x,z] of [[-72.001,0],[72,0],[0,72],[0,-72.001],[250,120],[-4764,-2543]]){
+    assert.equal(lagoonDepth(x,z),3);
+    const motion=mooredHull(swell,.05,x,z,-1.08,2.4,lagoonDepth);
+    for(const seconds of [0,5.95,600])assert.ok(motion(seconds).every(Number.isFinite));
+}
+const {worldLighting}=await import('./qml/components/engine/RelationCloudWeather.js');
+const lighting=worldLighting(),wind=lighting.uniforms.windTrack.value;
+const anchor=visit('varg'),up=anchor.frame[1],site=localSite(up);
+const view={...anchor,y:remoteGround(up)+.8};
+const right=nearby(view,0,1.25,null),left={...right,side:-1};
+assert.equal(right.kind,'forest');
+assert.equal(nearby({...view,y:view.y+5},0,1.25,null),null);
+assert.equal(nearby({...view,space:{}},0,1.25,null),null);
+const town=visit('torget'),market=localSite(town.frame[1]);
+for(let i=0;i<60;i++){
+    const meeting=nearby({...town,y:remoteGround(town.frame[1])+town.lift},0,i,null);
+    assert.equal(meeting?.kind,'roman');
+}
+const p=resident(0,5),pos=siteOffset(market,p.x,p.z);
+const talk=nearby({frame:[null,pos],y:12.62},0,5,null);
+assert.equal(talk.id,0);
+assert.equal(resident(0,7,talk).activity,'pratar');
+assert.equal(resident(0,7,talk).z,p.z);
+assert.deepEqual(resident(0,12,talk),resident(0,6));
+const later=nearby(view,0,12,talk);
+assert.deepEqual(resident(0,12,later),resident(0,12,talk));
+const boat=mooredHull(new Uint8Array(surfSize*surfSize*4).fill(128),.05,-6,-2,.25);
+function sample(tick,command){
+    const t=1.25+tick/60;
+    const g=guide(t,command),h=resident(0,t,talk);
+    lighting.update({x:0,y:0},'regn',0,false,t);
+    return new Float64Array([g.x,g.z,g.yaw,g.gait,h.x,h.z,h.yaw,h.gait,
+        ...podAt([],t,0),...fishAt([],t,0,()=>1),...gullAt([],t,0),...boat(t),...wind.toArray()]);
+}
+const original=sample(215,right);
+assert.notDeepEqual(original,sample(215,left));
+assert.deepEqual(original,sample(215,right));
+assert.deepEqual(sample(841,left),sample(841,right));
+for(let i=0;i<841;i++){
+    const g=guide(1.25+i/60,left);
+    assert.ok(remoteGround(siteOffset(site,g.x,g.z))>.4);
+}
+// Only this oracle records samples. Re-evaluate the entire path in reverse.
+const path=Array.from({length:841},(_,i)=>new Uint8Array(sample(i,right).buffer));
+for(let t=840;t>0;){
+    t=shiftTick(t,-1);
+    assert.deepEqual(new Uint8Array(sample(t,right).buffer),path[t]);
+}
+let tick=215;
+for(let i=0;i<1000000;i++)tick=shiftTick(tick,1);
+for(let i=0;i<1000000;i++)tick=shiftTick(tick,-1);
+assert.deepEqual(new Uint8Array(sample(tick,right).buffer),new Uint8Array(original.buffer));
+assert.equal(tick,215);
+for(const x of [-216,.5,NaN,Number.MAX_SAFE_INTEGER])assert.throws(()=>shiftTick(215,x));
+let sum=0;
+const start=performance.now();
+for(let i=0;i<100000;i++)sum+=guide(1.25+i%840/60,i%2?left:right).z;
+assert.ok(sum>0);
+console.log('ticks',tick,'bytes compared',original.byteLength,'100k evaluations ms',(performance.now()-start).toFixed(2));
+""")
+        print(result.strip())
+
+    def test_planet_habitats_hunts_and_bands(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {places,visit,terrain,seaFloor,localSite,remoteGround}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const {tilesFor}=await import('./qml/components/engine/RelationCloudPlanetTerrain.js');
+const {flock}=await import('./qml/components/engine/RelationCloudFlock.js');
+const {outerWave}=await import('./qml/components/engine/RelationCloudSurf.js');
+const {baitBall}=await import('./qml/components/engine/RelationCloudBaitBall.js');
+assert.equal(new Set(places.map(p=>p.name)).size,15);
+for(const p of places){
+    const view=visit(p.name),u=view.frame[1],climate=[0,0,0,0];
+    assert.equal(localSite(u),p);
+    const h=terrain(p.up,climate);
+    assert.ok(climate.every(a=>a>=0&&a<=1));
+    assert.ok(p.kind==='fjord'?h<0:h>0);
+    assert.ok(Math.abs(seaFloor(u)-terrain(u))<.32);
+    const tiles=tilesFor(new T.Vector3(...u),view.lift);
+    assert.ok(tiles.length<1100&&tiles.some(t=>t.mask));
+    assert.ok(tiles.some(t=>t.step===1||view.lift>=34&&t.step===2));
+}
+assert.ok(outerWave(7,0,2,3)===0&&outerWave(20,21,2,0)===0);
+assert.ok(Math.abs(outerWave(27,30,3,3)-outerWave(27,30,1,3))>.01);
+const scene=new T.Scene(),tick={value:0};
+const update= baitBall(scene,{clockS:tick});
+update({position:new T.Vector3(16,0,32)});
+assert.deepEqual(scene.children.map(c=>c.geometry.instanceCount),[20000,3]);
+update({position:new T.Vector3(0,100,0)});
+assert.ok(scene.children.every(c=>!c.visible));
+const deep=new T.Scene(),v=visit('fjord');
+const fish=baitBall(deep,{clockS:tick,seaLevel:{value:.2},chartOrigin:{value:new T.Vector3(...v.frame[1]).multiplyScalar(6371000)}},true);
+fish({position:new T.Vector3(0,0,0)},v);
+assert.deepEqual(deep.children.map(c=>c.geometry.instanceCount),[576,3]);
+for(const mesh of deep.children)assert.ok(mesh.geometry.attributes.origin.array.every(Number.isFinite));
+for(const flat of [false,true]){
+    const f=flock(120,2,271,{flat,habitat:(x,z)=>x<.58});
+    let alarm=false,idle=false,chase=false;
+    for(let i=0;i<420;i++){
+        f.advance(i/30);
+        alarm||=f.panic.some(x=>x>.18);
+        idle||=f.targets[0]<0&&i>10;
+        chase||=f.targets[0]>=0;
+        for(let j=0;j<f.pos.length;j+=3){
+            assert.ok(f.pos[j]<.581&&Math.hypot(f.pos[j],f.pos[j+2])<=1.00001);
+            assert.ok(Math.abs(f.pos[j+1])<.87);
+            if(flat)assert.equal(f.pos[j+1],0);
+        }
+    }
+    assert.ok(alarm&&idle&&chase);
+    const same=f.pos.slice();f.advance(419/30);assert.deepEqual(f.pos,same);
+}
+""")
+
+    def test_planet_image_volumes_and_rider_joints(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {pointFigure,poseFigure,castSprites}=await import('./qml/components/engine/RelationCloudSprite.js');
+const {reconstruct,imageWorld}=await import('./qml/components/engine/RelationCloudRelief.js');
+const width=64,image={data:new Uint8Array(24*width*width*4).fill(255),width};
+const street=new T.Scene(),relief=imageWorld(street,{reliefMaps:{value:{image}}});
+const cart=new T.Object3D(),lens=new T.PerspectiveCamera(60,1,.1,100);
+cart.position.z=-4;relief.add(11,cart);lens.updateMatrixWorld();relief.update(lens,true);
+const volume=street.getObjectByName('Image volume 11');
+assert.ok(volume&&volume.visible&&volume.material.depthTest&&volume.material.depthWrite);
+assert.ok(!volume.material.transparent&&volume.geometry.attributes.mu.count>0);
+assert.ok(!volume.userData.sort);
+const shape=reconstruct(16,image);
+assert.ok(shape.length>0&&shape.length%14===0&&shape.every(Number.isFinite));
+assert.ok(reconstruct(16,image,true).length>shape.length*2);
+assert.deepEqual(new Set(shape.filter((_,k)=>k%14===8)),new Set([16,17,18,19]));
+const g=pointFigure(image,72,.009),joints=Array.from({length:11},()=>new T.Matrix4());
+assert.equal(g.index,null);
+const {partInfo:attrib,binding}=g.attributes,links=new Set(),blended=new Set();
+const layers=new Set(),hands=new Set();
+assert.ok(binding.data.array.every(Number.isFinite));
+for(let i=0;i<attrib.count;i++){
+    const cloth=g.attributes.surface.getW(i);
+    layers.add(cloth);
+    if(cloth===8){
+        const r=Math.hypot(binding.getZ(i)-.315,binding.getW(i)-1.341);
+        assert.ok(r>=.0229&&r<.112);
+        if(r<.025)hands.add(Math.sign(g.attributes.position.getZ(i)));
+    }
+    assert.ok(attrib.getW(i)>0&&attrib.getX(i)>=0&&attrib.getX(i)<=1);
+    const w=binding.getY(i),bone=binding.getX(i);
+    assert.ok(w>=0&&w<=1&&Number.isInteger(bone)&&bone>=0&&bone<11);
+    if(w<1)links.add(attrib.getZ(i));
+    if(w>0)links.add(bone);
+    if(w>0&&w<1)blended.add(bone);
+}
+assert.equal(links.size,11);
+assert.equal(hands.size,2);
+for(const layer of [4,5,6,8,9,11])assert.ok(layers.has(layer),String(layer));
+const hood=pointFigure(image,53,.009).attributes.surface;
+assert.ok(Array.from({length:hood.count},(_,i)=>hood.getW(i)).includes(10));
+for(const joint of [4,6,7,9])assert.ok(blended.has(joint));
+poseFigure(joints,[0,0,-5],5,'broom');
+const seat=joints.map(m=>m.toArray());
+const point=(i,x,y,z)=>new T.Vector3(x,y,z).applyMatrix4(joints[i]);
+for(const [leg,arm,s] of [[8,4,-1],[10,6,1]]){
+    assert.ok(point(leg,.05,0,.134*s).distanceTo(new T.Vector3(.351,.43,.205*s))<.055);
+    assert.ok(point(arm,0,.72,.26*s).distanceTo(new T.Vector3(.315,1.341,.248*s))<.05);
+    assert.ok(point(arm,0,1.012,0).distanceTo(point(arm-1,0,1.012,0))<1e-6);
+}
+poseFigure(joints,[1.34,.9,1],11,'citizen');
+assert.notDeepEqual(joints.map(m=>m.toArray()),seat);
+poseFigure(joints,[0,0,-5],5,'broom');assert.deepEqual(joints.map(m=>m.toArray()),seat);
+const scene=new T.Scene(),camera=new T.PerspectiveCamera(),uniforms={clockS:{value:0},portraits:[]},
+    cast=castSprites(scene,uniforms),at=new T.Object3D();
+cast.begin(camera,false);
+assert.equal(cast.draw('merlin',at,[0,0,0]),false);
+uniforms.portraits[9]={image};camera.position.z=12;
+for(let i=0;i<2;i++)assert.equal(cast.draw('merlin',at,[0,0,0]),true);
+const [a,b]=cast.root.children;
+assert.ok(a.isPoints&&a.geometry===b.geometry&&a.material!==b.material);
+cast.begin(camera,true);assert.ok(!a.visible&&!b.visible&&!cast.root.visible);
+assert.ok(cast.draw('broom',at,[0,0,-5])&&a.visible&&!cast.root.visible);
+camera.position.z=1.6;
+const live=()=>{
+    cast.begin(camera,false,true);
+    assert.ok(cast.draw('merlin',at,[0,0,0]));
+    return a.geometry;
+};
+const coarse=live();
+let detail=coarse;
+for(let frame=0;frame<500&&detail===coarse;frame++)detail=live();
+assert.ok(detail.attributes.position.count>coarse.attributes.position.count*6);
+assert.equal(detail,live());
+const shadow={render(root){
+    assert.equal(root,cast.root);
+    assert.ok(a.geometry.attributes.position.count<coarse.attributes.position.count);
+    throw new Error('test interrupted shadow pass');
+}};
+assert.throws(()=>cast.castShadows(shadow,new T.OrthographicCamera()),/interrupted shadow/);
+assert.equal(a.geometry,detail);
+cast.begin(camera,false);
+assert.ok(cast.draw('broom',at,[0,0,-5]));
+assert.equal(a.geometry,detail);
+camera.position.z=3.3;
+cast.begin(camera,true,true);
+assert.ok(cast.draw('broom',at,[0,0,-5]));
+assert.equal(a.geometry.attributes.position.count,g.attributes.position.count);
+camera.position.z=1.6;
+cast.begin(camera,true,true);
+assert.ok(cast.draw('broom',at,[0,0,-5]));
+assert.equal(a.geometry,detail);
+""")
+
+    def test_planet_resident_skins_and_surface_atlas(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {wardrobe,residentFace}=await import('./qml/components/engine/RelationCloudCitizen.js');
+const {surfaceLayers}=await import('./qml/components/engine/RelationCloudFoliage.js');
+const {castSprites}=await import('./qml/components/engine/RelationCloudSprite.js');
+const {model}=await import('./qml/components/engine/RelationCloudBiomeModels.js');
+const {readFileSync}=await import('node:fs');
+for(const plate of ['Citizens','Swatches','WoodlandFauna']){
+    const b=readFileSync('./qml/components/engine/RelationCloud'+plate+'.png');
+    assert.equal(b.toString('ascii',1,4),'PNG');
+    assert.equal(b.readUInt32BE(16),b.readUInt32BE(20));assert.ok(b.readUInt32BE(16)>=1024);
+}
+const n=6,size=n+8,area=4*n*n,src=new Uint8Array(4*(4*size)**2),plants=new Uint8Array(34*area).fill(107);
+for(let k=0;k<16;k++)for(let y=0;y<n;y++){
+    const p=4*((Math.floor(k/4)*size+4+y)*4*size+(k%4)*size+4);
+    src.fill(k+1,p,p+4*n);
+}
+assert.equal(surfaceLayers(n,plants,null),plants);
+const tex=surfaceLayers(n,plants,src);
+assert.equal(tex.length,50*area);
+assert.deepEqual(tex.slice(0,plants.length),plants);
+for(let k=0;k<16;k++)assert.ok(tex.subarray((34+k)*area,(35+k)*area).every(c=>c===k+1));
+const at=new T.Object3D(),lens=new T.PerspectiveCamera();
+const u={clockS:{value:0},portraits:Array.from({length:15},()=>new T.Texture())};
+const cast=castSprites(new T.Scene(),u),seen=new Set(),faces=new Set();
+for(let id=0;id<72;id++){
+    const {shape,measure,cuff}=wardrobe(id);
+    assert.ok(cuff>=.73&&cuff<=1.21);
+    assert.ok(measure[0]<measure[1]&&measure[2]>0&&measure[2]<.85);
+    faces.add(measure[3]);
+    lens.position.z=2;
+    cast.begin(lens,false,true);
+    assert.ok(cast.draw('citizen',at,[.32,.64,.82,id+144]));
+    const [m]=cast.root.children;
+    assert.ok(m.isMesh&&m.material.depthWrite&&m.visible);
+    assert.equal(m.geometry,shape);
+    assert.deepEqual(m.material.uniforms.measure.value.toArray(),[...measure.slice(0,3),residentFace(id,measure[3],2)]);
+    assert.equal(m.material.uniforms.cuff.value,cuff);
+    assert.equal(m.material.uniforms.portrait.value,u.portraits[id>>3]);
+    assert.equal(m.material.uniforms.closeup.value,u.portraits[14]);
+    if(seen.has(shape))continue;
+    seen.add(shape);
+    const {position,partInfo,binding}=shape.attributes;
+    for(const a of Object.values(shape.attributes)){
+        assert.equal(a.count,position.count);assert.ok(a.array.every(Number.isFinite));
+    }
+    const links=new Set();
+    for(let i=0;i<position.count;i++){
+        links.add(partInfo.getZ(i));links.add(binding.getX(i));
+        assert.ok(binding.getY(i)>=0&&binding.getY(i)<=1);
+    }
+    assert.deepEqual(links,new Set(Array.from({length:11},(_,i)=>i)));
+    assert.ok(shape.index.array.every(i=>i<position.count));
+    assert.throws(()=>cast.castShadows({render(){
+        assert.ok(m.geometry.index.count<shape.index.count);
+        assert.equal(m.geometry.attributes.position,position);
+        throw Error('depth check');
+    }},new T.OrthographicCamera()),/depth check/);
+    assert.equal(m.geometry,shape);
+    lens.position.z=12;cast.begin(lens,false);
+    assert.ok(cast.draw('citizen',at,[0,0,0,id]));
+    assert.ok(m.geometry.index.count<shape.index.count);
+}
+assert.ok(seen.size>6&&seen.size<=24);
+assert.equal(faces.size,17);
+assert.equal(cast.root.children.length,1);
+cast.begin(lens,false);assert.ok(!cast.root.children[0].visible);
+for(const [kind,id] of [['wolf',4],['sheep',5],['hawk',6],['pig',0]]){
+    const attrs=model(kind).attributes;
+    assert.equal(attrs.botanical.count,attrs.position.count);
+    assert.ok(attrs.botanical.array.includes(id));
+    if(kind==='wolf'){
+        for(let i=0;i<attrs.position.count;i++){
+            if(attrs.motionType.getX(i)===15)assert.equal(attrs.botanical.getX(i),14);
+            if(attrs.motionType.getX(i)===14)assert.equal(attrs.uv.getX(i),-2);
+        }
+    }
+}
+const structures={
+    'block-hall-2':[20,21,24,27],'block-terrace-3':[20,21,24,27],'hall-dome':[20,21,24,27],
+    hellas:[20,21,24,27],palace:[20,24,27,37],pyramid:[20,24,27,37],
+    'legend-athena':[20,21,27],'legend-janus':[20,21,27],
+    'legend-isis':[20,21,27],'legend-melqart':[20,21,27],sprigs:[]
+};
+for(const [name,materials] of Object.entries(structures)){
+    const g=model(name),a=g.attributes;
+    for(const p of Object.values(a))assert.ok(p.array.every(Number.isFinite));
+    assert.ok(g.index.array.every(i=>i<a.position.count));
+    for(const role of materials)assert.ok(a.motionType.array.includes(role),name+' missing material '+role);
+}
+""")
+
+    def test_planet_astronomer_costume_and_mount(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {astronomerSkin,contactKey,eyelids}=await import('./qml/components/engine/RelationCloudAstronomer.js');
+assert.equal(eyelids(0),0);
+assert.equal(eyelids(2.435),1);
+assert.equal(eyelids(7.22),1);
+assert.equal(eyelids(2.435),1);
+assert.equal(eyelids(-13.7+2.435),1);
+assert.equal(eyelids(2.65),0);
+const {castSprites}=await import('./qml/components/engine/RelationCloudSprite.js');
+const {readFileSync}=await import('node:fs');
+const bakedBytes=readFileSync('./qml/components/engine/RelationCloudStargazerContact.bin');
+const bake=new Uint8Array(bakedBytes).buffer;
+const g=astronomerSkin(bake),{position,partInfo,surface,binding,occlusion}=g.attributes;
+assert.equal(bakedBytes.length,position.count+16);
+assert.equal(bakedBytes.readUInt32LE(8),g.index.count);
+const rest=astronomerSkin(),original=rest.attributes.occlusion.array;
+assert.equal(bakedBytes.readUInt32LE(12),contactKey(rest));
+// A two-millimetre edit keeps both counts but invalidates the old bake.
+rest.attributes.position.array[0]+=.002;
+const stale=bake.slice(0);
+new DataView(stale).setUint32(12,contactKey(rest),true);
+assert.deepEqual(astronomerSkin(stale).attributes.occlusion.array,original);
+const corrupt=bake.slice(0);
+new DataView(corrupt).setUint32(4,0,true);
+assert.deepEqual(astronomerSkin(corrupt).attributes.occlusion.array,original);
+assert.deepEqual(astronomerSkin(bake.slice(0,9)).attributes.occlusion.array,original);
+assert.ok(occlusion.array.some((v,i)=>v < .75*original[i]));
+assert.ok(occlusion.array.every((v,i)=>v > .57*original[i]&&v<=original[i]));
+g.computeBoundingBox();
+assert.ok(g.boundingBox.min.y>=-1e-4&&g.boundingBox.max.y>1.82&&g.boundingBox.max.y<1.98);
+for(const a of Object.values(g.attributes)){
+    assert.equal(a.count,position.count);assert.ok(a.array.every(Number.isFinite));
+}
+assert.ok(g.index.array.every(i=>i<position.count));
+const nodes=new Set(),contact=new Set(),lids=new Set();
+for(let i=0;i<position.count;i++){
+    const n=Math.hypot(surface.getX(i),surface.getY(i),surface.getZ(i));
+    assert.ok(Math.abs(n-1)<1e-4);
+    nodes.add(partInfo.getZ(i));nodes.add(binding.getX(i));
+    assert.ok(binding.getY(i)>=0&&binding.getY(i)<=1);
+    if(surface.getW(i)===12){
+        assert.equal(partInfo.getZ(i),2);
+        const drop=position.getY(i)-binding.getW(i);
+        assert.ok(drop>=0&&drop<.01);
+        if(drop>.009)lids.add(Math.sign(position.getZ(i)));
+    }
+    if(surface.getW(i)===8){
+        const r=Math.hypot(binding.getZ(i)-.315,binding.getW(i)-1.341);
+        assert.ok(r>.0229&&r<.112);
+        if(r<.025)contact.add(Math.sign(position.getZ(i)));
+    }
+}
+assert.deepEqual(nodes,new Set(Array.from({length:11},(_,i)=>i)));
+assert.equal(contact.size,2);
+assert.equal(lids.size,2);
+const scene=new T.Scene(),lens=new T.PerspectiveCamera(),at=new T.Object3D();
+const u={clockS:{value:0},portraits:[],astronomer:g};
+for(const i of [9,10,12,13])u.portraits[i]=new T.Texture();
+const cast=castSprites(scene,u);
+function draw(kind,stride,speed,wave,air){
+    cast.begin(lens,air,true);
+    assert.ok(cast.draw(kind,at,[stride,speed,wave,72]));
+    const active=cast.root.children.filter(item=>item.visible);
+    assert.equal(active.length,1);assert.equal(cast.root.visible,!air);
+    const item=active[0];
+    assert.ok(item.isMesh&&item.geometry===g&&item.material.depthWrite);
+    assert.equal(item.material.uniforms.materials.value,u.portraits[13]);
+    return item.material.uniforms.joints.value.map(m=>m.toArray());
+}
+const walk=draw('merlin',1.2,1,0,false),jump=draw('merlin',0,0,-.76,false);
+const seated=draw('broom',0,0,-5,true);
+assert.notDeepEqual(walk,jump);assert.notDeepEqual(jump,seated);
+cast.castShadows({render(root){assert.equal(root.children[0].geometry,g);}},new T.OrthographicCamera());
+lens.position.z=3.4;
+cast.begin(lens,true,true);
+assert.ok(cast.draw('broom',at,[0,0,-5,72]));
+const far=cast.root.children[0].geometry;
+assert.ok(far.index.count>0&&far.index.count<g.index.count*.55);
+assert.equal(far.attributes.position,position);
+assert.equal(far.attributes.occlusion,occlusion);
+assert.ok(far.index.array.every(i=>i<position.count));
+function atDistance(d){
+    lens.position.z=d;
+    cast.begin(lens,true,true);
+    cast.draw('broom',at,[0,0,-5,72]);
+    return cast.root.children[0].geometry;
+}
+assert.equal(atDistance(2.72),far);
+assert.equal(atDistance(2.59),g);
+assert.equal(atDistance(2.72),g);
+assert.equal(atDistance(2.85),far);
+lens.position.z=0;
+assert.deepEqual(draw('merlin',1.2,1,0,false),walk);
+cast.begin(lens,false);
+assert.ok(!cast.root.children.some(item=>item.visible));
+""")
+
+    def test_planet_volume_and_camera_sorted_captures(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {materialVolume}=await import('./qml/components/engine/RelationCloudVolume.js');
+const {capture}=await import('./qml/components/engine/RelationCloudSplats.js');
+const library=await import('./qml/components/engine/RelationCloudCaptured.js');
+const {visit}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const volume=materialVolume();
+assert.equal(volume.image.data.length,64**3*4);
+assert.ok(volume.isData3DTexture && volume.generateMipmaps);
+assert.ok([volume.wrapS,volume.wrapT,volume.wrapR].every(x=>x===T.RepeatWrapping));
+assert.ok(new Set(volume.image.data.subarray(0,2000)).size>40);
+assert.deepEqual(volume.image.data,materialVolume().image.data);
+const camera=new T.PerspectiveCamera();
+for(const [id,n] of Object.entries({shell:44508,plant:41991,demosthenes:40021})){
+    const mesh=capture(library[id]);
+    assert.equal(mesh.geometry.instanceCount,n);
+    assert.ok(mesh.material.depthTest&&!mesh.material.depthWrite);
+    for(const sign of [1,-1]){
+        camera.rotation.y=sign===1?0:Math.PI;
+        mesh.userData.sort(camera);
+        const a=mesh.geometry.attributes.mu.data.array;
+        assert.ok(a.every(Number.isFinite));
+        for(let i=0;i<a.length;i+=14){
+            assert.ok(a[i+3]>0&&a[i+4]>0&&a[i+5]>0);
+            if(i)assert.ok(sign*(a[i+2]-a[i-12])>-.001);
+        }
+    }
+}
+for(const name of ['snäcka','byst','växt'])assert.ok(visit(name).frame.flat().every(Number.isFinite));
+""")
+
+    def test_planet_camera_batches_and_rain_targets(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {vegetationView}=await import('./qml/components/engine/RelationCloudBiosphere.js');
+const {cloudViews}=await import('./qml/components/engine/RelationCloudIslandClouds.js');
+const {lightPass}=await import('./qml/components/engine/RelationCloudLightPass.js');
+const scene=new T.Scene(),world=new T.Scene(),camera=new T.PerspectiveCamera(60,1,.05,200);
+const pine=new T.InstancedMesh(new T.BoxGeometry(1,2,1),new T.MeshBasicMaterial(),40);
+pine.name='pine';
+world.add(pine);
+for(let i=0;i<40;i++)pine.setMatrixAt(i,new T.Matrix4().makeTranslation(0,0,i<13?-20:20));
+const cull=vegetationView(scene,world);
+cull(camera);
+const trees=scene.getObjectByName('View pine');
+assert.equal(trees.count,13);
+assert.equal(pine.count,40);
+assert.ok(pine.layers.isEnabled(1)&&!camera.layers.test(pine.layers));
+const version=trees.instanceMatrix.version;
+cull(camera);
+assert.equal(trees.instanceMatrix.version,version);
+camera.rotation.y=Math.PI;
+cull(camera);
+assert.equal(trees.count,27);
+pine.visible=false;cull(camera);assert.equal(trees.count,0);
+cull(null);assert.equal(trees.parent.visible,false);
+const uniforms={clockS:{value:0},phase:{value:new T.Vector2()},reflected:{value:false},rainCloud:{value:1}};
+const sky=cloudViews(uniforms,''),buffer=[];
+const renderer={setRenderTarget(t){buffer.push(t?[t.width,t.height]:null)},render(){}};
+sky.project(renderer,camera,true);
+assert.deepEqual(buffer,[[384,216],[192,108],null]);
+uniforms.rainCloud.value=0;buffer.length=0;sky.project(renderer,camera,true);
+assert.deepEqual(buffer,[[576,324],[288,162],null]);
+const light=lightPass(321,181,0),weather=new T.Vector2(1,0);
+scene.userData.weatherFX=weather;
+scene.userData.atmosphere={field:{value:{}},volume:{value:{}},clock:uniforms.clockS,phase:uniforms.phase,offset:4096};
+buffer.length=0;light.draw(renderer,scene,camera,null);
+assert.deepEqual(buffer,[[321,181],[161,91],[161,91],null]);
+weather.set(0,0);buffer.length=0;light.draw(renderer,scene,camera,null);
+assert.deepEqual(buffer,[[321,181],[161,91],null]);
+""")
+
+    def test_planet_wolf_capture_and_storm_cache(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {visit,atlasText,remoteGround}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const {planetaryView}=await import('./qml/components/engine/RelationCloudPlanetView.js');
+const {loadWolf}=await import('./qml/components/engine/RelationCloudWolf.js');
+const {cloudViews}=await import('./qml/components/engine/RelationCloudIslandClouds.js');
+const {count,xyz,words}=await loadWolf();
+assert.ok(count>100000&&count<=500000);
+assert.equal(xyz.length,6*count);
+assert.equal(words.length,3*count);
+let eyes=0,left=0,right=0,largestZ=0,guards=0;
+for(let i=0;i<count;i++){
+    const code=words[3*i+2]>>>24,role=8+((code>>>4)&7);
+    const y=xyz[6*i+1]/25600,z=xyz[6*i+2]/25600;
+    assert.ok(code&15);
+    if(role===15){eyes++;if(z<0)left++;else right++;}
+    if(role===8||role===14)assert.ok(y>.34,'a paw was joined to the chest');
+    if(code>=128)guards++;
+    largestZ=Math.max(largestZ,Math.abs(z));
+}
+assert.ok(left>40&&right>40&&eyes<3000&&guards>1000&&largestZ>.12&&largestZ<.30);
+const site=visit('varg');
+assert.ok(atlasText.includes('@varg')&&site.frame.flat().every(Number.isFinite));
+const uniforms={observer:{value:new T.Vector4()},p:{value:new Float32Array(96)},clockS:{value:3.55},
+    phase:{value:new T.Vector2()},rainCloud:{value:0}};
+const scene=new T.Scene(),camera=new T.PerspectiveCamera();
+scene.add(new T.Group());
+const place=planetaryView(scene,uniforms,'');
+const at=(s,lift=s.lift)=>place(camera,{frame:s.frame,y:remoteGround(s.frame[1])+lift,pitch:s.pitch,yaw:0});
+at(site);
+await new Promise(r=>setTimeout(r,0));
+at(site);
+const proxy=scene.getObjectByName('wolf');
+const pool=scene.children.filter(m=>m.name==='Wolf splats'&&m.visible);
+assert.equal(pool.length,proxy.count);
+assert.ok(!camera.layers.test(proxy.layers));
+const model=pool.find(m=>m.material.uniforms.motion.value.x<0);
+assert.ok(model&&model.geometry.instanceCount>=count/2);
+const attr=model.geometry.getAttribute('record');
+assert.equal(attr.gpuType,T.IntType);
+assert.ok(model.children[0].material.depthWrite&&!model.material.depthWrite);
+const old=attr.version;
+at(site);
+assert.equal(attr.version,old);
+at({...site,frame:[site.frame[0].map(x=>-x),site.frame[1],site.frame[2].map(x=>-x)]});
+assert.ok(attr.version>old);
+at(site,42);
+assert.ok(model.geometry.instanceCount<count/10);
+at(site,200);
+assert.ok(pool.every(m=>!m.visible));
+let draws=0;
+uniforms.reflected={value:false};
+const clouds=cloudViews(uniforms,'');
+const renderer={setRenderTarget(){},render(){draws++;}};
+clouds.project(renderer,camera,false);
+clouds.project(renderer,camera,false);
+assert.equal(draws,1);
+uniforms.rainCloud.value=1;
+clouds.project(renderer,camera,false);
+assert.equal(draws,2);
+clouds.project(renderer,camera,true);
+assert.equal(draws,4);
+assert.ok(!uniforms.reflected.value);
+""")
+
+    def test_planet_wildlife_coats_distant_canopy_and_forum(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {model}=await import('./qml/components/engine/RelationCloudBiomeModels.js');
+const {coatGeometry,closeCoats}=await import('./qml/components/engine/RelationCloudWildlife.js');
+const {visit,remoteGround}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const {planetaryView}=await import('./qml/components/engine/RelationCloudPlanetView.js');
+const species={};
+for(const kind of ['wolf','doe','deer','bird','hawk']){
+    const g=species[kind]=model(kind),roles=new Set(g.attributes.motionType.array);
+    assert.ok(roles.has(15));
+    assert.ok(kind==='bird'||kind==='hawk'?roles.has(2):roles.has(11)&&roles.has(12));
+    const coat=coatGeometry(g,kind);
+    assert.ok(coat.instanceCount>100&&coat.instanceCount<30000);
+    for(const obj of [g,coat]){
+        for(const a of Object.values(obj.attributes))assert.ok(a.array.every(Number.isFinite));
+        assert.ok(obj.index.array.every(i=>i<obj.attributes.position.count));
+    }
+}
+assert.ok(species.deer.attributes.position.count>species.doe.attributes.position.count);
+assert.notDeepEqual(species.bird.attributes.position.array,species.hawk.attributes.position.array);
+const uniforms={observer:{value:new T.Vector4()},p:{value:new Float32Array(96)},clockS:{value:1.25},phase:{value:new T.Vector2()}};
+const camera=new T.PerspectiveCamera(),scene=new T.Scene();
+scene.add(new T.Group());
+const place=planetaryView(scene,uniforms,'');
+function at(name,lift){
+    const v=visit(name);
+    place(camera,{frame:v.frame,y:remoteGround(v.frame[1])+lift,pitch:v.pitch,yaw:0});
+}
+at('skog',145);
+assert.ok(scene.getObjectByName('crown-pine').count>0);
+uniforms.samplesReady={value:1};
+at('skog',3);
+const carpet=scene.getObjectByName('Forest litter');
+assert.ok(carpet.visible&&carpet.geometry.instanceCount>100&&carpet.geometry.instanceCount<=24576);
+assert.ok(carpet.geometry.attributes.seeded.array.every(Number.isFinite));
+assert.ok(scene.getObjectByName('fern').count>0);
+assert.ok(scene.getObjectByName('thicket').count>0);
+const tuftCount=scene.getObjectByName('tuft')?.count??0;
+assert.ok(tuftCount+(scene.getObjectByName('rush')?.count??0)>100);
+assert.ok(scene.getObjectByName('wolf').instanceColor);
+assert.ok(scene.getObjectByName('insect').instanceMatrix.array.every(Number.isFinite));
+assert.ok(uniforms.herdCount.value>0&&uniforms.herdFootprint.value.every(Number.isFinite));
+const pool=new T.Scene(),group=new T.Group(),update=closeCoats(pool,uniforms);
+const herd=new T.InstancedMesh(species.deer,new T.MeshBasicMaterial(),6);
+herd.name='deer';
+group.add(herd);
+for(let i=0;i<6;i++)herd.setMatrixAt(i,new T.Matrix4().makeTranslation(i*.5,0,0));
+camera.position.set(0,1,1);update(group,camera);
+assert.equal(pool.children.filter(m=>m.visible).length,4);
+camera.position.z=12;update(group,camera);
+assert.ok(pool.children.every(m=>!m.visible));
+at('rom',12);
+assert.ok(!carpet.visible);
+// The same contact-shadow buffer now includes the six walkers.
+assert.equal(scene.getObjectByName('citizen').count,6);
+assert.equal(scene.getObjectByName('deer')?.count??0,0);
+assert.equal(uniforms.herdCount.value,6);
+assert.ok(uniforms.herdFootprint.value.every(Number.isFinite));
+assert.equal(scene.getObjectByName('civic-bay').count,30);
+for(const kind of ['civic-pavement','civic-temple','civic-insula','arches','pavers','urns'])assert.ok(scene.getObjectByName(kind).count>0);
+// Check the actual world-space tops, including the spherical placement
+// and terrain slope. A small amount of sand may cover a desert road.
+const {radius,places,localXZ}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const slab=new T.Matrix4(),point=new T.Vector3();
+for(const name of ['rom','grekland','amazonas','aggraba','öken']){
+    at(name,12);
+    const mesh=scene.getObjectByName('pavers'),pos=mesh.geometry.attributes.position;
+    assert.ok(mesh.count>0);
+    for(let i=0;i<mesh.count;i++){
+        mesh.getMatrixAt(i,slab);
+        let lo=Infinity,hi=-Infinity;
+        for(let j=0;j<pos.count;j++)if(pos.getY(j)>0){
+            point.fromBufferAttribute(pos,j).applyMatrix4(slab);
+            point.add(uniforms.chartOrigin.value);
+            const clearance=point.length()-radius-remoteGround(point.normalize().toArray());
+            lo=Math.min(lo,clearance);hi=Math.max(hi,clearance);
+        }
+        assert.ok(lo>(name==='öken'?-.06:0)&&hi<.23,name+' '+lo+' '+hi);
+    }
+    const grass=scene.getObjectByName('sward'),site=places.find(p=>p.name===name);
+    if(grass)for(let i=0;i<grass.count;i++){
+        grass.getMatrixAt(i,slab);
+        point.setFromMatrixPosition(slab);point.add(uniforms.chartOrigin.value);
+        const [x,z]=localXZ(site,point.toArray());
+        if(z>7&&z<56)assert.ok(Math.abs(x)>1.62+1.90*slab.getMaxScaleOnAxis(),name);
+    }
+}
+""")
+
+    def test_planet_camera_shutter_and_light_atlas(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {lightPass}=await import('./qml/components/engine/RelationCloudLightPass.js');
+const {model}=await import('./qml/components/engine/RelationCloudBiomeModels.js');
+const camera=new T.PerspectiveCamera(54,16/9,.025,9200),scene=new T.Scene();
+const targets=[],renderer={setRenderTarget:t=>targets.push(t),render(){}};
+const pass=lightPass(1280,720,2,T.HalfFloatType);
+scene.userData.optics={air:1};
+const sun={projection:new T.Matrix4(),depth:new T.DepthTexture(2,2),flux:new T.Texture(),span:122,energy:1.3};
+scene.userData.incident=sun;
+const u=pass.materials[0].uniforms;
+function render(x,t){
+    camera.position.set(x,0,0);camera.updateMatrixWorld();
+    targets.length=0;pass.draw(renderer,scene,camera,null,null,t);
+}
+render(0,0);
+assert.deepEqual(targets.map(t=>t?[t.width,t.height]:null),[[1280,720],[1,1],[320,180],[320,180],[640,360],null]);
+assert.equal(u.shutter.value,0);
+assert.equal(u.shade.value,sun.depth);assert.equal(u.fluxMap.value,sun.flux);
+assert.equal(u.sunSpan.value,122);
+render(.05,16);assert.ok(u.shutter.value>0&&u.shutter.value<=.46);
+render(22,32);assert.equal(u.shutter.value,0);
+render(22,null);assert.equal(u.shutter.value,0);
+delete scene.userData.incident;
+render(22,48);assert.equal(u.sunSpan.value,0);assert.equal(u.fluxMap.value,null);
+const sky=new T.Scene();pass.draw(renderer,sky,camera,null);
+assert.equal(u.film.value,0);assert.equal(u.shutter.value,0);
+for(const kind of ['tuft','straw','rush','thicket','pebbles','frost','scree','urns','pavers','relic','obelisk']){
+    const g=model(kind),p=g.attributes.position;
+    assert.ok(g.index.count>0&&g.attributes.skyAccess.count===p.count,kind);
+    const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3();
+    for(let i=0;i<g.index.count;i+=3){
+        a.fromBufferAttribute(p,g.index.getX(i));b.fromBufferAttribute(p,g.index.getX(i+1));
+        c.fromBufferAttribute(p,g.index.getX(i+2));
+        assert.ok(b.sub(a).cross(c.sub(a)).lengthSq()>1e-18,kind);
+    }
+}
+""")
+
+    def test_planet_hdr_vine_and_runoff(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {lightPass,lightFormat}=await import('./qml/components/engine/RelationCloudLightPass.js');
+const {model}=await import('./qml/components/engine/RelationCloudBiomeModels.js');
+const {runoff}=await import('./qml/components/engine/RelationCloudLagoon.js');
+const {coatGeometry}=await import('./qml/components/engine/RelationCloudWildlife.js');
+const gl={RGBA16F:1,DEPTH_COMPONENT24:2,getExtension:()=>true,
+    getInternalformatParameter:(r,f)=>f===1?[8,4,2]:[4,2]};
+assert.deepEqual(lightFormat(gl,8),{type:T.HalfFloatType,samples:4});
+assert.equal(lightFormat(gl,1).samples,0);
+assert.equal(lightFormat({getExtension:()=>null},2).type,T.UnsignedByteType);
+const camera=new T.PerspectiveCamera(),scene=new T.Scene(),targets=[];
+const pass=lightPass(321,181,2,T.HalfFloatType);
+scene.userData.weatherFX=new T.Vector2(1,0);
+pass.draw({setRenderTarget:t=>targets.push(t),render(){}},scene,camera,null);
+assert.deepEqual(targets.map(t=>t?[t.width,t.height]:null),[[321,181],[81,46],[81,46],[161,91],null]);
+assert.ok(targets.slice(0,4).every(t=>t.texture.type===T.HalfFloatType));
+assert.equal(pass.materials[0].uniforms.weatherFX.value.x,1);
+let prev=0;
+for(const name of ['vine-far','vine-mid','vine']){
+    const g=model(name),a=g.attributes;
+    assert.ok(g.index.count>prev&&g.index.count<=600000);prev=g.index.count;
+    assert.ok(a.skyAccess.normalized&&a.skyAccess.count===a.position.count);
+    assert.ok(a.position.array.every(Number.isFinite));
+    if(name==='vine')for(const role of [30,31,32])assert.ok(a.motionType.array.includes(role));
+}
+const drops=new Float32Array(4*144*3),other=drops.slice();
+for(const name of ['bear','cow','penguin','deer','doe','wolf','bird','hawk']){
+    const coat=coatGeometry(model(name),name);
+    assert.ok(coat.instanceCount>100&&coat.instanceCount<90000,name);
+    assert.ok(coat.attributes.root.array.every(Number.isFinite));
+}
+assert.equal(runoff(drops,0,2),0);
+const n=runoff(drops,4.8,2);
+assert.ok(n>20&&n<144);
+assert.equal(runoff(other,4.8,2),n);assert.deepEqual(drops,other);
+for(let i=0;i<3*n;i++)assert.ok(Number.isFinite(drops[i])&&(i%3!==1||drops[i]>2));
+""")
+
+    def test_planet_cosmos_ranges_and_observations(self):
+        self.run_js(r"""
+const {visit}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const cosmos=await import('./qml/components/engine/RelationCloudCosmos.js');
+const get=name=>cosmos.bodies.find(o=>o.name===name);
+const sep=(a,b)=>Math.hypot(...get(a).p.map((x,i)=>x-get(b).p[i]));
+assert.ok(Math.abs(sep('sol','jorden')/cosmos.au-.9833)<.001);
+assert.ok(Math.abs(sep('sol','neptunus')/cosmos.au-30)<.5);
+assert.ok(Math.abs(sep('sol','andromeda')/cosmos.ly-2540000)<1);
+assert.ok(Math.abs(cosmos.schwarzschild(1)-2953)<2);
+assert.ok(Math.abs(cosmos.comoving(1)/cosmos.pc/1e6-3400)<10);
+assert.equal(visit('horisont').space.delta[2]/cosmos.ly,46.5e9);
+assert.equal(visit('okänd'),null);
+for(const o of cosmos.bodies.slice(1)){
+    const {space,frame}=visit(o.name);
+    const a=cosmos.relative(o,space);
+    assert.ok(Math.hypot(...a)>o.radius);
+    assert.ok(frame.flat().every(Number.isFinite));
+    assert.ok(Math.hypot(...a.map((x,i)=>x/Math.hypot(...a)+frame[2][i]))<1e-10);
+    cosmos.fly(space,frame[2].map(x=>-.15*cosmos.flightScale(space)*x));
+    assert.ok(Math.hypot(...cosmos.relative(o,space))<Math.hypot(...a));
+}
+const space=visit('kvasar').space;
+cosmos.fly(space,[.01,0,0]);assert.equal(cosmos.relative(get('kvasar'),space)[0],-.01);
+for(const [name,n] of [['StarData',6805*20],['Nuclei',33661*12],['Microwave',1024*512],['Infrared',512*256],['Ultraviolet',512*256]]){
+    const {data}=await import('./qml/components/engine/RelationCloud'+name+'.js');
+    const bytes=Buffer.from(data,'base64');
+    assert.equal(bytes.length,n);
+    if(name==='Infrared'||name==='Ultraviolet')assert.ok(bytes.includes(0)&&bytes.includes(255));
+    if(name==='Microwave'){
+        let diff=0;
+        for(let i=1;i<n;i++)diff+=Math.abs(bytes[i]-bytes[i-1]);
+        assert.ok(diff/n<10&&diff/n>2);
+    }
+}
+""")
+
+    def test_planet_stellar_positions_and_constellation_flight(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {spaceView}=await import('./qml/components/engine/RelationCloudSpaceView.js');
+const {bodies,landmarks,sources,relative,world,pc,ly,flightScale,fly,location}=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {visit}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const {cities}=await import('./qml/components/engine/RelationCloudCities.js');
+const sky=spaceView({value:null},()=>{},{width:1280,height:720,type:T.HalfFloatType});
+const points=sky.scene.children.find(m=>m.isPoints);
+const buffer=points.geometry.attributes.position;
+assert.ok(sky.scene.children.length<=landmarks.length+2);
+assert.equal(sources.length,6805); // 6805 HYG rows, one unresolved pair, plus the Sun
+assert.equal(new Set(sources.map(o=>o.p.join(','))).size,sources.length);
+assert.equal(buffer.count,sources.length);
+for(const o of sources){
+    const xyz=new T.Vector3().fromBufferAttribute(buffer,o.point).toArray();
+    assert.ok(o.radius>0&&Number.isFinite(o.radius));
+    assert.equal(bodies[o.index],o);
+    for(let i=0;i<3;i++)assert.equal(xyz[i],Math.fround((o.p[i]-bodies[1].p[i])/pc));
+}
+const star=name=>sources.find(o=>o.name===name);
+const axis=world([0,0,1]),dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
+for(const name of [...cities.slice(0,12).map(c=>c.sign.toLowerCase()),'orions bälte','karlavagnen','lilla björnen']){
+    const {space,frame}=visit(name);
+    assert.equal(bodies[space.anchor].name,'jorden');
+    assert.equal(space.field,name);
+    assert.ok(dot(frame[1],axis)>0);
+    const target=star(location(space).split('@').at(-1));
+    const ray=relative(target,space);
+    assert.ok(dot(frame[2],ray)/Math.hypot(...ray)<-.999999999);
+}
+const belt=visit('orions bälte'),{space,frame}=belt;
+const [left,centre,right]=['alnitak','alnilam','mintaka'].map(star);
+assert.ok(dot(frame[0],relative(left,space))<0);
+assert.ok(dot(frame[0],relative(right,space))>0);
+for(const [o,ra,dec] of [[left,85.19,-1.943],[centre,84.053,-1.202],[right,83.002,-.299],
+    [star('sirius'),101.287,-16.716],[star('zeta1'),49.442,-62.575],[star('zeta2'),49.553,-62.506]]){
+    const a=ra*Math.PI/180,b=dec*Math.PI/180;
+    const dir=world([Math.cos(a)*Math.cos(b),Math.sin(a)*Math.cos(b),Math.sin(b)]);
+    const ray=relative(o,space);
+    assert.ok(dot(dir,ray)/Math.hypot(...ray)>Math.cos(.002*Math.PI/180),o.name);
+}
+// Follow the centre star through the changing foreground with Shift+Up at 60 Hz.
+const range=()=>Math.hypot(...relative(centre,space));
+const initial=range();
+assert.ok(initial/ly>1900&&initial/ly<2000);
+for(let i=0;i<4000&&range()>3*centre.radius;i++){
+    const step=flightScale(space)*4*2.35/60;
+    fly(space,frame[2].map(x=>-x*step));
+}
+assert.equal(bodies[space.anchor],centre);
+assert.ok(range()>centre.radius&&range()<=3*centre.radius);
+assert.ok(dot(frame[2],relative(left,space))>0&&dot(frame[2],relative(right,space))>0);
+sky.update({...belt,yaw:0},1);
+assert.equal(points.material.uniforms.resolved.value,centre.point);
+assert.equal(points.material.uniforms.blend.value,1);
+assert.equal(sky.scene.children.filter(m=>m.visible&&m.material.uniforms.kind?.value===1).length,1);
+assert.equal(buffer.version,0);
+""")
+
+    def test_planet_continuous_space_and_gas_reuse(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {spaceView}=await import('./qml/components/engine/RelationCloudSpaceView.js');
+const {bodies,transfer,faceSun,relative}=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {planetFrame}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const sky=spaceView({value:null},()=>{},{width:1280,height:720,type:T.HalfFloatType});
+const space={anchor:0,band:0,delta:[0,transfer-2,0]};
+const view={space,frame:planetFrame(0,0),pitch:.48,yaw:-.514};
+const c=new T.PerspectiveCamera();
+c.rotation.set(view.pitch,-view.yaw,0,'YXZ');
+const sun=new T.Vector3(...bodies[1].p).normalize();
+let work=0;
+const renderer={setRenderTarget(){},render(m){if(m!==sky.scene)work++;}};
+sky.update(view,0,c,sun);sky.render(renderer);
+const seen=sky.camera.quaternion.clone();
+const initial=work;
+assert.ok(initial>0,'the gas field is visible before the orbital handoff');
+space.delta[1]+=4;
+assert.equal(sky.update(view,1),false);
+sky.render(renderer);
+assert.ok(seen.angleTo(sky.camera.quaternion)<1e-6);
+assert.equal(work,initial,'reuse the same projections across the origin change');
+const star=sky.scene.children.find(m=>m.isPoints);
+assert.equal(star.geometry.attributes.position.version,0);
+const disk=sky.scene.children.find(m=>m.material.uniforms.kind?.value===1&&m.visible);
+assert.ok(disk&&disk.material.uniforms.rect.value.z<.02,'bound solar fragments to the corona');
+view.pitch=-1.52;
+assert.equal(sky.update(view,2),true,'retain the actual terrain on return');
+sky.render(renderer);assert.ok(work>initial,'turning refreshes rays');
+space.band=1;
+assert.equal(sky.update(view,3),false);assert.equal(star.visible,false);
+const target=relative(bodies[1],space),frame=faceSun(space);
+assert.ok(frame[2].every((v,i)=>Math.abs(v+target[i]/Math.hypot(...target))<1e-9));
+""")
+
+    def test_planet_light_pass_and_baked_sky(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {lightPass}=await import('./qml/components/engine/RelationCloudLightPass.js');
+const {bakeSky,model}=await import('./qml/components/engine/RelationCloudBiomeModels.js');
+const {flock}=await import('./qml/components/engine/RelationCloudFlock.js');
+const pass=lightPass(1280,720,2),scene=new T.Scene(),camera=new T.PerspectiveCamera(57,16/9,.025,9200);
+const targets=[],renders=[];
+const renderer={setRenderTarget:t=>targets.push(t),render:m=>renders.push(m)};
+camera.position.set(1,2,-3);camera.updateMatrixWorld();
+pass.draw(renderer,scene,camera,{night:0});
+assert.deepEqual(targets.map(t=>t?[t.width,t.height]:null),[[1280,720],[640,360],null]);
+assert.ok(targets[0].depthTexture.isDepthTexture);
+assert.equal(targets[0].samples,2);
+assert.equal(renders[0],scene);assert.equal(renders[1].material.defines.GROVE,undefined);
+scene.userData.canopy={sun:new T.Vector3(1,0,0),pv:new T.Matrix4(),offset:4095,
+    shadow:new T.DepthTexture(2,2),mist:1,haze:.5,volume:{value:new T.Data3DTexture()},clock:{value:3}};
+camera.near=.1;camera.updateProjectionMatrix();pass.draw(renderer,scene,camera,{night:.25});
+assert.equal(renders[4].material.defines.GROVE,1);
+assert.deepEqual([targets[5].width,targets[5].height],[640,360]);
+assert.equal(renders[6].material.defines.HIGHLAND,1);
+assert.equal(renders[6].material.uniforms.veilMap.value,targets[5].texture);
+assert.equal(renders[6].material.uniforms.hasVeil.value,true);
+const u=renders[4].material.uniforms;
+assert.deepEqual(u.clipRange.value.toArray(),[.1,9200]);
+assert.equal(u.viewToSun.value.elements[13],4097);
+assert.equal(u.shade.value,scene.userData.canopy.shadow);
+assert.equal(u.daylight.value,.75);
+pass.draw(renderer,scene,camera,{night:1});
+assert.equal(renders[8],renders[1]);
+const planes=new T.BufferGeometry();
+planes.setAttribute('position',new T.Float32BufferAttribute([
+    -.1,0,-.1, .1,0,-.1, .1,0,.1, -.1,0,.1, -2,.25,-2, 2,.25,-2, 2,.25,2, -2,.25,2],3));
+planes.setAttribute('paint',new T.Float32BufferAttribute(new Float32Array(24).fill(1),3));
+planes.setIndex([0,2,1,0,3,2,4,6,5,4,7,6]);planes.computeVertexNormals();
+bakeSky(planes);
+assert.ok(planes.attributes.paint.getX(0)<.8);
+assert.equal(planes.attributes.paint.getX(4),1);
+// The eleven textured rachises replace thousands of individually modelled
+// pinnae. Check curvature, atlas registration and the vertex budget together.
+const fern=model('fern'),sprays=fern.userData.sprays;
+assert.equal(sprays.length,11);
+assert.ok(sprays.every(s=>s.steps>=7&&s.cols===3&&s.layer===9));
+assert.ok(fern.attributes.position.count<=300);
+for(const s of sprays){
+    const p=fern.attributes.position,i=s.first+1;
+    assert.ok(p.getY(i+3*s.cols)>.5*(p.getY(i)+p.getY(i+s.steps*s.cols)));
+    assert.equal(fern.attributes.botanical.getX(i),10);
+    assert.equal(fern.attributes.uv.getY(i),0);
+    assert.equal(fern.attributes.uv.getY(i+s.steps*s.cols),1);
+}
+for(const kind of ['pine','broad','palm','poplar','jungle','sorrel','rosette','tuft','oats','flowers','crown-pine','crown-broad']){
+    const g=model(kind),a=g.attributes;
+    assert.ok(g.userData.sprays.length>0,kind);
+    assert.ok(a.position.array.every(Number.isFinite)&&a.normal.array.every(Number.isFinite));
+    assert.equal(a.botanical.count,a.position.count);
+    assert.ok(a.botanical.array.every(x=>x<=13));
+    assert.ok(g.index.array.every(i=>i<a.position.count));
+}
+assert.equal(model('crown-pine').index.count/3,16);
+assert.ok(model('tuft').index.count/3<=12);
+const roles=new Set(model('civic-stall').attributes.motionType.array);
+for(const id of [24,26,27,28,29])assert.ok(roles.has(id));
+const herd=flock(14,1,16,{speed:.24,flat:true,spacing:1.28}),p=herd.pos;
+for(let t=0;t<300;t++){
+    herd.advance(t/30);
+    for(let i=0;i<p.length;i+=3)for(let j=0;j<i;j+=3)
+        assert.ok(Math.hypot((p[i]-p[j])*12,(p[i+2]-p[j+2])*8)>1.24);
+}
+""")
+
+    def test_planet_geodesics_relief_and_camera(self):
+        self.run_js(r"""
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {radius,divisions,travel,pace,planetFrame,planetVertex,remoteGround}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const {planetaryView}=await import('./qml/components/engine/RelationCloudPlanetView.js');
+const initial=planetFrame(0,0);
+for(const altitude of [0,80,480,100000]){
+    assert.equal(pace(altitude,true),4*pace(altitude,false));
+    let frame=initial;
+    for(let i=0;i<720;i++){
+        frame=travel(frame,0,Math.PI*(radius+altitude)/360,altitude);
+        for(let a=0;a<3;a++){
+            assert.ok(Math.abs(Math.hypot(...frame[a])-1)<1e-10);
+            assert.ok(Math.abs(frame[a].reduce((s,c,k)=>s+c*frame[(a+1)%3][k],0))<1e-10);
+        }
+        if(i===359)assert.ok(frame[1][1]<-.99999);
+    }
+    assert.ok(Math.abs(frame[1][2])<1e-10 && frame[1][1]>.99999);
+}
+assert.ok(pace(380,false)>pace(17,false));
+assert.equal(pace(1e8,true),pace(1e7,true));
+for(const pole of [radius,-radius])assert.ok(planetFrame(0,pole).flat().every(Number.isFinite));
+const scene=new T.Scene(),camera=new T.PerspectiveCamera(),coast=new T.Group();
+scene.add(new T.Group(),coast);
+const uniforms={observer:{value:new T.Vector4()},p:{value:new Float32Array(96)}};
+const place=planetaryView(scene,uniforms,'');
+const pose={frame:initial,x:0,y:1.52,z:0,pitch:-Math.PI/2,yaw:0};
+for(const y of [1.52,110,210,12000,50000,23]){
+    place(camera,{...pose,y});
+    assert.ok(camera.near>0 && camera.near<y && camera.far>y+2*radius);
+    assert.ok(Math.abs(camera.position.y-y)<1e-9);
+    assert.ok(camera.getWorldDirection(new T.Vector3()).y<-.999);
+    assert.equal(coast.visible,y<12000);
+}
+let dry=0;
+for(let a=0;a<3;a++)for(const sign of [-1,1])for(let i=0;i<=divisions;i+=6){
+    const p=planetVertex(a,sign,i,42).slice(0,3);
+    const len=Math.hypot(...p),alt=remoteGround(p.map(x=>x/len));
+    assert.ok(Math.abs(alt-Math.max(0,len-radius))<1e-6);
+    if(alt>1)dry++;
+}
+assert.ok(dry>5);
+assert.equal(remoteGround(initial[1]),0);
+// Leave the local cap, cross a streaming boundary, then revisit the
+// very same slope. Anchors are stable in globe space even after unloading.
+const visit=frame=>place(camera,{...pose,frame,y:remoteGround(frame[1])+3.8});
+const P=await import('./qml/components/engine/RelationCloudPlanet.js');
+assert.equal(radius,6371000);
+assert.ok(Math.abs(2*Math.PI*radius-40030000)<1000);
+assert.ok(Math.abs(Math.sqrt(1.7*(2*radius+1.7))-4654)<1);
+assert.ok(2*radius/(divisions*P.finest)<.51);
+assert.ok(P.nearLagoon(planetFrame(81.99,0)[1]));
+assert.ok(!P.nearLagoon(planetFrame(82.01,0)[1]));
+// Cross an 8192 m chart boundary without reloading the same piece of land.
+function sampleChart(x){
+    const frame=planetFrame(x,0);
+    const y=remoteGround(frame[1])+6;
+    place(camera,{...pose,frame,y});
+    const origin=uniforms.chartOrigin.value.clone();
+    const expected=new T.Vector3(...frame[1]).multiplyScalar(radius+y);
+    assert.ok(camera.position.clone().add(origin).distanceTo(expected)<1e-7);
+    const tiles=scene.getObjectByName('Planet').children;
+    return {origin,tiles:new Map(tiles.map(tile=>[tile.name,{
+        mesh:tile,
+        vertex:new T.Vector3().fromBufferAttribute(tile.geometry.attributes.position,0)
+            .add(tile.position).add(origin)
+    }]))};
+}
+const left=sampleChart(12287.98),right=sampleChart(12288.02);
+assert.equal(right.origin.x-left.origin.x,8192);
+let reused=0;
+for(const [id,value] of left.tiles){
+    const next=right.tiles.get(id);
+    if(!next)continue;
+    assert.equal(value.mesh,next.mesh);
+    assert.ok(value.vertex.distanceTo(next.vertex)<1e-6);
+    reused++;
+}
+assert.ok(reused>0);
+const ridge=P.visit('stäpp').frame;
+visit(ridge);
+// The only separate field is mineral. Plants stream with the biosphere.
+const cover=[scene.userData.rockField,scene.getObjectByName('straw')];
+assert.equal(cover[1].parent.parent.name,'Biosphere');
+const locations=()=>cover.map(mesh=>{
+    assert.ok(mesh.visible&&mesh.count>0&&mesh.count<=mesh.instanceMatrix.count);
+    const data=mesh.instanceMatrix.array.slice(0,mesh.count*16);
+    assert.ok(data.every(Number.isFinite));
+    return data;
+});
+const saved=locations();
+visit(travel(ridge,18,0,0));
+const nearby=locations();
+for(let j=0;j<2;j++){
+    const next=new Set();
+    for(let i=12;i<nearby[j].length;i+=16)next.add(nearby[j][i]);
+    let shared=0;
+    for(let i=12;i<saved[j].length;i+=16)shared+=next.has(saved[j][i]);
+    assert.ok(shared>saved[j].length/32);
+}
+visit(initial);
+assert.ok(!cover[0].visible&&!scene.getObjectByName('Biosphere').visible);
+visit(ridge);
+assert.deepEqual(locations(),saved);
+""")
+
     def test_island_cloud_projection_tracks_both_eyes(self):
         self.run_js(r"""
 const T=await import('./qml/knowledge-cell/vendor/three.module.js');
@@ -694,7 +2109,10 @@ const shade=(x,z)=>contact.image.data[texel(x)+texel(z)*contact.image.width];
 assert.ok(shade(.93,3.08)>180);
 assert.equal(shade(63,-63),0);
 assert.ok(contact.image.data.byteLength<=3*1024*1024);
-const chunks=root=>root.children.filter(m=>m.geometry.attributes.pigment);
+const chunks=root=>root.children.filter(m=>m.geometry?.attributes.pigment);
+const birds=root=>root.children.find(m=>m.isGroup).children;
+assert.deepEqual(birds(scene).map(m=>m.count),[43,1]);
+for(let i=0;i<2;i++)assert.equal(birds(scene)[i].instanceMatrix,birds(mirror)[i].instanceMatrix);
 const tiles=chunks(scene),echoes=chunks(mirror),first=tiles[0].geometry;
 assert.ok(tiles.length>2&&tiles.length===echoes.length);
 assert.equal(u.flames.value.length,5);
@@ -721,7 +2139,11 @@ for(let k=0;k<tiles.length;k++){
         assert.ok(ref.boundingSphere.containsPoint(point));
     }
 }
-assert.equal(moving,1);
+// The sloop now travels independently of the buoy/bird batch.
+assert.equal(moving,2);
+assert.equal(tiles.at(-1),scene.userData.sloop);
+assert.equal(scene.userData.sloop.frustumCulled,false);
+assert.equal(tiles.at(-2).frustumCulled,false);
 assert.equal(offset,first.index.count);
 assert.equal(u.breakers.value.image.data.byteLength,256*256*4);
 assert.equal(u.wakes.value.image.data.byteLength,384*384*4);
@@ -818,6 +2240,63 @@ for(let i=-62;i<62;i+=.25)for(const z of [-32,32,33,34,-34,-33]){
 }
 """)
 
+    def test_island_water_column_transport_and_shore_memory(self):
+        self.run_js(r"""
+const {shallowBasin,waterColumn,wakeSize:n,columnSize:w,columnLayers, surfSize, wakeField}
+    =await import('./qml/components/engine/RelationCloudSurf.js');
+const depth=new Float32Array(n*n).fill(1.48),foam=new Float32Array(n*n);
+const modes=new Uint8ClampedArray(4*surfSize*surfSize).fill(128);
+const centre=(n+1)*n/2,k=(w+1)*w/2;
+for(let z=0;z<n;z++)depth[z*n+n/2+2]=0;
+const basin=shallowBasin(n,depth);
+const v=waterColumn(basin,depth,modes,0,foam,()=>-.08);
+assert.equal(v.packed.length,w*w*columnLayers*4);
+v.advance(0);assert.ok(v.packed.every(x=>x===0));
+foam[centre]=1;basin.level[centre]=.1;basin.east[centre]=1;
+v.advance(1/12);
+assert.ok(v.packed[k*4]>0&&v.packed[k*4+2]===255);
+foam[centre]=basin.level[centre]=0;
+v.advance(2/12);
+assert.ok(v.packed[(k+1)*4]>0,'current carries bubbles east');
+assert.ok(v.packed[k*4+2]<255&&v.packed[k*4+2]>225,'exposed sand retains moisture');
+assert.ok(v.packed[(k+3*w*w)*4+1]>0,'bed shear lifts sediment');
+assert.ok(v.packed[(k+4*w*w)*4+1]===0,'no sediment through bottom');
+assert.equal(v.packed[(k+2)*4],0,'dry face');
+assert.equal(v.packed[(k+3)*4],0);
+v.reset();assert.ok(v.packed.every(x=>x===0));
+const a=wakeField(depth,modes,0,()=>1),b=wakeField(depth,modes,0,()=>1);
+const emit=(t,touch)=>touch(1,.17,.15*Math.sin(7*t),.17,.23,.17);
+a.update(4,emit);const rev=a.column.revision;
+assert.equal(a.update(4,emit),false);assert.equal(a.column.revision,rev);
+a.update(4.5,emit);for(let t=4;t<=4.5;t+=.125)b.update(t,emit);
+assert.deepEqual(a.column.packed,b.column.packed);
+assert.ok(a.column.packed.some((x,i)=>i%4===0&&x>0));
+""")
+
+    def test_planet_single_weather_and_reflection_budget(self):
+        self.run_js(r"""
+const {worldLighting,precipitation}=await import('./qml/components/engine/RelationCloudWeather.js');
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const lighting=worldLighting(),u=lighting.uniforms;
+const group=new T.Group(),rain=precipitation(group,u),drops=group.children[0];
+lighting.update({x:0,y:.3},'regn',1135,false,17);
+const drift=u.windTrack.value.clone();
+lighting.update({x:0,y:.3},'regn',1135,false,17.001);
+assert.ok(Math.abs((u.windTrack.value.x-drift.x)*1000-drift.z)<.001);
+assert.ok(Math.abs((u.windTrack.value.y-drift.y)*1000-drift.w)<.001);
+assert.ok(u.solarVector.value.equals(u.shoreKey.value));
+rain(u.weatherFX.value.x);assert.equal(drops.geometry.instanceCount,2048);
+lighting.update({x:1,y:0},'regn',-1,true);
+rain(u.weatherFX.value.x);assert.ok(!drops.visible);
+assert.equal(u.rainCloud.value,1);
+assert.ok(u.solarVector.value.y<0&&u.shoreKey.value.y>0);
+const here=z=>lighting.coast({position:{x:0,y:1,z}},1,true);
+assert.ok(here(0));assert.equal(u.coastDetail.value,1);
+assert.ok(here(132));assert.equal(u.coastDetail.value,.5);
+assert.ok(!here(180));assert.equal(u.coastDetail.value,0);
+assert.ok(!lighting.coast({position:{x:0,y:0,z:0}},0,false));
+""")
+
     def test_island_wakes_are_local_conservative_and_clocked(self):
         self.run_js(r"""
 const {wakeField,wakeSize:n,wakeHz:hz,surfSize}=await import('./qml/components/engine/RelationCloudSurf.js');
@@ -838,6 +2317,12 @@ assert.ok(w.level.every((v,i)=>Number.isFinite(v)&&(i%n<n/2||v===0)));
 assert.ok(Math.abs(w.level.reduce((a,b)=>a+b,0))<1e-5);
 assert.deepEqual(Array.from(w.hits.slice(0,4)),[-1.5,2,.5,0]);
 assert.equal(w.jets.filter((v,i)=>i%4===3&&v>0).length,1);
+// Validate both the quiet-cell fast path and the crest on the original
+// 8-bit transfer function, including wet faces against a dry boundary.
+for(let i=0;i<w.level.length;i++){
+    assert.equal(w.packed[i*4+1],Math.max(0,Math.min(255,Math.round(128+768*w.level[i]))));
+    assert.equal(w.packed[i*4+3],Math.round(255*w.foam[i]));
+}
 const previous=w.packed.slice();
 assert.equal(w.update(20/hz,()=>assert.fail('paused')),false);
 assert.deepEqual(w.packed,previous);
@@ -1098,7 +2583,72 @@ for(let i=0;i<3;i++){
     assert.ok(!nav.view.prints.some(Boolean));
     hold('space',44);
     hold('w',610);
-    assert.ok(nav.view.z < -60 && nav.view.z >= -64);
+    assert.ok(nav.view.z < -64,'no old wall over the outer reefs');
+    nav.input('reset');
+    nav.input('key',1,0,'shift');
+    hold('w',4);
+    assert.ok(z-nav.view.z>1.75,'sprint from the beach');
+    hold('space',78);
+    assert.ok(nav.view.y-sea>904 && nav.view.y-sea<2544,'inside cloud shell');
+    const cloud=nav.view.y;
+    hold('space',50);
+    assert.ok(nav.view.y-sea>30000,'free flight through the stratosphere');
+    nav.input('look',0,800);
+    assert.ok(nav.view.pitch<-1.56,'look straight down');
+    hold('control',58);
+    assert.ok(nav.view.y<cloud && nav.view.y>=sea,'return through atmosphere');
+    nav.input('key',0,0,'shift');
+    assert.ok(nav.visit('stim')&&nav.view.diving);
+    hold('space',17);assert.ok(nav.view.y>sea&&!nav.view.diving);
+    hold('control',34);
+    assert.ok(nav.view.y<sea-.5&&nav.view.diving);
+    assert.ok(nav.view.y>=islandHeight(g,nav.view.x,nav.view.z)+.17);
+    hold('w',5);assert.ok(nav.view.z<36.4&&nav.view.diving);
+    assert.ok(nav.visit('öken')&&!nav.view.diving);
+    hold('control',110);assert.ok(nav.view.y>sea);
+    assert.ok(nav.visit('fjord'));
+    hold('control',160);
+    assert.ok(nav.view.diving&&nav.view.y<sea);
+    hold('space',110);
+    assert.ok(!nav.view.diving&&nav.view.y>sea);
+    nav.input('reset');
+    nav.input('key',1,0,'shift');
+    // At the transition the reference is still home. Once the flight
+    // passes Earth the floating origin can move to a nearer body.
+    const cosmos=await import('./qml/components/engine/RelationCloudCosmos.js');
+    const initialUp=nav.view.frame[1].slice();
+    hold('space',184);
+    assert.equal(nav.view.space.anchor,0);
+    assert.ok(Math.hypot(...nav.view.space.delta)>cosmos.transfer);
+    hold('space',110);
+    const home=cosmos.relative(cosmos.bodies[0],nav.view.space);
+    const distance=Math.hypot(...home);
+    assert.ok(distance>cosmos.au);
+    assert.ok(Math.hypot(...home.map((x,j)=>x/distance+initialUp[j]))<1e-8);
+    hold('control',190);
+    assert.ok(!nav.view.space&&nav.view.y>sea);
+    nav.input('key',0,0,'shift');
+    assert.ok(nav.visit('sol'));
+    const range=Math.hypot(...nav.view.space.delta);
+    hold('w',14);
+    assert.ok(Math.hypot(...nav.view.space.delta)<range);
+    nav.input('key',1,0,'shift');
+    hold('arrowright',5);
+    hold('space',5);
+    const at=nav.view.space.delta.slice();
+    nav.input('key',1,0,'f');
+    assert.deepEqual(nav.view.space.delta,at);
+    nav.input('key',1,0,'shift');
+    nav.input('key',1,0,'arrowup');
+    frame(performance.now()+350);
+    const remaining=Math.hypot(...nav.view.space.delta);
+    assert.ok(remaining<Math.hypot(...at)&&remaining>.92*Math.hypot(...at),
+        'a delayed sprint frame still approaches the Sun in a small step');
+    nav.stop();
+    assert.ok(nav.visit('delfin')&&!nav.view.diving&&!nav.view.space);
+    assert.ok(nav.visit('uv')&&nav.view.space.band===3);
+    nav.input('reset');assert.ok(!nav.view.space);
+    handlers.blur();
     nav.input('reset');
 }
 """)

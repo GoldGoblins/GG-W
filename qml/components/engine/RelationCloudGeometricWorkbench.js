@@ -78,8 +78,14 @@ export function createGeometricWorkbench(hooks){
     const clock=hooks.now??(()=>performance.now()),timer=hooks.setTimer??((fn,ms)=>setTimeout(fn,ms)),untimer=hooks.clearTimer??(id=>clearTimeout(id));
     let visible=false,running=false,generation=0,model=null,session=O.initSession(),resumed=false,preparing=null;
     let uncertain=false,lastFile=null,receipt=null,service=null,pending=[],storageAbort=null,storageWrite=false;
-    let coastPending=null;
+    let coastPending=null,motionPending=null;
     const textMemory=createContextWorkbench({
+        motionPolicy:()=>motionPending??session.motion,
+        retainMotion:policy=>{
+            if(!resumed||uncertain||liveControl?.stopRequested||!O.withMotion(session,policy))return false;
+            motionPending=policy;
+            return true;
+        },
         coastPolicy:()=>coastPending??session.coast,
         retainCoast:policy=>{
             if(!resumed||uncertain||liveControl?.stopRequested||!O.withCoast(session,policy))return false;
@@ -91,7 +97,7 @@ export function createGeometricWorkbench(hooks){
         learn:value=>addMaterial(value,true),
         readSource:slot=>hooks.storage('aquarius-source',slot),
         previewAquarius:hooks.previewAquarius,
-        fireState:hooks.fireState,hasPreview:hooks.hasPreview,environment:hooks.environment,clearPreview:hooks.clearPreview,
+        hud:hooks.hud,caption:hooks.caption,fireState:hooks.fireState,hasPreview:hooks.hasPreview,environment:hooks.environment,clearPreview:hooks.clearPreview,
         snapshot:(check,poseOnly)=>G.contextSnapshot(model,check,poseOnly)
     });
     hooks.bindFire?.(play=>textMemory?.fireCommand(play),(...args)=>textMemory?.cameraInput(...args));
@@ -261,7 +267,18 @@ export function createGeometricWorkbench(hooks){
                 if(result.model)causalCandidateBytes+=arrayBytes(result.model);
                 return result;
             }catch(error){
-                active(token);if(error.computeBeforeWork===true&&!job.started)return inline();throw error;
+                active(token);
+                // The caller's trial deadline includes preparation and delivery.
+                // Never restart expired work on the interaction thread.
+                if(error.message==='GEOMETRIC_CAUSAL_WORKER_TIMEOUT'){
+                    // A read-only answer or a guard panel can expire outside
+                    // a language trial. A missing verdict can never pass the
+                    // retention gate. Mutating trials own their own cleanup.
+                    if(!ownedJobs&&(kind==='causal-score'||kind==='causal-generate'))
+                        return {status:'BUDGET',timeout:true};
+                    throw error;
+                }
+                if(error.computeBeforeWork===true&&!job.started)return inline();throw error;
             }finally{if(measurement)measurement.executionStarted=measurement.executionStarted===true||job.started===true;
                 causalJobs.delete(job);ownedJobs?.delete(job);if(token===generation)show();}
         })();promise.catch(()=>{});return promise;
@@ -781,12 +798,14 @@ export function createGeometricWorkbench(hooks){
     async function commitSaved(candidate,replay,token,event,deadline=Infinity,mayWrite=null,preserveSampling=false,preserveWorkingPreview=false){
         // Join the existing atomic writer. A newer survey can arrive while
         // the writer waits for the host, so only retire the submitted one.
-        const coast=coastPending;
+        const coast=coastPending,motion=motionPending;
         if(coast)replay=O.withCoast(replay,coast)??replay;
+        if(motion)replay=O.withMotion(replay,motion)??replay;
         const file=await persist(candidate,replay,token,deadline,mayWrite);active(token);if(!file)return null;
         try{await publishAsync(candidate,event,token,preserveSampling,preserveWorkingPreview);}catch(error){uncertain=true;throw error;}
         if(session.revision!==replay.revision)resetTraining();session=replay;lastFile=file;primaryDirty=false;
         if(coastPending===coast)coastPending=null;
+        if(motionPending===motion)motionPending=null;
         doomPolicy?.setReplayAvailable(session.materials.some(row=>row.owner===O.DOOM_REPLAY_OWNER));
         const family=event?.learningTask??(event?.operation==='GEOMETRISK INLÄRNING'?'primary':event?.operation==='GEMENSAM KUNSKAPSINLÄRNING'?'causal':null);
         if(family&&Object.hasOwn(learningTotals,family)&&event.status==='PASS'){
@@ -836,7 +855,7 @@ export function createGeometricWorkbench(hooks){
                     restored=await preparePrimary(await prepareContext(migrated,token),token),upgraded=restored.schema!==loadedSchema,expanded=restored.context!==unpacked.model.context,
                     allocated=restored.scene.geometry.count!==unpacked.model.scene.geometry.count;
                 const replay=O.cloneSession(unpacked.learningState);
-                coastPending=null;
+                coastPending=motionPending=null;
                 // Admission includes dataset compatibility before either the
                 // live geometry or bounded replay session is replaced.
                 O.prepareDataset(learnerReplay(replay,restored),{vocab:restored.vocab,context:restored.context,maxExamples:MAX_EXAMPLES});
@@ -1442,7 +1461,7 @@ export function createGeometricWorkbench(hooks){
                 // same lifetime too. Seal new input before its final flush;
                 // stopping a read-only action must not strand knowledge in RAM.
                 control.stopRequested=true;control.query=null;show();
-                if(pending.length||coastPending)await perform(async token=>{
+                if(pending.length||coastPending||motionPending)await perform(async token=>{
                     if(pending.length)await flush(token);
                     else await commitSaved(G.cloneModel(model),O.cloneSession(session),token);
                     return {status:'PASS'};
@@ -1933,7 +1952,7 @@ export function createGeometricWorkbench(hooks){
                     checkpoints:0,attemptedUpdates:0,currentPassUpdates:0,transitions:0,samplingTransitions:0,executedTransitions:0,interruptedPasses:0,
                     initialValidationLoss:null,validationLoss:null,groupedMetrics:null,retention:null,retentionRejected:0,
                     cpuMs:0,elapsedMs:0,lastTrialMs:null,currentLanguageTimings:null,lastLanguageTimings:null,stopReason:'',checkpointUncertain:false};
-            if(previous?.kind==='knowledge')for(const key of ['passes','acceptedPasses','growthAttempts','growths','checkpoints','attemptedUpdates',
+            if(previous?.kind==='knowledge')for(const key of ['passes','acceptedPasses','interruptedPasses','growthAttempts','growths','checkpoints','attemptedUpdates',
                 'initialValidationLoss','validationLoss','cpuMs','languageTrials','languageAttemptedUpdates','languageTrainingLoss','languageValidationLoss',
                 'languageGroupedMetrics','languageRetention','languageAnchorGroupedMetrics','languageAnchorRetention','languageAnchorValidationLoss','languageValidationCoverage',
                 'languageDiscoveryGroups','languageDiscoveryLoss','languageDiscoveryAccuracy','languageDiscoveryRetentionAccuracy',
@@ -2003,7 +2022,12 @@ export function createGeometricWorkbench(hooks){
                     if(currentService.initialValidationLoss===null&&Number.isFinite(result.beforeLoss))currentService.initialValidationLoss=result.beforeLoss;
                     if(result.status==='PASS'){currentService.acceptedPasses++;currentService.checkpoints++;currentService.activity='SAVED_BEST';}
                     else currentService.activity='RETAINED_BEST';
-                    if((currentService.languageGrowths??0)>oldGrowths)message='Samma AI har vuxit efter ett matchat prov över alla sex kunskapsområden.';
+                    if(result.timeout){
+                        currentService.interruptedPasses++;
+                        currentService.lastLanguageDecision={reason:'BUDGET',rejectedGroups:[],examples:0};
+                        currentService.lastLanguageTimings={...currentService.currentLanguageTimings,completion:'BUDGET'};
+                        message='Tiden för träningsprovet tog slut. Senast godkända modell är kvar.';
+                    }else if((currentService.languageGrowths??0)>oldGrowths)message='Samma AI har vuxit efter ett matchat prov över alla sex kunskapsområden.';
                     else message='Samma AI-vikter tränas på alla sex kunskapsområden · separata kontrollprov skyddar varje område.';
                     if(['PASS','RETAINED'].includes(result.status))primaryCadence=Math.min(8,primaryCadence+1);
                     await settlePrimary();active(token);
@@ -2296,22 +2320,26 @@ export function createGeometricWorkbench(hooks){
             aqua=textMemory?.teaching===true,
             parameterCount=description().language.parameterCount,domainCount=O.CAUSAL_KNOWLEDGE_DOMAINS.length+Number(teach||aqua||session.materials.length>0),
             balanceKey=[parameterCount,source.language.context,source.language.layers,source.language.ffn,session.revision,teach,chatgpt,aqua].join('/'),
-            balanced=languageSearch.balanced&&languageSearch.balanceBlockedKey!==balanceKey
+            // After a lost worker receipt, keep the full validation panels
+            // but skip speculative growth, rate retries and extra TRAIN rows
+            // on the next pass. A completed pass restores the normal plan.
+            recovering=service?.lastLanguageTimings?.completion==='BUDGET',
+            balanced=!recovering&&languageSearch.balanced&&languageSearch.balanceBlockedKey!==balanceKey
                 &&parameterCount*domainCount*8<=G.MAX_CAUSAL_GRADIENT_BYTES,
             trainingSelection=balanced?'spread':'sequential',
             requestPlan=P.planCausalRequest(languageSearch.planner,{balanced,factorized:source.language.factorRank!==undefined,stalled:languageSearch.stalled}),
-            due=source.language.steps>=16&&source.language.steps-languageSearch.lastGrowthStep>=16||languageSearch.rejected>=4,
+            due=!recovering&&(source.language.steps>=16&&source.language.steps-languageSearch.lastGrowthStep>=16||languageSearch.rejected>=4),
             // Replace only ordinary single-step norm slots. Preserve full
             // gradients, paired growth, long trials and the same TRAIN rows.
-            factorTrial=components>0&&requestPlan.gradientMask==='norm'&&languageSearch.stalled>=8
+            factorTrial=!recovering&&components>0&&requestPlan.gradientMask==='norm'&&languageSearch.stalled>=8
                 &&requestPlan.phase%2===1&&requestPlan.trialSteps===1&&(!due||!planGrowth().plan),
             factorMask=factorTrial?'factor-'+(factorSweep.tested%components):null,
             qwen4=teach?(factorTrial?'all':'one'):undefined,
             ordinaryExamples=balanced?(aqua&&teach&&session.materials.length?3:4):1,
             examplesPerDomain=qwen4==='all'?2:ordinaryExamples,
-            normRecovery=!factorTrial&&requestPlan.gradientMask==='norm',
+            normRecovery=!recovering&&!factorTrial&&requestPlan.gradientMask==='norm',
             gradientOptions=balanced?{gradientStrategy:'domain-minnorm',...(factorTrial?{gradientMask:factorMask}:normRecovery?{gradientMask:'norm'}:{})}:{},
-            trialSteps=requestPlan.trialSteps,progressiveStage=languageSearch.curriculumStage;
+            trialSteps=recovering?1:requestPlan.trialSteps,progressiveStage=languageSearch.curriculumStage;
         let data,lastGeometry=-Infinity;
         const geometryOptions=(label,scoring=false)=>({geometryHz:hooks.targetHz?.()??60,
             ...(typeof hooks.geometryPhase==='function'?{
@@ -2640,7 +2668,7 @@ export function createGeometricWorkbench(hooks){
         let controlResult=trained,controlCheck=await qualify(trained,'control'),controlWide=after;
         const initialControlCheck=controlCheck;
         const initialRejected=knowledgeProtection(after).rejected;
-        if(!factorTrial&&P.shouldRetryCausalControl({stalled:languageSearch.stalled,gradientMask:gradientOptions.gradientMask??'all',
+        if(!recovering&&!factorTrial&&P.shouldRetryCausalControl({stalled:languageSearch.stalled,gradientMask:gradientOptions.gradientMask??'all',
             trainBeforeLoss:trained.beforeLoss,trainAfterLoss:trained.afterLoss,beforeLoss:before.loss,afterLoss:after.loss,
             rejectedDomains:initialRejected,retries:0,remainingMs:budget(),
             estimatedWorkMs:Math.max(1,timings.controlRoundTripMs??300),reserveMs:50,commandWaiting:!wanted()})){
@@ -2775,6 +2803,14 @@ export function createGeometricWorkbench(hooks){
         return {status:saved?'PASS':'CANCELLED',trialKind,beforeLoss:before.loss,afterLoss:selectedScore.loss};
         }catch(error){
             const failure=requiredFailure??error;
+            // A late worker is terminated by its lane. Only an uncommitted
+            // training trial can expire here. All sibling receipts are
+            // discarded below. Save, integrity and protocol errors still fail.
+            if(failure.message==='GEOMETRIC_CAUSAL_WORKER_TIMEOUT'&&token===generation&&
+                model===source&&!uncertain&&timings.phase==='COMPUTE'){
+                timings.computeAndSelectionMs=Math.max(0,clock()-computeBegan);
+                return {status:'BUDGET',timeout:true,trialKind:'geometric-knowledge'};
+            }
             if(balanced&&token===generation&&visible&&hooks.isActive()&&wanted()&&model===source&&['CAUSAL_BATCH_DOMAIN_BYTE_LIMIT','REGISTERS_BUDGET_EXCEEDED',
                 'REGISTERS_CAPACITY_EXCEEDED','REGISTERS_ARRAY_LIMIT','REGISTERS_TREE_LIMIT'].includes(failure.message)){
                 // This optional private trial published no replacement. Close

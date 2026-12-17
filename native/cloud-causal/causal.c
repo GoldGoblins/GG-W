@@ -204,6 +204,8 @@ static int ggp_attention_backward(const double *q, const double *k,
 #ifndef GG_NATIVE_REUSE_REGISTERS
 #define GG_NATIVE_REUSE_REGISTERS 1
 #endif
+// Doubles per register span, shared with nativeBatchCapacity in NativeClient.
+#define GG_GRADIENT_TILE 8192
 #if GG_NATIVE_SIMD_CODEC
 #include <immintrin.h>
 #include <intrin.h>
@@ -336,7 +338,7 @@ typedef struct {
   int *gradientIndices;
   int partGradient[GG_NATIVE_MAX_LAYERS][7];
   size_t stageTransposeBytes, batchOperandBytes;
-  bool directMath, intermediateTrain;
+  bool directMath, intermediateTrain, tileGradients;
   int phase, lastPhase, stage, lastStage;
   double *co, *si, *ico, *isi;
   const double *stageWeights;
@@ -657,6 +659,27 @@ static void geo(Run *r, double *a, size_t n) {
   }
   r->reads += n * 2;
   profileAdd(r->poolSlot ? 0 : 7, began);
+}
+static void observeD(const uint32_t *cells, int base, double *x, int n,
+                     uint32_t cellBaseWord, bool worker);
+static void gradientSpan(Run *r, double *values, int count) {
+  if (!r->tileGradients) {
+    geo(r, values, count);
+    return;
+  }
+  // Keep the domain accumulators resident. A domain worker consumes its
+  // own row, so it can observe each part before reusing its private cells.
+  // No summation, clipping or update happens until all parts are observed.
+  for (int first = 0; first < count; first += GG_GRADIENT_TILE) {
+    int n = count - first;
+    if (n > GG_GRADIENT_TILE)
+      n = GG_GRADIENT_TILE;
+    geo(r, values + first, n);
+    if (r->poolSlot) {
+      observeD(r->cells, 0, values + first, n, r->cellBaseWord, true);
+      r->reads += (uint64_t)n * 2;
+    }
+  }
 }
 static int hostMathSpan(Run *r, double *a, size_t n, int op) {
   uint64_t began = profileStart();
@@ -1250,7 +1273,7 @@ static int row(Run *r, const uint32_t *packed, int packedN, int weightHalf,
     for (int i = 0; i < K; i++)
       g[i] = g[r->gradientIndices[i]];
   r->gradientWord = GG_NATIVE_REUSE_REGISTERS ? 0 : (uint32_t)r->cellCursor;
-  geo(r, g, K);
+  gradientSpan(r, g, K);
   double squared = 0;
   for (int i = 0; i < K; i++)
     squared += g[i] * g[i];
@@ -1686,13 +1709,18 @@ static RowGroup *openRowGroup(Run *r, const uint32_t *packed, int packedN,
   RowPool *p = globalRowPool;
   if (p->active)
     return 0;
+  // Standalone row slots need an intact gradient for the delayed parent
+  // read. Use the serial path if domain workers are unavailable.
+  if (r->tileGradients && !scoring && !domainIds)
+    return 0;
+  const int spanK = r->tileGradients ? GG_GRADIENT_TILE : r->gradientN;
   size_t maximum = 0, maximumOperands = 0;
   const int32_t *rows = c + r->configBase;
   int scanFirst = domainIds ? 0 : first, scanCount = domainIds ? c[5] : count;
   for (int index = scanFirst; index < scanFirst + scanCount; index++) {
     const int32_t *m = rows + index * 5;
     size_t words =
-        rowWordBound(m[1] - 1, c[0], c[3], c[2], c[1], r->gradientN, m[3], scoring);
+        rowWordBound(m[1] - 1, c[0], c[3], c[2], c[1], spanK, m[3], scoring);
     if (words > maximum)
       maximum = words;
     size_t operands = rowOperandBound(m[1] - 1, c[0], c[3], c[2], c[1],
@@ -1855,8 +1883,6 @@ static void waitHostEvent(HANDLE event) {
   WaitForSingleObject(event, INFINITE);
   profileAdd(6, began);
 }
-static void observeD(const uint32_t *cells, int base, double *x, int n,
-                     uint32_t cellBaseWord, bool worker);
 static void closeRowGroup(Run *r, bool abort) {
   RowGroup *g = r->rowGroup;
   if (!g)
@@ -2033,11 +2059,12 @@ static int domainRows(RowPoolSlot *slot) {
     g->receipts[index][0] = slot->output[N];
     g->receipts[index][1] = slot->output[N + 2];
     g->receipts[index][2] = slot->output[N + 3];
-    // Keep the same fresh observation at the row-to-domain boundary. A
-    // previously decoded derivative never substitutes for these cells.
-    observeD(r->cells, (int)r->gradientWord, slot->output, K, r->cellBaseWord,
-             true);
-    r->reads += (uint64_t)K * 2;
+    // Tiled gradients already crossed this boundary one span at a time.
+    if (!r->tileGradients) {
+      observeD(r->cells, (int)r->gradientWord, slot->output, K, r->cellBaseWord,
+               true);
+      r->reads += (uint64_t)K * 2;
+    }
     if (seen) {
       observeD(g->domainCells, group * K * 2, mean, K, g->domainBaseWord, true);
       r->reads += (uint64_t)K * 2;
@@ -2165,7 +2192,10 @@ static int batch(Run *r, const uint32_t *packed, int packedN,
   r->gradientIndices = indices;
   r->gradientMask = mask ? normMask : 0;
   const size_t domainWords = (size_t)(r->strategy ? G : 1) * K * 2;
-  if (domainWords >= r->cellLimit || r->cellLimit - domainWords < (size_t)K * 2) {
+  r->tileGradients = GG_NATIVE_REUSE_REGISTERS && K > GG_GRADIENT_TILE &&
+                     domainWords + (size_t)K * 2 > r->cellLimit;
+  const size_t gradientWords = (r->tileGradients ? GG_GRADIENT_TILE : K) * 2;
+  if (domainWords >= r->cellLimit || r->cellLimit - domainWords < gradientWords) {
     free(normMask);
     free(indices);
     return 49;
@@ -2409,7 +2439,7 @@ static int batch(Run *r, const uint32_t *packed, int packedN,
         v += coefficients[a] * domain[a * K + i];
       gradient[i] = v;
     }
-    geo(r, gradient, K);
+    gradientSpan(r, gradient, K);
   } else {
     observeD(domainCells, 0, gradient, K, domainBaseWord, false);
     totalReads += K * 2;
@@ -2418,7 +2448,7 @@ static int batch(Run *r, const uint32_t *packed, int packedN,
     for (int i = 0; i < K; i++)
       if (!normMask[indices ? indices[i] : i])
         gradient[i] = 0;
-    geo(r, gradient, K);
+    gradientSpan(r, gradient, K);
   }
   double squared = 0;
   for (int i = 0; i < K; i++) {

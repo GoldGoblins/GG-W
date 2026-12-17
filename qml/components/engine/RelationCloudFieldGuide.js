@@ -1,0 +1,130 @@
+import {relic} from './RelationCloudLegends.js';
+import {fleets} from './RelationCloudFleet.js';
+// Row-major photographs, three columns by four rows. The destination is
+// the habitat or storyteller. Only labelled encounters promise a 3D actor.
+export const fieldGuide=[
+['Norr och fjäll',[
+    ['Älg','norden','Betar skott ute i skogsbrynet och söker vattenväxter i grunda sjöar.'],
+    ['Rödräv','rödräv','Lyssnar efter sorkar och hoppar mot ljudet. Se språnget mitt i rundan.',true],
+    ['Lodjur','lodjur','En ensam smygjägare. Vänta i ravinen tills den stannar och lyssnar.',true],
+    ['Myskoxe','nordpolen','På tundran möter vuxna djur hot med hornen utåt.'],
+    ['Fjällräv','glaciär','Tät päls och små öron minskar värmeförlusten i snön.'],
+    ['Snöleopard','berg','Den långa svansen hjälper katten hålla balansen på branta avsatser.'],
+    ['Alpstenbock','stup','Klövar med mjukare undersida ger fäste i bergsskrevor.'],
+    ['Visent','skog','Betar i gläntor och äter också bark och kvistar.'],
+    ['Bäver','fjord','Gnager ner träd vid sötvatten. En damm kan göra en bäck till våtmark.'],
+    ['Lunnefågel','fjord','Häckar ofta i jordhålor över havet och dyker med vingarna.'],
+    ['Knubbsäl','öar','Vilar på skär och känner vattenrörelser med morrhåren.'],
+    ['Fjälluggla','nordpolen','Spanar efter smågnagare från öppna utsiktspunkter på tundran.']
+]],
+['Sol och regnskog',[
+    ['Savannelefant','savann','En äldre hona leder ofta familjen mellan vattenhålen.'],
+    ['Lejon','savann','Vilar länge i skuggan och kan samarbeta i jakten.'],
+    ['Giraff','savann','En rörlig tunga når bladen mellan taggarna.'],
+    ['Dromedar','öken','Breda trampdynor fördelar vikten över lös sand. Puckeln lagrar fett.'],
+    ['Fennek','fennek','De stora öronen fångar små ljud och avger värme. Snabba, korta turer vid sandbanken.',true],
+    ['Arabisk oryx','öken','Den ljusa pälsen reflekterar solljus. Söker skugga under heta timmar.'],
+    ['Jaguar','jaguar','En ensam katt som också simmar bra. Här patrullerar den djungelpasset.',true],
+    ['Halsbandspekari','amazonas','Söker rötter och fallfrukt i grupp med nosen nära marken.'],
+    ['Låglandstapir','amazonas','Sprider frön efter att ha ätit frukt. Söker gärna vatten.'],
+    ['Röd ara','djungel','Kraftig böjd näbb för hårda frön. Färdas ofta i par.'],
+    ['Grön leguan','djungel','Solar på grenar och kan kasta sig i vatten när fara hotar.'],
+    ['Havssköldpadda','öar','Framsimfötterna driver kroppen framåt. Honorna lägger ägg på land.']
+]],
+['Pollinatörer och blommor',[
+    ['Honungsbi','sommaräng','Dansen vid kupan förmedlar riktning och avstånd till födan.'],
+    ['Humla','äng','Kan vibrera loss pollen ur blommor. Se den täta pälsen.'],
+    ['Snickarbi','vingård','Många arter gnager egna bogångar i trä.'],
+    ['Påfågelöga','sommaräng','Ögonfläckarna syns plötsligt när vingarna öppnas.'],
+    ['Makaonfjäril','äng','De två små utskotten på bakvingarna gav arten dess svalstjärtsform.'],
+    ['Blå morfo','amazonas','Vingfjällens struktur ger ett skiftande blått sken.'],
+    ['Blåklint','åker','Blå kantblommor ramar in de små blommorna i mitten.'],
+    ['Rödklöver','äng','Djupa blomrör passar särskilt bra för långtungade humlor.'],
+    ['Prästkrage','sommaräng','Den gula mitten är en samling små enskilda blommor.'],
+    ['Kornvallmo','åker','Den tunna röda blomman erbjuder insekter pollen.'],
+    ['Mjölkört','norden','Koloniserar öppna marker efter störningar och sprider frön med vinden.'],
+    ['Gullviva','sommaräng','Vårblomma i soliga gräsmarker. Flera klockor på varje stängel.']
+]],
+['Kronor och frön',[
+    ['Björk','norden','Ljus bark och en gles krona som släpper igenom sol.'],
+    ['Gran','skog','Håller kvar barren under vintern. Kottarna hänger nedåt.'],
+    ['Ek','äng','Gamla ihåliga stammar ger rum åt många andra arter.'],
+    ['Paraplyakacia','savann','Den breda kronan ger skugga på öppna gräsmarker.'],
+    ['Kapokträd','amazonas','Höga skivlika stöd vid stammen kallas plankrötter.'],
+    ['Olivträd','grekland','Smala läderartade blad tål torra somrar.'],
+    ['Björklöv','norden','Se den spetsiga toppen och den sågade kanten.'],
+    ['Eklöv','skog','Runda lober längs huvudnerven. Jämför med björkens små tänder.'],
+    ['Monsterablad','djungel','På äldre klättrande plantor blir bladskivan ofta hålig och flikig.'],
+    ['Grankotte','skog','Lång med tunna överlappande fjäll.'],
+    ['Tallkotte','norden','Vedartade fjäll särar på sig i torr luft.'],
+    ['Ekollon','skog','Nötskrikan gömmer förråd. Ett bortglömt ollon kan bli ett nytt träd.']
+]],
+['Mark och skörd',[
+    ['Kantarell','skog','Förgrenade åsar löper nedför foten.'],
+    ['Stensopp','norden','Nätmönster på foten och fina rör under hatten.'],
+    ['Röd flugsvamp','skog','De vita fläckarna är rester av ett hölje.'],
+    ['Fnöskticka','norden','Hovformad fruktkropp på lövträd.'],
+    ['Toppmurkla','äng','Hatten har djupa oregelbundna gropar.'],
+    ['Ostronskivling','skog','Växer i överlappande grupper på trä.'],
+    ['Blåbär','skog','Lågt ris i skogen som tappar sina blad varje höst.'],
+    ['Lingon','norden','Blanka läderartade blad sitter kvar över vintern.'],
+    ['Hjortron','norden','Bärnstensfärgad frukt på fuktiga myrar.'],
+    ['Fikon','grekland','De små blommorna sitter på insidan.'],
+    ['Mango','indien','En stor platt kärna omges av fruktkött.'],
+    ['Granatäpple','fenicier','Ett skal omsluter många frön med saftigt hölje.']
+]],
+['Sägner vid skymning',[
+    ['Varulv','skog','Europeisk sägen. I vår skog går ett par stövlar fram till en rad tassavtryck.'],
+    ['Chupacabra','öar','Modern sägen från Puerto Rico. En getherde säger att hans bjällror tystnar före gryningen.'],
+    ['Mothman','krater','Modern berättelse från West Virginia. Två röda ljus över bron blinkar i takt med tornuret.'],
+    ['Vampyr','goter','Europeisk folktro. I Ravnhamn räknar nattvakten gästerna en gång till när solen gått ner.'],
+    ['Frankensteins varelse','nördlingen','Litteratur från 1818. I spelets tidsbrott söker han någon som kan ge honom ett namn.'],
+    ['Hasselknytt','skog','Egen saga. I ett tomt nötskal står en pall och ett brev hopvikt åtta gånger.'],
+    ['Myling','norden','Nordisk folktro om ett barn som går igen. Någon tänder ett ljus där stigen slutar.'],
+    ['Bergtroll','fjord','Nordisk sägen. Räkna klipporna före soluppgången och räkna dem sedan igen.'],
+    ['Gårdstomte','nordbor','Nordisk folktro. På natten hörs någon laga den trasiga grinden.'],
+    ['Skifferfolket','ravin','Eget väsen. När två stenar skaver mot varandra lyser en kristall mellan dem.'],
+    ['Stupväktaren','stup','Eget väsen. Hon flyger på uppvindarna och svarar bara den som visslar mot vinden.'],
+    ['Barnen från Woolpit','barnen','Engelsk sägen. I vår version bär barnen grönt ljus. Tryck E och följ dem till stjärnstenen.',true]
+]],
+['Portväktare och stjärnor',[
+    ['Lamassu','babylon','Assyrisk portväktare. Ett fragment har i spelet färdats till Babylons port.'],
+    ['Sfinx','egypten','Egyptisk väktargestalt. En av Solkajens skuggor rör sig åt fel håll.'],
+    ['Grip','grekland','Lejon och örn i samma gestalt. På sköldens insida finns en karta.'],
+    ['Djinn','aggraba','Arabisk berättartradition. En köpman har köpt en skugga som bara syns på natten.'],
+    ['Molndrake','mongoler','En kinesisk drakbild på en rulle som följt en karavan till Ordu.'],
+    ['Fenix','vulkan','En fågel som återföds. Askans konturer liknar en gammal solkarta.'],
+    ['Kelpie','kelter','Skotsk vattenhäst. Sjögräset i manen är fortfarande vått.'],
+    ['Solhjorten','skog','Egen saga. En ring mellan hornen visar var solen finns under marken.'],
+    ['Kraken','fjord','Nordisk sjösägen. Skepparen säger att ett helt skär dök under båten.'],
+    ['Fjäderormen','azteker','Mesoamerikanskt motiv. Här kastar fjädrarna en trappformad skugga.'],
+    ['Solspinnare','agartha','Egen art. Vingarnas två ögonfläckar liknar ljusen i passet.'],
+    ['De grå','lyshamn','Spelets science fiction. Fråga Siv vad som fanns inspelat i snäckan.',true]
+]],
+['Sjökort · Tolv flottor',fleets.slice(0,12).map(h=>[h.title,h.key,h.note,true])],
+['Skattkammarön · Kapare och vaktare',[
+    ['Svartskägg','svartskägg','Edward Teach. I vår berättelse döljer röken ett räddningsuppdrag.',true],
+    ['Anne Bonny','bonny','Sjörövare i Karibien. Här lär hon dig konvojens livlinor.',true],
+    ['Mary Read','maryread','Besättningskamrat till Bonny. Här kartlägger hon dolda laguner.',true],
+    ['Calico Jack','rackham','John Rackham. I vår saga syr han in passaren i fanan.',true],
+    ['Henry Morgan','morgan','Walesisk kapare, senare viceguvernör på Jamaica. Sigillets hemlighet hör till vår alternativa historia.',true],
+    ['Hayreddin Barbarossa','barbarossa','Den osmanske amiralen ror i spelet sida vid sida med kaptener från senare århundraden.'],
+    ['Kapten Inez','pirater','Vår egen befälhavare. Hon ger fri lejd åt alla skepp som svarar på nödsignalen.'],
+    ['Stenhuggaren vid sundet','tempelriddare','I sagan överlevde orden till sjöss. Tempelkorset på seglet och passaren under svart flagg betyder samma löfte.'],
+    ['Jolly Roger','pirater','Dödskallen känns igen på håll. Den lilla gyllene passaren i vår version syns bäst nära aktern.',true],
+    ['Nattskär','pirater','Inez svarta segel ger skydd åt öarnas konvoj. Tryck E inom rophåll.',true],
+    ['De fattiga riddarnas kista','skattkammarön','Hämta tre märken. Börja med E hos @morgan eller följ sjökortet i valfri ordning.',true],
+    ['Stjärnskivan','skattkammarön','Öppna kistan och undersök sedan @grottan. Vem har ristat två solar på baksidan?']
+]],
+['Avalon och den trettonde folion',[
+    ['Arthurs krona','camelot','En nyckel till de tretton stolarna. Riddarnas sagor har många slut. Vårt börjar i Camelot.'],
+    ['Lancelots hjälm','rundabordet','Vad såg drottningens riddare i botten av sin bägare?'],
+    ['Runda bordet','rundabordet',null],['Camelot','camelot',null],
+    ['Morganas torn','morgana',null],['Kröningssvärdet','stenen',null],
+    ['Excalibur','excalibur',null],
+    ['Elisabet I','dee','I spelets tidslinje låser drottningens ros upp Dees spegel.'],
+    ['John Dees spegel','dee',null],
+    ['Edward Kelleys kristall','dee','En spådom leder till en verkstad som ännu inte finns.'],
+    ['Den trettonde folion','folion',null],['Flamels sten','flamel',null]
+].map(([title,id,note])=>!note?[title,id,relic(id).text,true]:[title,id,note])]
+];

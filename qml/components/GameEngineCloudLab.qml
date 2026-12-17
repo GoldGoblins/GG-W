@@ -1,4 +1,5 @@
 import QtQuick
+import "engine" as Adventure
 import QtWebChannel
 import QtWebEngine
 import "." as RuntimeTheme
@@ -48,7 +49,7 @@ Rectangle {
         id: imagePanel
         objectName: "cloudImagePanel"
         parent: root.panelLayer
-        title: bridge.fireAvailable ? (bridge.fireScene ? "GG · ELD · WASD · DRA · R" : "GG · WASD · SPACE ↑ CTRL ↓ · HÖGERDRA") : "AQUARIUS"
+        title: bridge.fireAvailable ? (bridge.fireScene ? "GG · ELD · WASD · DRA · R" : "GG · WASD · SPACE ↑ CTRL ↓" + (bridge.islandScene ? " · G SPELARE · P RACER · SHIFT · E UTFORSKA · B/N TID · @1561" : "") + " · HÖGERDRA") : "AQUARIUS"
         actionLabel: bridge.fireAvailable && !root.failed ? (bridge.firePlaying ? "Ⅱ PAUSA" : "▶ SPELA") : ""
         actionEnabled: bridge.fireEnabled
         onActionRequested: bridge.fireRequested(!bridge.firePlaying)
@@ -59,6 +60,29 @@ Rectangle {
     }
     Image {
         id: preview
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: overlay.pose.walking ? 63 : 18
+            width: Math.min(780, parent.width * .91)
+            height: inscription.implicitHeight + 22
+            color: "#e0191714"
+            border.color: "#886949"
+            radius: 5
+            z: 2
+            visible: imagePanel.opened && bridge.islandScene && overlay.panel === '' && hideText.running
+            Text {
+                id: inscription
+                anchors.centerIn: parent
+                width: parent.width - 30
+                color: "#ffeed0"
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                font.pixelSize: 16
+            }
+            Timer { id: hideText; interval: 14900 }
+        }
         objectName: "cloudImagePreview"
         parent: imagePanel.body
         anchors.fill: parent
@@ -66,14 +90,34 @@ Rectangle {
         cache: false
         smooth: true
         focus: true
+        Adventure.RelationCloudHud {
+            id: overlay
+            objectName: "adventureTools"
+            anchors.fill: projection
+            z: 3
+            visible: imagePanel.opened && bridge.islandScene && projection.active
+            onVisibleChanged: if (!visible) panel = ""
+            onCommand: function(kind,amount,key) {
+                preview.forceActiveFocus()
+                bridge.cameraInput(kind,amount,0,key)
+            }
+        }
         function cameraKey(event, down) {
             if (!bridge.fireAvailable || (down && event.modifiers & (Qt.AltModifier | Qt.MetaModifier))) return
             var name = event.key === Qt.Key_Left ? "a" : event.key === Qt.Key_Right ? "d"
                      : event.key === Qt.Key_Up ? "w" : event.key === Qt.Key_Down ? "s"
                      : event.key === Qt.Key_Space ? "space" : event.key === Qt.Key_Control ? "control"
-                     : String.fromCharCode(event.key).toLowerCase()
-            if (!/^([wasdr]|space|control)$/.test(name)) return
-            if (bridge.fireScene && (name === "space" || name === "control")) return
+                     : event.key === Qt.Key_Shift ? "shift" : String.fromCharCode(event.key).toLowerCase()
+            if (overlay.visible && (event.key === Qt.Key_Escape || ["m","j","c","l","h"].indexOf(name) >= 0)) {
+                if (down && !event.isAutoRepeat) overlay.press(event.key === Qt.Key_Escape ? "escape" : name)
+                event.accepted = true
+                return
+            }
+            if (overlay.visible && overlay.panel !== "") return
+            if (!/^([wasdrfebnvgp]|space|control|shift)$/.test(name)) return
+            if (/^[ebnvgp]$/.test(name) && (!bridge.islandScene || (event.modifiers & Qt.ControlModifier))) return
+            if (name === "f" && (!bridge.islandScene || (event.modifiers & Qt.ControlModifier))) return
+            if (bridge.fireScene && (name === "space" || name === "control" || name === "shift")) return
             event.accepted = true
             if (!event.isAutoRepeat) bridge.cameraInput("key", down ? 1 : 0, 0, name)
         }
@@ -112,18 +156,24 @@ Rectangle {
             enabled: bridge.fireAvailable
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            property real dragRange: 0
             property real px: 0
             property real py: 0
             onPressed: function(mouse) {
                 preview.forceActiveFocus()
                 bridge.cameraInput("steer", mouse.button === Qt.RightButton ? 1 : -1, 0, "")
+                dragRange = 0
                 px = mouse.x
                 py = mouse.y
             }
-            onReleased: bridge.cameraInput("steer", 0, 0, "")
+            onReleased: function(mouse) {
+                bridge.cameraInput("steer", 0, 0, "")
+                if (dragRange < 4 && mouse.button === Qt.LeftButton && bridge.islandScene) overlay.press("e")
+            }
             onCanceled: bridge.cameraInput("stop", 0, 0, "")
             onPositionChanged: function(mouse) {
                 if (!pressed) return
+                dragRange += Math.abs(mouse.x - px) + Math.abs(mouse.y - py)
                 bridge.cameraInput("look", mouse.x - px, mouse.y - py, "")
                 px = mouse.x
                 py = mouse.y
@@ -217,6 +267,7 @@ Rectangle {
         signal fireRequested(bool play)
         signal cameraInput(string kind, real dx, real dy, string key)
         readonly property var sceneEnvironment: WorldAtmosphere.labEnvironment()
+        property bool islandScene: false
         property bool fireScene: false
         property bool fireAvailable: false
         property bool firePlaying: false
@@ -235,7 +286,16 @@ Rectangle {
         onImageOpenChanged: if (!imageOpen) insetArea = Qt.rect(0,0,0,0)
         onHdActiveChanged: if (!hdActive) insetArea = Qt.rect(0,0,0,0)
 
-        function setFireControls(available: bool, playing: bool, enabled: bool, fire: bool, hd: bool) {
+        function showAdventure(data: string) {
+            if (data.length < 65536) overlay.receive(data)
+        }
+        function showInscription(line: string) {
+            hideText.stop()
+            inscription.text = line.slice(0, 420)
+            if (inscription.text.length) hideText.start()
+        }
+        function setFireControls(available: bool, playing: bool, enabled: bool, fire: bool, hd: bool, island: bool) {
+            islandScene = island
             hdActive = hd
             fireScene = fire
             fireAvailable = available

@@ -221,6 +221,54 @@ class RelationCloudCausalParallelWorkbenchTests(unittest.TestCase):
             "import {Worker as NativeWorker} from 'node:worker_threads';\n" +
             WORKERS + HELPERS + source, timeout=timeout)
 
+    def test_late_causal_receipt_resumes_next_pass_without_replaying(self):
+        self.run_js(r"""
+let h;
+const files=await protectedCausalSeed(),pool=causalWorkers({capturePackets:true,
+ holdResults:()=>h?.wb.api.status().service?.passes===1});
+h=await ready({files,causalWorkerFactory:pool.factory,causalWorkerLimit:2,causalResident:true});
+try{
+ const original=h.wb.api.model(),s=await h.wb.api.start({maxPasses:2,steps:1});
+ assert.ok(pool.held.length>0);
+ assert.equal(s.service.interruptedPasses,1);
+ assert.equal(s.service.passes,2);
+ assert.equal(s.service.lastLanguageTimings.completion,'RETAINED');
+ assert.equal(s.service.lastLanguageDecision.trialSteps,1);
+ assert.equal(s.service.acceptedPasses,0);
+ assert.deepEqual(h.wb.api.model(),original);
+}finally{h.wb.cancel('TEST_DONE');await workersClosed();}
+""",timeout=42)
+
+    def test_late_causal_receipt_in_answer_allows_next_query(self):
+        self.run_js(r"""
+let hold=true;
+const files=await protectedCausalSeed(),pool=causalWorkers({holdResults:()=>hold}),
+ h=await ready({files,causalWorkerFactory:pool.factory,causalWorkerLimit:2,causalResident:true});
+try{
+ const original=h.wb.api.model(),s=await h.wb.api.predict('hej');
+ assert.ok(pool.held.length>0);
+ assert.equal(s.status,'BUDGET');
+ assert.deepEqual(h.wb.api.model(),original);
+ hold=false;
+ assert.equal((await h.wb.api.predict('hej')).status,'PASS');
+ assert.deepEqual(h.wb.api.model(),original);
+}finally{h.wb.cancel('TEST_DONE');await workersClosed();}
+""",timeout=42)
+
+    def test_late_causal_receipt_discards_private_trial_and_keeps_model(self):
+        self.run_js(r"""
+const files=await protectedCausalSeed(),pool=causalWorkers({holdResults:true}),
+ h=await ready({files,causalWorkerFactory:pool.factory,causalWorkerLimit:2,causalResident:true});
+try{
+ const original=h.wb.api.model(),s=await h.wb.api.start({maxPasses:1,steps:1});
+ assert.ok(pool.held.length>0);
+ assert.equal(s.service.interruptedPasses,1);
+ assert.equal(s.service.lastLanguageTimings.completion,'BUDGET');
+ assert.equal(s.service.acceptedPasses,0);
+ assert.deepEqual(h.wb.api.model(),original);
+}finally{h.wb.cancel('TEST_DONE');await workersClosed();}
+""",timeout=42)
+
     def test_stalled_recovery_keeps_fine_rates_full_weight_probes_and_live_single_feature_trials(self):
         self.run_js(r"""
 // This same-head causal-search fixture still executes primary maintenance,

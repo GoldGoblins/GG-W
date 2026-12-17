@@ -1,8 +1,9 @@
 /* One bounded learning stream over the existing geometric model. Text windows
  * and coded exercises share tokens, parameters and validation. The replay
- * state stores added materials and an optional coastal policy. Seed splits regenerate
+ * state stores added materials and optional coastal and motion policies. Seed splits regenerate
  * deterministically. No oracle participates in prediction. */
 import * as L from './RelationCloudLanguage.js';
+import {validMotion} from './RelationCloudMotion.js';
 import {curriculum} from './RelationCloudLearning.js';
 
 export const SESSION_SCHEMA='gg.cloud-omni.session.v1';
@@ -42,7 +43,9 @@ function parseRows(value){
 }
 export function validateSession(session){
     const coast=Object.hasOwn(session??{},'coast');
-    need(fields(session,coast?['schema','revision','materials','coast']:['schema','revision','materials'])&&session.schema===SESSION_SCHEMA,'OMNI_SESSION_INVALID');
+    const motion=Object.hasOwn(session??{},'motion');
+    if(motion)need(validMotion(session.motion),'OMNI_MOTION_INVALID');
+    need(fields(session,['schema','revision','materials',...(coast?['coast']:[]),...(motion?['motion']:[])])&&session.schema===SESSION_SCHEMA,'OMNI_SESSION_INVALID');
     if(coast){
         const a=session.coast;
         need(Array.isArray(a)&&a.length===18&&Array.from(a).every((n,i)=>Number.isInteger(n)&&
@@ -67,12 +70,17 @@ export function validateSession(session){
     need(bytes(canonical(session))<=MAX_SESSION_BYTES,'OMNI_SESSION_SIZE_INVALID');return session;
 }
 export function initSession(){return {schema:SESSION_SCHEMA,revision:0,materials:[]};}
+export function withMotion(session,motion){
+    try{return validateSession({...session,motion});}
+    catch(error){if(error.message==='OMNI_SESSION_SIZE_INVALID')return null;throw error;}
+}
 export function withCoast(session,coast){
     // User material takes priority even when the policy changes while saving.
     try{return validateSession({...session,coast});}
     catch(error){if(error.message==='OMNI_SESSION_SIZE_INVALID')return null;throw error;}
 }
 export function cloneSession(session){validateSession(session);return {schema:SESSION_SCHEMA,revision:session.revision,
+    ...(session.motion?{motion:session.motion.slice()}:{}),
     ...(session.coast?{coast:session.coast.slice()}:{}),
     materials:session.materials.map(material=>({...material,...(material.returns?{returns:[...material.returns]}:{})}))};}
 // Only this explicitly owned material can be replaced/evicted by game replay.
@@ -692,11 +700,13 @@ export function includeAquariusExample(data,context,sample){
     if(typeof text!=='string'||!Number.isSafeInteger(tour)||tour<0||!text.trim())return false;
     const value=normalized(text.trim()),chars=Array.from(value);
     if(chars.length<2||reservedCausalProbes().probes.some(p=>value.includes(p.input)))return false;
-    const coast=sample.coast===true;
+    const coast=sample.coast===true,motion=sample.motion===true,guild=sample.guild===true;
+    if(guild&&(!/^lag [0-6][0-3][0-6][0-2]=[0-5]$/.test(value)||bytes(value)+4>context))return false;
+    if(motion&&(!/^move (0[0-9]|1[0-4])=[0-4]$/.test(value)||bytes(value)+4>context))return false;
     if(coast&&(!/^kust [0-9]{9}=[1-9]$/.test(value)||bytes(value)+4>context))return false;
-    const offset=coast?chars.length-2:Math.min(context-5,Math.floor(chars.length/2));
+    const offset=coast||motion||guild?chars.length-2:Math.min(context-5,Math.floor(chars.length/2));
     const row=causalReplay({kind:'text',value},Math.max(0,offset)+tour,context,causalSeedSync(context).protectedRows);
-    if(coast&&row?.input!=='@r:'+value.slice(0,-1))return false;
+    if((coast||motion||guild)&&row?.input!=='@r:'+value.slice(0,-1))return false;
     if(!row||data.train.some(old=>old.input===row.input))return false;
     data.train.push(row);
     return true;
@@ -752,6 +762,7 @@ export function addMaterial(session,text,{vocab=OMNI_VOCAB,context=CONTEXT}={}){
     if(duplicate)return {session:cloneSession(session),admission:{accepted:false,reason:'ALREADY_PRESENT',kind:material.kind,acceptedExamples:0,stagedExamples:0,evictedMaterials:0,bytes:sessionBytes(session),requiredSymbols:[]}};
     need(session.revision<0xffffffff,'OMNI_REVISION_LIMIT');
     const next=cloneSession(session);next.revision++;next.materials.push(material);let evictedMaterials=0;
+    if(next.motion&&bytes(canonical(next))>MAX_SESSION_BYTES)delete next.motion;
     if(next.coast&&bytes(canonical(next))>MAX_SESSION_BYTES)delete next.coast;
     while(next.materials.length>MAX_MATERIALS||bytes(canonical(next))>MAX_SESSION_BYTES){need(next.materials.length>1,'OMNI_SESSION_SIZE_INVALID');next.materials.shift();evictedMaterials++;}
     validateSession(next);

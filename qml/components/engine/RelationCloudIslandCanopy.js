@@ -3,6 +3,8 @@
 // This is an opaque foliage approximation, not a trained multiview capture.
 import * as T from '../../knowledge-cell/vendor/three.module.js';
 
+import {curvature} from './RelationCloudPlanetView.js';
+
 export function canopyField(){
     const centers=[],radii=[],pigments=[];
     const shades=[0x152915,0x223d1c,0x305320,0x295a29,0x4d762a,0x69862c,0x899f32,0xadba44];
@@ -41,7 +43,7 @@ export function canopyField(){
         attribute('ellipse',radii,4,Float32Array);
         attribute('foliage',pigments,3,Uint8Array);
         const shader=new T.ShaderMaterial({uniforms,alphaToCoverage:true,
-            vertexShader:projection+`
+            vertexShader:projection+curvature+`
                 attribute vec3 center3,foliage;
                 attribute vec4 ellipse;
                 uniform float clockS,seaLevel;
@@ -73,10 +75,10 @@ export function canopyField(){
                     sheen=vec3(dot(halfDir,up),dot(halfDir,side),light*(1.-phase.x));
                     leaf=foliage*vec3(.98,1.,.9)*(.60+.62*abs(facing))*light;
                     leaf*=mix(mix(vec3(1.),vec3(1.,.68,.46),phase.y),vec3(.12,.225,.36),phase.x);
-                    leaf=mix(leaf,vec3(.46,.69,.88)*(1.-.92*phase.x),smoothstep(8.,85.,dist)*.62);
+                    leaf=mix(leaf,vec3(.46,.69,.88)*(1.-.92*phase.x),smoothstep(18.,255.,dist)*.47);
                     vec3 flip=vec3(1.,reflected?-1.:1.,1.);
                     if(reflected)p.y=2.*seaLevel-p.y;
-                    vec4 eye=viewMatrix*vec4(p,1.);
+                    vec4 eye=viewMatrix*vec4(bendPoint(p,seaLevel),1.);
                     vec4 clip=projectionMatrix*eye;
                     if(clip.w<.04||abs(clip.x)>clip.w+.5||abs(clip.y)>clip.w+.5){
                         gl_Position=vec4(2.,2.,2.,1.);offset=vec2(0.);return;
@@ -112,7 +114,10 @@ export function canopyField(){
                 varying vec3 leaf;
                 varying vec2 seed;
                 varying vec3 sheen;
-                uniform sampler2D meadowSky;
+                uniform vec4 observer;
+                uniform sampler2D cloudPass;
+                uniform vec2 sceneSize;
+                uniform highp sampler2DArray botany;
                 uniform sampler2D coastGrain;
                 void main(){
                     float x=offset.x,y=offset.y+(.12+.18*seed.y)*(x*x-.48);
@@ -128,7 +133,8 @@ export function canopyField(){
                         *(1.-smoothstep(.023,.16,aa));
                     // Optical coverage for MSAA. The single-sample inset and
                     // mirror use the same depth-tested cut at the leaf edge.
-                    float tissue=texture2D(meadowSky,.5+.49*offset).b-.5;
+                    vec4 blade=texture(botany,vec3(.5+.23*offset.y,.5+.41*offset.x,4.));
+                    float tissue=blade.g-.55*blade.a;
                     if(density<.094)discard;
                     float roll=.29*y+.13*sign(y)+.11*x*(seed.y-.5)+.19*tissue;
                     float nh=abs(sheen.x+roll*sheen.y)*inversesqrt(1.+roll*roll);
@@ -136,6 +142,11 @@ export function canopyField(){
                     vec3 color=leaf*(.82+.19*density+.19*x+.12*y+micro+.58*tissue);
                     color*=1.+.17*sign(y)*(seed.x-.5);
                     color+=vec3(.161,.176,.19)*wax*wax*sheen.z*(1.-smoothstep(.04,.31,aa));
+                    color=max(color,vec3(0.));color*=color;
+                    if(observer.w>105.){
+                        vec4 cloud=texture2D(cloudPass,gl_FragCoord.xy/sceneSize);
+                        color=color*cloud.a+2.*cloud.rgb;
+                    }
                     gl_FragColor=vec4(color,
                         smoothstep(.094,.23,density));
                 }`});

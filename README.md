@@ -6,9 +6,11 @@ Windows repo: [github.com/GoldGoblins/GG-W](https://github.com/GoldGoblins/GG-W)
 
 ## Explore the islands in Logiklabb
 
-In Desktop 160, you can walk down the pier, follow dolphins across the lagoon
-and watch drifting clouds reflected in the water.
-[Set up the scene and see what changed since Desktop 143](docs/PATCH-NOTES-2026-12-16.md).
+In Desktop 175, fly from Earth toward [Orion’s belt](GAME.md#från-jorden-till-orions-bälte). In Logiklabb, enter `@orions bälte`, press **G** to bring Merlin into view, and hold **Shift + Up**. As you approach Alnilam, the two nearer stars separate on either side of you.
+
+Return to the islands with `@strand`. See [the controls and setup guide](docs/PATCH-NOTES-2026-12-16.md), [Merlin in flight](docs/LOGIKLABB-173.md) and [the new local scenes](docs/LOGIKLABB-174.md).
+
+![Merlin above the lagoon](docs/LOGIKLABB-173-kvast.jpg)
 
 ![Logiklabb running @strand with a dolphin beside a sailboat, a beach campfire and the live model readout](docs/gg-logiklabb-strand-160.png)
 
@@ -339,6 +341,98 @@ zoom and navigation use no model calls. A raster is not a physical simulation;
 alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
+
+## Patch notes · 2026-12-17 · Desktop 175
+
+Fly from `@orions bälte` toward Alnilam with **Shift + Up**. [Star positions](GAME.md#från-jorden-till-orions-bälte) now match across sky views and close passes, including both stars of Zeta Reticuli.
+
+## Patch notes · 2026-12-17 · Desktop 174
+
+Residents now share Merlin’s rig across 72 outfits. [Six in-game views](docs/LOGIKLABB-174.md) show the new faces, wildlife, foliage, stonework and sand.
+
+## Patch notes · 2026-12-17 · Desktop 173
+
+Merlin now uses a shared eleven-joint mesh with animated eyelids, a seated grip, two detail levels and [ambient occlusion baked in Blender Cycles](docs/LOGIKLABB-173.md).
+
+## Patch notes · 2026-12-17 · Desktop 172
+
+[Logiklabb](docs/LOGIKLABB-172.md) fixes see-through carts and buildings, refines the wizard and priest, and lets the rider turn and tilt in space.
+
+## Patch notes · 2026-12-17 · Desktop 171
+
+[Logiklabb](docs/LOGIKLABB-171.md) refines nearby characters and market details, simplifies distant shadows and reduces stalls during fifth-layer training.
+
+## Patch notes · 2026-12-17 · Desktop 170
+
+- Logiklabb recovers from late worker replies, animates image-based figures, keeps riders visible in space and fixes offshore sailing. See [controls](GAME.md) and [local tests](docs/LOGIKLABB-170.md).
+
+## Patch notes · 2026-12-17 · Desktop 169
+
+- Logiklabb adds third-person travel, fleets, six optional societies, model-assisted job suggestions and linked stories from Camelot to Atlantis. See [controls](GAME.md) and [local tests](docs/LOGIKLABB-169.md).
+
+## Patch notes · 2026-12-17 · Desktop 168
+
+- Explore a 6,371 km radius home world with shared weather, layered vegetation and local flow in the lagoon. Gas rendering now follows visible volumes during flight.
+- Meet a walker or the wolf with **E**. **V** switches the wolf's route. **B** and **N** step the scene clock. The lab tests 15 motion predictions and saves improvements in the model.
+- [See the controls, measurements and limits of rewind](docs/LOGIKLABB-168.md).
+
+## Patch notes · 2026-12-17 · Desktop 167
+
+- Type `@varg` for the wolf on the forest trail. The wolf uses animated 3D Gaussians built from eight generated views.
+- Watch a passing rain bank change the daylight on the ground and in the mist. Visit `@strand` for drifting campfire smoke.
+- Rain haze uses a smaller buffer with depth-aware edges. The camera skips off-screen vegetation while preserving shadows and reflections.
+- [See the reconstruction method, controls and measured limits](docs/LOGIKLABB-167.md).
+
+## Patch notes · 2026-12-17 · Desktop 166
+
+- Follow light reflected by nearby surfaces in `@rom` and `@skog`. The renderer traces one diffuse bounce using depth from both the camera and the sun.
+- Compare firelight at `@strand` with the highlights at `@druvor`. On compatible GPUs, the HDR pass uses multi-scale bloom, autofocus and a short camera shutter.
+- Walk along the new paving and through denser ground cover. Quiet water cells now need less work when the simulation catches up.
+- [Check the lighting tests, scene timings and limits](docs/LOGIKLABB-166.md).
+
+## Patch notes · 2026-12-17 · Desktop 165
+
+- Inspect individual grapes and beads of dew in `@druvor`. On compatible GPUs, the lighting pass keeps bright reflections in HDR until display mapping.
+- Watch the spray at `@delfin` and wet sand at `@strand`. Try `@regn`, `@dimma` and `@klart` from the same viewpoint.
+- Type `@rymd` to explore the Solar System and selected deep-sky destinations. Compare microwave, infrared and near-UV survey maps with `@cmb`, `@ir` and `@uv`. Return with `@synligt`.
+- [Read about the source data, attribution, approximations and checks](docs/LOGIKLABB-165.md).
+
+## Patch notes · 2026-12-16 · Desktop 164
+
+- Enter `@skog` and look down to see the new forest floor. Ferns, curved grass and image-coloured Gaussian splats sit on the terrain. Watch sunlight catch the fur of a nearby wolf.
+- Fly through `@fjord` to see mist between the slopes. Visit `@rom` for bronze balances, linen awnings and woven fruit baskets.
+- The renderer now estimates contact shadows and nearby reflected colour from depth. Selected models also store baked sky visibility. The beach uses new sand and granite samples.
+
+[Six views rendered in GG](docs/gg-logiklabb-material-164.jpg) · [Method, sources and limitations](knowledge/research/aquarius-project-audit-2026-12-04.md)
+
+## Patch notes · 2026-12-16 · Desktop 163
+
+- Walk around two photo captures with `@snäcka` and `@växt`. The marble bust in `@byst` uses Gaussian splats converted from a mesh.
+- Visit the forum in `@rom` and watch wolves, roe deer and birds in `@skog`. Nearby animals have a moving layer of fine fibres. Distant trees keep their crowns above the former cutoff.
+- Offshore waves no longer leave a regular grid of white foam. A shared 3D texture adds detail to the ocean and materials on land.
+
+The three static objects come from [Marcel Padilla’s Gaussian Splat Objects Dataset](https://github.com/marcelpadilla/splats) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Credits, modifications and visual review](knowledge/research/aquarius-project-audit-2026-12-04.md).
+
+## Patch notes · 2026-12-16 · Desktop 162
+
+- **Planet.** Terrain gains detail as you approach. Enter `@biomer` to
+  visit forests, polar ice, fields, vineyards and ancient landmarks.
+  Watch birds scatter as a hawk approaches.
+- **Underwater.** Dive with Ctrl and swim with WASD. Space brings you
+  back up. The seabed stops your descent. Try `@stim` for the large
+  school in the lagoon or `@fjord` for a smaller one.
+- **Island scenes.** Enter `@strand` to explore five inner islands, two
+  lighthouse reefs and ten outer islands. Try `@skymning` by the campfire.
+  The sky and its reflection share a 3D cloud field. Moving wildlife and
+  floating objects leave wakes.
+- **Views and controls.** The 3D model fills the workbench. The preview
+  follows the enlarged scene, including the camera and lighting. Both use
+  the same 1280 × 720 renderer. Frame rate varies with hardware and load.
+- **Local learning.** Choose Aquarius, Qwen4 and ChatGPT examples under
+  **Lär modellen**. GG tests changes to coastal paths and saves accepted
+  adjustments with the model. The current shoreline stays fixed as you walk.
+
+[Read the setup instructions, controls and test results for patches 144–164](docs/PATCH-NOTES-2026-12-16.md).
 
 ## Patch notes · 2026-12-16 · Desktop 160
 

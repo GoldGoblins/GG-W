@@ -162,7 +162,7 @@ let literal=await readFile(url,'utf8');
 // Reconstruct only the prior full-tape observer contract in RAM. Regular
 // forwardAsync leaves outputSelection null, so both sides still calculate
 // every output position with the current exact arithmetic and coordinate rule.
-assert.match(literal,/function\* evaluate\([^\n]*outputSelection=null\)/);
+assert.match(literal,/function\* evaluate\([^\n]*outputSelection=null,documentRead=null\)/);
 for(const [phase,retained,consumed] of [
  ['ATTENTION','h1,n1,att','h1'],['FFN','next,n2,gate,up,product','next'],['OUTPUT','logits,final','logits']]){
  const full="({"+retained+"}=yield* geometricState(bridge,'"+phase+"','leave',{"+retained+"}));",

@@ -1744,7 +1744,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             value = check()
             if value:
                 return value
-            if scenario in ('load-real','dynamics-real','ai-continuous-real','matrix-real','geometry-real','neural-real','rotor-real','computer-real') or (
+            if frame_host_rhi or scenario in ('load-real','dynamics-real','ai-continuous-real','matrix-real','geometry-real','neural-real','rotor-real','computer-real') or (
                     scenario in ('geometric-frame-rate','geometric-context') and os.environ.get('GG_GEOMETRIC_FRAME_NATIVE_CAUSAL')=='1'):
                 # Use the same GIL-releasing Qt exec primitive as the real
                 # desktop, rather than starving its native Python GPU thread.
@@ -1842,14 +1842,15 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
         })''')
         engine.evaluate('var __ggCloudTestValue;')
 
-        def browser_json(expression, browser_name='gameEngineCloudBrowser'):
+        def browser_json(expression, browser_name='gameEngineCloudBrowser', *, deadline=None):
             current_browser = wait_for(lambda: item(browser_name), 'Local browser was missing')
             call = read_browser.call([engine.newQObject(current_browser),
                                       engine.toScriptValue('JSON.stringify(' + expression + ')')])
             assert not call.isError(), call.toString()
             value = wait_for(lambda: engine.evaluate('__ggCloudTestValue').toString()
                             if not engine.evaluate('__ggCloudTestValue').isUndefined() else None,
-                            'Browser did not return JSON', 120 if scenario.startswith('guest-large-pause') else 5)
+                            'Browser did not return JSON', deadline-time.monotonic() if deadline is not None
+                            else 120 if scenario.startswith('guest-large-pause') else 5)
             return json.loads(value)
 
         class OwnedRendererCpuProfile:
@@ -2911,9 +2912,15 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 # normal training continues. Never enable readbacks in production.
                 assert browser_json('''(()=>{
                     window.hd=[];window.errors=[];
+                    const monitor=new BroadcastChannel('gg-aquarius-display-v1');
+                    monitor.onmessage=({data})=>{
+                        if(data.stats?.visitId!=null)window.__shown=data.stats.visitId;
+                    };
                     const send=BroadcastChannel.prototype.postMessage;
                     BroadcastChannel.prototype.postMessage=function(msg){
                         if(msg?.change?.view)window.__view=structuredClone(msg.change.view);
+                        if(msg?.change?.encounter)window.__encounter=msg.change.encounter;
+                        if(Number.isInteger(msg?.change?.cursor))window.__cursor=msg.change.cursor;
                         return send.call(this,msg);
                     };
                     const Original=window.Worker;
@@ -2997,7 +3004,9 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                     if query=='@strand':
                         # Measure cold shader startup independently, then
                         # observe a full seven seconds at display cadence.
-                        wait_for(lambda:browser_json('hd.length>0'),'Missing island GPU frame',11)
+                        # Use the renderer's 22-second cold watchdog here.
+                        # firstFrameMs reports the cold cost separately.
+                        wait_for(lambda:browser_json('hd.length>0'),'Missing island GPU frame',22)
                     observe(7000 if query=='@strand' else 17000)
                     rows=browser_json('hd')
                     assert rows and rows[0].get('size')==[1280,720],(query,field('time'),field('status'),browser_json('errors'),rows)
@@ -3006,7 +3015,19 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                         status()['computer']['error'],browser_json('[errors,document.hidden]'),len(rows),rows[-1])
                     assert browser_json('document.querySelector("#geom-context-image canvas[data-display]").offsetWidth')>0
                     click_dom('#geom-context-image')
-                    observe(6000 if query=='@strand' else 14000)
+                    if query=='@strand':
+                        # A new popup owns a fresh WebGL worker with the same
+                        # cold shader watchdog as the inline owner above.
+                        # Use one deadline for page creation and its first frame.
+                        # A navigation can drop callbacks issued before load.
+                        deadline=time.monotonic()+22
+                        def first_popup_frame():
+                            projection=item('cloudImageProjection')
+                            return projection and not projection.property('loading') and browser_json(
+                                'Number(document.body?.dataset.frames)>0','cloudImageProjection',deadline=deadline)
+                        wait_for(first_popup_frame,'No island projection frame',22)
+                    else:
+                        observe(14000)
                     assert item('cloudImageProjection'),(field('time'),warnings)
                     projection=browser_json('document.body.dataset','cloudImageProjection')
                     assert projection.get('size')=='1280x720' and int(projection.get('frames',0))>0,projection
@@ -3029,6 +3050,12 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                         def pose():
                             return browser_json('[__view.x,__view.y,__view.z,__view.yaw,__view.pitch]')
                         home=pose()
+                        tools=item('adventureTools')
+                        assert tools.isVisible()
+                        QTest.keyClick(view,Qt.Key_L)
+                        wait_for(lambda:tools.property('panel')=='l','Missing field guide',3)
+                        QTest.keyClick(view,Qt.Key_Escape)
+                        wait_for(lambda:tools.property('panel')=='','Guide did not close',3)
                         QTest.mousePress(view,Qt.RightButton,Qt.NoModifier,mid)
                         QTest.mouseMove(view,end,40)
                         QTest.keyPress(view,Qt.Key_W)
@@ -3048,6 +3075,67 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                         assert pose()[1]<high[1]-.3,(high,pose())
                         QTest.keyClick(view,Qt.Key_R)
                         wait_for(lambda:pose()==home,'Shared camera failed to reset',3)
+                        # Exercise the actual Qt key bridge as well as the JS
+                        # navigation tests. A normal ascent takes over four
+                        # seconds to reach this height from the beach.
+                        QTest.keyPress(view,Qt.Key_Shift)
+                        QTest.keyPress(view,Qt.Key_Space)
+                        try:
+                            wait_for(lambda:pose()[1]>home[1]+24,'Missing Shift boost',4)
+                        finally:
+                            QTest.keyRelease(view,Qt.Key_Space)
+                            QTest.keyRelease(view,Qt.Key_Shift)
+                        QTest.keyClick(view,Qt.Key_R)
+                        wait_for(lambda:pose()==home,'Sprint reset failed',3)
+                        assert 'mätningar' in field('prediction'),field('prediction')
+                        def landmark(name):
+                            assert browser_json('''(()=>{
+                                __composer.value='''+json.dumps(name)+''';
+                                __composer.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+                                return true;
+                            })()''')
+                            wait_for(lambda:name in field('status'),'Missing landmark '+name,4)
+                        QTest.keyClick(view,Qt.Key_H)
+                        wait_for(lambda:tools.property('panel')=='h','Missing guilds',3)
+                        def societies():
+                            book=tools.property('book')
+                            return book.toVariant().get('society',{}) if hasattr(book,'toVariant') else book.get('society',{})
+                        wait_for(lambda:len(societies().get('list',()))==6,'Missing societies',5)
+                        tools.command.emit('society',0,'join')
+                        wait_for(lambda:societies()['list'][0]['member'],'No affiliation',4)
+                        tools.command.emit('society',0,'take')
+                        wait_for(lambda:societies().get('target')=='morgan','No contract',4)
+                        QTest.keyClick(view,Qt.Key_Escape)
+                        landmark('@morgan')
+                        QTest.keyClick(view,Qt.Key_E)
+                        wait_for(lambda:browser_json('window.__encounter?.kind==="fleet"'),'No privateer',6)
+                        QTest.keyClick(view,Qt.Key_H)
+                        wait_for(lambda:societies().get('target')=='england','No next contact',4)
+                        QTest.keyClick(view,Qt.Key_Escape)
+                        landmark('@janus')
+                        QTest.keyClick(view,Qt.Key_E)
+                        wait_for(lambda:browser_json('window.__encounter?.kind==="legend"'),'No temple',6)
+                        landmark('@varg')
+                        QTest.keyClick(view,Qt.Key_E)
+                        wait_for(lambda:browser_json('window.__encounter?.kind==="forest"'),'No wolf response',4)
+                        QTest.keyClick(view,Qt.Key_B)
+                        wait_for(lambda:browser_json('Number.isInteger(window.__cursor)'),'No rewind',3)
+                        at=browser_json('__cursor')
+                        QTest.keyClick(view,Qt.Key_N)
+                        wait_for(lambda:browser_json('__cursor')==at+60,'No forward step',3)
+                        QTest.keyClick(view,Qt.Key_V)
+                        wait_for(lambda:browser_json('__encounter.side')==-1,'No route branch',3)
+                        landmark('@torget')
+                        QTest.keyClick(view,Qt.Key_E)
+                        wait_for(lambda:browser_json('window.__encounter?.kind==="roman"'),'No greeting',4)
+                        wait_for(lambda:browser_json('__view.visitId===window.__shown'),'Market failed to present',22)
+                        assert projection_pixels()
+                        result['interaction']=dict(tickDelta=60,wolfBranch=True,market=True)
+                        QTest.keyClick(view,Qt.Key_R)
+                        wait_for(lambda:pose()==home,'Market reset failed',3)
+                        browser_json('(document.getElementById("geom-context-play").click(),true)')
+                        wait_for(lambda:'Fönster' in field('time') and browser_json('__view.visitId===window.__shown'),
+                                 'No resume after seek',10)
                     colors=projection_pixels()
                     command='@vind höger' if query=='@eld' else '@natt'
                     assert browser_json('''(()=>{
@@ -3086,7 +3174,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                         root.setProperty('paneLive',True)
                         observe(1000)
                     item('cloudImagePanel').dismiss()
-                    wait_for(lambda:'Scen' in field('time'),'No inline cadence after close',5)
+                    wait_for(lambda:'Scen' in field('time'),'No inline cadence after close '+query,22 if query=='@strand' else 5)
                     click_dom('#geom-context-play')
                     wait_for(lambda:'pausad' in field('time'),'No reference still after pause',5)
                     if query=='@strand':
@@ -3121,7 +3209,11 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 model_root=host.store.root.with_name(host.store.root.name+'-models')
                 raw=(model_root/'geometric-checkpoint.ggmodel').read_bytes()
                 length=int.from_bytes(raw[12:16],'little')
-                assert json.loads(raw[32:32+length])['learningState']['coast']==policy
+                saved=json.loads(raw[32:32+length])['learningState']
+                assert saved['coast']==policy
+                motion=browser_json('window.ggRelationCloud.geometricSession().motion')
+                assert len(motion)==15 and any(n!=2 for n in motion) and saved['motion']==motion,motion
+                result['learnedMotionBins']=sum(n!=2 for n in motion)
                 assert not warnings,warnings
                 print('GG_CLOUD_GEOMETRIC:'+json.dumps(dict(status='PASS',**result)),flush=True)
                 print('PASS geometric-context',flush=True)

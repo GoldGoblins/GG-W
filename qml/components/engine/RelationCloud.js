@@ -1657,6 +1657,8 @@
             bindFire:(fn,input)=>{fireCommand=fn;cameraInput=input;},
             environment:()=>bridge?.sceneEnvironment,
             clearPreview:()=>bridge?.clearAquariusImage?.(),
+            hud:data=>bridge?.showAdventure?.(data),
+            caption:text=>bridge?.showInscription?.(text),
             fireState:(...state)=>bridge?.setFireControls?.(...state),
             hasPreview:()=>!!bridge?.imageOpen,
             previewAquarius(canvas,open){

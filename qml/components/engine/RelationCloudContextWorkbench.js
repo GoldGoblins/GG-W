@@ -1,4 +1,12 @@
 import {MAX_BYTES,combine} from './RelationCloudContext.js';
+import {atlas,bands,location as spaceDistance} from './RelationCloudCosmos.js';
+import {nearby,shiftTick} from './RelationCloudEncounters.js';
+import {harbours} from './RelationCloudFleet.js';
+import {propose} from './RelationCloudGuilds.js';
+import {motionLearner} from './RelationCloudMotion.js';
+import {instruments} from './RelationCloudAdventure.js';
+import {cityList,zodiac,chronicle,introduction} from './RelationCloudCities.js';
+import {atlasText,visit} from './RelationCloudPlanet.js';
 import {sceneNavigation} from './RelationCloudSceneCamera.js';
 import {liveDisplay} from './RelationCloudDisplay.js';
 import {coastLearner,coastPrompt,coastHome,coastSeed,coastSerial} from './RelationCloudCoast.js';
@@ -39,10 +47,10 @@ function lane(progress,partial){
     };
 }
 
-export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,previewAquarius,fireState,hasPreview,environment=()=>null,clearPreview,coastPolicy,retainCoast}){
+export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,previewAquarius,hud,caption,fireState,hasPreview,environment=()=>null,clearPreview,coastPolicy,retainCoast,motionPolicy,retainMotion}){
     const el=name=>document.getElementById('geom-context-'+name);
     if(!el('train'))return null;
-    const navigation=sceneNavigation(el('image'),environment,refreshCamera);
+    const navigation=sceneNavigation(el('image'),environment,refreshCamera,act);
     el('image').addEventListener('click',()=>{
         const canvas=el('image').querySelector('canvas');
         if(canvas)previewAquarius?.(canvas,true);
@@ -54,7 +62,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     };
     let worker=null,reference=null,busy=false,run=0,loaded=false,retainedBytes=0;
     let staging=null,aquarius=null,lesson='',history=null,adding=false,player=null;
-    let scene=null,live=false,rendering=null,revision=0,queued='',booting=false,resolving=false,seconds=0,light=null;
+    let scene=null,live=false,rendering=null,revision=0,queued='',booting=false,resolving=false,seconds=0,light=null,weather='';
     const turns=[];
     function sceneFrame(width,steps=0,parallel=false){
         return worker.request({op:scene.fire?'fire':'field',width,steps,parallel,view:navigation.view,
@@ -63,7 +71,8 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     // Paused views are redrawn on demand. Coalesce all motion received during
     // a render into a single next view, sharing the same simulation worker.
     function refreshCamera(){
-        if(player?.display)player.display.send({view:navigation.view,light});
+        adventure.paint();
+        if(player?.display)player.display.send({view:navigation.view,light,weather});
         if(!scene||scene.island||busy||player||reference)return;
         revision++;
         if(rendering)return;
@@ -82,6 +91,98 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         })();
     }
     let coast=null,edition=0,coastName='',coastLesson=0,round=0,lastLesson='',ramOnly=false;
+    let predictor=null,encounter=null,ramMotion=false;
+    // This is the displayed scene's epoch, including freeze/restore time.
+    // Time travel is only defined on analytic actors and timed effects.
+    function sceneTick(){
+        const now=player.frozen?player.freezeTime:performance.timeOrigin+performance.now();
+        return player.frozen&&player.cursor!=null?player.cursor:
+            Math.max(0,Math.round((seconds+(now-player.epoch-(player.delay??0))*.001)*60));
+    }
+    const story=chronicle(),adventure=instruments(hud,()=>navigation.view,()=>scene,story);
+    let offerSerial=0;
+    async function advise(){
+        const offer=story.society.offer(),serial=++offerSerial;
+        if(!offer||!live||!ready()||busy)return;
+        const stale=()=>serial!==offerSerial||!live||!ready();
+        try{
+            const {neural}=await snapshot(()=>{if(stale())throw Error('STALE');});
+            if(!neural||stale())return;
+            const scores=await propose(offer,neural,stale);
+            if(scores&&!stale()&&story.society.advise(offer,scores))adventure.action('panel','h');
+        }catch(error){
+            if(!stale())put('status','Rådet från modellen uteblev. Du kan välja uppdrag själv.');
+        }
+    }
+    function act(key){
+        if(key==='arrive'){
+            const arrival=introduction(navigation.view.inside?'agartha':navigation.view.nara?'lyshamn':'porten');
+            caption?.(arrival);put('status',arrival);return;
+        }
+        if(!scene?.island||!player?.hd||!player.running||busy)return;
+        if(key==='b'||key==='n'){
+            if(!player.frozen)freezeIsland(true);
+            const tick=sceneTick();
+            player.cursor=shiftTick(tick,key==='b'?-Math.min(60,tick):60);
+            player.delay=player.freezeTime-player.epoch+(seconds-player.cursor/60)*1000;
+            player.display.send({cursor:player.cursor,delay:player.delay,view:navigation.view});
+            put('time','Scenklocka · '+(player.cursor/60).toFixed(2)+' s · pausad · spela för att fortsätta');
+            put('status','Rutter, vågor och väder följer tiden. Kamera, flockminne och träning ligger kvar.');
+            return;
+        }
+        const t=1.25+sceneTick()/60;
+        if(key==='v'){
+            if(encounter?.kind!=='forest'||t<encounter.start||t>=encounter.start+14){
+                put('status','Använd E vid @varg och sedan V under de första 14 sekunderna.');return;
+            }
+            encounter={...encounter,side:-encounter.side};
+            encounter.text='Vargens väg · '+(encounter.side===1?'höger':'vänster');
+        }else{
+            const next=nearby(navigation.view,scene.ground[17],t,encounter);
+            if(!next){put('status','Gå nära en invånare, vargen eller segelbåten. E vid @porten leder till Agartha.');return;}
+            if(next.kind==='lanterns'){
+                next.text=story.followLights();
+                adventure.action('pin','grottan');
+            }
+            if(next.clue)next.text=story.inspect(next.clue);
+            if(!next.clue&&!['fleet','legend'].includes(next.kind)&&encounter&&next.kind===encounter.kind&&next.city===encounter.city&&next.id===encounter.id&&t>=encounter.start&&t<encounter.start+(next.kind==='forest'?14:6)){
+                caption?.(encounter.text);put('status',encounter.text);return;
+            }
+            if(!next.clue&&next.kind==='town')next.text=story.meet(next);
+            let place=next.clue;
+            if(next.kind==='fleet'){
+                next.text=story.fleet.meet(next.id);
+                place=harbours[next.id].key;
+                next.opened=story.fleet.opened();
+            }else if(next.kind==='legend'){
+                next.text=story.tales.hear(next.id);place=next.id;
+            }
+            if(place){
+                const reaction=story.society.visit(place);
+                next.text+=reaction;
+                if(story.society.target())adventure.action('pin',story.society.target());
+                else if(next.kind==='fleet'&&['morgan','tempelriddare','pirater','skattkammarön'].includes(place))
+                    adventure.action('pin',story.fleet.goal());
+            }
+            encounter=next;
+        }
+        player.display.send({encounter,view:navigation.view});
+        put('status',encounter.text);
+        put('output',encounter.text);caption?.(encounter.text);
+    }
+    function studyMotion(batch){
+        if(!batch||!predictor||!live||!ready())return;
+        if(predictor.learn(batch)){
+            const motion=predictor.memory;
+            ramMotion=!retainMotion?.(motion);
+            player.display.send({motion});
+        }
+        const {intervals,trials,accepted}=predictor.stats;
+        const row=el('prediction');
+        if(!row||!intervals)return;
+        row.hidden=false;
+        row.textContent='Rörelse · '+fmt(intervals)+' mätningar · '+accepted+'/'+trials+' förbättringar'+(ramMotion?' · bara RAM':'');
+    }
     function study(count){
         if(!coast||!live||!ready())return;
         if(coast.stats.attempts>=90){
@@ -108,6 +209,10 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     function setScene(camera,query=''){
         coast=null;round=0;lastLesson='';ramOnly=false;
         el('coast').hidden=true;
+        encounter=null;
+        predictor=camera?.island?motionLearner(motionPolicy?.()):null;
+        ramMotion=false;
+        if(el('prediction'))el('prediction').hidden=true;
         if(camera?.island){
             const name=query.toLowerCase();
             const serial=coastSerial(name,edition);
@@ -121,11 +226,11 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             camera.ground=coast.ground;
             if(name!=='@strand')camera.home=coastHome(camera,id);
         }
-        scene=camera??null;seconds=0;light=null;
-        navigation.set(scene);
+        scene=camera??null;seconds=0;light=null;weather='';
+        navigation.set(scene);adventure.paint(true);
         el('motion').hidden=el('nav').hidden=!scene;
         el('back').hidden=el('forward').hidden=!scene?.fire;
-        if(scene)put('nav',scene.ground?'WASD · Högerdra för att styra · Space upp · Ctrl ned · R återställer':
+        if(scene)put('nav',scene.ground?'WASD · Högerdra för att styra · Space upp · Ctrl ned'+(scene.island?' · P racer · @båt och E ombord/av · G tredje person · Space hoppa ×2, håll andra för flyg, dubbeltryck för att landa · Shift sprint · Ctrl dyk · E möt vid @torget eller @varg · V byt vargens väg · B −1 s · N +1 s · F sikta mot solen i rymden · @1561 · @städer · @biomer · @rymd':'')+' · R återställer':
             'Dra eller A/D för att rotera · hjul eller W/S för avstånd · R återställer vyn');
     }
     function presentImage({width,height,pixels}={width:320,height:180}){
@@ -146,7 +251,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         button.setAttribute('aria-pressed',String(playing));
         button.disabled=!available||busy||adding||!!player&&!player.running;
         el('reset').disabled=busy||!available;
-        fireState?.(available,playing,!button.disabled,!!scene?.fire,!!player?.hd);
+        fireState?.(available,playing,!button.disabled,!!scene?.fire,!!player?.hd,!!scene?.island);
     }
     function stopPlayback(){
         if(!player)return;
@@ -168,11 +273,12 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         const stepMs=aquarius.fireStepMs;
         let failed=false,from,steps=0;
         const start=performance.now();
+        session.epoch=performance.timeOrigin+start;
         function report(data,popup){
             if(data.ready||player!==session||!session.hd||session.frozen)return;
             const now=performance.now(),elapsed=now-from;
             if(elapsed<500)return;
-            if(scene.island&&!data.hidden&&data.fps>0)study(3);
+            if(scene.island&&!data.hidden&&data.fps>0){study(3);studyMotion(data.motion);}
             const stats=(popup?'Fönster':'Scen')+' · 1280 × 720 · '+data.fps.toFixed(1)+' bilder/s';
             const gpu=data.gpuMs>0?' · GPU '+data.gpuMs.toFixed(2)+' ms':'';
             const physics=fire?' · '+(steps*1000/elapsed).toFixed(1)+' steg/s · '+
@@ -183,7 +289,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         try{
             session.display=liveDisplay(el('image'),{fire,fields,program,stepMs,seconds,island:scene.island,
                 coast:scene.island?scene.ground:undefined,
-                epoch:performance.timeOrigin+start,view:navigation.view,light},hasPreview,report,
+                epoch:session.epoch,encounter,motion:predictor?.memory,view:navigation.view,light,weather},hasPreview,report,
                 reason=>{failed=true;session.displayFailure=reason;session.wake?.();});
             if(!await session.display.ready||player!==session||!session.running)return;
             session.hd=true;
@@ -348,7 +454,8 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             if(frozen)player.freezeTime=now;
             else player.delay=(player.delay??0)+now-player.freezeTime;
             player.frozen=frozen;
-            player.display.send({frozen,freezeTime:player.freezeTime,delay:player.delay??0});
+            player.cursor=null;
+            player.display.send({frozen,cursor:null,freezeTime:player.freezeTime,delay:player.delay??0});
             put('time',frozen?'Öar · pausad · 1280 × 720':'Öar · spelar…');
             updatePlay();
         }
@@ -521,6 +628,61 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             queued=query;put('status','Nästa kommando · '+query);return;
         }
         if(!aquarius||!query||busy)return;
+        const name=!move&&query.startsWith('@')?query.slice(1).toLowerCase():'';
+        const space=navigation.view?.space;
+        if(space&&(name==='synligt'||bands.includes(name))){
+            space.band=bands.indexOf(name)+1;
+            refreshCamera();
+            const info=spaceDistance(space);
+            put('output',info);put('status',info);remember(query,info);return;
+        }
+        if(scene?.island&&name==='racer'){
+            navigation.input('key',1,0,'p');
+            put('status',navigation.view.actor?.ride==='racer'?'Racer · W gas · S broms/back · A/D styr · Shift turbo · P kliv av':'På marken kan P växla till racer.');return;
+        }
+        if(scene?.island&&name==='spelare'){
+            navigation.input('key',1,0,'g');
+            put('status',navigation.view.actor?'Spelare · dubbelhopp och håll Space för flyg · G fri kamera':
+                space||navigation.view.diving?'Välj en plats på land för spelarläge.':'Fri kamera · G spelare');return;
+        }
+        if(scene?.island&&['möt','bakåt','framåt','väg'].includes(name)){
+            act(({'möt':'e','bakåt':'b','framåt':'n','väg':'v'})[name]);return;
+        }
+        if(name==='synligt'){
+            put('status','Synligt ljus');return;
+        }
+        if(name==='rymd'||name==='avstånd'){
+            const msg=name==='rymd'?atlas:space?spaceDistance(space):'Öppna @rymd för resmål utanför hemvärlden.';
+            put('output',msg);put('status',msg);remember(query,msg);return;
+        }
+        if(['regn','dimma','klart'].includes(name)){
+            if(!scene?.island||navigation.view?.space){put('status','Öppna @strand eller en biom för att byta väder.');return;}
+            weather=name;refreshCamera();
+            put('status','Väder · '+name);remember(query,'Väder · '+name);return;
+        }
+        if(name==='1561'||name==='lore'||name==='dagbok'){
+            const msg=story.journal();
+            put('output',msg);put('status',msg.split('\n').at(-1));remember(query,msg);return;
+        }
+        if(name==='städer'||name==='stjärntecken'){
+            const msg=name==='städer'?cityList:zodiac;
+            put('output',msg);put('status',msg);remember(query,msg);return;
+        }
+        if(name==='biomer'){
+            put('output',atlasText);put('status',atlasText);
+            remember(query,atlasText);return;
+        }
+        const landmark=name&&visit(name);
+        if(landmark){
+            if(navigation.visit(name)){
+                caption?.(introduction(name)||(landmark.space?spaceDistance(landmark.space):''));
+                encounter=null;
+                player?.display?.send({encounter:null,view:navigation.view});
+                const msg=introduction(name)|| (landmark.space?'Rymd · @'+name+' · '+spaceDistance(landmark.space)+' · R hem':'Planet · @'+name+' · @biomer · R hem');
+                put('status',msg);remember(query,msg);return;
+            }
+            query='@strand';
+        }
         const wind=/^@(?:eld\s+(?:vind\s+)?|vind\s+)(lugn|vänster|höger)$/i.exec(query);
         if(wind&&scene?.fire){
             scene.wind=wind[1].toLowerCase();
@@ -555,7 +717,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             }
             const visual=!!result.image||!!result.camera?.island;
             check();if(!move)clearAnswer(visual);put('output',result.answer);
-            if(!move)remember(query,result.answer);
+            if(!move)remember(landmark?'@'+name:query,result.answer+(result.camera?.island?' · @biomer':''));
             if(result.sources?.length){
                 for(const [path,,slot] of result.sources)el('files').add(new Option(path,String(slot)));
                 el('files').hidden=el('import').hidden=false;
@@ -563,6 +725,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             if(result.wasmBytes)showHeap(result.wasmBytes);
             if(visual){
                 if(!move)setScene(result.camera,query);
+                if(landmark){navigation.visit(name);caption?.(introduction(name));}
                 presentImage(result.image);
                 auto=!move&&!!scene&&(live||scene.island);
             }
@@ -576,7 +739,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             if(local||!result.lesson&&!result.ranked&&!coastPrompt.test(query)&&!/^@landskap$/i.test(query))put('decoder','Aquarius · lokalt');
             put('time',(performance.now()-start).toFixed(1)+' ms · '+result.kind+
                 (result.ports?' · '+result.ports+' WASM-laganrop':''));
-            put('status',result.profile?(result.ranked?'GG valde vind · ':'Vind · ')+result.profile:
+            put('status',landmark&&introduction(name)?introduction(name):landmark?.space?'Rymd · @'+name+' · '+spaceDistance(landmark.space)+' · R hem':result.camera?.island?'Planet · '+(landmark?'@'+name:query)+' · @biomer · R hem':result.profile?(result.ranked?'GG valde vind · ':'Vind · ')+result.profile:
                 result.lesson?'Aquarius · 9/9 klot redo':'Klar · '+result.kind);
             // A prompt sent from the overlay can arrive with the inspector
             // scrolled down. Reveal the new answer once, never during playback.
@@ -706,7 +869,13 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         nextExample(){
             if(!this.teaching)return null;
             const {cursor,rows}=aquarius;
-            if(coast&&lastLesson&&++coastLesson%8===0){
+            const choice=story.society.lesson();
+            if(choice)return {text:choice,tour:0,guild:true};
+            if(coast&&++coastLesson%4===2){
+                const text=predictor?.lesson();
+                if(text)return {text,tour:0,motion:true};
+            }
+            if(coast&&lastLesson&&coastLesson%8===0){
                 const text=lastLesson;lastLesson='';
                 return {text,tour:0,coast:true};
             }
@@ -732,7 +901,36 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
                 if(!busy&&!freezeIsland(false)&&scene&&!player)togglePlayback();
             }
         },
-        cameraInput(...args){navigation.input(...args);},
+        cameraInput(kind,x,y,key){
+            if(kind==='society'&&scene?.island){
+                if(story.society.action(key,x)){
+                    if(['take','cancel','rival','back','share'].includes(key))adventure.action('pin',story.society.target());
+                    adventure.action('panel','h');advise();
+                }
+                return;
+            }
+            if(kind==='panel'||kind==='pin'){
+                offerSerial++;
+                adventure.action(kind,key);
+                if(kind==='panel'&&key==='h')advise();
+                return;
+            }
+            if(kind==='travel'){
+                if(scene?.island&&typeof key==='string'&&visit(key)){
+                    const walking=!!navigation.view.actor;
+                    if(navigation.visit(key)){
+                        encounter=null;
+                        if(walking&&!navigation.view.actor&&!navigation.view.space&&!navigation.view.diving)
+                            navigation.input('key',1,0,'g');
+                        caption?.(introduction(key)||(navigation.view.space?spaceDistance(navigation.view.space):''));
+                        player?.display?.send({encounter:null,view:navigation.view});
+                        adventure.paint(true);
+                    }
+                }
+                return;
+            }
+            navigation.input(kind,x,y,key);
+        },
         fireCommand(play){
             if(play===null){
                 if(!ready()&&scene&&!busy)release();

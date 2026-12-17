@@ -4,8 +4,15 @@
 // Mathematical data and scenes © 2026 🜘lmtlssss🜐, https://creativecommons.org/licenses/by/4.0/
 // The solid bed and moving surface share a world lattice in both views.
 import * as T from '../../knowledge-cell/vendor/three.module.js';
-import {waterField} from './RelationCloudSurf.js';
-import {pier} from './RelationCloudSceneCamera.js';
+import {precipitation,worldLighting} from './RelationCloudWeather.js';
+import {waterField,columnShader} from './RelationCloudSurf.js';
+import {curvature,planetaryAir,planetSky,planetaryView,planetMaterial} from './RelationCloudPlanetView.js';
+import {materialVolume,surfaceSamples} from './RelationCloudVolume.js';
+import {botanicalAtlas,surfaceShader} from './RelationCloudFoliage.js';
+import {lightPass,lightFormat} from './RelationCloudLightPass.js';
+import {radius} from './RelationCloudPlanet.js';
+import {motionSampler} from './RelationCloudMotion.js';
+import {sloop,pier,islandHeight,followView} from './RelationCloudSceneCamera.js';
 import {atmosphere,integrateClouds,cloudViews} from './RelationCloudIslandClouds.js';
 
 function screen(scene,uniforms,fragmentShader,defines={}){
@@ -55,9 +62,12 @@ const optics=fieldMath+`
     uniform vec2 phase;
     float night(){return phase.x;}
     float dusk(){return phase.y;}
+    #ifdef ISLAND
+    uniform vec3 shoreKey;
+    #endif
     vec3 sunDir(){
     #ifdef ISLAND
-        return normalize(vec3(-.48,.51-.37*dusk(),-.85));
+        return shoreKey;
     #else
         return normalize(rgb(1));
     #endif
@@ -73,53 +83,25 @@ const optics=fieldMath+`
         #endif
         return mix(mix(h,vec3(1.,.67,.43),dusk()),vec3(.08,.14,.29),night());
     }
+    #ifndef ISLAND
     vec3 distanceColor(vec3 d){
         if(p[32]<.5)return horizon();
-        #ifdef ISLAND
-        // Extend the ripples to the optical horizon past the finite wave grid.
-        // Steepen the colour gradient at eye level and keep the reflected
-        // twilight glow continuous where it meets the simulated water.
-        float down=max(.0,-d.y);
-        float extent=max(.45,cameraPosition.y-p[33]);
-        float range=extent/max(.0002,down);
-        vec2 point=cameraPosition.xz+d.xz*range;
-        float ripple=grain(point*.49+clockS*vec2(.34,-.16))-.5;
-        float stripe=(grain(point*.087+clockS*.067)-.5)+ripple*.7;
-        float detail=1.-smoothstep(110.,430.,range);
-        float shore=clamp(72./range+detail*.14*stripe,.0,1.);
-        vec3 deepSea=mix(vec3(.051,.256,.433),vec3(.066,.415,.616),shore)*tint();
-        float sunPath=pow(max(0.,dot(d,sunDir())),17.);
-        vec3 skyLight=mix(horizon(),vec3(1.,.817,.516),dusk()*sunPath*(1.-night()));
-        float glancing=(1.-smoothstep(.0,.16,down))*(.36+.19*dusk()+.27*stripe*detail);
-        deepSea=mix(deepSea,skyLight,glancing*(.44+.56*shore));
-        deepSea+=dusk()*(1.-night())*sunPath*(.24+.19*stripe*detail)*vec3(1.,.529,.29);
-        return mix(horizon(),deepSea,smoothstep(.0001,.0019,down));
-        #else
         vec3 ocean=vec3(.09,.43,.70)*tint();
         return mix(horizon(),ocean,smoothstep(.0,.11,-d.y));
-        #endif
     }
-    #ifdef ISLAND
+    #else
+    ${planetaryAir}
     uniform sampler2D meadowSky;
     uniform sampler2D coastGrain;
+    uniform vec2 sceneSize;
     vec3 aerial(vec3 c,vec3 ray,float distanceM){
-        // Wavelength-dependent haze. Fade the last island into the same
-        // sea colour as the far edge of the rolling water surface.
-        float path=max(0.,distanceM-3.);
-        vec3 scatter=1.-exp(-path*vec3(.0033,.0045,.0063));
-        float glare=pow(max(0.,dot(ray,sunDir())),6.);
-        vec3 air=mix(horizon()*vec3(.76,.87,.96),vec3(1.,.89,.72)*tint(),glare*.52);
+        // Air scatters light, but the object still writes opaque depth.
+        float path=max(0.,distanceM-3.)/(1.+observer.w*.006);
+        vec3 scatter=1.-exp(-path*vec3(.0019,.0026,.0036));
+        vec3 air=paintLight(skyScatter(ray,observer.w,1.));
         vec3 colour=mix(c,air,scatter);
-        if(distanceM<50.)return colour;
-        return mix(colour,distanceColor(ray),smoothstep(50.,88.,distanceM));
-    }
-    vec3 film(vec3 c){
-        // A soft shoulder preserves the hue of bright wet surfaces.
-        float peak=max(c.r,max(c.g,c.b));
-        float y=min(.76,peak)+.24*(1.-exp(-4.167*max(0.,peak-.76)));
-        vec3 rgbOut=c*(y/max(peak,.0001));
-        rgbOut=mix(rgbOut,vec3(y),.59*smoothstep(.99,2.4,peak));
-        return max(vec3(0.),rgbOut+.094*rgbOut*(1.-rgbOut)*(2.*rgbOut-1.));
+        if(observer.w>105.)colour=coverClouds(colour,gl_FragCoord.xy/sceneSize);
+        return colour;
     }
     ${atmosphere}
     #endif
@@ -127,35 +109,7 @@ const optics=fieldMath+`
 
 const dome=rays+optics+`
     #ifdef ISLAND
-    uniform sampler2D cloudPass;
-    vec2 wind(){return clockS*vec2(.00067,-.00028);}
-    vec3 sky(vec3 d,vec2 screenUV){
-        if(d.y<=0.)return distanceColor(d);
-        vec3 l=sunDir();
-        float up=d.y,a=clamp(dot(d,l),0.,1.);
-        float halo=pow(a,9.),glare=pow(a,85.);
-        vec3 zenith=mix(vec3(.024,.225,.566),rgb(4),.072);
-        vec3 blue=mix(vec3(.027,.572,.875),zenith,smoothstep(.05,.81,up));
-        blue=mix(mix(blue,vec3(.24,.27,.54),dusk()),vec3(.012,.024,.094),night());
-        vec3 air=mix(horizon(),blue,1.-exp(-up*8.6));
-        air+=dusk()*vec3(.43,.177,.045)*exp(-up*5.)*(.46+.76*halo)*(1.-night());
-        vec3 sun=mix(mix(vec3(1.,.94,.83),vec3(1.,.52,.23),dusk()),vec3(.41,.59,.9),night());
-        vec2 slope=d.xz/(up+.073);
-        vec2 uv=.125*slope+wind();
-        float cirrus=texture2D(meadowSky,uv*vec2(.81,3.8)-wind()*.54).a;
-        air+=sun*(.14*halo+.64*glare+1.85*pow(a,860.)+3.1*smoothstep(.99989,.99997,a));
-        air+=vec3(.093,.087,.081)*smoothstep(.44,.8,cirrus)*(1.-night());
-        vec4 cloud=texture2D(cloudPass,screenUV);
-        float band=smoothstep(.03,.082,up);
-        float trans=mix(1.,cloud.a,band);
-        vec3 c=air*trans+cloud.rgb*(2.*band);
-        if(night()>.1){
-            vec2 star=d.xz*(250./(up+.46));
-            c+=night()*trans*band*step(.994,cell(ivec2(floor(star))))*
-                (1.-smoothstep(.04,.31,length(fract(star)-.5)));
-        }
-        return film(c*mix(1.,clamp(p[0],.92,1.045),smoothstep(.0,.13,up)));
-    }
+    ${planetSky}
     #else
     vec3 sky(vec3 d,vec2 screenUV){
         if(d.y<=0.)return distanceColor(d);
@@ -203,8 +157,8 @@ const surface=`
     varying vec3 pos;
     varying vec3 slopeNormal;
     #ifdef ISLAND
+        uniform float seaLevel;
         ${waterField}
-        uniform sampler2D heights;
         uniform sampler2D shadeMap;
         float ground(vec2 x){
             vec2 h=texture2D(heights,x/144.+.5).rg;
@@ -237,10 +191,15 @@ const surface=`
 // Tile transforms never follow the eye. Only frustum culling depends on it.
 export function fieldTiles(island=true){
     const cuts=island?64:32;
-    const grid=new T.PlaneGeometry(12,12,cuts,cuts).rotateX(-Math.PI/2);
-    grid.deleteAttribute('normal');grid.deleteAttribute('uv');
+    const makeGrid=n=>{
+        const mesh=new T.PlaneGeometry(12,12,n,n).rotateX(-Math.PI/2);
+        mesh.deleteAttribute('normal');mesh.deleteAttribute('uv');
+        return mesh;
+    };
+    const grid=makeGrid(cuts);
     return (scene,material,offshore=false,order=0)=>{
         const n=offshore?7:6;
+        const water=island&&offshore?[]:null;
         for(let i=-n;i<n;i++)for(let j=-n;j<n;j++){
             // Avoid drawing the sea floor and its mirror in deep water.
             // Include the bilinear filter border and a generous wave margin.
@@ -266,6 +225,18 @@ export function fieldTiles(island=true){
                 Math.hypot(6+Math.abs(cx-x),6+Math.abs(cz-z),island&&offshore?1:16));
             mesh.renderOrder=order;
             scene.add(mesh);
+            water?.push(mesh);
+        }
+        if(water){
+            // Select one resolution for all neighbours to keep shared edges
+            // watertight. Heights, shoreline and fluid state are unchanged.
+            const medium=makeGrid(32),far=makeGrid(16);
+            let previous=grid;
+            return height=>{
+                const level=height>310?far:height>156?medium:grid;
+                if(level!==previous)for(const tile of water)tile.geometry=level;
+                previous=level;
+            };
         }
     };
 }
@@ -277,10 +248,106 @@ const fixedGrid=`
     }
 `;
 
-function landscape(scene,program,island,groundProfile,{createIsland,islandLight}={},prepare,fields){
+// One indexed mineral crystal per world cell. The upper facets catch
+// light, the lower rim intersects the same triangles that support the sand.
+// Only the resolvable patch under the lens occupies a draw call.
+export function sandPatch(scene,material,profile){
+    const geometry=new T.InstancedBufferGeometry();
+    const points=[.19,1,-.12],faces=[];
+    for(let i=0;i<6;i++){
+        const a=i*Math.PI/3,r=i%2?.83:1;
+        points.push(r*Math.cos(a),i%2?.18:.47,r*Math.sin(a),Math.cos(a),-.56,Math.sin(a));
+        const j=i*2+1,k=(i+1)%6*2+1;
+        faces.push(0,k,j,j,k,k+1,j,k+1,j+1);
+    }
+    geometry.setAttribute('position',new T.Float32BufferAttribute(points,3));
+    geometry.setIndex(faces);
+    geometry.instanceCount=160*160;
+    const mesh=new T.Mesh(geometry,material);
+    mesh.frustumCulled=false;mesh.visible=false;mesh.renderOrder=.61;
+    material.side=T.FrontSide;
+    const centre=new T.Vector2(),ray=new T.Vector3();
+    material.uniforms.sandCentre={value:centre};
+    scene.add(mesh);
+    return (camera,active)=>{
+        mesh.visible=false;
+        const eye=camera.position,sea=profile[17];
+        if(!active||eye.y-sea>2.2||Math.max(Math.abs(eye.x),Math.abs(eye.z))>72)return;
+        camera.getWorldDirection(ray);
+        if(ray.y>-.025)return;
+        // Intersect the focus ray with the local relief, including slopes.
+        let reach=0;
+        for(let i=0;i<12;i++){
+            const x=eye.x+reach*ray.x,z=eye.z+reach*ray.z;
+            const y=islandHeight(profile,x,z),gap=eye.y+reach*ray.y-y;
+            if(reach>1.82)return;
+            if(Math.abs(gap)<.009){
+                if(y<sea-.06||y>sea+.51)return;
+                centre.set(x,z);mesh.visible=true;return;
+            }
+            reach+=gap/Math.max(.32,-ray.y);
+            if(reach<0)return;
+        }
+    };
+}
+
+const mineralVertex=`
+    uniform vec2 sandCentre;
+    varying vec3 mineral;
+    void main(){
+        const float spacing=.0021;
+        ivec2 id=ivec2(floor(sandCentre/spacing))+ivec2(gl_InstanceID%160,gl_InstanceID/160)-80;
+        float a=cell(id),b=cell(id+ivec2(-71,19)),c=cell(id+ivec2(5,-31));
+        vec2 x=(vec2(id)+.5+.81*(vec2(b,c)-.5))*spacing;
+        // PlaneGeometry splits the square along the NE to SW diagonal.
+        const float stepM=12./64.;
+        vec2 base=floor(x/stepM)*stepM,uv=(x-base)/stepM;
+        float signD=1.;
+        if(uv.x+uv.y>1.){signD=-1.;base+=stepM;uv=1.-uv;}
+        vec2 dx=vec2(stepM*signD,0.);
+        float bed=ground(base);
+        vec2 slope=vec2(ground(base+dx),ground(base+dx.yx))-bed;
+        bed+=dot(slope,uv);
+        slope/=dx.x;
+        float fade=(1.-smoothstep(.096,.159,length(x-sandCentre)))*
+            (1.-smoothstep(.71,1.82,distance(vec3(x.x,bed,x.y),cameraPosition)))*
+            (1.-smoothstep(.29,.435,bed-p[33]))*smoothstep(-.05,.011,bed-p[33]);
+        float angle=6.283*a;
+        vec2 turn=vec2(cos(angle),sin(angle));
+        vec3 crystal=position*vec3(.69+.64*b,.46+.54*c,.6+.49*a);
+        // Break the hexagonal outline per grain, preserving the shared
+        // centre, lower rim and slope. Flatten shell chips, round quartz.
+        float chip=cell(id+ivec2(-29,13));
+        crystal.xz*=1.+.18*sin(5.2*position.x+2.7*position.z+chip*27.);
+        crystal.x+=.23*(b-.5)*position.y;
+        crystal.y*=mix(.48,1.14,smoothstep(.05,.46,chip));
+        crystal.xz=mat2(turn,vec2(-turn.y,turn.x))*crystal.xz;
+        crystal*=spacing*(.38+.45*cell(id+ivec2(12,-17)))*fade;
+        pos=vec3(x.x+crystal.x,bed+dot(slope,crystal.xz)+crystal.y,x.y+crystal.z);
+        slopeNormal=vec3(-slope.x,1.,-slope.y);
+        mineral=vec3(a,b,position.y);
+        gl_Position=projectionMatrix*viewMatrix*vec4(bendPoint(pos,p[33]),1.);
+    }`;
+
+function landscape(scene,program,island,groundProfile,{createIsland,islandLight,spaceView}={},prepare,fields,format){
     const p=program.slice(),defines=island?{ISLAND:1}:{};
     const uniforms={p:{value:p},clockS:{value:0},phase:{value:new T.Vector2()}};
     const tiles=fieldTiles(island);
+    const lighting=island&&worldLighting();
+    let locate,planet,coastal=true,detail=true;
+    if(island){
+        const samples=motionSampler();
+        scene.userData.motion=samples;
+        // The life controller is CPU state, never a shader uniform.
+        Object.defineProperty(uniforms,'life',{value:{samples}});
+        uniforms.starlight={value:null};
+        Object.assign(uniforms,lighting.uniforms);
+        scene.userData.weatherFX=uniforms.weatherFX.value;
+        uniforms.chartOrigin={value:new T.Vector3(0,radius,0)};
+        uniforms.observer={value:new T.Vector4(0,1,0,1)};
+        uniforms.sceneSize={value:new T.Vector2(format.width,format.height)};
+        uniforms.colourType={value:format.type};
+    }
     const land=layer(false);
     screen(scene,uniforms,dome,defines);
     if(island){
@@ -297,25 +364,30 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
         tile.wrapS=tile.wrapT=T.RepeatWrapping;
         tile.needsUpdate=true;
         uniforms.fibres={value:tile};
+        // Queue the planet shader while generating the coast. Geometry for
+        // the first terrain tiles is only created when the camera is located.
+        const samples=Promise.all([surfaceSamples(uniforms),botanicalAtlas(uniforms)]);
+        scene.userData.samples=uniforms.samplesMap;
+        planet=planetMaterial(uniforms,optics);
+        prepare([planet],[land]);
+        uniforms.strata={value:materialVolume()};
         const mirror=new T.Scene();
         uniforms.prints={value:new Float32Array(64)};
         uniforms.ripples={value:new Float32Array(12)};
-        uniforms.shadowSlope={value:new T.Vector2()};
         const clouds=cloudViews(uniforms,rays+optics+integrateClouds+`
             uniform bool reflected;
             void main(){
                 vec3 d=ray(.55),eye=cameraPosition;
                 if(reflected){d.y=-d.y;eye.y=2.*p[33]-eye.y;}
-                gl_FragColor=d.y<=.03?vec4(0.,0.,0.,1.):
-                    cloudRay(eye,d,pow(clamp(dot(d,sunDir()),0.,1.),85.));
+                gl_FragColor=cloudRay(eye,d,pow(clamp(dot(d,sunDir()),0.,1.),85.),1.e9);
             }`);
         const mirrorLand=new T.ShaderMaterial({
             uniforms,defines,side:T.DoubleSide,
-            vertexShader:fieldMath+surface+fixedGrid+`
+            vertexShader:fieldMath+surface+fixedGrid+(island?curvature:'')+`
                 void main(){
                     vec2 x=gridPoint();
                     pos=vec3(x.x,ground(x),x.y);
-                    gl_Position=projectionMatrix*viewMatrix*vec4(x.x,2.*p[33]-pos.y,x.y,1.);
+                    gl_Position=projectionMatrix*viewMatrix*vec4(bendPoint(vec3(x.x,2.*p[33]-pos.y,x.y),p[33]),1.);
                 }`,
             fragmentShader:optics+islandLight+`
                 varying vec3 pos;
@@ -324,17 +396,21 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                     if(h<0.)discard;
                     vec3 c=mix(vec3(.86,.74,.50),vec3(.18,.43,.13),smoothstep(.12,.52,h));
                     c*=.64+.24*grain(pos.xz*2.)+.22*visibility(pos,.04);
-                    gl_FragColor=vec4(c*tint()+lamplight(pos),1.);
+                    gl_FragColor=vec4(paintLight(c*tint())+paintLight(lamplight(pos)),1.);
                 }`
         });
         const cast=createIsland(scene,program,uniforms,optics,mirror,groundProfile,
-            (shader,shadow,bake)=>prepare(land,shader,shadow,bake,clouds.material,mirrorLand),fields);
+            (shader,shadow,bake)=>prepare([bake,clouds.material],[shader,shadow,mirrorLand]),fields);
         scene.userData.coastFields=cast.fields;
-        scene.userData.ready=cast.ready;
+        scene.userData.ready=Promise.all([cast.ready,samples]);
         scene.userData.bake=cast.bake;
         scene.userData.cast=(renderer,camera)=>{
-            clouds.project(renderer,camera);
-            cast(renderer,camera);
+            scene.userData.incident=null;
+            scene.userData.atmosphere.field=uniforms.cloudField;
+            scene.userData.atmosphere.hearth=coastal?uniforms.flames?.value?.[0]:null;
+            if(!uniforms.interior.value)clouds.project(renderer,camera,detail);
+            if(coastal)cast(renderer,camera,detail);
+            scene.userData.castNature?.(renderer);
         };
         uniforms.cloudPass=clouds.main;
         screen(mirror,{...uniforms,cloudPass:clouds.mirror},dome,defines);
@@ -342,11 +418,11 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
     }
     // Independent depth-tested passes prevent a wet vertex lifting a dry
     // triangle on a cliff. One shader program and one shared vertex buffer.
-    function layer(water){
+    function layer(water,crystal=false){
         return new T.ShaderMaterial({
-        uniforms:{...uniforms,waterLayer:{value:water}},defines,side:T.DoubleSide,
-        vertexShader:fieldMath+surface+fixedGrid+`
-            uniform bool waterLayer;
+        uniforms:{...uniforms},defines:{...defines,COAST_WATER:water?1:0,MINERAL:crystal?1:0},side:T.DoubleSide,
+        vertexShader:fieldMath+surface+fixedGrid+(island?curvature:'')+(crystal?mineralVertex:`
+            const bool waterLayer=COAST_WATER==1;
             void main(){
                 vec2 x=gridPoint();
                 float h=ground(x);
@@ -354,15 +430,26 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                 slopeNormal=vec3(ground(x-dx)-ground(x+dx),2.*dx.x,ground(x-dx.yx)-ground(x+dx.yx));
                 if(waterLayer){
                     float shelf=p[33]-h;
+                    #ifdef ISLAND
+                    h=p[33]+seaHeightAtDepth(x,clockS,shelf);
+                    #else
                     float edge=smoothstep(-.2,.0,shelf)*(1.-smoothstep(.1,.45,shelf));
                     float surge=.038*sin(clockS*1.78+.55*sin(.94*clockS)+.64*grain(x*.7));
                     h=p[33]+swell(x)+edge*surge;
+                    #endif
                 }
                 pos=vec3(x.x,h,x.y);
+                #ifdef ISLAND
+                gl_Position=projectionMatrix*viewMatrix*vec4(bendPoint(pos,p[33]),1.);
+                #else
                 gl_Position=projectionMatrix*viewMatrix*vec4(pos,1.);
-            }`,
-        fragmentShader:optics+surface+(island?islandLight:'')+`
-            uniform bool waterLayer;
+                #endif
+            }`),
+        fragmentShader:optics+surface+(island?islandLight+surfaceShader:'')+`
+            const bool waterLayer=COAST_WATER==1;
+            #if MINERAL
+            varying vec3 mineral;
+            #endif
             float shade(vec3 l){
             #ifdef ISLAND
                 float contact=texture2D(shadeMap,projectLight(vec3(pos.x,0.,pos.z))).r;
@@ -399,12 +486,14 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                 return ink*(b-.58+.36*dot(uv,vec2(-1.,-1.))/r)*fade;
             }
             #ifdef ISLAND
+            ${columnShader}
             uniform sampler2D reflectionMap;
             uniform sampler2D capillaries;
             uniform sampler2D underwater;
             uniform vec3 ripples[4];
             uniform vec3 markers[5];
             uniform vec3 mooring;
+            uniform vec2 hullAxis;
             uniform vec4 prints[16];
             float tracks(vec2 x){
                 float depth=0.;
@@ -425,8 +514,7 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
             #endif
             vec3 beach(vec2 x,float width,float depth,vec3 v,vec3 l){
                 float fine=grain(x*123.)-.5;
-                float dots=flecks(x,width,670.,.0)*.59+flecks(x,width,107.,.68)*.38+
-                           flecks(x,width,37.,.968)*.62;
+                float dots=flecks(x,width,107.,.68)*.26+flecks(x,width,37.,.968)*.38;
                 float shells=flecks(x,width,14.,.986);
                 float ripple=grain(x*vec2(3.2,19.)+1.93*grain(x*2.7));
                 float damp=1.-smoothstep(.03,.169,-depth+.047*ripple);
@@ -442,7 +530,7 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                     float shelf=texture2D(coastGrain,mat2(.8,.6,-.6,.8)*dune*.66).g-.5;
                     sand+=vec3(.121,.108,.094)*grit+vec3(.11,.094,.084)*shelf;
                     sand+=vec3(.047,.063,.109)*(1.-damp);
-                    float salt=flecks(x,width,236.,.86);
+                    float salt=.58*flecks(x,width,236.,.86);
                     sand+=vec3(.052,.036,.024)*(rippleLight-.48)*(1.-smoothstep(.013,.06,width));
                     sand+=vec3(.88,.81,.74)*salt+vec3(.26,.12,.026)*shells;
                     sand*=1.-.096*(1.-smoothstep(.017,.061,abs(depth+.11+.021*ripple)));
@@ -454,19 +542,73 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                 sand+=vec3(1.,.95,.79)*damp*sparkle*(.68+fine*.43+1.6*dots);
                 return sand;
             }
+            #ifdef ISLAND
+            vec3 wetBank(vec3 col,vec2 x,float shelf,float runup,float t,vec3 v,vec3 n,vec3 l,float light,float slope){
+                // Resolve wet sand from the live column. Only reconstruct
+                // the offshore tail beyond its footprint.
+                float damp=.73*weatherFX.x;
+                if(runup>0.&&shelf<.15){
+                    float edge=max(abs(x.x),abs(x.y));
+                    float coverage=coastDetail*(1.-smoothstep(13.,16.,edge));
+                    float memory=waterMatter(x,0.).b;
+                    if(coverage<1.){
+                        vec4 mode=waveAmplitudes(x);
+                        float pores=.7+.39*grain(x*3.1),history=0.;
+                        for(int i=1;i<=7;i++){
+                            float ago=float(i)*.42,at=t-ago;
+                            float past=dot(mode,wavePhase(at))+windWave(x,at)+oceanBands(x,at,shelf).x;
+                            past+=swash(x,at,shelf);
+                            history=max(history,smoothstep(-.021,.009,shelf+past)*exp(-ago*pores*.56));
+                        }
+                        memory+=(1.-coverage)*history;
+                    }
+                    damp=max(damp,memory);
+                }
+                col=paintLight(col)*light*(.66+.57*slope)*(1.-damp*.38);
+                float glintWet=pow(max(0.,dot(reflect(v,n),l)),103.);
+                col+=damp*light*(vec3(.034,.083,.15)*pow(1.-abs(dot(v,n)),3.)+glintWet);
+                return col;
+            }
+            #endif
             void main(){
-                vec3 d=pos-cameraPosition,v=normalize(d),n=normalize(slopeNormal),l=sunDir();
+                #ifdef ISLAND
+                vec3 d=bendPoint(pos,p[33])-cameraPosition;
+                #else
+                vec3 d=pos-cameraPosition;
+                #endif
+                vec3 v=normalize(d),n=normalize(slopeNormal),l=sunDir();
                 vec2 x=pos.xz;
+                #ifdef ISLAND
+                // Leave the open ocean to the analytic sphere outside the
+                // simulation. Fade inside the inscribed circle, never the box.
+                if(dot(x,x)>132.*132.)discard;
+                #endif
                 float light=shade(l),t=clockS;
                 float footprint=.7*length(fwidth(x));
                 float grainy=grain(x*3.1)+.26*grain(x*17.);
                 float bed=ground(x);
                 float shelf=p[33]-bed;
                 float runup=smoothstep(-.2,.0,shelf)*(1.-smoothstep(.1,.45,shelf));
-                float surge=.038*sin(t*1.78+.55*sin(.94*t)+.64*grain(x*.7));
                 #ifdef ISLAND
-                float depth=waterLayer?pos.y-bed:shelf+runup*(swell(x)+surge);
+                // Outside the shoals the spherical ocean is already in
+                // the colour buffer. Keep its depth as well as its colour.
+                // The sky has no solid depth. The bottom must never draw over
+                // distant water, even where we elide the water mesh entirely.
+                if(!waterLayer&&pos.y<p[33]-.38)discard;
+                if(shelf>=2.95&&dot(x,x)>=48.*48.&&dot(d,d)>=39.*39.){
+                    if(!waterLayer)discard;
+                    float hit=oceanHit(v);
+                    float reach=hit>0.?hit:length(d);
+                    vec3 deep=openOcean(planetPoint(v,reach),v,reach);
+                    if(observer.w>105.)deep=coverClouds(deep,gl_FragCoord.xy/sceneSize);
+                    gl_FragColor=vec4(deep,1.);
+                    return;
+                }
+                vec4 oceanRoll=vec4(0.);
+                float depth=waterLayer?pos.y-bed:shelf;
+                if(!waterLayer&&runup>0.)depth+=seaHeightAtDepth(x,clockS,shelf);
                 #else
+                float surge=.038*sin(t*1.78+.55*sin(.94*t)+.64*grain(x*.7));
                 float depth=p[32]>.5?shelf+swell(x)+runup*surge:-5.;
                 #endif
                 float aa=clamp(fwidth(depth)*.8,.001,.04);
@@ -475,6 +617,12 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                 if(depth>-.8&&depth<.17)sand=beach(x,footprint,depth,v,l);
                 // Beyond the blended shoreline the water pass replaces
                 // the bed completely and refracts its own bottom sample.
+                #if COAST_WATER && defined(ISLAND)
+                if(depth<=-aa)discard;
+                // At the contact line a millimetre film reveals the same
+                // dark, reflective substrate as the exposed side of the bank.
+                if(depth<.05)col=wetBank(sand,x,shelf,runup,t,v,n,l,light,max(0.,dot(n,l)));
+                #else
                 if(!waterLayer||depth<aa){
                     float slope=max(0.,dot(n,l));
                     float m=grain(x*.81);
@@ -500,6 +648,12 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                         grass*=.86+.17*tuft+.72*fringe+.08*(stems.g-.44);
                         grass+=vec3(.092,.04,.013)*smoothstep(.56,.89,stems.g);
                         patchiness+=.46*(tuft-.78)+.37*fringe;
+                        if(hasSurfaces()&&footprint<.026&&depth<-.28){
+                            vec3 turf=surfaceAt(soil*1.47,9.);
+                            float reach=1.-smoothstep(.006,.026,footprint);
+                            grass=mix(grass,turf*vec3(.73,.88,.69),.38*reach);
+                            n=microNormal(pos,n,.004*grainHeight(turf)*reach);
+                        }
                     #else
                         grass=mix(grass,mix(rgb(20),rgb(23),m),.52);
                         if(p[26]>.15){
@@ -511,18 +665,54 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                     vec3 cliff=mix(vec3(.32,.23,.21),vec3(.60,.54,.43),patchiness);
                     #ifdef ISLAND
                         vec4 rock=outcrop(pos*.51,n);
+                        vec3 coral=surfaceSample(x*1.26+.066*grain(x*.93),vec2(1.));
+                        float shoreDetail=samplesReady*(1.-smoothstep(.007,.036,footprint));
+                        if(hasSurfaces()&&depth>-.6&&footprint<.006){
+                            // Resolve the gaps between physical grains without
+                            // darkening the distant shore or the refracted bed.
+                            float reach=1.-smoothstep(.0012,.006,footprint);
+                            vec2 grainUV=mat2(.8,.6,-.6,.8)*x*13.+.074*grain(x*17.);
+                            vec3 quartz=surfaceAt(grainUV,8.);
+                            sand*=1.+reach*.83*(quartz-vec3(.74,.59,.42));
+                            n=microNormal(pos,n,.0012*grainHeight(quartz)*reach);
+                        }
+                        sand*=mix(vec3(1.),.29+coral*vec3(.84,.89,.97),shoreDetail);
+                        n=microNormal(pos,n,.004*grainHeight(coral)*shoreDetail*smoothstep(-.48,-.22,depth));
                         float exposed=1.-smoothstep(.48,.86,n.y);
                         n=normalize(n+rock.xyz*exposed*.58);
                         slope=max(0.,dot(n,l));
                         cliff*=vec3(1.36,1.19,1.06);
+                        if(hasSurfaces()&&exposed>.04){
+                            vec2 ridgeUV=abs(n.x)>abs(n.z)?pos.zy:pos.xy;
+                            vec3 ridge=surfaceAt(ridgeUV*.71,11.);
+                            cliff=mix(cliff,ridge*vec3(.86,.78,.70),exposed*.45);
+                        }
                         cliff*=.57+.32*tuft+.19*grain(bank*62.)+1.39*(rock.w-.42);
                         grass*=vec3(.88,.9,.91)*(.91+.25*rock.w);
                         cliff=mix(cliff,grass,.72*smoothstep(.72,1.04,tuft+.28*n.y));
                     #endif
                     col=mix(sand,grass,smoothstep(.35,.52,-depth-.15*patchiness));
                     col=mix(cliff,col,smoothstep(.50,.83,n.y+.075*grainy));
+                    #ifdef ISLAND
+                    #if MINERAL
+                    // Sample the same coral colour, footprint shadow, wetness
+                    // and directional visibility as the bed under this grain.
+                    vec3 facet=normalize(cross(dFdx(pos),dFdy(pos)));
+                    float quartz=smoothstep(.72,.99,mineral.x);
+                    vec3 tintStone=mix(vec3(.68,.53,.39),vec3(1.16,1.12,1.02),mineral.y);
+                    if(mineral.x<.024)tintStone*=vec3(.32,.33,.41);
+                    col*=mix(tintStone,vec3(1.19,1.22,1.28),quartz)*(.81+.24*mineral.z);
+                    n=normalize(.31*n+.69*facet);
+                    slope=max(0.,dot(n,l));
+                    col+=light*(.21+.53*quartz)*pow(max(0.,dot(reflect(v,n),l)),54.);
+                    #endif
+                    col=wetBank(col,x,shelf,runup,t,v,n,l,light,slope);
+                    #else
                     col*=light*(.77+.39*slope);
+                    #endif
                 }
+                #endif
+                #if COAST_WATER
                 if(waterLayer&&depth>-aa){
                     vec2 q=x*clamp(p[35]*.24,.75,1.55);
                     vec2 drift=vec2(.36*t,-.26*t);
@@ -533,7 +723,8 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                     vec2 dx=vec2(.25,0.);
                     vec4 gradX=2.*(waveAmplitudes(x+dx)-waveAmplitudes(x-dx));
                     vec4 gradZ=2.*(waveAmplitudes(x+dx.yx)-waveAmplitudes(x-dx.yx));
-                    vec2 slopeSea=vec2(dot(gradX,ph),dot(gradZ,ph));
+                    oceanRoll=oceanBands(x,t,shelf);
+                    vec2 slopeSea=vec2(dot(gradX,ph),dot(gradZ,ph))+oceanRoll.yz;
                     vec2 excursion=vec2(dot(gradX,pull),dot(gradZ,pull));
                     q-=excursion;
                     drift*=.64;
@@ -560,8 +751,8 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                     // gradient and breaking strength come from the solver.
                     float station=clamp(round((x.x-(${pier.start}))/1.52),0.,6.);
                     vec2 piling=vec2(x.x-(${pier.start}+station*1.52),abs(x.y-(${pier.z}))-${pier.half});
-                    vec2 hull=mat2(.968912,-.247404,.247404,.968912)*(x-mooring.xz);
-                    float hd=length(hull*vec2(.324,1.))-.34;
+                    vec2 hull=mat2(hullAxis.x,-hullAxis.y,hullAxis.y,hullAxis.x)*(x-mooring.xz);
+                    float hd=length(hull*vec2(.324,1.))-${.295*sloop.scale};
                     float pd=length(piling)-.092;
                     float contact=min(pd,hd);
                     for(int i=0;i<5;i++){
@@ -572,7 +763,7 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                     vec2 uStep=vec2(1./6.,0.);
                     vec2 slopeWake=3.*vec2(wakeAt(x+uStep,t).x-wakeAt(x-uStep,t).x,
                         wakeAt(x+uStep.yx,t).x-wakeAt(x-uStep.yx,t).x);
-                    tilt=tilt*.61-9.*(slopeSea+slopeWake);
+                    tilt=tilt*.61-9.*(slopeSea+slopeWake)+rain(x,t)*2.1*(1.-smoothstep(.01,.055,footprint));
                     float splash=wake.y;
                     for(int i=0;i<4;i++){
                         vec3 stepAt=ripples[i];
@@ -620,13 +811,24 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                     vec3 scattering=mix(vec3(.012,.709,.749),vec3(.008,.188,.397),
                         smoothstep(.49,2.77,path));
                     vec3 lagoon=mix(scattering,bottom,penetration)*(.90+.16*grain(bedPoint*.76));
+                    if(coastDetail>0.&&dot(x,x)<400.){
+                        vec3 stepWater=rayIn*min(path,3.8)*.25;
+                        vec2 load=vec2(0.);
+                        for(int i=0;i<4;i++){
+                            vec3 sampleAt=stepWater*(float(i)+.5);
+                            load+=waterMatter(x+sampleAt.xz,-sampleAt.y).rg;
+                        }
+                        lagoon=scatterMatter(lagoon,load*length(stepWater));
+                    }
                     lagoon=mix(sand,lagoon,smoothstep(.0,.059,depth));
-                    vec2 uv=gl_FragCoord.xy/vec2(1280.,720.);
-                    vec4 animal=texture2D(underwater,uv+tilt*vec2(.004,.008)*smoothstep(.0,.58,depth));
-                    float fishVisibility=animal.a*smoothstep(.05,.18,depth)*(.87-.4*smoothstep(.34,2.1,path));
-                    lagoon=mix(lagoon,animal.rgb/max(animal.a,.001)*vec3(.83,.97,.99),fishVisibility);
+                    vec2 uv=gl_FragCoord.xy/sceneSize;
+                    vec4 animal=coastDetail<=0.?vec4(0.):texture2D(underwater,uv+tilt*vec2(.004,.008)*smoothstep(.0,.58,depth));
+                    float fishVisibility=coastDetail*animal.a*smoothstep(.05,.18,depth)*(.87-.4*smoothstep(.34,2.1,path));
+                    lagoon=mix(paintLight(lagoon),animal.rgb/max(animal.a,.001)*vec3(.72,.93,.98),fishVisibility);
                     uv+=tilt*vec2(.012,.036)*smoothstep(.0,.16,deep);
-                    vec3 mirror=texture2D(reflectionMap,clamp(uv,.001,.999)).rgb/max(tint(),vec3(.2));
+                    vec3 mirror=paintLight(horizon());
+                    if(coastDetail>0.)mirror=mix(mirror,texture2D(reflectionMap,clamp(uv,.001,.999)).rgb/
+                        max(paintLight(tint()),vec3(.04)),coastDetail);
                     float fresnel=clamp(.017+.026*deep+mix(r*r,.93,k),.031,.935);
                     vec3 ocean=mix(lagoon*light,mirror,fresnel);
                     #else
@@ -665,6 +867,11 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                     foam+=pearls*.28*wash+.56*exp(-18.*max(0.,contact))*froth;
                     foam+=wash*pearls*smoothstep(.01,.08,rise)*.36;
                     foam+=splash*(.38+.72*perforation+.28*pearls);
+                    // Ocean swells modulate the slope everywhere. Only shoaling
+                    // crests break, and only along part of each moving front.
+                    float bankBreak=1.-smoothstep(.72,1.95,shelf);
+                    float sprayLine=smoothstep(.44,.8,.58*chop+.42*lace+.18*(perforation-.5));
+                    foam+=oceanRoll.w*bankBreak*sprayLine*(.37+.51*pearls);
                     float cells=texture2D(capillaries,(x-excursion)*1.42+.18*drift).a;
                     foam*=.56+.51*cells+.27*ripple.a;
                     vec2 filmFlow=x-excursion+.027*vec2(chop,lace)+.052*drift;
@@ -672,17 +879,39 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
                     float voids=smoothstep(.25,.74,lacework+.23*(cells-.5));
                     foam*=mix(1.,.51+1.03*voids,wash);
                     foam+=wash*(.19*cells+.36*voids);
+                    vec4 plume=waterMatter(x,0.);
+                    foam+=plume.r*(.28+.47*cells)+plume.a*voids*.18*bankBreak;
+                    // Break up the leading edge. Bubbles drain and burst as
+                    // the film thins, revealing patches of sand between them.
+                    float film=depth+.012*(lacework-.5)+.007*(perforation-.5);
+                    wet*=smoothstep(.0,.022+aa*.35,film);
+                    foam*=smoothstep(.003,.026,film)*mix(.38,1.,mix(voids,1.,smoothstep(.018,.056,depth)));
                     ocean*=1.-.18*smoothstep(.22,.86,foam);
                     #endif
                     ocean=mix(ocean,vec3(1.)*light,clamp(foam,0.,.975));
                     col=mix(col,ocean,wet);
                 }
-                col*=tint();
+                #endif
                 #ifdef ISLAND
-                col=aerial(film(col+lamplight(pos)),v,length(d));
+                col=aerial(col*paintLight(tint())+paintLight(lamplight(pos)),v,length(d));
+                if(waterLayer){
+                    // Use the physical depth of the banks, so the rectangular
+                    // simulation domain cannot show through in an aerial view.
+                    float farSea=smoothstep(79.,131.,length(x));
+                    float basin=smoothstep(1.1,2.95,shelf)*smoothstep(10.,48.,length(x));
+                    float edge=max(farSea,basin
+                        *mix(.21,1.,smoothstep(8.,39.,length(d))));
+                    if(edge>0.){
+                        float hit=oceanHit(v);
+                        float reach=hit>0.?hit:length(d);
+                        vec3 deep=openOcean(planetPoint(v,reach),v,reach);
+                        if(observer.w>105.)deep=coverClouds(deep,gl_FragCoord.xy/sceneSize);
+                        col=mix(col,deep,edge);
+                    }
+                }
                 #else
                 float dist=length(d);
-                col=mix(col,distanceColor(v),.25*smoothstep(10.,56.,dist)+.75*smoothstep(52.,88.,dist));
+                col=mix(col*tint(),distanceColor(v),.25*smoothstep(10.,56.,dist)+.75*smoothstep(52.,88.,dist));
                 #endif
                 gl_FragColor=vec4(col,1.);
             }`
@@ -690,7 +919,8 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
     }
     Object.assign(land.uniforms,uniforms);
     tiles(scene,land,!island,.6);
-    if(p[32]>.5)tiles(scene,layer(true),true,.5);
+    const minerals=island&&sandPatch(scene,layer(false,true),groundProfile);
+    const waterLOD=p[32]>.5?tiles(scene,layer(true),true,.5):null;
     // The island shaders supply their own directional light. Keeping the
     // Three light lists identical lets both eyes link the same programs.
     let sun,ambient;
@@ -708,31 +938,100 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight}
         const solid=new T.Mesh(geo,new T.MeshLambertMaterial({color}));
         solid.position.fromArray(p,i+1);scene.add(solid);
     }
-    let seenView,seenLight,seenTime;
+    if(island){
+        locate=planetaryView(scene,uniforms,optics,planet);
+        scene.userData.optics={air:1};
+        scene.userData.atmosphere={field:uniforms.cloudField,volume:uniforms.strata,offset:-p[33],chart:uniforms.chartOrigin.value,observer:uniforms.observer.value,
+            clock:uniforms.clockS,sun:uniforms.solarVector,wind:uniforms.windTrack.value};
+    }
+    const showRain=island&&precipitation(scene,uniforms);
+    const cosmos=island&&spaceView(uniforms.strata,()=>{scene.userData.refreshExhibits=true;},format);
+    if(island){
+        uniforms.starlight.value=cosmos.texture;
+        scene.userData.prepareSpace=cosmos.prepare;
+    }
+    let seenView,seenLight,seenTime,seenWeather;
     return (camera,state,now)=>{
         const tick=state.frozen?state.freezeTime-state.epoch:now;
-        const t=1.25+state.seconds+(tick-(state.delay||0))*.001;
-        if(state.frozen&&seenView===state.view&&seenLight===state.light&&seenTime===t)return false;
+        const t=1.25+(state.frozen&&Number.isSafeInteger(state.cursor)?state.cursor/60:state.seconds+(tick-(state.delay||0))*.001);
+        if(state.frozen&&seenView===state.view&&seenLight===state.light&&seenTime===t&&seenWeather===state.weather&&!scene.userData.refreshExhibits)return false;
+        scene.userData.refreshExhibits=false;
         seenView=state.view;seenLight=state.light;seenTime=t;
+        seenWeather=state.weather;
+        uniforms.phase.value.set(state.light?.night??0,state.light?.twilight??0);
+        const away=island&&state.view.space;
+        const altitude=away?Math.hypot(...away.delta)-radius:state.view.y-p[33];
+        if(island){
+            const life=uniforms.life,view=state.view;
+            life.boat=view.boat;
+            life.player=view.actor&&!view.diving?view:null;
+            scene.userData.optics.portrait=!!life.player;
+            life.frozen=state.frozen;
+            life.policy=state.motion;
+            life.encounter=state.encounter;
+            life.samples=state.frozen?null:scene.userData.motion;
+            if(state.frozen)scene.userData.motion.reset();
+            else if(away)life.samples.observe(12,t,...away.delta,away.anchor);
+            else if(view.frame){
+                const u=view.frame[1],r=radius+altitude;
+                const medium=view.diving?10:altitude>50?11:9;
+                life.samples.observe(medium,t,u[0]*r,u[1]*r,u[2]*r,view.visitId);
+            }
+            scene.userData.exterior=false;
+            scene.userData.cosmos=null;
+            if(away){
+                scene.userData.cosmos=cosmos;
+                scene.userData.exterior=!cosmos.update(state.view,t);
+                if(scene.userData.exterior){
+                    uniforms.clockS.value=t;
+                    scene.userData.drawPilot=null;
+                    if(life.player)locate(camera,view,cosmos.camera,true);
+                    return true;
+                }
+            }
+            // Local time rotates the globe. Return to the planetary
+            // reference frame gradually, before the floating origin moves.
+            uniforms.phase.value.multiplyScalar(1-T.MathUtils.smoothstep(altitude,850,9200));
+            lighting.update(uniforms.phase.value,seenWeather,altitude,state.view.diving,t);
+            const drift=uniforms.windTrack.value;
+            life.samples?.observe(8,t,drift.x,0,drift.y);
+            showRain(uniforms.weatherFX.value.x);
+        }
         if(island&&state.view.prints)uniforms.prints.value=state.view.prints;
         const {x,y,z,yaw,pitch}=state.view;
-        camera.position.set(x,y,z);camera.rotation.set(pitch,-yaw,0,'YXZ');
+        uniforms.clockS.value=t;
+        if(island){
+            coastal=locate(camera,followView(state.view,groundProfile),away?cosmos.camera:null);
+            detail=lighting.coast(camera,p[33],coastal);
+            minerals(camera,detail&&!state.view.diving);
+            const eye=uniforms.observer.value,sun=uniforms.solarVector.value;
+            if(state.view.inside)sun.set(eye.x,eye.y,eye.z);
+            // Direct starlight is extinguished in dense daylight. As soon
+            // as any is transmitted, sample the same sky as free flight.
+            if(!away&&!state.view.inside&&!state.view.diving&&(altitude>5500||eye.x*sun.x+eye.y*sun.y+eye.z*sun.z<.18)){
+                const r=radius+altitude;
+                const origin={anchor:0,band:0,delta:[r*eye.x,r*eye.y,r*eye.z]};
+                cosmos.update({space:origin},t,camera,sun);
+                scene.userData.cosmos=cosmos;
+            }
+            scene.userData.optics.flight=T.MathUtils.smoothstep(altitude,340,1250);
+            if(coastal)waterLOD?.(altitude);
+            scene.userData.optics.air=(1-.48*T.MathUtils.smoothstep(uniforms.observer.value.y,.995,.999))*(1-T.MathUtils.smoothstep(altitude,130,440));
+        }
+        else{camera.position.set(x,y,z);camera.rotation.set(pitch,-yaw,0,'YXZ');}
         const l=state.light;
         if(l){p.set(l.sky,4);p.set(l.horizon,7);for(let i=0;i<3;i++)p[10+i]=l.key[i]*l.energy;}
         if(!island){
             sun.color.fromArray(p,10).multiplyScalar(2.2);ambient.color.fromArray(p,7).multiplyScalar(1.1);
         }
-        uniforms.phase.value.set(l?.night??0,l?.twilight??0);
         if(island){
-            const sunY=.51-.37*uniforms.phase.value.y;
-            uniforms.shadowSlope.value.set(-.48/sunY,-.85/sunY);
             const steps=state.view.ripples,ages=uniforms.ripples.value;
             if(steps)for(let i=0;i<12;i+=3){
                 ages[i]=steps[i];ages[i+1]=steps[i+1];
                 ages[i+2]=steps[i+2]?((state.epoch+tick-steps[i+2])*.001):0;
             }
         }
-        uniforms.clockS.value=t;
+
         return true;
     };
 }
@@ -763,11 +1062,15 @@ function fire(scene){
                 vec3 delta=d*stride/vec3(2.,3.,2.);
                 vec3 q=(origin+d*start)/vec3(2.,3.,2.)+.5*delta;
                 for(int i=0;i<32;i++){
-                    vec2 f=mix(texture(previous,q).rg,texture(current,q).rg,blend);
+                    vec2 f=mix(textureLod(previous,q,0.).rg,textureLod(current,q,0.).rg,blend);
                     float heat=max(f.r-.052,0.);
                     vec3 emission=vec3(1.,smoothstep(.05,.4,heat),smoothstep(.18,.62,heat));
-                    c+=transmission*emission*(heat*heat)*(2.+f.g*26.)*stride*24.;
-                    transmission*=max(0.,1.-stride*(f.g*4.+heat*1.1));
+                    // Integrate emission over the same attenuating segment
+                    // that transmits the background through the hot soot.
+                    float extinction=max(.0001,f.g*4.+heat*1.1);
+                    float passThrough=exp(-stride*extinction);
+                    c+=transmission*emission*(heat*heat)*(2.+f.g*26.)*24.*(1.-passThrough)/extinction;
+                    transmission*=passThrough;
                     q+=delta;
                 }
             }
@@ -864,34 +1167,45 @@ function fire(scene){
 // Count only signalled GPU fences. A fence is not a monitor presentation or
 // a timing query, so expose GPU duration only when the device supplies one.
 function start(canvas,state,archipelago){
-    // Let the hardware resolve the thin foliage edges only in the archipelago.
-    const gl=canvas.getContext('webgl2',{alpha:false,antialias:!!state.island&&!state.smallInset,preserveDrawingBuffer:false});
+    // Only the scene target needs multisampling. The final pass covers
+    // every display pixel once, including thin foliage edges.
+    const gl=canvas.getContext('webgl2',{alpha:false,antialias:!state.island,preserveDrawingBuffer:false});
     if(!gl)throw Error('NO_GL');
     const info=gl.getExtension('WEBGL_debug_renderer_info');
     if(!info||/swiftshader|llvmpipe|software|basic render/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)))
         throw Error('SOFTWARE');
-    const renderer=new T.WebGLRenderer({canvas,context:gl,alpha:false,antialias:false});
-    // @strand encodes film colour itself. Match the offscreen pass so the
-    // driver can reuse the linked program for the canvas and water.
+    const renderer=new T.WebGLRenderer({canvas,context:gl,alpha:false,antialias:!state.island});
+    // The final full-screen shader owns the only display transform.
     if(state.island)renderer.outputColorSpace=T.LinearSRGBColorSpace;
     renderer.debug.onShaderError=(gl,program,vertex,fragment)=>{
-        const detail=gl.getShaderInfoLog(vertex)||gl.getShaderInfoLog(fragment)||gl.getProgramInfoLog(program);
+        const detail=[gl.getShaderInfoLog(vertex),gl.getShaderInfoLog(fragment),gl.getProgramInfoLog(program)]
+            .flatMap(log=>(log||'').split('\n')).filter(line=>line.trim()&&!/warning/i.test(line)).join('\n');
         throw Error('SHADER '+String(detail).slice(0,480));
     };
     const scene=new T.Scene(),camera=new T.PerspectiveCamera(2*Math.atan(state.fire ? .48 : .55)*180/Math.PI,16/9,.025,90);
     // Submit the shared material programs before constructing the
     // coast. The driver can link while the worker samples the terrain.
-    function prepare(...materials){
-        const placeholder=new T.Mesh(new T.BufferGeometry(),materials);
-        renderer.compile(placeholder,camera,scene);
+    // Three keys programs by the presence of position and normal even
+    // for procedural shaders. Match the real geometry here, or the first
+    // cloud, mirror and terrain draws will link a second time in sequence.
+    const quad=new T.PlaneGeometry(2,2);
+    const bare=new T.BufferGeometry().setAttribute('position',quad.attributes.position);
+    function prepare(withNormals,positionsOnly=[]){
+        renderer.compile(new T.Mesh(quad,withNormals),camera,scene);
+        if(positionsOnly.length)renderer.compile(new T.Mesh(bare,positionsOnly),camera,scene);
         renderer.compile(scene,camera);
         gl.flush();
     }
-    const draw=state.fire?fire(scene):landscape(scene,state.program,state.island,state.coast,archipelago,prepare,state.coastFields);
+    const format=state.island?{width:canvas.width,height:canvas.height,
+        ...lightFormat(gl,state.smallInset?0:Math.min(2,gl.getParameter(gl.MAX_SAMPLES)))}:null;
+    const light=format?lightPass(format.width,format.height,format.samples,format.type):null;
+    if(light)prepare(light.materials);
+    const draw=state.fire?fire(scene):landscape(scene,state.program,state.island,state.coast,archipelago,prepare,state.coastFields,format);
     // Queue all island variants before the first draw forces a program
     // link. Shader compilation can overlap the material and shadow passes.
     if(state.island){
         renderer.compile(scene,camera);
+        scene.userData.prepareSpace(renderer);
         scene.userData.bake?.(renderer);
     }
     const ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
@@ -899,7 +1213,21 @@ function start(canvas,state,archipelago){
     // Both views sample one clock, including when a projection opens mid-scene.
     const origin=state.epoch-performance.timeOrigin;
     let frames=0,count=0,from=performance.now(),next=0,times=[];
-    let changedAt=from,sleeping=false;
+    let changedAt=from,sleeping=false,shownVisit;
+    function present(){
+        const space=scene.userData.cosmos;
+        const motionTime=state.frozen?null:performance.now();
+        if(space){
+            space.render(renderer,scene.userData.exterior?scene.userData.drawPilot:null);
+            if(scene.userData.exterior){light.drawSpace(renderer,space.texture,space.camera);return;}
+        }
+        if(light&&state.view.diving&&scene.userData.dive)light.draw(renderer,scene,camera,state.light,state.view,motionTime);
+        else{
+            scene.userData.cast?.(renderer,camera);
+            if(light)light.draw(renderer,scene,camera,state.light,null,motionTime);
+            else renderer.render(scene,camera);
+        }
+    }
     function frame(stamp){
         const now=performance.now();
         // Pace both views by the requested animation tick. GPU callbacks
@@ -908,10 +1236,12 @@ function start(canvas,state,archipelago){
         const tick=Number.isFinite(stamp)?stamp:now;
         if(gl.isContextLost())throw Error('LOST');
         while(pending.length){
-            const status=gl.clientWaitSync(pending[0],0,0);
+            const status=gl.clientWaitSync(pending[0].fence,0,0);
             if(status===gl.TIMEOUT_EXPIRED)break;
             if(status===gl.WAIT_FAILED)throw Error('FENCE');
-            gl.deleteSync(pending.shift());
+            const completed=pending.shift();
+            shownVisit=completed.visitId;
+            gl.deleteSync(completed.fence);
             count++;
             if(++frames===1)postMessage({ready:true,size:[gl.drawingBufferWidth,gl.drawingBufferHeight]});
         }
@@ -933,16 +1263,16 @@ function start(canvas,state,archipelago){
         // the first completed frame before any rate on either channel.
         if(frames&&now-from>=1000){
             times.sort((a,b)=>a-b);
-            postMessage({frames,fps:count*1000/(now-from),gpuMs:times[times.length>>1],p95:times[Math.floor(times.length*.95)]});
+            postMessage({frames,visitId:shownVisit,fps:count*1000/(now-from),gpuMs:times[times.length>>1],p95:times[Math.floor(times.length*.95)],
+                motion:state.island&&!state.frozen?scene.userData.motion.flush():undefined});
             times=[];from=now;count=0;
         }
         // After the camera has settled, keep one frozen 720p frame instead
         // of a WebGL context, geometry, render targets and a ticking worker.
         // Draw before transfer: the default framebuffer isn't preserved.
-        if(state.island&&state.frozen&&frames&&!pending.length&&now-changedAt>3000){
+        if(state.island&&state.frozen&&frames&&!pending.length&&!scene.userData.refreshExhibits&&now-changedAt>(state.cursor!=null?30000:3000)){
             changedAt=Infinity;
-            scene.userData.cast(renderer,camera);
-            renderer.render(scene,camera);
+            present();
             // Take one independent still. A WebGL mailbox may be invalidated
             // when the worker is retired, before Qt presents the next frame.
             const copy=new OffscreenCanvas(canvas.width,canvas.height);
@@ -956,10 +1286,9 @@ function start(canvas,state,archipelago){
             next=Math.max(next+1000/60,tick);
             const q=ext&&queries.length<4?gl.createQuery():null;
             if(q)gl.beginQuery(ext.TIME_ELAPSED_EXT,q);
-            scene.userData.cast?.(renderer,camera);
-            renderer.render(scene,camera);
+            present();
             if(q){gl.endQuery(ext.TIME_ELAPSED_EXT);queries.push(q);}
-            pending.push(gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0));
+            pending.push({fence:gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0),visitId:state.view?.visitId});
             gl.flush();
         }
         requestAnimationFrame(frame);
@@ -967,6 +1296,8 @@ function start(canvas,state,archipelago){
     // Never draw placeholder water or report readiness before the first
     // complete island frame has passed its GPU fence.
     function begin(){
+        const samples=scene.userData.samples?.value;
+        if(samples)renderer.initTexture(samples);
         // The sender coalesces input until the coast solver has finished.
         // Return the two fixed arrays only on a cold start.
         if(state.island)postMessage({accepted:true,coastFields:state.coastFields?undefined:scene.userData.coastFields});

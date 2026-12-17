@@ -13,11 +13,11 @@ class AppPatch:
 # One number per completed, coherent update. Keep the README patch ledger in
 # sync before refreshing FILE-CATALOG.json. Existing processes keep their copy.
 LOADED_PATCH = AppPatch(
-    number=160,
+    number=175,
     changes=(
-        'I @strand driver molnen genom ett tredimensionellt fält som också syns i vattnet.',
-        'Buskar och strandväxter har böjda blad, finare nerver och mer dämpade färger.',
-        'Vid fyrarna syns en tätare gräsyta. Prova @skymning för att se kvällsljuset i molnen.',
+        'Välj @orions bälte och håll Shift + pil upp för att flyga till Alnilam.',
+        'Prova @stjärntecken för tolv vyer från jorden. @oxen visar stjärnbilden och @aldebaran tar dig närmare.',
+        'Stjärnpunkter och närbilder delar position. Vid Zeta Reticuli följer båda stjärnorna sina egna katalogavstånd.',
     ),
 )
 

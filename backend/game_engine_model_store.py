@@ -814,7 +814,12 @@ def _learning_state(value):
     # Match String.trim rather than Python's broader Unicode whitespace set.
     trim_chars='\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
     coast = type(value) is dict and 'coast' in value
-    _keys(value,('schema','revision','materials') + (('coast',) if coast else ()))
+    motion = type(value) is dict and 'motion' in value
+    _keys(value,('schema','revision','materials') + (('coast',) if coast else ()) + (('motion',) if motion else ()))
+    if motion:
+        bins = value['motion']
+        _need(type(bins) is list and len(bins) == 15 and
+              all(type(n) is int and 0 <= n <= 4 for n in bins), 'MODEL_LEARNING_STATE_MOTION_INVALID')
     if coast:
         policy = value['coast']
         _need(type(policy) is list and len(policy) == 18 and all(

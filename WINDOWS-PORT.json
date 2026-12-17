@@ -22,13 +22,17 @@
       "upstream_sha256": "558cfac6c5ea6693aa0442e48d0c16abc711091d9335cd05c5544f929f8d38c1",
       "windows_sha256": "875e87cbd8711c069eb3bb11d6bc77d3bf008137b09d6fb7e323a1890f52593f"
     },
+    "GAME.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "acb817f5fc1f825ce67f0c94e88dc587950d931bbbfc1774c0e0bf13f629e207"
+    },
     "GAME_ENGINE_ARCHITECTURE.md": {
       "upstream_sha256": null,
       "windows_sha256": "4179d9edf1eb140580aa0201d249ceda33d4f0eff6a770d388f6e492beba2e4e"
     },
     "README.md": {
       "upstream_sha256": "1fa0f62e802aa8e200ac4de9147d20d5777b395dd14ba58299be28e2b9f50eae",
-      "windows_sha256": "fa341a5ef840ddc82a4356352bf52a85db884bbdf0aed45606d2c03a34c8cc50"
+      "windows_sha256": "966db0622aed99c24b148fef484187cb83ef748463fbc597068384ef370009f4"
     },
     "backend/action_done_when.py": {
       "upstream_sha256": null,
@@ -48,7 +52,7 @@
     },
     "backend/app_patch.py": {
       "upstream_sha256": null,
-      "windows_sha256": "47cd442dabedabf7ead79e6356d55446d69cd19f0a8eb76322351c0d1321e346"
+      "windows_sha256": "c4e905254f50a6accefd74c13b2ff5eef3363ecb5816dbbe2d28a9d4369d0121"
     },
     "backend/application_paths.py": {
       "upstream_sha256": "20ec0345b0b2415f2586b8e08a1df58efba42b8e818dfd45345f601a5d56a2c1",
@@ -376,7 +380,7 @@
     },
     "backend/game_engine_model_store.py": {
       "upstream_sha256": null,
-      "windows_sha256": "738322099feda879fa41a3bc8411533500adbb85829622744112c242e142a9a1"
+      "windows_sha256": "d0818d3a39275bf9b03f92a04fe2e932967a1c1d81833ab6104329c8b09c4527"
     },
     "backend/game_engine_relations.py": {
       "upstream_sha256": null,
@@ -1398,13 +1402,121 @@
       "upstream_sha256": null,
       "windows_sha256": "9a018f5152c0011b8f7098e5345c18c0098945c5a55d29c380cbaa92560fc0c5"
     },
+    "docs/LOGIKLABB-165.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "4e40c1b6cba11855036e331260fed88eaddcc9e72aec92c4687d305fd08b3d4b"
+    },
+    "docs/LOGIKLABB-166.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "b07aa8282ed258c621f848f5a6fb068207f891ab0b27e44515dc196007769b41"
+    },
+    "docs/LOGIKLABB-167.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "d2e86cc241a11aac2a9ec3460aec4ebd5bc6b75fb2599c91bab6520e026ca2c8"
+    },
+    "docs/LOGIKLABB-168.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "4a5f15caa4f4b7dd7934091c8c417cf013d74ad21156e240548a15228d37f42d"
+    },
+    "docs/LOGIKLABB-169.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "720a2607475d58ef06a95c89fd2b851f11e9d314e00240fa54f503f48894c4cf"
+    },
+    "docs/LOGIKLABB-170.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "0933bad6804646bd2f9b767d316acc380aa56e39c74cdb7839513f0be7d05b22"
+    },
+    "docs/LOGIKLABB-171-torget.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "bf23047d39bb30ffa6fcb18dc9464bd2fcf3a162f13d3259057eede057d3e1f3"
+    },
+    "docs/LOGIKLABB-171.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "4a80ac55b79916f71c37a85bd90032118375317e96f85041481ba65f2422f781"
+    },
+    "docs/LOGIKLABB-172-karran.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "2ab216093fbe95299ede8a22f54003acc46116a12bff42868212f005653ff983"
+    },
+    "docs/LOGIKLABB-172-merlin.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "00a5859bcaf022c34c2bb3b5307c82581a8ce818caf7ae771320aeff35c8d299"
+    },
+    "docs/LOGIKLABB-172-rymd.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "0466fa1b99321907cf4711b253e7e8645499d2ca59897524efb046ec4ca3a370"
+    },
+    "docs/LOGIKLABB-172.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "0e1b8e42244f56adb46b2005026c54c05b81f91029d8dbe8a86a96fb210efc69"
+    },
+    "docs/LOGIKLABB-173-blick.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "63f64e2d65fdcb26ffd0b4770208965c8f81839935d261cb3d9885c129ae964e"
+    },
+    "docs/LOGIKLABB-173-cycles.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "458ac7cff43a9cc532e17bedf2f10b7ff0dedb06b99cd99d32db829e5f78c2c9"
+    },
+    "docs/LOGIKLABB-173-form.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "cc201c6b7b06e6ae1e1e491571a4b929b3c31cd2357c862dd752af0c1e0e9d78"
+    },
+    "docs/LOGIKLABB-173-kvast.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "f5d0d12ffc97e3eb6a6266ddff8e995564766ebd6c84cac420feaa41591f4da6"
+    },
+    "docs/LOGIKLABB-173-torget.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "afe41f8210182d9b06c6b912251d1e75e667c7c4b4e1bd7e32ab82265d7a826a"
+    },
+    "docs/LOGIKLABB-173-vyer.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "44ec74cf2a5f6e344547e34d6f295fa92e6de0cbc651ed8a8707e23bd6040672"
+    },
+    "docs/LOGIKLABB-173.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "1aef88f8fdcce708925a64609d36342710023b28a2022216da57630a521b31a0"
+    },
+    "docs/LOGIKLABB-174-egypten.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "134e7e7ec07905798b0a0adc04601b80d1ba13920d8e3dbd0a0316b966c4e902"
+    },
+    "docs/LOGIKLABB-174-grekland.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "cbc5a2083e1acdac00699ba341622ef30840c1f939718a054ccb8d049d2684a9"
+    },
+    "docs/LOGIKLABB-174-sand.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "ea0f63bd09b706f1443f4c4e6a5037d69e6358c30f98d1a6e39ff73d8446f218"
+    },
+    "docs/LOGIKLABB-174-sommarang.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "9484902544faae2c2d13be4e876bced57aa6d161f4d8489ed135e20ee6742a1f"
+    },
+    "docs/LOGIKLABB-174-torget.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "8b0d1f5ae35e4bd836f07fe9c8f27d26fdf1511252b23e6edb9b24619fc858c3"
+    },
+    "docs/LOGIKLABB-174-varg.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "27274ddd20538cc2862c3cbef013f9cb09abf0c20cc3c6d3061c9ea69e90f179"
+    },
+    "docs/LOGIKLABB-174.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "b3ac8925e72f4e5da40802050894f79a1dc4ae334ebe95d8db582a77fe30b7d4"
+    },
     "docs/PATCH-NOTES-2026-10-29.txt": {
       "upstream_sha256": null,
       "windows_sha256": "894b1dcf3a8e47f829d7f20e345aeb0135e6a49233f04b82ae92ff0877e7fca0"
     },
     "docs/PATCH-NOTES-2026-12-16.md": {
       "upstream_sha256": null,
-      "windows_sha256": "17d07dae905cfb69331e0f423a3c1e5d947739152bcafdba01221cbdf55cf597"
+      "windows_sha256": "442f5e382f2d533dda3906dbc0c61d580f8775dda4b459e59078461c26f35f65"
+    },
+    "docs/gg-logiklabb-material-164.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "f00da2a29d2010b64f2005e06b23d02e70b69be8a4aff5dde4cafcea8638072a"
     },
     "docs/gg-logiklabb-strand-160.png": {
       "upstream_sha256": null,
@@ -1756,7 +1868,7 @@
     },
     "knowledge/research/aquarius-project-audit-2026-12-04.md": {
       "upstream_sha256": null,
-      "windows_sha256": "f982e41b4dca5a250cf2a9fc3e100906b1b2f6fd17e8070cf4edd7bf6e5f5a34"
+      "windows_sha256": "e1b754dc6634aba5cc2eded6cd4b0c906423ac3f1ff64fa453410182ed995a87"
     },
     "knowledge/research/aquarius-research-link-coverage-2026-12-04.json": {
       "upstream_sha256": null,
@@ -2138,6 +2250,42 @@
       "upstream_sha256": null,
       "windows_sha256": "ba63742bde969220e826fa2dfa4779b3ccd4f6712c70a2e70b33e04dbd7e8b7c"
     },
+    "knowledge/research/logiklabb-2026-12-16-jamnt.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "c31217881fdfa33473fcfd5868324b7608a3bf09f0ebc4040018ed85b3e4804a"
+    },
+    "knowledge/research/logiklabb-2026-12-16-riktat.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "4fd802f909c4c2d953c9b670a02bcaea9ba9148336ff68d680d693b3d440614a"
+    },
+    "knowledge/research/logiklabb-2026-12-16-sidovy.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "ba774ddcf78e78aa129de4660182057a7341d790c1bdfb308291a31c85b37776"
+    },
+    "knowledge/research/logiklabb-2026-12-16-skal-a.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "8cf7c22f2f6b8bdac06e790e6caa330e85427d9f691f482ff3433d2ddde2828c"
+    },
+    "knowledge/research/logiklabb-2026-12-16-skal-b.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "0d4f971c46009102c06eb6151a524e6fb53edd92e6f75ad50843da39916fdb64"
+    },
+    "knowledge/research/logiklabb-2026-12-16-skal-c.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "2c6f99f8c60dd301316fd56a6991f3088e2597005eb8d0b0694c783101a9b8bb"
+    },
+    "knowledge/research/logiklabb-2026-12-16-vinranka.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "d27a7a9df275029e242391b678a7e5cf638c29ca2d8c1eabf5fd3e72c9aa3eb7"
+    },
+    "knowledge/research/logiklabb-fotorealism-2026-12-16-guider.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "71e57fcfeae8697e9b05de0229ba824a3aba2bcf774bc3a9ca0d5b441de407fc"
+    },
+    "knowledge/research/logiklabb-fotorealism-2026-12-16.md": {
+      "upstream_sha256": null,
+      "windows_sha256": "af2a386f4d2bd4d2e910633fa45ac082c9e649578e3d6bac326f34bf78d9737b"
+    },
     "knowledge/runtime-environment.md": {
       "upstream_sha256": null,
       "windows_sha256": "400509079fe80d007776cb5a4bff5b74d7a047ac60baa6678a2afb3afaaf8129"
@@ -2176,11 +2324,11 @@
     },
     "native/cloud-causal/bridge.js": {
       "upstream_sha256": null,
-      "windows_sha256": "38f619ea53108d5a5a81d64e5748a54cbd490a418cd0c79eb3676c0cde175323"
+      "windows_sha256": "38d267760a760082cdc27877f0689ae3032c89092cd757af330b2ddc1e67e422"
     },
     "native/cloud-causal/causal.c": {
       "upstream_sha256": null,
-      "windows_sha256": "8ab5148a23c58c1a5cea6ac0ce3bd079fdd7eed1a4b0fd9b4c8b2154a61195eb"
+      "windows_sha256": "d922b41b6390945605abc3d4ece610fe27ee164da5c97d9eccc06f910b33d9f9"
     },
     "native/cloud-causal/worker.mjs": {
       "upstream_sha256": null,
@@ -2212,7 +2360,7 @@
     },
     "packaging/source-base.json": {
       "upstream_sha256": null,
-      "windows_sha256": "a1635106b80c8081a5d903d5562864a2011d9462b34cd6e1d158ec3ae939ab0f"
+      "windows_sha256": "1b3e02e822a16a96d0ca87eb51c264c45866a3b99f0d18bb0d900f981898ba03"
     },
     "qml/Main.qml": {
       "upstream_sha256": null,
@@ -2444,7 +2592,7 @@
     },
     "qml/components/GameEngineCloudLab.qml": {
       "upstream_sha256": null,
-      "windows_sha256": "276243c9f9536f2fde2142fb51d9ccd4a971ff6f1e895f26f0e32b7f0d1eaa36"
+      "windows_sha256": "06138e04fd95d5a8f2541bcc24cb728e0dd7c86b30f7d255b42a160ac1cf170e"
     },
     "qml/components/GameEngineLogicLab.qml": {
       "upstream_sha256": null,
@@ -2960,15 +3108,15 @@
     },
     "qml/components/engine/RelationCloud.css": {
       "upstream_sha256": null,
-      "windows_sha256": "cdbe973825d931dcb7f08119fe7c78795f819c0cc6a5056b118153efe6cb4008"
+      "windows_sha256": "3516fdb05a7655251679d61d6e954f0d6fcd0a0cc55ad3c74732a247813b2a59"
     },
     "qml/components/engine/RelationCloud.html": {
       "upstream_sha256": null,
-      "windows_sha256": "8959bf5622489a6ca4adfd86149d1a54ac260fc55e5f4b3f5c55366d1191832c"
+      "windows_sha256": "4cf63eb9d13fec249f13f617f46ac83d50007617a32cbe461cb0396c50854d09"
     },
     "qml/components/engine/RelationCloud.js": {
       "upstream_sha256": null,
-      "windows_sha256": "0330197f7fc68585fd56dcbd2cebd9bd5b2cc430b2d9e02ec23b305f674d1753"
+      "windows_sha256": "35df8456cd05852f3556925f8436f58d91e26936bed1ab3bdae5fe46d5e5f368"
     },
     "qml/components/engine/RelationCloudAI.js": {
       "upstream_sha256": null,
@@ -2982,6 +3130,14 @@
       "upstream_sha256": null,
       "windows_sha256": "295b286e38e39a8c5d682ed6e038c141e643ac1a978f57d425a4123e8d202d7a"
     },
+    "qml/components/engine/RelationCloudActions.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "461c158af97e8e360556fec32bff08c2edcc8505f9b64dc7b96681d801751022"
+    },
+    "qml/components/engine/RelationCloudAdventure.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "7de20ca975902eea244f1a2189ab83cb9f650505d3605a50b47ac3a93cbe93b8"
+    },
     "qml/components/engine/RelationCloudAquarius.js": {
       "upstream_sha256": null,
       "windows_sha256": "2aa37f91008334e1e40249f1ffe6568c85ccf4595b2e4e234c47d215aad7107a"
@@ -2990,9 +3146,77 @@
       "upstream_sha256": null,
       "windows_sha256": "55db6f5e590ec366e6f0da43df7c104328ed2a665eb05d0e3f1ab6fe91e26901"
     },
+    "qml/components/engine/RelationCloudAstronomer.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "e041d122b20f65211d45c7bc53467ef2712dacb861641d5b78b1fd51fc67e95e"
+    },
+    "qml/components/engine/RelationCloudAstronomer.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "6196cd8c241e7d0309bf683565f2a1d363ce86c273c2b4d24d4009460cf7c8e1"
+    },
+    "qml/components/engine/RelationCloudAugur.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "e86cab4e0ecc22c9abcabb9e0b36e01c0453254fa2712b931007ec52080f48a6"
+    },
+    "qml/components/engine/RelationCloudBaitBall.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "d8253e689b874b00a25dd82b3bbdd152e826abd141053894155c60fcd385d16e"
+    },
+    "qml/components/engine/RelationCloudBazaar.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "d96928bbca822a8dd36b5a9f31413b8d580b54f587f5925bc0787177e77289eb"
+    },
     "qml/components/engine/RelationCloudBench.js": {
       "upstream_sha256": null,
       "windows_sha256": "79c834f2c3c26778488376daaae42382ea29eb9af3031d998f0afb9a63fee74b"
+    },
+    "qml/components/engine/RelationCloudBiomeModels.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "84c437a2a1c2ff92106d9ed136bf97d35ff47d089408e489f8d7fbd39fc175f1"
+    },
+    "qml/components/engine/RelationCloudBiosphere.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "fa7e98c0907c333b3af1e2971f6bd059952b67aeb341ae47618ba5fe55103ba3"
+    },
+    "qml/components/engine/RelationCloudCaptured.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "e16d3ee2d68a294f33da99b7e2a3eb2c918777ddf87f53c24f93f8e43c3990e9"
+    },
+    "qml/components/engine/RelationCloudCast0.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "f7f7aff3bca91aab20febf37bca4fc281bd1904a2356761140a56cc86a0d229e"
+    },
+    "qml/components/engine/RelationCloudCast1.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "71507b02495b217fb15a9a573fd381111c01993b281bae442aa043e07a511822"
+    },
+    "qml/components/engine/RelationCloudCast2.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "6d541a93cc4b88db4160f1e67b2a219b3c99dac9fb4c1fdd517437c4fba72f24"
+    },
+    "qml/components/engine/RelationCloudCast3.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "6e6aabd0564bac9f4d958000088400480f3a01ac45e07a8b9e21f3d94031b1e1"
+    },
+    "qml/components/engine/RelationCloudCast4.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "aa5d08395c68d5e8cb41423279ee2f7f29db5634eed0403487f312fc853760bb"
+    },
+    "qml/components/engine/RelationCloudCast5.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "188a56de9101b8b9daea85bd44984fa02b03b4c8aafab4782ff29d30b4574a0e"
+    },
+    "qml/components/engine/RelationCloudCast6.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "f504e6151d6672bdfc75ffe83bc06cf3d23bfc43f8794fff54988ec9225aa2a3"
+    },
+    "qml/components/engine/RelationCloudCast7.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "0416acea7603bf9c90085129d0c2ca7face4467994018335e7c4eeca81e9dad3"
+    },
+    "qml/components/engine/RelationCloudCast8.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "c027fec0565fa2dd53c7f5eda770c48856777b6251fc5027c5c54c3490c2f10c"
     },
     "qml/components/engine/RelationCloudCausalLanguage.js": {
       "upstream_sha256": null,
@@ -3001,6 +3225,18 @@
     "qml/components/engine/RelationCloudCells.js": {
       "upstream_sha256": null,
       "windows_sha256": "db724fc6e791d46d0004d9abf22ad4f1bbe093789b62a3281768211292188f89"
+    },
+    "qml/components/engine/RelationCloudCities.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "1832e89e081654376424b2e107a2473b7e33557fda055413640f8ff426593876"
+    },
+    "qml/components/engine/RelationCloudCitizen.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "e60d09b2130554682b735523a06d3e31cb543af58dbefb301f24cadef5420ecc"
+    },
+    "qml/components/engine/RelationCloudCitizens.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "be0488005ffaaf3b73263a8a5b09d3bb19b600af652e2a05859c71c9724ae3ba"
     },
     "qml/components/engine/RelationCloudClock.js": {
       "upstream_sha256": null,
@@ -3024,11 +3260,15 @@
     },
     "qml/components/engine/RelationCloudContextWorkbench.js": {
       "upstream_sha256": null,
-      "windows_sha256": "530f220c5506d1cf6bda2389cb97f714029489894c36a994ac662e76b0ac595e"
+      "windows_sha256": "e7a3c22402079f20b7c3d9a98577820b6aee686993137f1321fb8845007e356c"
     },
     "qml/components/engine/RelationCloudContextWorker.js": {
       "upstream_sha256": null,
       "windows_sha256": "9015362cce86022977b7b3b23ac8338c78e8fcd9f241e37deda5c71941553fc0"
+    },
+    "qml/components/engine/RelationCloudCosmos.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "aa2d369e7746b3ba74b9933b9d0f4c3589f86df260777dbced7d83c6a97af9a4"
     },
     "qml/components/engine/RelationCloudDashboard.js": {
       "upstream_sha256": null,
@@ -3044,11 +3284,11 @@
     },
     "qml/components/engine/RelationCloudDisplay.js": {
       "upstream_sha256": null,
-      "windows_sha256": "dfd8154f1283d5645354a2ec658e875dff65efee3b9ae0edc0354dca14d32d9c"
+      "windows_sha256": "652c31d021578d6767b8969c16f83649e06227e4a135784e4e13de13445246f0"
     },
     "qml/components/engine/RelationCloudDisplayWorker.js": {
       "upstream_sha256": null,
-      "windows_sha256": "c45850df9d7ec20687e3430189f773d3267ccb2b406ade57b2602d838e4e20bd"
+      "windows_sha256": "7f6236c5143446f5c3a4f2bebf19bde8b217ea258a405f8e4153500a53222e56"
     },
     "qml/components/engine/RelationCloudDoomPolicy.js": {
       "upstream_sha256": null,
@@ -3070,9 +3310,93 @@
       "upstream_sha256": null,
       "windows_sha256": "b4ef691287efec4324eb8485d84af2f2afe643a65a57c20bdeeca498d2a19657"
     },
+    "qml/components/engine/RelationCloudEarth.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "ae6214b078ed0864c96f74bcb10ae3021f6eb116f8059797efe0fa9ea8b89d35"
+    },
+    "qml/components/engine/RelationCloudEncounters.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "2aaf60520709aa4c8e9bb87e35ef285f59db489303490942cb46d1be2fb1467b"
+    },
+    "qml/components/engine/RelationCloudEquipment.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "404e38999b27197413874b0ded3c5fa91206a44e54128f409bcb3c277bf35f25"
+    },
+    "qml/components/engine/RelationCloudFaces.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "6786f03f0da4153f41a8adaf31ba27267748f994595e99d99ab1d11ff930d53c"
+    },
     "qml/components/engine/RelationCloudFactorizedGeometry.js": {
       "upstream_sha256": null,
       "windows_sha256": "c6f9e0b734aa9f409306e022d1340d26349d4724e3cd59c5e2feb196b67afe76"
+    },
+    "qml/components/engine/RelationCloudFauna.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "a507bdc34c14cd4a5622e6d680a46f92ba42d3f5e4eca89b1d95d7e84946f2f3"
+    },
+    "qml/components/engine/RelationCloudField0.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "832436dbdbaab4a6a3edc587f36cd9e08de9ae737a6faefd2e06957c28d9a2cc"
+    },
+    "qml/components/engine/RelationCloudField1.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "e48c90ebad55bcea0e1602163f801872e8753fd39177a3bad6d7b8d8cc7ee1f8"
+    },
+    "qml/components/engine/RelationCloudField2.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "b907387572700bcfa703b6f6482973f5489aabdddfe378ba4e9d7fa6c6163d7d"
+    },
+    "qml/components/engine/RelationCloudField3.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "2baba960037da5f300cfca1b3df0f790148cf373fc1e8733744e1687f9cdc731"
+    },
+    "qml/components/engine/RelationCloudField4.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "89c0d9f98fb3791abb02560fb480a58f4ba4f77d7e1deb1a068e2f109a17bba1"
+    },
+    "qml/components/engine/RelationCloudField5.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "f87a095e724357dc2b020c25616eb7a0a8857e955af776343cbd6b026b924a50"
+    },
+    "qml/components/engine/RelationCloudField6.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "855942bfb8c9ece7db1823a2c0756fe06328f4deab112a437941814216773030"
+    },
+    "qml/components/engine/RelationCloudField7.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "8a4ee0594c340daf8a00e4070a6a773f7169b491725f74b9a8ea7610fbbedd44"
+    },
+    "qml/components/engine/RelationCloudField8.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "65d6e1fa6610ebb3a7e93114cba82026f5ea2bb1a71aa38b7eee374decd2eeef"
+    },
+    "qml/components/engine/RelationCloudField9.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "d068f24b7b477696983cd075aee8020a216149fb1efc46405af669258baaf0b5"
+    },
+    "qml/components/engine/RelationCloudFieldGuide.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "f08e1434676881227ac490403d32406453b6ed04f38cfcd9f283bad70ca666ef"
+    },
+    "qml/components/engine/RelationCloudFleet.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "facd4751b52f8038f03ac6a9500e39e6d8f325b8747077d2e7cfc43904c8a083"
+    },
+    "qml/components/engine/RelationCloudFlock.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "ca726170292a27012feeaf9a2f882f0e13b9bba6bab77b058249960e6ab43c99"
+    },
+    "qml/components/engine/RelationCloudFoliage.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "db9f286e460f3d9eb6c8f8ab0640a414a3f3a3939b93e4f3520cc04f5cff8c14"
+    },
+    "qml/components/engine/RelationCloudFoliage.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "4f6a458f63a31a71f0d4239682159165270b5d7d1c15c1849a4e53e888b97d6f"
+    },
+    "qml/components/engine/RelationCloudForum.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "7e2078bbc990de75c52c828144f6d62cc227d33ddf27a33dc97355f3278d375d"
     },
     "qml/components/engine/RelationCloudGPUClient.js": {
       "upstream_sha256": null,
@@ -3086,6 +3410,22 @@
       "upstream_sha256": null,
       "windows_sha256": "88d556e2ad534425d6f45444d3723bc7ea548b932bd1d34fda0d70bc206ef44f"
     },
+    "qml/components/engine/RelationCloudGear0.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "1bb85b25aef87109d697462df755b38671d51093a7e6a4daf7a74733846d2ef5"
+    },
+    "qml/components/engine/RelationCloudGear1.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "e1b5f25156d5ce08cc7151a4a7f8146b18d69f3ecaab4eeffae81d591781256f"
+    },
+    "qml/components/engine/RelationCloudGear2.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "6bf83b6ac1df8c11d670d5ab366c23dd8d8da3b1939aaec4369568f577cc9290"
+    },
+    "qml/components/engine/RelationCloudGear3.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "704842b45f4578505034c1082974d1513e21db5da1e1dad9153a9f4556eb4d67"
+    },
     "qml/components/engine/RelationCloudGeometricComputer.js": {
       "upstream_sha256": null,
       "windows_sha256": "7cde1995ab131768e475887940e845ca83135ca5fb02b54a930a8fa874bb0809"
@@ -3096,7 +3436,7 @@
     },
     "qml/components/engine/RelationCloudGeometricWorkbench.js": {
       "upstream_sha256": null,
-      "windows_sha256": "7081e3696213c2b11026c8479678f328896781e1ae7d8336b7fd1ada0bca0a51"
+      "windows_sha256": "ea544f3177ca3a01b74473a63f01ae370c9f365179112a4c8a3e6dd2e92fd942"
     },
     "qml/components/engine/RelationCloudGeometry.js": {
       "upstream_sha256": null,
@@ -3106,17 +3446,29 @@
       "upstream_sha256": null,
       "windows_sha256": "c918541bef886429c00f611667cc0e1f3447c788ee83ffb5954d9b7ca7213547"
     },
+    "qml/components/engine/RelationCloudGuilds.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "4df20fd7d028bde1b5a65d0576ded13329b176bcc2a88ae36e0d29446d8ae09f"
+    },
+    "qml/components/engine/RelationCloudHud.qml": {
+      "upstream_sha256": null,
+      "windows_sha256": "59a8d0752b35b82a5652e250a04cee215ba496d730b489c52983d1aaf3e469d3"
+    },
+    "qml/components/engine/RelationCloudInfrared.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "a9767b0c5c963119ea6a1daac8fd9b62696e1eecac761ad71ae0f32ab6618059"
+    },
     "qml/components/engine/RelationCloudIsland.js": {
       "upstream_sha256": null,
-      "windows_sha256": "64047d667febc577305ab902b38af1428216ee704496bf0c283bfe9d79f65ef3"
+      "windows_sha256": "e56aa09172166465c012d349db165d311011cfa2086a26d59042e3a855a4ce56"
     },
     "qml/components/engine/RelationCloudIslandCanopy.js": {
       "upstream_sha256": null,
-      "windows_sha256": "3d1a887c6f8c2d9d881e8539d6b45db3aff6962dfab0440a50c80e7f89becefe"
+      "windows_sha256": "ab5d7c3e2785aa09330b66f415e8fcc2c7ab7b74339c1034e79a046b9dbf9258"
     },
     "qml/components/engine/RelationCloudIslandClouds.js": {
       "upstream_sha256": null,
-      "windows_sha256": "3691f9839147b198950049b84f5ab76e851fbd6e71d9b527c656f66fb8492677"
+      "windows_sha256": "c5f0c8ea0b3fa3910504467c1b5e31a85f1c9e939d63ed67dccd2ccd172d06a3"
     },
     "qml/components/engine/RelationCloudIslandGranite.js": {
       "upstream_sha256": null,
@@ -3132,7 +3484,7 @@
     },
     "qml/components/engine/RelationCloudLagoon.js": {
       "upstream_sha256": null,
-      "windows_sha256": "0d04571d5e34d343e0e0f13fb3f557252d0b83a82db6923efe12fa928fdc0148"
+      "windows_sha256": "eeea761cd13846c94e527d7ffbb8c3f25c0da912c6d10a7de76ba10574a8a33f"
     },
     "qml/components/engine/RelationCloudLanguage.js": {
       "upstream_sha256": null,
@@ -3154,6 +3506,14 @@
       "upstream_sha256": null,
       "windows_sha256": "d48bd7735cb51de2986e1bd3865394173173b71636f4d05009dcfa9cf7fd58d5"
     },
+    "qml/components/engine/RelationCloudLegends.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "3c4189e59f3aa49493f02ba935dea8cf60b0d8c261e5eea8b653c3a46e049f37"
+    },
+    "qml/components/engine/RelationCloudLightPass.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "4000e56bc1f496c09282efcccfa4e0cf9218dadd4f8354db32777b66b557109b"
+    },
     "qml/components/engine/RelationCloudMath.js": {
       "upstream_sha256": null,
       "windows_sha256": "eb5102aabf1f06dc9e19b0345b86968fa20a235f090f912607b0967490eccb0b"
@@ -3174,13 +3534,29 @@
       "upstream_sha256": null,
       "windows_sha256": "93c4f482080b2c60589544129de57a12e0cac432ad2ceadb4f28e7c960a64275"
     },
+    "qml/components/engine/RelationCloudMerlin.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "9e91c130f4667a1d1a97c7fe2fcfc159533eb5263d381573ea1f511918f7452a"
+    },
+    "qml/components/engine/RelationCloudMicrowave.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "2b88ca376d23917a4a8c2213091c572da86205b0ad0e8bb9412b88890f8de0fe"
+    },
     "qml/components/engine/RelationCloudModelCodec.js": {
       "upstream_sha256": null,
       "windows_sha256": "9da7ed2ab54b369d514746f259f80023ee599f465270a34899514c73ea13459d"
     },
+    "qml/components/engine/RelationCloudMoon.jpg": {
+      "upstream_sha256": null,
+      "windows_sha256": "f7130a1822681fa7512d7dcfd40db8c10b9ba4f06777910348698260ed7a2170"
+    },
+    "qml/components/engine/RelationCloudMotion.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "fdab594986636fcea6e29a5539ced53e9c46e575374a2a7ae343b04b033c2622"
+    },
     "qml/components/engine/RelationCloudNativeClient.js": {
       "upstream_sha256": null,
-      "windows_sha256": "87f0d6d96d020019fe4f0736ee5b7d2c8c434fbf178cc074514ddf940e0d9486"
+      "windows_sha256": "b861e5e917f78602ee0c604034b7107b0316087d7f58880ed72dafc294dfb296"
     },
     "qml/components/engine/RelationCloudNeural.js": {
       "upstream_sha256": null,
@@ -3198,13 +3574,37 @@
       "upstream_sha256": null,
       "windows_sha256": "2f8ac10b2e5abc0cd069214eb2317f6047a240012522280a7a5d51c0b228b321"
     },
+    "qml/components/engine/RelationCloudNuclei.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "4781ba53baff6aeca1a846d148e494207771a86b328dc2a52623737d7c288a54"
+    },
     "qml/components/engine/RelationCloudOmni.js": {
       "upstream_sha256": null,
-      "windows_sha256": "8f47ac5c1d633e06378524299d67120b76bd6aa61db9074bc1af9cfc471159aa"
+      "windows_sha256": "10d03760b1af3777902d19688a87e510a882cd07db90fc790cc69ddf6af72d5d"
     },
     "qml/components/engine/RelationCloudPagedGeometry.js": {
       "upstream_sha256": null,
       "windows_sha256": "b54937dcfc5487cbb808fc9fb0671c1afbcd7e01302b7532c119d109a56ec997"
+    },
+    "qml/components/engine/RelationCloudPlanet.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "6b1d83199042ea23f07ba6b831ddb4af94e05319a7484fc28cb4b957c69d3fbb"
+    },
+    "qml/components/engine/RelationCloudPlanetTerrain.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "624337e6bd51ff9d2a72feaff087ab164737964a2cfc9483b2b9bacdd3f76d1a"
+    },
+    "qml/components/engine/RelationCloudPlanetView.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "58d93241c62a3182979b8413895d228dd76181b7a6732da065f1aa68dbb6da93"
+    },
+    "qml/components/engine/RelationCloudRadiance.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "c1ba12f2aecbabd58b1199512d440f540822b64ae6fb2f78bb51c081ddc58d80"
+    },
+    "qml/components/engine/RelationCloudRelief.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "93e7c79c3e5354ef1d89ce0a0d9b100a6219e6c8e29f9b336fc71e01f052d0e5"
     },
     "qml/components/engine/RelationCloudReplay.js": {
       "upstream_sha256": null,
@@ -3232,15 +3632,75 @@
     },
     "qml/components/engine/RelationCloudSceneCamera.js": {
       "upstream_sha256": null,
-      "windows_sha256": "5a661fd3e6eabcbaa33e4d5744819271f4f5df7b75664ee25faa2d639f4e01ba"
+      "windows_sha256": "a394a371f6a4179dc9e524f6c2a03bb3d5eed47a8f5eb96970ca1086b75dac28"
+    },
+    "qml/components/engine/RelationCloudShipyard.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "71edbefdf541fbca0ba515cca8030fafecee239925e93baea33104d05f1f8ad3"
+    },
+    "qml/components/engine/RelationCloudSpaceView.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "750505306f9b39371431fefdb7452a17e6959023ca1ac5425c6466909014b052"
+    },
+    "qml/components/engine/RelationCloudSpecimens.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "89e3ad5e3ec96b0a896b17d578231fadf7600e0c7d03ce09ebac0db80101410b"
+    },
+    "qml/components/engine/RelationCloudSplats.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "dcf2e5bd95c4de8153055f8a0d7c75591f6156451af13cb87edda184fa97cac7"
+    },
+    "qml/components/engine/RelationCloudSprite.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "80de076308c494facd45892e1877a9491d5b50109ededc5cddb032c9486bf4c8"
+    },
+    "qml/components/engine/RelationCloudStarData.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "3773af6db9d7ba768a7387e6f4da0cb00018f4b00d345a1e04a56b41e73704db"
+    },
+    "qml/components/engine/RelationCloudStargazer.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "a75bd720d79c9d380c47e7328135c33799522fb70c56e75f348ca9c1acb9b343"
+    },
+    "qml/components/engine/RelationCloudStargazerContact.bin": {
+      "upstream_sha256": null,
+      "windows_sha256": "cd20b5c37d7e0d086172507a649fda779da84e5cab33604d5e63c7d43a59b867"
+    },
+    "qml/components/engine/RelationCloudStargazerHead.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "c1671867ff369ba79c33fd530007b6308d97e81553d98df8c14721476cfccbc3"
+    },
+    "qml/components/engine/RelationCloudStargazerMaterials.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "f31152d895ed2690ebb18dd575cd0b6c57970650d6e5ae4980870f995be4d5af"
+    },
+    "qml/components/engine/RelationCloudStargazerSide.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "cec6f06efe10cfc02afd056622157c58cf454b02b27fd9adb523bc753ea002f5"
+    },
+    "qml/components/engine/RelationCloudSubsea.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "7312f65f6b8b3740f49980f45ecaba3fa5078d9087f1c37dec9a0f400b30d0f9"
     },
     "qml/components/engine/RelationCloudSurf.js": {
       "upstream_sha256": null,
-      "windows_sha256": "0d5177af69193e2168dbb483efc06521d6596b2dbd4220d7cf38606234ef2536"
+      "windows_sha256": "1470ee290fc35c772d20bae34d138dae7dbb2672e95114d1c529bb92db2012b9"
     },
     "qml/components/engine/RelationCloudSurfWorker.js": {
       "upstream_sha256": null,
       "windows_sha256": "e8a5e3e7ebd367a40a0d0c710c0d21d4832b1261c3419dd6c2ed2595bd345b8c"
+    },
+    "qml/components/engine/RelationCloudSurfaces.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "d1efde2b19e7d6791c357adda46b633c6ac1c01c097d92f31ea35e5630745e8a"
+    },
+    "qml/components/engine/RelationCloudSwatches.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "f4f6989da848ca6823d903f12234390077876b9640b042db5438a65ece9f9829"
+    },
+    "qml/components/engine/RelationCloudTavern.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "443c01365dc15b75d227d9eda8c44b18687abd5ec9fe356a4a1131fc7cf682ad"
     },
     "qml/components/engine/RelationCloudTeacher.js": {
       "upstream_sha256": null,
@@ -3254,6 +3714,14 @@
       "upstream_sha256": null,
       "windows_sha256": "b43dbf47b46e1302d1a2cef002a303a0fc93e94cd98b9dbf6b7dcad7a5813f2e"
     },
+    "qml/components/engine/RelationCloudUltraviolet.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "06e70125285017929dff5562b878ac74f91e669f7e7d4927aa420d9ebc96280c"
+    },
+    "qml/components/engine/RelationCloudUnderstory.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "0edca02a9cd4c45a9af99b8231c408204ae7065b553e3da7f3d6351515cfebca"
+    },
     "qml/components/engine/RelationCloudValidationClient.js": {
       "upstream_sha256": null,
       "windows_sha256": "9a19d63286e72673e6940d0d69c7bea62ef4f3a12900ce096a188f00b4cd4c28"
@@ -3262,9 +3730,41 @@
       "upstream_sha256": null,
       "windows_sha256": "618ffabbffe16e5650750a9cf16f1b95267c7714b3732bbb2c7376e42ca4f45c"
     },
+    "qml/components/engine/RelationCloudVine.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "d57ae366fc2a7eabdbcd33b582d4977f2abd0e2dc529a7d9d846424eae115a7e"
+    },
+    "qml/components/engine/RelationCloudVolume.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "3f5f99378b7c790bbd4f8d9ee0c16733ac83ccd0f93aaf60525eae746c38d285"
+    },
     "qml/components/engine/RelationCloudVolumeGeometry.js": {
       "upstream_sha256": null,
       "windows_sha256": "812e8470dc0652d255ee77c5a7459e7e34a399c5279831a55df45bc0c7fc7094"
+    },
+    "qml/components/engine/RelationCloudWeather.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "a0ecbf1907a02c70856105986c1fb98e28c94244fc52665bc62b98a57ec7a477"
+    },
+    "qml/components/engine/RelationCloudWildlife.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "0f847cbe09eb9308795ff2d68a6b19dc394fb98e114f3331802eaa42795e4cd1"
+    },
+    "qml/components/engine/RelationCloudWolf.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "3d95960b55d217f464710edcf2b3f862c4c308f8a8b3d1f9b60af7a528df3c54"
+    },
+    "qml/components/engine/RelationCloudWolfData.js": {
+      "upstream_sha256": null,
+      "windows_sha256": "ba032bc5380a53cd46d6ff33031eec6162b894abcc3a5401311f9df8dc561180"
+    },
+    "qml/components/engine/RelationCloudWoodland.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "e9bd62b5883199ccda028a0633702d1407cead021c234385c5e9f83e218adc45"
+    },
+    "qml/components/engine/RelationCloudWoodlandFauna.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "0c5f59530b221c96116e37fe34ec94439045cfe08f57fb0d0a65e8e737fb1c62"
     },
     "qml/components/engine/RelationCloudWorkMotion.js": {
       "upstream_sha256": null,
@@ -3273,6 +3773,10 @@
     "qml/components/engine/RelationCloudWorkbench.js": {
       "upstream_sha256": null,
       "windows_sha256": "caee5699c4b33f96a2cf07903f7576993972c36b34e180d042841e314b9a6d59"
+    },
+    "qml/components/engine/RelationCloudZodiac.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "2f1a3264d1b3f2a477b12d3d2e54c2a078eb50d1a8ae3b3f12f0f31285913da4"
     },
     "qml/components/engine/RelationsLab.js": {
       "upstream_sha256": null,
@@ -4964,7 +5468,7 @@
     },
     "tests/test_game_engine_cloud_causal_language.py": {
       "upstream_sha256": null,
-      "windows_sha256": "b34ab7702fb50e6103be68ee4f7dddb4c409a72ce2613bdf487ee2304637b08a"
+      "windows_sha256": "8788f156236b5ba3ce6a3267c427bcdfc8e97c8fd60fc4f0a5e46f80248575c9"
     },
     "tests/test_game_engine_cloud_causal_machine.py": {
       "upstream_sha256": null,
@@ -4976,7 +5480,7 @@
     },
     "tests/test_game_engine_cloud_causal_native_client.py": {
       "upstream_sha256": null,
-      "windows_sha256": "e3516c4ebb6ba95b071dea93f2cbc35159b77ef5282cf20d1d6df34287aa2012"
+      "windows_sha256": "5448119db890a6ce3ce99c4f50bc453a6768a9b403ee9cd695a566f9ccd131fa"
     },
     "tests/test_game_engine_cloud_causal_omni_growth.py": {
       "upstream_sha256": null,
@@ -4984,7 +5488,7 @@
     },
     "tests/test_game_engine_cloud_causal_parallel_workbench.py": {
       "upstream_sha256": null,
-      "windows_sha256": "5e4e92e1e24074eea125486925b506f3b310ce0e52561f57f406b910e288adcf"
+      "windows_sha256": "e3f9cacf7723e47132b23f493ae705183eebdeb152421c63b44da75e6f5ba3ec"
     },
     "tests/test_game_engine_cloud_causal_register_integration.py": {
       "upstream_sha256": null,
@@ -4996,7 +5500,7 @@
     },
     "tests/test_game_engine_cloud_causal_throughput.py": {
       "upstream_sha256": null,
-      "windows_sha256": "667ce9b1c4235b0044bfc7fe9ab3b04775754eecc8ad4b95f3f0d5825b3aedb4"
+      "windows_sha256": "6451538b9df735abf3d55de8fd771e8859f574f69538567265c9efe26a222a18"
     },
     "tests/test_game_engine_cloud_causal_workers.py": {
       "upstream_sha256": null,
@@ -5284,7 +5788,7 @@
     },
     "tests/test_game_engine_cloud_ui.py": {
       "upstream_sha256": null,
-      "windows_sha256": "d3fd6b48bda94cf2be2f10e93a3f5172db69c0858e692e62a8fe48204581a9de"
+      "windows_sha256": "24b20a578fc2836f58c3936791fefce8630e614c681af2e14a8ae2a69a084155"
     },
     "tests/test_game_engine_cloud_validation.py": {
       "upstream_sha256": null,
@@ -5301,6 +5805,10 @@
     "tests/test_game_engine_cloud_xyz_gpu.py": {
       "upstream_sha256": null,
       "windows_sha256": "ca8eed0d44c901c8af83422a966bf2dd7f508d3b66f287bfaac117479ad3deca"
+    },
+    "tests/test_game_engine_diffuse_gpu.py": {
+      "upstream_sha256": null,
+      "windows_sha256": "e8d3f0238d12a61dfca2719ba969be5bdb8d13e986fc7a8a8ab446e402d6e4a2"
     },
     "tests/test_game_engine_enchant_scrolls.py": {
       "upstream_sha256": "a7bb06115e589d547340d639b5e2856b73be7423d803f275bf51ef4b4f1e14ec",
@@ -5324,7 +5832,7 @@
     },
     "tests/test_game_engine_model_store.py": {
       "upstream_sha256": null,
-      "windows_sha256": "4eea7b786b7544bd9f1164eb682edfb3bc3d2662c8b0706e2b5fac712c89026f"
+      "windows_sha256": "55b1b830af0b3a861ff3cae5ff2430933ae273afef41b603dd830ee649a2a375"
     },
     "tests/test_game_engine_relations.py": {
       "upstream_sha256": null,
@@ -6801,6 +7309,14 @@
     "tools/verify_site_runtime.py": {
       "upstream_sha256": null,
       "windows_sha256": "d61e15c2ebae3607ffea9b620dbea519306829bf63fa259eb5350049987c4004"
+    },
+    "tools/world/bake_wolf.py": {
+      "upstream_sha256": null,
+      "windows_sha256": "ad58b4e91278b4fdda440ddd26af8e1a30cff0b65fd6f023338f493b907ea221"
+    },
+    "tools/world/render_astronomer_cycles.py": {
+      "upstream_sha256": null,
+      "windows_sha256": "e85a08d72d043d53d32b909db56c9fbec8cba21f58a5954430448dfa7bcfcdda"
     }
   },
   "container_runtime": {
@@ -7305,11 +7821,33 @@
     "qml/components/engine/RelationCloudAI.js",
     "qml/components/engine/RelationCloudAIGPUKernel.js",
     "qml/components/engine/RelationCloudAIWorkbench.js",
+    "qml/components/engine/RelationCloudActions.png",
+    "qml/components/engine/RelationCloudAdventure.js",
     "qml/components/engine/RelationCloudAquarius.js",
     "qml/components/engine/RelationCloudArchive.js",
+    "qml/components/engine/RelationCloudAstronomer.js",
+    "qml/components/engine/RelationCloudAstronomer.png",
+    "qml/components/engine/RelationCloudAugur.png",
+    "qml/components/engine/RelationCloudBaitBall.js",
+    "qml/components/engine/RelationCloudBazaar.png",
     "qml/components/engine/RelationCloudBench.js",
+    "qml/components/engine/RelationCloudBiomeModels.js",
+    "qml/components/engine/RelationCloudBiosphere.js",
+    "qml/components/engine/RelationCloudCaptured.js",
+    "qml/components/engine/RelationCloudCast0.png",
+    "qml/components/engine/RelationCloudCast1.png",
+    "qml/components/engine/RelationCloudCast2.png",
+    "qml/components/engine/RelationCloudCast3.png",
+    "qml/components/engine/RelationCloudCast4.png",
+    "qml/components/engine/RelationCloudCast5.png",
+    "qml/components/engine/RelationCloudCast6.png",
+    "qml/components/engine/RelationCloudCast7.png",
+    "qml/components/engine/RelationCloudCast8.png",
     "qml/components/engine/RelationCloudCausalLanguage.js",
     "qml/components/engine/RelationCloudCells.js",
+    "qml/components/engine/RelationCloudCities.js",
+    "qml/components/engine/RelationCloudCitizen.js",
+    "qml/components/engine/RelationCloudCitizens.png",
     "qml/components/engine/RelationCloudClock.js",
     "qml/components/engine/RelationCloudCoast.js",
     "qml/components/engine/RelationCloudComputer.js",
@@ -7317,6 +7855,7 @@
     "qml/components/engine/RelationCloudContext.js",
     "qml/components/engine/RelationCloudContextWorkbench.js",
     "qml/components/engine/RelationCloudContextWorker.js",
+    "qml/components/engine/RelationCloudCosmos.js",
     "qml/components/engine/RelationCloudDashboard.js",
     "qml/components/engine/RelationCloudData.js",
     "qml/components/engine/RelationCloudDisplay.html",
@@ -7327,15 +7866,43 @@
     "qml/components/engine/RelationCloudDynamicsGPUKernel.js",
     "qml/components/engine/RelationCloudDynamicsView.js",
     "qml/components/engine/RelationCloudDynamicsWorkbench.js",
+    "qml/components/engine/RelationCloudEarth.png",
+    "qml/components/engine/RelationCloudEncounters.js",
+    "qml/components/engine/RelationCloudEquipment.js",
+    "qml/components/engine/RelationCloudFaces.png",
     "qml/components/engine/RelationCloudFactorizedGeometry.js",
+    "qml/components/engine/RelationCloudFauna.png",
+    "qml/components/engine/RelationCloudField0.png",
+    "qml/components/engine/RelationCloudField1.png",
+    "qml/components/engine/RelationCloudField2.png",
+    "qml/components/engine/RelationCloudField3.png",
+    "qml/components/engine/RelationCloudField4.png",
+    "qml/components/engine/RelationCloudField5.png",
+    "qml/components/engine/RelationCloudField6.png",
+    "qml/components/engine/RelationCloudField7.png",
+    "qml/components/engine/RelationCloudField8.png",
+    "qml/components/engine/RelationCloudField9.png",
+    "qml/components/engine/RelationCloudFieldGuide.js",
+    "qml/components/engine/RelationCloudFleet.js",
+    "qml/components/engine/RelationCloudFlock.js",
+    "qml/components/engine/RelationCloudFoliage.js",
+    "qml/components/engine/RelationCloudFoliage.png",
+    "qml/components/engine/RelationCloudForum.js",
     "qml/components/engine/RelationCloudGPUClient.js",
     "qml/components/engine/RelationCloudGPUHashKernel.js",
     "qml/components/engine/RelationCloudGPUKernel.js",
+    "qml/components/engine/RelationCloudGear0.png",
+    "qml/components/engine/RelationCloudGear1.png",
+    "qml/components/engine/RelationCloudGear2.png",
+    "qml/components/engine/RelationCloudGear3.png",
     "qml/components/engine/RelationCloudGeometricComputer.js",
     "qml/components/engine/RelationCloudGeometricRegisters.js",
     "qml/components/engine/RelationCloudGeometricWorkbench.js",
     "qml/components/engine/RelationCloudGeometry.js",
     "qml/components/engine/RelationCloudGuestKernel.js",
+    "qml/components/engine/RelationCloudGuilds.js",
+    "qml/components/engine/RelationCloudHud.qml",
+    "qml/components/engine/RelationCloudInfrared.js",
     "qml/components/engine/RelationCloudIsland.js",
     "qml/components/engine/RelationCloudIslandCanopy.js",
     "qml/components/engine/RelationCloudIslandClouds.js",
@@ -7348,19 +7915,31 @@
     "qml/components/engine/RelationCloudLanguageView.js",
     "qml/components/engine/RelationCloudLanguageWorkbench.js",
     "qml/components/engine/RelationCloudLearning.js",
+    "qml/components/engine/RelationCloudLegends.js",
+    "qml/components/engine/RelationCloudLightPass.js",
     "qml/components/engine/RelationCloudMath.js",
     "qml/components/engine/RelationCloudMatrix.js",
     "qml/components/engine/RelationCloudMatrixGPUKernel.js",
     "qml/components/engine/RelationCloudMatrixWorkbench.js",
     "qml/components/engine/RelationCloudMerkle.js",
+    "qml/components/engine/RelationCloudMerlin.js",
+    "qml/components/engine/RelationCloudMicrowave.js",
     "qml/components/engine/RelationCloudModelCodec.js",
+    "qml/components/engine/RelationCloudMoon.jpg",
+    "qml/components/engine/RelationCloudMotion.js",
     "qml/components/engine/RelationCloudNativeClient.js",
     "qml/components/engine/RelationCloudNeural.js",
     "qml/components/engine/RelationCloudNeuralGPUKernel.js",
     "qml/components/engine/RelationCloudNeuralView.js",
     "qml/components/engine/RelationCloudNeuralWorkbench.js",
+    "qml/components/engine/RelationCloudNuclei.js",
     "qml/components/engine/RelationCloudOmni.js",
     "qml/components/engine/RelationCloudPagedGeometry.js",
+    "qml/components/engine/RelationCloudPlanet.js",
+    "qml/components/engine/RelationCloudPlanetTerrain.js",
+    "qml/components/engine/RelationCloudPlanetView.js",
+    "qml/components/engine/RelationCloudRadiance.js",
+    "qml/components/engine/RelationCloudRelief.js",
     "qml/components/engine/RelationCloudReplay.js",
     "qml/components/engine/RelationCloudRiscV.js",
     "qml/components/engine/RelationCloudRotor.js",
@@ -7368,16 +7947,42 @@
     "qml/components/engine/RelationCloudRotorGeometry.js",
     "qml/components/engine/RelationCloudRotorWorkbench.js",
     "qml/components/engine/RelationCloudSceneCamera.js",
+    "qml/components/engine/RelationCloudShipyard.js",
+    "qml/components/engine/RelationCloudSpaceView.js",
+    "qml/components/engine/RelationCloudSpecimens.png",
+    "qml/components/engine/RelationCloudSplats.js",
+    "qml/components/engine/RelationCloudSprite.js",
+    "qml/components/engine/RelationCloudStarData.js",
+    "qml/components/engine/RelationCloudStargazer.png",
+    "qml/components/engine/RelationCloudStargazerContact.bin",
+    "qml/components/engine/RelationCloudStargazerHead.png",
+    "qml/components/engine/RelationCloudStargazerMaterials.png",
+    "qml/components/engine/RelationCloudStargazerSide.png",
+    "qml/components/engine/RelationCloudSubsea.js",
     "qml/components/engine/RelationCloudSurf.js",
     "qml/components/engine/RelationCloudSurfWorker.js",
+    "qml/components/engine/RelationCloudSurfaces.png",
+    "qml/components/engine/RelationCloudSwatches.png",
+    "qml/components/engine/RelationCloudTavern.png",
     "qml/components/engine/RelationCloudTeacher.js",
     "qml/components/engine/RelationCloudTensorGeometry.js",
     "qml/components/engine/RelationCloudTrainingPolicy.js",
+    "qml/components/engine/RelationCloudUltraviolet.js",
+    "qml/components/engine/RelationCloudUnderstory.png",
     "qml/components/engine/RelationCloudValidationClient.js",
     "qml/components/engine/RelationCloudValidationWorker.js",
+    "qml/components/engine/RelationCloudVine.js",
+    "qml/components/engine/RelationCloudVolume.js",
     "qml/components/engine/RelationCloudVolumeGeometry.js",
+    "qml/components/engine/RelationCloudWeather.js",
+    "qml/components/engine/RelationCloudWildlife.js",
+    "qml/components/engine/RelationCloudWolf.js",
+    "qml/components/engine/RelationCloudWolfData.js",
+    "qml/components/engine/RelationCloudWoodland.png",
+    "qml/components/engine/RelationCloudWoodlandFauna.png",
     "qml/components/engine/RelationCloudWorkMotion.js",
     "qml/components/engine/RelationCloudWorkbench.js",
+    "qml/components/engine/RelationCloudZodiac.png",
     "qml/components/engine/RelationsLab.js",
     "qml/components/engine/guest/PureDOOM-LICENSE.txt",
     "qml/components/engine/guest/doom.bin",
@@ -7823,7 +8428,9 @@
     "tools/research/build_upgrade_checklist.py",
     "tools/research/profile_game_asset_scene.py",
     "tools/verify_site_runtime.py",
-    "tools/world/build_windows_native.py"
+    "tools/world/bake_wolf.py",
+    "tools/world/build_windows_native.py",
+    "tools/world/render_astronomer_cycles.py"
   ],
   "installed_tools": {
     "ffmpeg": "9.0.2",

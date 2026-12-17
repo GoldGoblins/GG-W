@@ -2,7 +2,7 @@
  * Source admission, result admission, selection and checkpoint authority stay
  * in the existing client/workbench. This adapter only changes the executor.
  */
-import {config as causalConfig,layout as causalLayout} from './RelationCloudCausalLanguage.js';
+import {batchParameterMask,config as causalConfig,layout as causalLayout} from './RelationCloudCausalLanguage.js';
 import {SINGLE_CLOUD_MEMORY_SCHEMA} from './RelationCloudPagedGeometry.js';
 import {CAUSAL_QUALIFICATION_SCHEMA} from './RelationCloudTrainingPolicy.js';
 
@@ -134,37 +134,47 @@ function wellFormedUtf16(text){
 }
 // Match causal.c's current maximum live register span and persistent encoded
 // domain means. Every geo span is observed before its slot is overwritten.
-// Use the full gradient count here: projected masks may use less, never more.
+// As in causal.c, only the K selected gradients occupy domain and row
+// registers. Weights, packed prefix and operand buffers still use the full N.
 // These are capacity bounds, not decoded weights or source/result authority.
-export function nativeBatchCapacity(inputConfig,examples,validationExamples=[],gradientStrategy='mean'){
-    const config=causalConfig(inputConfig),N=causalLayout(config).parameterCount,
-        {width:D,ffn:F,heads:H,layers:L,context}=config,
-        span=(T,A,scoring)=>{
+export function nativeBatchCapacity(inputConfig,examples,validationExamples=[],gradientStrategy='mean',mask=null){
+    const config=causalConfig(inputConfig),N=causalLayout(config).parameterCount;
+    let K=N;
+    if(mask!==null){
+        need(mask instanceof Uint8Array&&mask.length===N,'CAUSAL_BATCH_GRADIENT_MASK_INVALID');
+        K=0;
+        for(let i=0;i<N;i++){
+            if(mask[i]>1)throw nativeError('CAUSAL_BATCH_GRADIENT_MASK_INVALID');
+            K+=mask[i];
+        }
+    }
+    const {width:D,ffn:F,heads:H,layers:L,context}=config,
+        span=(T,A)=>{
             const Q=L>1?T:A;
-            return 2*Math.max(T*D,258*A,Q*F,H*Q*T,scoring?0:N);
+            return 2*Math.max(T*D,258*A,Q*F,H*Q*T);
         };
     need(['mean','domain-minnorm'].includes(gradientStrategy),'CAUSAL_BATCH_GRADIENT_STRATEGY_INVALID');
-    let groups=7,maxTrain=span(context,context,false),maxScore=span(context,context,true);
+    let groups=7,maxActivation=span(context,context);
     if(examples!==undefined){
         need(Array.isArray(examples)&&examples.length>=1&&examples.length<=32
             &&Array.isArray(validationExamples)&&validationExamples.length<=32,'NATIVE_CAUSAL_EXAMPLES_INVALID');
         const names=new Set(),encoder=new TextEncoder(),allowed=['language','arithmetic','logic','geometry','science','state','replay'];
-        maxTrain=0;maxScore=0;
-        for(const [index,row] of [...examples,...validationExamples].entries()){
+        maxActivation=0;
+        for(const row of [...examples,...validationExamples]){
             need(row&&typeof row==='object'&&allowed.includes(row.group)&&typeof row.input==='string'
                 &&row.input.length<=8192&&typeof row.target==='string'&&row.target.length>=1&&row.target.length<=256,
                 'NATIVE_CAUSAL_EXAMPLE_INVALID');
             const A=encoder.encode(row.target).length,T=encoder.encode(row.input).length+A;
             need(T<=context&&T>=1,'GEOMETRIC_KNOWLEDGE_CONTEXT_REQUIRED');names.add(row.group);
-            if(index<examples.length)maxTrain=Math.max(maxTrain,span(T,A,false));
-            maxScore=Math.max(maxScore,span(T,A,true));
+            maxActivation=Math.max(maxActivation,span(T,A));
         }
         groups=names.size;
     }
-    const domainWords=2*N*(gradientStrategy==='domain-minnorm'?groups:1),
-        balanceWords=2*Math.max(groups*groups,groups,N),
-        rowWords=Math.max(maxTrain,maxScore),workspaceWords=Math.max(rowWords,balanceWords),
-        arenaWords=NATIVE_CAUSAL_LIMITS.scratchBytes/4,requiredWords=domainWords+workspaceWords;
+    const domainWords=2*K*(gradientStrategy==='domain-minnorm'?groups:1),arenaWords=NATIVE_CAUSAL_LIMITS.scratchBytes/4,
+        // Match GG_GRADIENT_TILE. Only the transient gradient is tiled.
+        spanK=domainWords+2*K>arenaWords?Math.min(K,8192):K,
+        rowWords=Math.max(maxActivation,2*spanK),workspaceWords=Math.max(rowWords,2*groups*groups),
+        requiredWords=domainWords+workspaceWords;
     return Object.freeze({supported:requiredWords<=arenaWords,requiredWords,arenaWords,domainWords,workspaceWords,rowWords,
         rowSlots:Math.max(0,Math.min(6,Math.floor((arenaWords-domainWords)/(Math.ceil(rowWords/1024)*1024))))});
 }
@@ -193,8 +203,16 @@ export function supportsNativeCausalRequest(kind,source,options={},data){
         const count=causalLayout(config).parameterCount,offset=source.language.offset,memory=source.tensor.memory;
         if(count>NATIVE_CAUSAL_LIMITS.parameterCount||!integer(offset,0,Number.MAX_SAFE_INTEGER)
             ||Math.ceil((offset+count)/2)>NATIVE_CAUSAL_LIMITS.prefixWords||!Array.isArray(memory.pages))return false;
-        if(!nativeBatchCapacity(config,data?.examples,data?.validationExamples??options.validationExamples??[],
-            options.gradientStrategy??'mean').supported)return false;
+        const validation=data?.validationExamples??options.validationExamples??[],strategy=options.gradientStrategy??'mean';
+        // Avoid allocating a mask on the UI thread when even a full update fits.
+        if(!nativeBatchCapacity(config,data?.examples,validation,strategy).supported){
+            if(kind==='causal-score'||!options.gradientMask||options.gradientMask==='all')return false;
+            const projection={gradientMask:options.gradientMask};
+            if(kind==='causal-grow-train'&&options.gradientMask==='norm-growth')
+                projection.growthBase={ffn:source.language.ffn,layers:source.language.layers};
+            const mask=batchParameterMask(config,projection);
+            if(!nativeBatchCapacity(config,data?.examples,validation,strategy,mask).supported)return false;
+        }
         for(const rows of [data?.qualification?.discoveryExamples,data?.qualification?.retentionExamples])
             if(rows?.length&&!nativeBatchCapacity(config,rows,[],'mean').supported)return false;
         const fullPages=Math.floor(memory.byteLength/PAGE_BYTES),needed=NATIVE_CAUSAL_LIMITS.scratchBytes/PAGE_BYTES,

@@ -61,6 +61,11 @@ export function liveDisplay(button,state,hasPreview,report,fail){
     try{channel=new BroadcastChannel(name);}catch{return {ready:Promise.resolve(false),close(){}};}
     let resolve,local,started=false,closed=false,inFlight=false,popup=false,changes=null;
     let last=performance.now(),watch,parked=false,observer,hidden=false;
+    let visit=state.view?.visitId,loadingSite=false;
+    function progress(data){
+        last=performance.now();
+        if(data.visitId===visit)loadingSite=false;
+    }
     // The archipelago compiles shadow, reflection and coast programs on a
     // cold driver. Give only the first frame extra time in either view.
     const startupMs=state.island?22000:5000;
@@ -91,7 +96,7 @@ export function liveDisplay(button,state,hasPreview,report,fail){
         state.smallInset=button.clientWidth>0&&button.clientWidth*devicePixelRatio<=640;
         local=output(document.createElement('canvas'),state,(data,canvas)=>{
             if(closed)return;
-            last=performance.now();
+            progress(data);
             if(data.parked){parked=true;return;}
             if(data.ready){
                 canvas.dataset.display='720p';
@@ -117,7 +122,7 @@ export function liveDisplay(button,state,hasPreview,report,fail){
             if(changes){forward(changes);changes=null;}
         }else if(data==='failed')failed('POPUP');
         else if(data?.stats){
-            started=true;last=performance.now();
+            started=true;progress(data.stats);
             if(data.stats.parked){parked=!!state.frozen&&!inFlight;return;}
             parked=false;report(data.stats,true);
         }
@@ -143,7 +148,7 @@ export function liveDisplay(button,state,hasPreview,report,fail){
             const now=performance.now();
             if(popup&&!hasPreview?.()){restore();return;}
             if(parked||!popup&&(document.hidden||hidden)&&started)last=now;
-            if(now-last>(started?5000:startupMs))failed('TIMEOUT');
+            if(now-last>(started&&!loadingSite?5000:startupMs))failed('TIMEOUT');
         },500);
     }catch{failed('OFFSCREEN');}
     return {ready,close,restore,get retainedBytes(){
@@ -151,6 +156,14 @@ export function liveDisplay(button,state,hasPreview,report,fail){
         return f?f.bed.byteLength+f.modes.byteLength+f.ground.byteLength:0;
     },send(change){
         if(closed)return;
+        // A landmark jump may link new vegetation, animal and city shaders.
+        // Allow one cold-start window until the new visit is actually shown.
+        // Continuing input cannot extend it indefinitely.
+        if(state.island&&change.view&&change.view.visitId!==visit){
+            visit=change.view.visitId;
+            if(!loadingSite)last=performance.now();
+            loadingSite=true;
+        }
         Object.assign(state,change);
         if(parked){parked=started=false;last=performance.now();}
         if(popup)forward(change);else local?.send(change);

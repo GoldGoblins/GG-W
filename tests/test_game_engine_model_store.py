@@ -396,6 +396,19 @@ class ModelStoreTests(unittest.TestCase):
             M.validate_model_file(assemble(bad,ternary_payload))
         self.assertFalse(self.root.exists())
 
+    def test_motion_policy_in_shared_checkpoint_and_invalid_bins(self):
+        manifest,payload=parsed(geometric_fixture())
+        state=dict(learning_state_fixture(),motion=[0,1,2,3,4]*3,coast=[0]*9+[1]*9)
+        manifest['learningState']=state
+        raw=assemble(manifest,payload)
+        self.assertEqual(self.geometric_checkpoint(raw)['status'],'PASS')
+        for bad in (None,[1]*14,[1]*16,[0]*14+[True],[1]*14+[5],[1]*14+[-1],[1.25]*15):
+            state['motion']=bad
+            with self.assertRaises(M.ModelStoreError):
+                M.validate_model_file(assemble(manifest,payload))
+        loaded=self.store.request('model-load',M.GEOMETRIC_CHECKPOINT_ID)
+        self.assertEqual(base64.b64decode(loaded['file']),raw)
+
     def test_coast_policy_roundtrips_in_geometric_checkpoint_and_rejects_bad_deltas(self):
         manifest,payload=parsed(geometric_fixture())
         state=learning_state_fixture()
