@@ -73,10 +73,61 @@ window.done=true;
 """
 
 
+# Matched home view. Measure the final 8-bit image including the tone curve.
+EXPOSURE = r"""
+(async()=>{
+const T=await import('./../../knowledge-cell/vendor/three.module.js');
+const {lightPass}=await import('./RelationCloudLightPass.js');
+const {materialVolume}=await import('./RelationCloudVolume.js');
+const {spaceView}=await import('./RelationCloudSpaceView.js');
+const {loadSurvey}=await import('./RelationCloudSurvey.js');
+const C=await import('./RelationCloudCosmos.js');
+const w=1280,h=720,canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+const renderer=new T.WebGLRenderer({canvas,antialias:false,preserveDrawingBuffer:true});renderer.outputColorSpace=T.LinearSRGBColorSpace;
+const gl=renderer.getContext();
+renderer.debug.onShaderError=(gl,p,v,f)=>{throw Error(gl.getShaderInfoLog(v)+' '+gl.getShaderInfoLog(f))};
+const pass=lightPass(w,h,0,T.HalfFloatType);
+const data=await loadSurvey();if(!data)throw Error('survey missing');
+const sky=spaceView({value:materialVolume()},()=>{},{width:w,height:h,type:T.HalfFloatType});
+const space={anchor:0,band:0,delta:[0,0,1.3e7]}, frame=C.faceSun(space);
+const results=[],pan=[];
+for(const d of [0,5,300,0,-.84,-1.15,-1.227,-1.31]){
+    // Same position at 5.5 solar radii for the last four frames.
+    const distance=d<0?5.5*C.bodies[1].radius:d*C.au;
+    const v={space:d===0?space:{anchor:1,band:0,delta:frame[2].map(x=>x*distance)},
+        frame,yaw:d<0?d:-.073,pitch:d<0?0:-.177};
+    sky.update(v,3);sky.render(renderer);sky.update(v,3);sky.render(renderer);pass.drawSpace(renderer,sky.texture,sky.camera);
+    const pixels=new Uint8Array(w*h*4);
+    gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    if(gl.getError()!==gl.NO_ERROR)throw Error('GL');
+    function peak(cx,cy,r){
+        let l=0;
+        for(let row=cy-r;row<=cy+r;row++)for(let col=cx-r;col<=cx+r;col++){
+            const j=((h-1-row)*w+col)*4;
+            l=Math.max(l,.2126*pixels[j]+.7152*pixels[j+1]+.0722*pixels[j+2]);
+        }
+        return Math.round(l);
+    }
+    const row=[peak(689,243,7),peak(679,152,42),peak(521,247,20),peak(710,243,2)];
+    if(d<0)pan.push(row[1]);else results.push(row);
+    console.log("solar exposure",d,...row);
+}
+const [a,b,c,back]=results;
+if(a[0]<230||a[1]>40||a[2]>20||a[3]<=b[3]||b[1]>=c[1]||c[1]<60||
+   a.some((x,i)=>Math.abs(x-back[i])>2))throw Error("solar or deep field exposure");
+if(!(pan[0]>5&&pan[0]<pan[1]&&pan[1]<pan[2]&&pan[2]<pan[3]&&pan[3]>80))
+    throw Error("solar limb and faint light recovery "+pan);
+window.done=true;
+})().catch(e=>{console.error(e.message,e.stack);window.fail=true})
+"""
+
+
 # Exercise the real key listener and the production display loop in the
 # same WebEngine context. A hidden Qt page cannot rely on browser RAF.
 FLIGHT = r"""
 (async()=>{
+const deep=false;
+if(deep)await (await import('./RelationCloudSurvey.js')).loadSurvey();
 const {openAquarius}=await import('./RelationCloudAquarius.js');
 const {sceneNavigation}=await import('./RelationCloudSceneCamera.js');
 const {camera:c}=await(await openAquarius()).resolve('@strand',items=>items[0]);
@@ -88,8 +139,11 @@ const send=data=>self.onmessage({data});
 let started=false;
 const nav=sceneNavigation(button,()=>null,()=>{if(started)send({view:nav.view});});
 nav.set({...c,island:true});
-if(!nav.visit('varg'))throw Error('missing wolf');
-started=true;
+const atlasRoute=false;
+const route=atlasRoute?['andromeda','LGGS J003806.42+401342.0','modellgalax 842835001','modellstjärna 842835000000000000002']:
+    deep?['3c 279 / värd','abell2744 / g45','cartwheel','cartwheel / s10']:['strand','sol','orion'];
+let segment=deep?route[0]:'varg',warm=deep?3:2,samples=0;
+if(!nav.visit(segment))throw Error('missing start');
 const key=(key,down=true)=>button.dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{key,shiftKey:true}));
 const withRider=false;
 function mount(){
@@ -103,7 +157,8 @@ const change=k=>{
 };
 self.cancelAnimationFrame=clearTimeout;
 self.requestAnimationFrame=fn=>setTimeout(()=>fn(performance.now()),12);
-let segment='varg',warm=2,samples=0;
+if(deep)mount();
+started=true;
 let moving=false;
 self.postMessage=data=>{
     if(!data.frames||window.done)return;
@@ -153,8 +208,8 @@ self.postMessage=data=>{
     }
     if(n===4){
         nav.stop();
-        if(segment==='orion'){window.done=true;return;}
-        segment=segment==='strand'?'sol':'orion';
+        if(segment===route.at(-1)){window.done=true;return;}
+        segment=route[route.indexOf(segment)+1];
         samples=0;warm=2;
         if(!nav.visit(segment))throw Error('unknown flight target');
         mount();
@@ -167,7 +222,93 @@ send({canvas:new OffscreenCanvas(1280,720),state:{island:true,fire:false,frozen:
 """
 
 
-def run_probe(flight=False):
+# Load the actual document and its content policy. An empty setHtml page
+# let navigation open the binary directly while the shipped page could not.
+APPROACH = r"""
+(async()=>{
+const {loadSurvey}=await import('./RelationCloudSurvey.js');
+const C=await import('./RelationCloudCosmos.js');
+const {instruments}=await import('./RelationCloudAdventure.js');
+const {sceneNavigation}=await import('./RelationCloudSceneCamera.js');
+const {openAquarius}=await import('./RelationCloudAquarius.js');
+const {spaceView}=await import('./RelationCloudSpaceView.js');
+const T=await import('./../../knowledge-cell/vendor/three.module.js');
+const check=(condition,why)=>{if(!condition)throw Error(why);};
+const survey=await loadSurvey();
+check(survey?.n>400000,'page navigation missing the atlas');
+check(survey.profile.buffer===survey.f.buffer,'page copied the atlas');
+const {camera}=await(await openAquarius()).resolve('@strand',items=>items[0]);
+const sky=spaceView({value:null},()=>{},{width:1280,height:720,type:T.HalfFloatType});
+let now=performance.now(),frame,packet;
+const button=document.createElement('button');
+const nav=sceneNavigation(button,()=>null,()=>{});
+const hud=instruments(m=>packet=JSON.parse(m),()=>nav.view,()=>camera,{});
+nav.set(camera);
+const held=new Set();
+const key=(name,v=1)=>{
+    if(v)held.add(name);else held.delete(name);
+    button.dispatchEvent(new KeyboardEvent(v?'keydown':'keyup',{
+        key:name,shiftKey:held.has('shift'),altKey:held.has('alt')
+    }));
+};
+const tick=()=>{now+=60;const f=frame;frame=null;f?.(now);};
+const oldRAF=requestAnimationFrame,oldCancel=cancelAnimationFrame;
+try{
+    // Replay a slow screen at 60 ms/frame, including a stop with the
+    // mouse still and a second run with Shift released while W stays down.
+    Object.defineProperty(performance,'now',{value:()=>now,configurable:true});
+    self.requestAnimationFrame=f=>{frame=f;return 1;};
+    self.cancelAnimationFrame=()=>{frame=null;};
+    for(const [place,x,y] of [['m87 galax',-43,17],['nätet',100,0],['andromeda',18,12]]){
+        check(nav.visit(place),place);
+        key('g');key('g',0);
+        const s=nav.view.space;
+        nav.input('steer',1);nav.input('look',x,y);tick();
+        const point=s.preview;
+        hud.paint(true);
+        check(point&&packet.sight&&packet.area===point.name&&Number.isFinite(packet.aimX),'no preview '+place);
+        if(place==='m87 galax')check(point.name.startsWith('NGC4486 / S'),'background took M87');
+        key('w');key('shift');tick();
+        check(s.guide?.index===point.index,'preview mismatch '+place);
+        if(place==='nätet')nav.input('steer',0);
+        let resumed=false;
+        for(let i=0;i<420&&!s.skimming;i++){
+            tick();
+            if(!resumed&&s.boostProgress===1){
+                const target=s.guide;
+                key('shift',0);tick();
+                check(s.boostProgress===1&&s.guide?.index===target.index,'lost cruise');
+                key('alt');tick();
+                check(s.fine&&s.guide?.index===target.index,'lost target braking');
+                key('alt',0);tick();
+                check(!s.fine&&s.boostProgress===1,'lost boost releasing Alt');
+                resumed=true;
+            }
+        }
+        const star=C.current(s);
+        check(resumed&&s.skimming&&star.type===1,'no photosphere '+place);
+        if(point.type===1)check(star.index===point.index,'switched stars');
+        else check(star.root?.index===point.index,'switched galaxies');
+        sky.update(structuredClone(nav.view),1);
+        check(sky.scene.children.some(m=>m.visible&&m.userData.id===star.index&&
+            m.material.uniforms.kind.value===1),'no stellar disc');
+        key('shift',0);key('w',0);tick();
+        const before=Math.hypot(...s.delta);
+        key('s');for(let i=0;i<20;i++)tick();
+        check(!s.skimming&&Math.hypot(...s.delta)>before,'stuck on surface');
+        key('s',0);nav.stop();
+        console.log('approach',place,point.name,star.name);
+    }
+}finally{
+    self.requestAnimationFrame=oldRAF;self.cancelAnimationFrame=oldCancel;
+    delete performance.now;
+}
+window.done=true;
+})().catch(e=>{console.error(e.message,e.stack);window.fail=true})
+"""
+
+
+def run_probe(flight=False, exposure=False, approach=False):
     from PySide6.QtCore import QTimer, QUrl
     from PySide6.QtWidgets import QApplication
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
@@ -197,7 +338,11 @@ def run_probe(flight=False):
         if not ok:
             app.exit(3)
             return
-        script = FLIGHT if flight else PROBE
+        script = APPROACH if approach else FLIGHT if flight else EXPOSURE if exposure else PROBE
+        if flight and os.environ.get("GG_TEST_AQUARIUS_DEEP") == "1":
+            script = script.replace("const deep=false;", "const deep=true;")
+            if os.environ.get("GG_TEST_AQUARIUS_ATLAS") == "1":
+                script = script.replace("const atlasRoute=false;", "const atlasRoute=true;")
         if flight and os.environ.get("GG_TEST_AQUARIUS_RIDER") == "1":
             script = script.replace("const withRider=false;", "const withRider=true;")
         page.runJavaScript(script.replace("import('./", "import('" + root.as_uri() + "/"))
@@ -205,19 +350,34 @@ def run_probe(flight=False):
 
     page.loadFinished.connect(start)
     page.setVisible(True)
-    page.setHtml("<!doctype html><title>Diffuse GI</title>", QUrl.fromLocalFile(str(root / "RelationCloud.html")))
+    url = QUrl.fromLocalFile(str(root / "RelationCloud.html"))
+    if approach:
+        page.load(url)
+    else:
+        page.setHtml("<!doctype html><title>Diffuse GI</title>", url)
     QTimer.singleShot(120000 if flight else 45000, lambda: app.exit(4))
     return app.exec()
 
 
 @unittest.skipUnless(os.environ.get("GG_TEST_AQUARIUS_HD") == "1", "requires Qt WebEngine and WebGL2 HDR")
 class DiffuseGPUTest(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("GG_TEST_AQUARIUS_FLIGHT") == "1", "requires pinned Aquarius")
+    def test_planet_approach_in_game_document(self):
+        self.check_gpu("--approach", "approach andromeda")
+
+    def test_solar_exposure(self):
+        self.check_gpu("--exposure", "solar exposure 300")
+
     def test_colour_transfer_and_sun_visibility(self):
         self.check_gpu("--probe", "sun-only linear")
 
     @unittest.skipUnless(os.environ.get("GG_TEST_AQUARIUS_FLIGHT") == "1", "requires pinned Aquarius and hardware GPU timers")
     def test_planet_flight_budget(self):
-        self.check_gpu("--flight", "flight orion")
+        deep = os.environ.get("GG_TEST_AQUARIUS_DEEP") == "1"
+        marker = "flight cartwheel / s10" if deep else "flight orion"
+        if deep and os.environ.get("GG_TEST_AQUARIUS_ATLAS") == "1":
+            marker = "flight modellstjärna 842835000000000000002"
+        self.check_gpu("--flight", marker)
 
     def check_gpu(self, mode, marker):
         from backend.test_artifact_budget import ArtifactBudget
@@ -238,11 +398,11 @@ class DiffuseGPUTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-1800:])
             self.assertIn(marker, result.stdout)
             for line in result.stdout.splitlines():
-                if mode == "--probe" or line.startswith(("flight ", "crossing ")):
+                if mode in ("--probe", "--exposure") or line.startswith(("flight ", "crossing ", "approach ")):
                     print(line)
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] in (["--probe"], ["--flight"]):
-        sys.exit(run_probe(sys.argv[1] == "--flight"))
+    if sys.argv[1:] in (["--probe"], ["--flight"], ["--exposure"], ["--approach"]):
+        sys.exit(run_probe(sys.argv[1] == "--flight", sys.argv[1] == "--exposure", sys.argv[1] == "--approach"))
     unittest.main()

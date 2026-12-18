@@ -854,7 +854,8 @@ run(60);const cruise=nav.view.actor.velocity;
 assert.ok(cruise>40&&cruise<59);
 key('d');key('shift');run(24);
 assert.ok(nav.view.actor.velocity>cruise+30&&nav.view.actor.boost);
-assert.ok(nav.view.yaw>0&&nav.view.actor.bank>0&&nav.view.actor.trim>0);
+assert.ok(nav.view.yaw>0&&nav.view.actor.bank>0&&nav.view.actor.climb>0);
+assert.equal(nav.view.actor.trim,0,'racer lift keeps the chosen aim');
 for(const k of ['shift','space','d','w'])key(k,0);
 for(const body of ['solen','månen','jorden']){
     assert.ok(nav.visit(body));tap('g');assert.ok(nav.view.space&&nav.view.actor?.flight,body);
@@ -867,7 +868,8 @@ for(const body of ['solen','månen','jorden']){
     nav.input('wheel',0,1);assert.ok(pilot.distance<d);nav.input('steer',0);
     key('d');run(2);key('d',0);
     assert.ok(Math.abs(pilot.yaw-nav.view.yaw-Math.PI/2)<1e-6);
-    key('space');run(2);key('space',0);assert.ok(pilot.trim>1.5);
+    const trim=pilot.trim;
+    key('space');run(2);key('space',0);assert.equal(pilot.trim,trim,'lift must preserve broom aim');
     tap('f');assert.equal(pilot.yaw,0);assert.equal(pilot.trim,0);
 }
 const {townPlan,planAt}=await import('./qml/components/engine/RelationCloudCities.js');
@@ -1697,6 +1699,686 @@ assert.equal(runoff(other,4.8,2),n);assert.deepEqual(drops,other);
 for(let i=0;i<3*n;i++)assert.ok(Number.isFinite(drops[i])&&(i%3!==1||drops[i]>2));
 """)
 
+    def test_planet_distance_atlas_and_flight(self):
+        self.run_js(r"""
+{
+const cosmos=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
+const {gunzipSync}=await import('node:zlib');
+const bytes=gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+const data=installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
+assert.equal(data.n,401979);
+assert.ok(data.profile.buffer===data.f.buffer,'the owned loader retained a second atlas image');
+assert.equal(Object.keys(data.systems).length,4149);
+assert.equal(data.planets.size,5595);
+assert.ok(data.alpha.some(v=>v>0)&&data.gamma.some(v=>v>0));
+for(const [n] of data.planets){
+    const p=cosmos.lookup(n);
+    assert.ok(p?.host&&p.p.every(Number.isFinite)&&p.radius>0,n);
+}
+const eye=[15,-34,521],f=data.f;
+let nearest=Infinity,hit=-1,stars=0,gaia=0;
+for(let i=0,k=0;i<data.n;i++,k+=7){
+    const row=data.read(i);
+    const d=Math.hypot(...row.xyz);
+    assert.ok(row.radius>0&&Number.isFinite(row.radius)&&d>0&&d<=cosmos.horizon/cosmos.ly);
+    // Exact selectors also work for aliases obscured by a planet or a local name.
+    const view=cosmos.approach('post '+row.name.toLowerCase());
+    assert.equal(view.space.anchor,row.index,row.name);
+    assert.ok(view.frame.flat().every(Number.isFinite)&&view.space.delta.every(Number.isFinite));
+    if(row.type===1)stars++;
+    if(row.name.startsWith('Gaia DR3'))gaia++;
+    const dist=Math.hypot(f[k]-eye[0],f[k+1]-eye[1],f[k+2]-eye[2]);
+    if(dist<nearest){nearest=dist;hit=i;}
+}
+assert.equal(stars,206739);assert.equal(gaia,100817);
+const result=data.query(eye,Infinity);
+assert.equal(result.hit,hit);assert.ok(Math.abs(result.distance-nearest)<1e-8);
+for(const n of cosmos.calendar)assert.ok(cosmos.approach(n)?.space,n);
+for(const [n,span] of [['pelarna',4.72],['m77 centrum',2.13],['irs3',2.48],['orion a',6.69],['klipporna',7.29]]){
+    const o=cosmos.lookup(n);
+    assert.ok(Math.abs(2*Math.atan(o.radius/cosmos.ly/Math.hypot(...o.xyz))*10800/Math.PI-span)<1e-5,n);
+}
+assert.equal(cosmos.lookup('ESO056-115').index,cosmos.lookup('LMC').index);
+assert.equal(cosmos.lookup('NGC292').index,cosmos.lookup('SMC').index);
+assert.ok(Math.abs(Math.hypot(...cosmos.lookup('IC1613').xyz)-2384660)<2);
+const mag=cosmos.approach('magnetar');
+assert.match(cosmos.neighbours(mag,true),/PSR J1808-2024/);
+assert.equal(cosmos.neighbours(mag,true,1).index,mag.space.anchor);
+const first=cosmos.approach('ESO 480-G11');
+const sn=cosmos.neighbours(first,false,1);
+assert.equal(sn.name,'SN 2023ono');
+assert.ok(cosmos.aim(first.space,sn));
+assert.ok(Math.hypot(...cosmos.lookup('Förgrund ESO 480-G11').xyz)<2300);
+for(const name of ['cartwheel','frb','taffy','andromeda','pelarna','skattkistan','bet pic d',
+                    'TRAPPIST-1 e','m57','magnetar','proxima cen b','sgr','SN 2023ono']){
+    const {space}=cosmos.approach('nätet'),frame=cosmos.aim(space,name);
+    let i=0;
+    for(;i<5200;i++){
+        if(Math.hypot(...cosmos.relative(space.course,space))/space.course.radius<3.2)break;
+        const step=cosmos.flightScale(space)*9.4/30;
+        cosmos.fly(space,frame[2].map(x=>-x*step));
+    }
+    assert.ok(i<5200,name);
+}
+}
+""")
+
+    def test_planet_outer_survey_to_photosphere(self):
+        self.run_js(r"""
+{
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {fitLight,integratedLight}=await import('./qml/components/engine/RelationCloudModelStars.js');
+const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
+const {gunzipSync}=await import('node:zlib');
+const bytes=gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+const data=installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+const {local,luminous}=fitLight(data,C.sources);
+const totals=integratedLight(data,C.sources);
+assert.equal(totals.groups.reduce((n,count)=>n+BigInt(count)*10n**15n,0n),10n**24n);
+assert.ok(totals.power.every(L=>L>0&&Number.isFinite(L))&&totals.power.some(L=>L!==totals.power[0]));
+assert.equal(local.n,2970);
+assert.equal(luminous.n,1865);
+assert.ok(local.bandwidth.every(x=>x>0&&Number.isFinite(x)));
+const range=(o,s)=>Math.hypot(...C.relative(o,s));
+const dot=(x,y)=>x[0]*y[0]+x[1]*y[1]+x[2]*y[2];
+function screen(view,o){
+    const ray=C.relative(o,view.space),[x,y,z]=view.frame.map(axis=>dot(ray,axis));
+    assert.ok(z<0);
+    return [-x/z/.55*9/16,-y/z/.55];
+}
+const {openAquarius}=await import('./qml/components/engine/RelationCloudAquarius.js');
+const {sceneNavigation}=await import('./qml/components/engine/RelationCloudSceneCamera.js');
+const {camera}=await (await openAquarius()).resolve('@strand',items=>items[0]);
+globalThis.window={addEventListener(){}};
+let now=5000,frame;
+Object.defineProperty(performance,'now',{value:()=>now});
+globalThis.requestAnimationFrame=f=>{frame=f;return 1;};
+globalThis.cancelAnimationFrame=()=>{frame=null;};
+const nav=sceneNavigation({addEventListener(){}},()=>null,()=>{});
+nav.set(camera);
+const key=(name,v=1)=>nav.input('key',v,0,name);
+const tick=()=>{now+=32;const f=frame;frame=null;f?.(now);};
+function clickFlight(start,o,skim=false){
+    assert.ok(nav.visit(start),start);
+    key('g');key('g',0);
+    const v=nav.view,s=v.space;
+    const [x,y]=screen(v,o);
+    assert.ok(Math.max(Math.abs(x),Math.abs(y))<1);
+    nav.input('pick',x,y);
+    assert.equal(s.course?.index,o.index,o.name);
+    const before=range(o,s);
+    key('w');key('shift');
+    for(let i=0;i<320&&range(o,s)>1.0031*o.radius;i++)tick();
+    assert.ok(range(o,s)<before&&range(o,s)<=1.0031*o.radius,o.name);
+    assert.equal(C.current(s).index,o.index);
+    key('w',0);key('shift',0);tick();
+    if(skim){
+        assert.ok(s.skimming&&range(o,s)>o.radius);
+        const landed=range(o,s);
+        key('s');for(let i=0;i<16;i++)tick();key('s',0);
+        assert.ok(!s.skimming&&range(o,s)>landed);
+    }
+    assert.ok(nav.visit(start));
+    assert.equal(C.pickLight(nav.view,x,y).index,o.index);
+}
+// All catalogue centres fit from all six bearings. Choose the most
+// off-axis quasar from the data itself and actually fly there and back.
+for(const orientation of ['0 0','90 0','180 0','270 0','0 90','0 -90']){
+    const start='nätet '+orientation,v=C.approach(start);
+    const axes=v.frame.map(row=>[0,1,2].map(j=>row[0]*C.equator[0][j]+row[1]*C.equator[1][j]+row[2]*C.equator[2][j]));
+    let edge=-1,r=0;
+    for(let i=0,k=0;i<data.n;i++,k+=7){
+        const p=data.f.subarray(k,k+3);
+        const depth=68e9-dot(p,axes[2]),x=dot(p,axes[0])/depth,y=dot(p,axes[1])/depth;
+        assert.ok(depth>0&&Math.abs(x)<.55*16/9&&Math.abs(y)<.55);
+        if((data.words[k+5]&255)===9&&x*x+y*y>r){r=x*x+y*y;edge=i;}
+    }
+    assert.ok(r>.1);
+    clickFlight(start,C.observed(edge));
+}
+for(const [name,count] of [['andromeda',368765],['triangeln',145704]]){
+    const f=C.localFields(C.approach(name).space).find(x=>x.o.name===name).field;
+    assert.equal(f.count,count);
+    assert.ok(f.lggs&&f.pos.every(Number.isFinite)&&f.light.every(x=>Number.isFinite(x)&&x>0));
+    const set=new Set();
+    for(let i=0;i<count;i++){
+        const o=f.point(i);
+        set.add(o.name);
+        if(i%128===0){
+            assert.equal(C.lookup(o.name).index,o.index);
+            const d=C.relative(o,{anchor:1,delta:[0,0,0]}),a=o.ra*Math.PI/180,b=o.dec*Math.PI/180;
+            const forward=C.world([Math.cos(a)*Math.cos(b),Math.sin(a)*Math.cos(b),Math.sin(b)]);
+            assert.ok(dot(forward,d)/Math.hypot(...d)>1-1e-13);
+        }
+    }
+    assert.equal(set.size,count);
+    clickFlight(name,f.point(7847),true);
+}
+const last=10n**24n;
+assert.equal(C.lookup('modellstjärna '+(last+1n)),undefined);
+assert.equal(C.lookup('stjärna 18').index,C.sources[18].index);
+const names=['1','9007199254740992','9007199254740993',String(last)];
+const stars=names.map(n=>C.lookup('modellstjärna '+n));
+assert.equal(new Set(stars.map(o=>o.index)).size,4);
+for(const o of stars){
+    const s=C.approach(o.name).space;
+    const fields=C.localFields(s).filter(f=>f.field.model);
+    assert.equal(fields.length,5);
+    assert.deepEqual(fields.at(-1).field.point(o.slot),o);
+    const {power,hydrogen,modelGravity}=C.localPhysics(s);
+    assert.ok(power>0&&hydrogen>0&&modelGravity>0);
+    assert.ok(Math.abs(hydrogen*.007*C.lightSpeed**2/power-1)<1e-12);
+    assert.equal(C.starlight(o,2*o.radius)/C.starlight(o,o.radius),.25);
+    assert.equal(C.pickLight(C.approach(o.name),0,0).index,o.index);
+}
+assert.ok(nav.visit('nätet'));
+assert.ok(nav.aim(stars.at(-1).name));
+key('g');key('g',0);key('w');key('shift');
+for(let i=0;i<320&&!nav.view.space.skimming;i++)tick();
+assert.equal(nav.view.space.anchor,stars.at(-1).index);
+assert.ok(nav.view.space.skimming);
+assert.deepEqual(C.lookup(stars[0].name),stars[0]);
+// The model disc must share the volume shader's inclination and two
+// spiral arms. Reproject the light positions into its physical axes.
+const gal=C.lookup('modellgalax 842835001');
+assert.equal(gal.type,6);
+const axis=C.observationFrame(gal),disc=C.localFields(C.approach(gal.name).space).find(x=>x.o.index===gal.index);
+let aligned=0;
+for(let i=0;i<disc.field.count;i++){
+    const p=disc.field.pos.subarray(i*3,i*3+3),[x,y,z]=axis.map(a=>dot(a,p));
+    const s=gal.value/1000,c=Math.sqrt(1-s*s),u=Math.cos(gal.angle),v=Math.sin(gal.angle);
+    const X=x*u-y*v,Y=c*(x*v+y*u)-s*z,Z=s*(x*v+y*u)+c*z;
+    const phase=Math.atan2(Z,X)+4.8*Math.log(.15+Math.hypot(X,Z));
+    if(Math.abs(Y)<.08&&Math.cos(2*phase)>0)aligned++;
+}
+assert.ok(aligned>7800,aligned);
+// End to end: choose visible, off-axis lights from each active layer.
+// No name-based travel or direct camera reposition between selections.
+assert.ok(nav.visit('nätet 55 0'));key('g');key('g',0);
+const v=nav.view,s=v.space;
+function project(o){
+ const ray=C.relative(o,s),[x,y,z]=v.frame.map(axis=>axis.reduce((sum,n,i)=>sum+ray[i]*n,0));
+ return [-x/z/.55*9/16,-y/z/.55,z];
+}
+let o=C.lookup('3c 279');
+for(let depth=0;depth<6;depth++){
+ if(depth){
+    const target=C.localFields(s).find(f=>f.field.model&&f.o.index===(depth===1?'sector'+data.ordinal[-o.index-1]:o.index));
+    assert.ok(target,'missing branch '+depth);
+    const previous=o;
+    for(let i=0;i<target.field.count;i++){
+       let newO=target.field.point(i);const [x,y,z]=project(newO);
+       if(z<0&&Math.abs(x)<.95&&Math.abs(y)<.95&&Math.hypot(x,y)>.09){o=newO;break;}
+    }
+    assert.notEqual(o,previous);
+ }
+ const [x,y]=project(o);
+ nav.input('pick',x,y);
+ const dest=s.course;
+ assert.equal(dest?.index,o.index);
+ key('w');key('shift');
+ let i=0;const limit=depth===0?2e8*C.ly:depth<5?1.32*o.radius:1.0031*o.radius;
+ for(;i<520&&Math.hypot(...C.relative(o,s))>limit;i++){tick();}
+ assert.ok(range(o,s)<=limit,o.name);
+ key('shift',0);key('w',0);tick();
+}
+assert.ok(s.skimming&&o.type===1&&o.address.length===24);
+assert.equal(C.current(s).index,C.lookup(o.name).index);
+}
+""", timeout=120)
+
+    def test_planet_steered_flight_from_coast_to_distant_star(self):
+        self.run_js(r"""
+{
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
+const {gunzipSync}=await import('node:zlib');
+const bytes=gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+const data=installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+const range=(o,s)=>Math.hypot(...C.relative(o,s));
+const {openAquarius}=await import('./qml/components/engine/RelationCloudAquarius.js');
+const {sceneNavigation}=await import('./qml/components/engine/RelationCloudSceneCamera.js');
+const {camera}=await(await openAquarius()).resolve('@strand',items=>items[0]);
+globalThis.window={addEventListener(){}};
+let now=5000,frame;
+Object.defineProperty(performance,'now',{value:()=>now});
+globalThis.requestAnimationFrame=f=>{frame=f;return 1;};
+globalThis.cancelAnimationFrame=()=>{frame=null;};
+const nav=sceneNavigation({addEventListener(){}},()=>null,()=>{});
+const key=(name,v=1)=>nav.input('key',v,0,name);
+const tick=()=>{now+=32;const f=frame;frame=null;f?.(now);};
+function pointAt(o,steps=1){
+    const v=nav.view,s=v.space;
+    for(let n=steps;n>0;n--){
+        const offset=C.relative(o,s);
+        const [x,y,z]=v.frame.map(axis=>axis.reduce((sum,a,i)=>sum+offset[i]*a,0));
+        const yaw=Math.atan2(x,-z)-v.yaw,pitch=Math.atan2(y,Math.hypot(x,z));
+        const turn=Math.atan2(Math.sin(yaw),Math.cos(yaw));
+        nav.input('look',Math.round(turn*180/Math.PI/.225/n),Math.round((v.pitch-pitch)*180/Math.PI/.15/n));
+        if(n>1)tick();
+    }
+}
+
+const {instruments}=await import('./qml/components/engine/RelationCloudAdventure.js');
+const {spaceView}=await import('./qml/components/engine/RelationCloudSpaceView.js');
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const sky=spaceView({value:null},()=>{},{width:1280,height:720,type:T.HalfFloatType});
+let report;
+const hud=instruments(m=>report=JSON.parse(m),()=>nav.view,()=>camera,{});
+function disc(v){
+    sky.update(structuredClone(v),1);
+    const star=C.current(v.space);
+    return sky.scene.children.find(m=>m.visible&&m.userData.id===star.index&&m.material.uniforms.kind.value===1);
+}
+const sun=disc(C.approach('sol'));
+assert.ok(sun);
+function reachStar(s,galaxy,control){
+    let renderedHost=false;
+    let last=null,stages=[],diameters=[];
+    for(let i=0;i<420&&!s.skimming;i++){
+        if(control)control(i);
+        else nav.input('look',i%2?1:-1,0);
+        tick();
+        const o=s.guide;
+        if(!o)continue;
+        if(o.index!==last?.index){
+            last=o;stages.push(o);
+            hud.paint(true);
+            assert.ok(report.sight&&Number.isFinite(report.aimX+report.aimY));
+            assert.equal(report.area,o.name);
+            assert.ok(Math.hypot(report.aimX*640,report.aimY*360)<22);
+        }
+        if(galaxy&&!renderedHost&&range(galaxy,s)<galaxy.radius*3){
+            sky.update(structuredClone(nav.view),1);
+            renderedHost=sky.scene.children.some(m=>m.visible&&m.userData.id===galaxy.index&&
+                m.material.uniforms.gas?.value?.isTexture);
+        }
+        if(o.type!==1)continue;
+        const r=range(o,s)/o.radius;
+        if(r<120&&r>2.1){
+            const m=disc(nav.view);
+            assert.equal(m,sun);
+            assert.equal(m.userData.id,o.index);
+            const d=m.material.uniforms.centre.value.length();
+            assert.ok(Math.abs(d-r)<1e-6);
+            const diameter=720/(.55*Math.sqrt(d*d-1));
+            if(diameters.length)assert.ok(diameter>diameters.at(-1));
+            diameters.push(diameter);
+        }
+    }
+    assert.ok(s.skimming&&last?.type===1);
+    if(galaxy)assert.ok(renderedHost);
+    assert.equal(C.current(s).index,last.index);
+    assert.ok(diameters.length>10&&diameters.at(-1)>500);
+    assert.ok(Math.abs(range(last,s)/last.radius-1.003)<1e-8);
+    key('w',0);key('shift',0);key('s');
+    for(let i=0;i<14;i++)tick();
+    key('s',0);
+    assert.ok(!s.skimming&&range(last,s)>1.003*last.radius);
+    return stages;
+}
+const tap=k=>{key(k);key(k,0);};
+// Keep fine movements in the low part of a sector coordinate. Test
+// actual displacement, including release and re-press without releasing W.
+{
+    nav.set(camera);
+    nav.visit('nätet');tap('g');
+    nav.input('steer',1);nav.input('look',100,0);tick();
+    const s=nav.view.space,target=s.preview;
+    assert.ok(target);
+    function travelMetres(){
+        const {anchor,delta,remainder}=s;
+        const previous=range(target,s);
+        now+=50;const f=frame;frame=null;f(now);
+        assert.equal(s.guide?.index,target.index);
+        // At full speed one frame may switch coordinate origins.
+        if(s.anchor!==anchor)return previous-range(target,s);
+        return Math.hypot(...s.delta.map((x,i)=>
+            (x-delta[i])+((s.remainder?.[i]??0)-(remainder?.[i]??0))));
+    }
+    key('w');
+    for(let i=0;i<20;i++)assert.ok(Math.abs(travelMetres()-.1175)<1e-5);
+    key('shift');
+    let step=0;
+    for(let i=1;i<=70;i++){
+        const d=travelMetres();
+        assert.ok(d>step);
+        if(i===40){
+            // Keep W down. The cruise rate freezes part-way up the ramp.
+            key('shift',0);
+            const saved=s.boostProgress;
+            for(let j=0;j<5;j++)assert.ok(Math.abs(travelMetres()-d)<1e-4);
+            key('alt');
+            for(let j=0;j<6;j++)assert.ok(Math.abs(travelMetres()-.1175)<1e-5);
+            hud.paint(true);
+            assert.ok(report.route.includes('Alt')&&report.area===target.name);
+            key('shift'); // Alt overrides even a held accelerator.
+            assert.ok(Math.abs(travelMetres()-.1175)<1e-5);
+            key('shift',0);key('alt',0);
+            assert.ok(Math.abs(travelMetres()-d)<1e-4);
+            assert.equal(s.boostProgress,saved);
+            key('shift');
+        }
+        if(i===20)assert.ok(d<1);
+        if(i===50)assert.ok(d<C.au);
+        if(i===60)assert.ok(d>C.ly);
+        step=d;
+    }
+    assert.ok(step>1e9*C.ly);
+    key('shift',0);
+    assert.ok(travelMetres()>1e9*C.ly);
+    key('alt');
+    for(let i=0;i<10;i++)assert.ok(Math.abs(travelMetres()-.1175)<1e-5);
+    key('alt',0);
+    assert.ok(travelMetres()>1e9*C.ly);
+    key('w',0);tick();
+    assert.equal(s.boostProgress,0);
+    const yaw=nav.view.yaw;
+    key('alt');nav.input('look',4,0);
+    assert.ok(Math.abs(nav.view.yaw-yaw-.225*Math.PI/180)<1e-9);
+    key('w');tick();
+    assert.ok(s.fine&&!s.boostProgress);
+    nav.stop();
+    assert.ok(!s.fine&&!s.boostProgress);
+}
+// Repeat with a continuous turn. The moving eye then puts a burst
+// at the rim instead of the quasar from the quick turn.
+for(const [turn,aim,kind] of [[1,1,9],[24,9,9],[36,9,21]]){
+    nav.set(camera);
+    // A single uninterrupted right drag and W+Shift from the lagoon.
+    // Turn back towards the cones using only integer mouse input.
+    tap('g');nav.input('steer',1);nav.input('look',0,-470);
+    tap('space');tick();key('space');for(let i=0;i<34;i++)tick();key('space',0);
+    key('shift');key('w');
+    let coasting=false;
+    for(let i=0;i<1800;i++){
+        tick();
+        const space=nav.view.space;
+        if(!space)continue;
+        // Releasing Shift alone must not engage tracking on a straight
+        // outbound climb. Keep coasting through the turn and the arrival.
+        if(turn===24&&space.boostProgress===1&&!coasting){
+            key('shift',0);coasting=true;
+        }
+        if(coasting)assert.ok(space.boostProgress===1&&!space.guide&&!space.tracking);
+        if(Math.hypot(...C.surveyEye(space))>6.7e10)break;
+    }
+    if(turn===24)assert.ok(coasting);
+    const v=nav.view,s=v.space;
+    assert.ok(s?.steering&&Math.hypot(...C.surveyEye(s))>6.7e10);
+    function edgeOfMap(){
+     const eye=C.surveyEye(s),r=Math.hypot(...eye);
+     // At the outer vantage point the centre line goes back to the Sun.
+     // Maximise angular separation over all catalogue rows, independent of type.
+     let edge=-1,best=1;
+     for(let j=0,k=0;j<data.n;j++,k+=7){
+        const x=eye[0]-data.f[k],y=eye[1]-data.f[k+1],z=eye[2]-data.f[k+2];
+        const cos=(eye[0]*x+eye[1]*y+eye[2]*z)/(r*Math.hypot(x,y,z));
+        if(cos<best){best=cos;edge=j;}
+     }
+     return C.observed(edge);
+    }
+    pointAt(C.lookup('sol'),turn);
+    const outer=edgeOfMap();
+    const host=C.modelHost(outer);
+    assert.ok(host);
+    assert.equal(outer.type,kind);
+    pointAt(outer,aim);
+    assert.equal(C.guide(v).index,outer.index);
+    const route=reachStar(s,host);
+    assert.equal(route[0].index,outer.index);
+    assert.equal(route.at(-1).root.index,outer.index);
+    assert.equal(route.at(-1).fieldIndex,host.index);
+    assert.ok(Math.hypot(...C.surveyEye(s))>1e9);
+}
+// Coarse hand steering from the overview. No catalogue bearings or
+// pointAt. The nearest light here is about 24 pixels off axis at 720p.
+for(const release of [false,true]){
+    nav.visit('nätet');tap('g');
+    const s=nav.view.space;
+    nav.input('steer',1);nav.input('look',100,0);
+    key('w');key('shift');tick();
+    assert.ok(s.guide);
+    const first=s.guide,host=C.modelHost(first);
+    hud.paint(true);
+    const offset=Math.hypot(report.aimX*640,report.aimY*360);
+    assert.ok(host&&offset>20&&offset<report.aperture*360/.55);
+    if(release)nav.input('steer',0);
+    for(let i=0;i<8;i++)tick();
+    assert.equal(s.guide.index,first.index);
+    assert.equal(!!s.steering,!release);
+    hud.paint(true);
+    assert.ok(report.sight&&report.area===first.name);
+    const path=reachStar(s,host,()=>{});
+    assert.equal(path.at(-1).fieldIndex,host.index);
+}
+// Brake in the sparse red/blue field, aim by eye at a different light,
+// release the button before applying thrust. Do not retain the old root.
+nav.visit('nätet');tap('g');
+const sector=nav.view.space;
+nav.input('steer',1);nav.input('look',100,0);nav.input('steer',0);
+key('w');key('shift');
+for(let i=0;i<200;i++){
+    tick();
+    if(C.localFields(sector).some(f=>f.o.sector&&f.d<.38))break;
+}
+const field=C.localFields(sector).find(f=>f.o.sector&&f.d<.38);
+assert.ok(field);
+key('w',0);key('shift',0);tick();
+assert.ok(!sector.tracking&&!sector.guide);
+nav.input('steer',1);nav.input('look',13,8);nav.input('steer',0);
+key('shift');key('w');
+const descent=reachStar(sector,null,()=>{});
+assert.equal(descent[0].fieldIndex,field.o.index);
+assert.deepEqual(descent.map(o=>o.type===22?6:o.type),[14,6,12,13,1]);
+for(let i=1;i<descent.length;i++)assert.equal(descent[i].fieldIndex,descent[i-1].index);
+// Steer between the adjoining fields that appear next to S3399.
+nav.visit('vintergatan / s3399');tap('g');
+const f=C.localFields(nav.view.space).find(i=>i.o.name==='Sagittarius');
+nav.input('steer',1);pointAt(f.field.point(7847));key('w');key('shift');
+const local=reachStar(nav.view.space);
+assert.equal(local.at(-1).fieldIndex,f.o.index);
+// The nested model should descend without needing a series of clicks.
+nav.visit('modellgalax 842835001');tap('g');
+nav.input('steer',1);key('w');key('shift');
+const model=reachStar(nav.view.space);
+assert.equal(model.at(-1).address.length,24);
+assert.ok(model.some(o=>o.type===13));
+nav.visit('nätet');nav.input('steer',1);key('w');tick();
+assert.ok(nav.view.space.guide);
+nav.input('look',80,0);
+assert.ok(!nav.view.space.guide);
+nav.stop();
+assert.ok(!nav.view.space.steering);
+}
+""", timeout=120)
+
+    def test_planet_deep_galaxy_flight(self):
+        self.run_js(r"""
+{
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
+const {spaceView}=await import('./qml/components/engine/RelationCloudSpaceView.js');
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {gunzipSync}=await import('node:zlib');
+const bytes=gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+const data=installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+const sky=spaceView({value:null},()=>{},{width:1280,height:720,type:T.HalfFloatType});
+const {openAquarius}=await import('./qml/components/engine/RelationCloudAquarius.js');
+const {sceneNavigation}=await import('./qml/components/engine/RelationCloudSceneCamera.js');
+const {camera}=await (await openAquarius()).resolve('@strand',items=>items[0]);
+globalThis.window={addEventListener(){}};
+let now=5000,frame;
+Object.defineProperty(performance,'now',{value:()=>now});
+globalThis.requestAnimationFrame=f=>{frame=f;return 1;};
+globalThis.cancelAnimationFrame=()=>{frame=null;};
+const nav=sceneNavigation({addEventListener(){}},()=>null,()=>{});
+nav.set(camera);
+const key=(name,v=1)=>nav.input('key',v,0,name);
+const tick=()=>{now+=32;const f=frame;frame=null;f?.(now);};
+assert.ok(nav.visit('nätet'));
+key('g');key('g',0);
+const v=nav.view,s=v.space;
+assert.ok(v.actor.flight);
+assert.equal(C.guide(v).name,'vintergatan');
+const range=o=>Math.hypot(...C.relative(o,s));
+function approach(o,distance){
+    // Use mouse look and forward input only. Round the bearing slightly,
+    // just as when pointing at a spot on a finite resolution screen.
+    const delta=C.relative(o,s);
+    const [x,y,z]=v.frame.map(axis=>axis.reduce((sum,c,j)=>sum+c*delta[j],0));
+    const yaw=Math.atan2(x,-z),pitch=Math.atan2(y,Math.hypot(x,z));
+    nav.input('look',(yaw-v.yaw+.00001)*180/Math.PI/.225,(v.pitch-pitch)*180/Math.PI/.15);
+    key('shift');key('arrowup');tick();
+    assert.equal(s.guide?.index,o.index,o.name);
+    assert.ok(!s.course);
+    for(let i=0;i<5000&&range(o)>distance;i++)tick();
+    assert.ok(range(o)<=distance,o.name+' / '+range(o)/distance);
+    key('arrowup',0);key('shift',0);tick();
+    assert.ok(!s.guide);
+}
+const q=C.lookup('3C 279'),host=C.modelHost(q);
+assert.ok(host.radius>20000*C.ly&&q.radius<C.ly*.001);
+assert.equal(C.modelHost(C.lookup('SN 2023ono')),null);
+const sample=data.hosts.reduce((n,r)=>n+Number(r>0),0);
+assert.ok(sample>170000);
+approach(q,host.radius*.47);
+const entry=C.localFields(s).find(i=>i.o.index===host.index);
+assert.ok(entry&&entry.field.count>20000);
+sky.update(structuredClone(v),1);
+const cloud=sky.scene.children.find(m=>m.visible&&m.userData.parentIndex===host.index);
+assert.ok(cloud&&cloud.isPoints);
+const star=entry.field.point(37);
+assert.equal(C.lookup(star.name).index,star.index);
+assert.match(C.describe(star),/modellstjärna/);
+const pos=cloud.geometry.attributes.position;
+for(let j=0;j<3;j++)
+    assert.equal(star.local[j],pos.array[37*3+j]*host.radius);
+approach(star,3.2*star.radius);
+assert.equal(C.current(s).index,star.index);
+assert.equal(C.neighbours(v,true,1).index,star.index);
+sky.update(structuredClone(v),2);
+assert.equal(cloud.material.uniforms.focus.value,37);
+assert.ok(sky.scene.children.some(m=>m.visible&&m.userData.id===star.index&&m.material.uniforms.kind.value===1));
+assert.ok(range(star)>star.radius);
+const a=C.relative(star,s);
+C.fly(s,[.01,0,0]);
+assert.ok(Math.abs(C.relative(star,s)[0]-a[0]+.01)<.00001);
+const nearby=C.neighbours(v,false,1);
+assert.ok(nearby.type===1&&nearby.index!==star.index);
+const offset=C.relative(nearby,s);
+C.fly(s,[1e7,-1e7,0]);
+assert.ok(Math.abs(C.relative(nearby,s)[0]-offset[0]+1e7)<1e4);
+// Cluster marker -> member galaxy -> photosphere, with stable IDs
+// even after both workers have evicted every earlier field.
+const member=C.lookup('abell2744 / g45'),child=C.lookup(member.name+' / S190');
+const group=C.localFields(C.approach('abell2744').space)[0].field;
+assert.equal(group.point(44).index,member.index);
+assert.equal(group.count,128);
+assert.equal(member.root.index,child.root.index);
+assert.equal(child.fieldIndex,member.index);
+for(const label of ['abell2744 / g45 / s190','cartwheel / s10','m13 / s28']){
+    const {space}=C.approach('nätet'),direction=C.aim(space,label)[2],target=space.course;
+    for(let i=0;i<5200&&Math.hypot(...C.relative(target,space))>3.2*target.radius;i++){
+        const step=C.flightScale(space)*9.4/30;
+        C.fly(space,direction.map(x=>-x*step));
+    }
+    assert.equal(C.current(space).index,target.index,label);
+    assert.ok(Math.hypot(...C.relative(target,space))<=3.2*target.radius,label);
+}
+for(let i=1;i<18;i++)C.lookup('abell2744 / g'+i+' / s1');
+assert.deepEqual(C.lookup(child.name),child);
+assert.equal(C.lookup('abell2744 / g129'),null);
+assert.equal(C.lookup('m13 / s0'),null);
+assert.equal(C.lookup('m51 / s30000'),null);
+assert.equal(C.localFields(C.approach('sol').space).length,0);
+s.band=1;
+sky.update(v,3);
+assert.ok(!sky.scene.children.some(m=>m.visible&&m.userData.parentIndex!==undefined));
+// Revisit fields of very different sizes. Released layers must be
+// reused, with no stale tail of points from a larger population.
+let peak=1,capacity=0;
+for(let pass=0;pass<3;pass++){
+    for(const name of ['abell2744','abell2744 / g45','andromeda','triangeln','m87 galax','vintergatan','nätet']){
+        const next=C.approach(name);
+        sky.update(next,4);
+        const fields=C.localFields(next.space);
+        const slots=sky.scene.children.filter(m=>m.isPoints&&m.userData.parentIndex!==undefined);
+        peak=Math.max(peak,fields.length);
+        assert.ok(slots.length<=peak);
+        assert.equal(slots.filter(m=>m.visible).length,fields.length);
+        for(const {o,field} of fields){
+            const g=slots.find(m=>m.visible&&m.userData.parentIndex===o.index).geometry;
+            assert.equal(g.drawRange.count,field.count);
+            for(const attr of [g.attributes.position,g.attributes.light]){
+                assert.ok(attr.count>=field.count);
+                assert.equal(attr.updateRanges[0].count,field.count*3);
+            }
+        }
+    }
+    const bytes=sky.scene.children.filter(m=>m.isPoints&&m.userData.parentIndex!==undefined)
+        .reduce((n,m)=>n+m.geometry.attributes.position.array.byteLength*2,0);
+    if(pass)assert.equal(bytes,capacity);
+    capacity=bytes;
+}
+}
+""")
+
+    def test_planet_gaussian_field_registration(self):
+        self.run_js(r"""
+{
+const {projection,fieldSamples}=await import('./qml/components/engine/RelationCloudSkySplats.js');
+const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
+const {gunzipSync}=await import('node:zlib');
+const cosmos=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {decodeSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
+const raw=gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin')).buffer;
+const reference=decodeSurvey(raw);
+const data=installSurvey(raw,true);
+assert.ok(reference.profile.buffer!==raw&&data.profile.buffer===raw);
+assert.ok(Buffer.from(reference.profile.buffer).equals(Buffer.from(raw,data.profile.byteOffset,data.profile.byteLength)));
+for(let f=0;f<64;f++){
+    const plate=[.5,.5,.49,-.49],project=projection(f,plate);
+    const points=fieldSamples({type:7},data.profile,f,plate);
+    assert.ok(points.length>=100&&points.every(Number.isFinite),'field '+f);
+    let lo=Infinity,hi=-Infinity;
+    for(let i=0;i<points.length;i+=170){
+        const x=points[i],y=points[i+1],z=points[i+2];
+        lo=Math.min(lo,z);hi=Math.max(hi,z);
+        const [u,v]=project.uv(x,y,z);
+        assert.ok(Math.abs(u*384-.5-Math.round(u*384-.5))<.001);
+        assert.ok(Math.abs(v*320-.5-Math.round(v*320-.5))<.001);
+        assert.ok(points[i+3]>0&&points[i+4]>0);
+    }
+    assert.ok(hi-lo>.001,'no depth '+f);
+}
+const galaxy=cosmos.lookup('ESO 480-G11'),sn=cosmos.lookup('SN 2023ono');
+const [x,y]=cosmos.observationFrame(galaxy).map(axis=>
+    axis.reduce((s,v,i)=>s+v*(sn.p[i]-galaxy.p[i])/galaxy.radius,0));
+const [u,v]=projection(55,[.5011,.47665,.3783,-.4287]).uv(x,y,0);
+assert.ok(Math.hypot(13+899*u-477,16+793*v-431)<1);
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {spaceView}=await import('./qml/components/engine/RelationCloudSpaceView.js');
+const sky=spaceView({value:null},()=>{},{width:1280,height:720,type:T.HalfFloatType});
+const view={...cosmos.approach('nätet'),yaw:0};
+sky.update(view,0);
+const points=sky.scene.children.find(m=>m.isPoints&&m.geometry.attributes.info).geometry;
+assert.equal(points.drawRange.count,data.n);
+assert.equal(new Set(points.index.array).size,data.n);
+sky.update({...cosmos.approach('sol'),yaw:0},1);
+assert.ok(points.drawRange.count<data.n&&points.drawRange.count>0);
+const pillars={...cosmos.approach('pelarna'),yaw:0};
+sky.update(pillars,2);
+assert.ok(sky.scene.children.some(m=>m.visible&&m.geometry.isInstancedBufferGeometry&&m.geometry.instanceCount>10000));
+const ray=sky.scene.children.find(m=>m.userData.id===pillars.space.anchor);
+assert.ok(ray.visible);
+pillars.space.splats=true;
+sky.update(pillars,3);
+assert.equal(ray.visible,false);
+}
+""")
+
     def test_planet_cosmos_ranges_and_observations(self):
         self.run_js(r"""
 const {visit}=await import('./qml/components/engine/RelationCloudPlanet.js');
@@ -1792,6 +2474,208 @@ assert.equal(points.material.uniforms.resolved.value,centre.point);
 assert.equal(points.material.uniforms.blend.value,1);
 assert.equal(sky.scene.children.filter(m=>m.visible&&m.material.uniforms.kind?.value===1).length,1);
 assert.equal(buffer.version,0);
+""")
+
+    def test_planet_flight_controls_moon_shapes_and_boost(self):
+        self.run_js(r"""
+{
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
+const {gunzipSync}=await import('node:zlib');
+const bytes=gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+const {openAquarius}=await import('./qml/components/engine/RelationCloudAquarius.js');
+const {sceneNavigation}=await import('./qml/components/engine/RelationCloudSceneCamera.js');
+const {camera}=await(await openAquarius()).resolve('@strand',xs=>xs[0]);
+globalThis.window={addEventListener(){}};
+let frame;
+globalThis.requestAnimationFrame=callback=>{frame=callback;return 1;};
+globalThis.cancelAnimationFrame=()=>{frame=null;};
+const nav=sceneNavigation({addEventListener(){}},()=>null,()=>{});
+nav.set({...camera,island:true});
+const key=(name,x=1)=>nav.input('key',x,0,name);
+const range=()=>Math.hypot(...nav.view.space.delta)/C.current(nav.view.space).radius;
+function hold(name,n){
+    key(name);
+    const now=performance.now();
+    for(let i=1;i<=n;i++)frame(now+i*50);
+    key(name,0);frame(now+(n+1)*50);
+}
+
+const norm=v=>Math.hypot(...v);
+const height=()=>{const s=nav.view.space;return norm(s.delta)-C.surfaceRadius(C.current(s),s.delta,s);};
+const tap=k=>{key(k);key(k,0);};
+assert.equal(C.moons.length,66);
+assert.equal(new Set(C.moons.map(m=>m.naif)).size,66);
+assert.match(C.moonList('jupiter'),/@europa/);
+assert.equal(C.lookup('atlas').type,1);
+assert.equal(C.lookup('saturnus atlas').naif,615);
+for(const m of C.moons){
+    assert.equal(C.lookup(m.name),m);
+    assert.ok(C.approach(m.name));
+    assert.ok(nav.visit(m.name)&&C.current(nav.view.space)===m,m.name);
+    for(const days of [0,20,-90,0]){
+        const space={anchor:m.parentIndex,days,delta:[0,0,0]};
+        assert.ok(norm(C.relative(m,space))>C.current(space).radius+m.radius,m.name);
+        if(m.semiaxes)for(const [j,axis] of C.bodyFrame(m,space).entries())
+            assert.ok(Math.abs(C.surfaceRadius(m,axis,space)-m.semiaxes[j])<.001);
+    }
+}
+assert.deepEqual(C.lookup('phobos').semiaxes,[13000,9100,11400]);
+assert.ok(Math.abs(norm(C.relative(C.lookup('europa'),{anchor:5,delta:[0,0,0]}))/1000-671100)<7000);
+for(const n of ['sol','sirius','trappist-1','cartwheel / s10','jupiter','saturnus','phobos']){
+    assert.ok(nav.visit(n),n);
+    const target=C.current(nav.view.space);
+    tap('g');key('shift');hold('w',130);
+    const s=nav.view.space;
+    assert.equal(C.current(s).index,target.index,n);
+    assert.ok(s.skimming&&height()>0,n);
+    const initial=s.delta.slice();
+    // A fresh Shift run now ramps up from walking speed.
+    hold('w',75);
+    assert.ok(norm(s.delta.map((x,i)=>x-initial[i]))>.01*target.radius);
+    assert.ok(Math.abs(height()/norm(s.delta)-.003/1.003)<1e-8);
+    const departure=s.delta.slice();
+    key('shift',0);hold('arrowdown',35);
+    const retreat=norm(s.delta.map((x,i)=>x-departure[i]));
+    assert.ok(!s.skimming&&retreat>3.9&&retreat<4.2,n+' '+retreat);
+    key('shift');hold('arrowdown',100);key('shift',0);
+    assert.ok(height()>.03*target.radius,n);
+    nav.visit(n);
+    hold('w',370);
+    assert.ok(height()>=.99,n);
+    hold('s',30);assert.ok(height()>.04*target.radius,n);
+}
+function inputDistance(pressed){
+    nav.visit('sol');tap('g');nav.input('look',0,-70);
+    const v=nav.view,xyz=v.space.delta.slice(),pitch=v.pitch;
+    for(const k of pressed)key(k);
+    const now=performance.now();frame(now+50);
+    for(const k of pressed)key(k,0);
+    assert.equal(v.pitch,pitch);
+    if(!pressed.includes('w'))assert.equal(v.actor.trim,0);
+    return norm(v.space.delta.map((x,i)=>x-xyz[i]));
+}
+const forward=inputDistance(['shift','w']);
+// First step is now centimetres at a billion-metre solar offset.
+assert.ok(Math.abs(forward-2.35*.05)<.00005);
+assert.ok(Math.abs(inputDistance(['shift','space','w'])-forward)<.000001);
+assert.ok(Math.abs(inputDistance(['shift','space'])-forward)<.000001);
+nav.visit('omloppsbana');tap('p');
+assert.equal(nav.view.actor.ride,'racer');
+key('shift');key('w');
+const now=performance.now();
+let last=0;
+for(let i=1;i<=3700;i++){
+    frame(now+i*50);
+    const speed=nav.view.actor.velocity;
+    assert.ok(speed>last&&Number.isFinite(speed));last=speed;
+    if(i===1)assert.ok(Math.abs(speed/.05-3*19)<.1);
+    if(i===600)assert.ok(Math.abs(speed*3.6-12000)<.001);
+    if(i<3600)assert.ok(speed<C.lightSpeed);
+    if(i===3600)assert.ok(Math.abs(speed-C.lightSpeed)<.01);
+    assert.ok(Math.abs(height()-400000)<.01);
+}
+assert.ok(last>C.lightSpeed);
+const end=nav.view.space.delta.slice();
+key('shift',0);frame(now+185050);
+assert.ok(nav.view.actor.velocity<last);
+key('w',0);tap('p');assert.ok(!nav.view.actor.ride);
+// Uneven frames cross both thresholds inside a step. Position and speed
+// must match, even after hundreds of orbits.
+nav.visit('omloppsbana');tap('p');key('shift');key('arrowup');
+const epoch=performance.now();
+frame(epoch+50);
+for(let ms=50;ms<185000;){
+    ms=Math.min(185000,ms+37);frame(epoch+ms);
+}
+assert.ok(Math.abs(nav.view.actor.velocity-last)<.01);
+assert.ok(norm(nav.view.space.delta.map((x,i)=>x-end[i]))<.01);
+key('shift',0);key('arrowup',0);tap('p');
+}
+""", timeout=110)
+
+    def test_planet_light_gravity_and_reversible_orbits(self):
+        self.run_js(r"""
+{
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {spaceView}=await import('./qml/components/engine/RelationCloudSpaceView.js');
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {au,bodies,relative,localPhysics,starlight,positionAt,approach,setOrbitTick}=C;
+const sun=bodies[1],earth=C.lookup('jorden'),space={anchor:0,band:0,delta:[0,0,1.3e7]};
+const length=v=>Math.hypot(...v);
+assert.equal(starlight(sun,au),1);
+assert.equal(starlight(sun,2*au),.25);
+assert.ok(starlight(C.lookup('sirius'),au)>20);
+assert.equal(starlight({radius:2*sun.radius,value:5772},2*au),1);
+assert.ok(Math.abs(au/299792458-499.004783836)<1e-8);
+const sky=spaceView({value:null},()=>{},{width:1280,height:720,type:T.HalfFloatType});
+const view={space,frame:C.faceSun(space),yaw:-.073,pitch:-.177};
+function expose(v){
+    sky.update(v,3);
+    return sky.scene.children.find(m=>m.isPoints).material.uniforms.skyGain.value;
+}
+const home=expose(view);
+assert.ok(home>0&&home<.003);
+const halo=sky.scene.children.find(m=>m.material.uniforms.beam);
+assert.ok(halo.visible);
+assert.equal(expose({...view,yaw:Math.PI}),1);
+assert.ok(!halo.visible);
+assert.equal(expose({...view,space:{...space,band:1}}),1);
+// Pan in 1 mrad increments (about one pixel at the edge). Test a limb
+// several hundred pixels wide as well as an unresolved sun. This catches
+// a screen-edge cutoff even if a centre-of-frame flux test passes.
+for(const radii of [1.003,3.2,5.5,215,2150]){
+    const s={anchor:1,band:0,delta:[0,0,radii*sun.radius]},frame=C.faceSun(s);
+    const limb=Math.atan(.55*16/9)+Math.asin(1/radii);
+    let last=0,steps=0;
+    for(let i=-150;i<=460;i++){
+        const yaw=limb+i*.001;
+        const gain=expose({space:s,frame,yaw,pitch:0});
+        if(i>-150)assert.ok(gain>=last-1e-10&&gain-last<.025,[radii,i,gain,last].join(' '));
+        if(i<=0&&radii<6)assert.ok(gain>0&&gain<.001);
+        if(gain>.05&&gain<.95)steps++;
+        last=gain;
+    }
+    assert.ok(steps>=60&&last>.9999);
+}
+const away={...view,space:{anchor:1,band:0,delta:view.frame[2].map(x=>x*100*au)}};
+assert.ok(expose(away)>.9);
+globalThis.XMLHttpRequest=class {open(){} send(){}}; // No texture I/O for the geometry test.
+const eclipse={anchor:earth.index,band:0,delta:relative(earth,{anchor:1,delta:[0,0,0]}).map(x=>x*.0002)};
+assert.equal(expose({...view,space:eclipse,frame:C.faceSun(eclipse)}),1);
+assert.equal(halo.visible,false);
+// Sum of vector accelerations around the Sun and the static clock ratio.
+const sample=mul=>localPhysics({anchor:1,band:0,delta:[0,0,sun.radius*mul]});
+const g=sample(2).gravity;
+assert.ok(g[2]<-68&&Math.abs(g[0])<1e-4);
+assert.ok(Math.abs(length(g)/length(sample(4).gravity)-4)<1e-6);
+assert.ok(sample(2).clock<sample(4).clock);
+assert.ok(Math.abs(localPhysics(approach('sgr').space).clock-Math.sqrt(18/19))<1e-10);
+const planets=bodies.filter(o=>o.elements);
+assert.equal(planets.length,8);
+const original=planets.map(o=>o.p.slice());
+const epoch=()=>planets.map(o=>relative(o,space));
+const start=epoch(),firstSun=relative(sun,space);
+assert.ok(setOrbitTick(space,91*60));
+const quarter=epoch();
+assert.ok(length(relative(sun,space).map((x,i)=>x-firstSun[i]))>1.3*au);
+assert.ok(length(relative(earth,space))<1.9e9);
+assert.ok(length(relative(C.lookup('månen'),{...space,anchor:earth.index,delta:[0,0,0]}))<4.1e8);
+assert.ok(setOrbitTick(space,-365*60));
+for(const p of planets)assert.ok(length(positionAt(p,space).map((x,i)=>x-p.p[i]))>1e8);
+assert.ok(setOrbitTick(space,91*60));assert.deepEqual(epoch(),quarter);
+assert.ok(!setOrbitTick(space,20000*60));assert.deepEqual(epoch(),quarter);
+const observer={...space,anchor:1,delta:relative(earth,{...space,anchor:1,delta:[0,0,0]})};
+observer.delta[0]+=3*earth.radius;
+const before=relative(sun,observer);
+C.fly(observer,[0,0,0]);
+assert.equal(observer.anchor,earth.index);
+assert.ok(length(relative(sun,observer).map((v,i)=>v-before[i]))<.001);
+assert.ok(setOrbitTick(space,0));
+assert.deepEqual(epoch(),start);assert.equal(expose(view),home);
+assert.deepEqual(planets.map(o=>o.p),original);
+}
 """)
 
     def test_planet_continuous_space_and_gas_reuse(self):

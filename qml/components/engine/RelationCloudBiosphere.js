@@ -1591,6 +1591,13 @@ export function biosphere(scene,uniforms,sea,optics){
         figures.begin(airborne?lens:camera,!!airborne,!uniforms.life?.frozen);
         if(airborne){
             lens.copy(camera);lens.near=.14;lens.far=64;lens.updateProjectionMatrix();
+            if((player.space?.steering||player.space?.tracking)&&!player.space.skimming&&!player.actor.ride){
+                // Move only the rider's projection off the sight line. The sky
+                // camera, the direction of travel and world positions agree.
+                lens.projectionMatrix.elements[8]+=.24;
+                lens.projectionMatrix.elements[9]+=.11;
+                lens.projectionMatrixInverse.copy(lens.projectionMatrix).invert();
+            }
             lens.position.set(0,0,chase(player.actor)).applyQuaternion(lens.quaternion)
                 .addScaledVector(normal.fromArray(player.frame[1]),-.48);
         }

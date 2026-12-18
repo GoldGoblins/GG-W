@@ -3,7 +3,7 @@
 // (aquariuslab/computer, softspace_optics_wasm.c, CC BY 4.0, adapted to JS).
 import {localSite,localXZ,nearLagoon,planetFrame,travel,remoteGround,pace,radius,seaFloor,visit as destination} from './RelationCloudPlanet.js';
 
-import {bodies,transfer,flightScale,fly,faceSun} from './RelationCloudCosmos.js';
+import {current,transfer,flightScale,fly,faceSun,aim,guide,distantFlight,onBearing,resolveApproach,pickLight,relative,surfaceRadius,lightSpeed} from './RelationCloudCosmos.js';
 const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
 const radians=Math.PI/180;
 function noise(x,z){
@@ -285,13 +285,56 @@ export function followView(view,ground){
     return {...view,frame,x:frame[1][0]*radius,z:frame[1][2]*radius,y,pitch,roll:-(a.bank||0)*.13};
 }
 
+// Limit the distance-based drive in metres per second. A linear blend with
+// a galaxy-scale speed would cross light years on the first frame.
+const normalSpeed=2.35,boostSeconds=3.5;
+function spaceSpeed(cruise,seconds){
+    const t=Math.min(1,seconds/boostSeconds);
+    // Full throttle reaches the free-flight step limit at 32 Hz.
+    // The approach limiter below still brakes as the range shrinks.
+    return normalSpeed*Math.min(Math.exp(64*t*t*t),Math.max(1,cruise*(1+31*t)));
+}
+
+// Fantasy racer. Start at triple the ordinary acceleration. Each interval
+// uses dv/dt = a0 + k (v - v0), carrying acceleration across the join.
+// Choose k so a0*expm1(k*t)/k gives 12,000 km/h at 30 s, then c at 180 s.
+const accelerationMps2=19;
+const boostCurve=[[12000/3.6,.04045599393237969],[lightSpeed,.07807887487534877]];
+function accelerateRacer(a,dt){
+    let start=0,acceleration=3*accelerationMps2,path=0;
+    for(const [limit,k] of boostCurve){
+        if(a.velocity<limit){
+            const rate=acceleration+k*(a.velocity-start);
+            const remaining=Math.log1p(k*(limit-a.velocity)/rate)/k;
+            const step=Math.min(remaining,dt),x=k*step;
+            // Integrate distance as well as velocity. A frame can cross the
+            // boundary at either speed even when the refresh rate changes.
+            path+=a.velocity*step+rate*(Math.expm1(x)-x)/(k*k);
+            a.velocity=step===remaining?limit:a.velocity+rate*Math.expm1(x)/k;
+            dt-=step;
+            if(!dt)return path;
+        }
+        acceleration+=k*(limit-start);
+        start=limit;
+    }
+    // Constant acceleration above c avoids exponential numerical overflow.
+    path+=(a.velocity+.5*acceleration*dt)*dt;
+    a.velocity+=acceleration*dt;
+    return path;
+}
+
 export function sceneNavigation(button,environment,changed,action){
     let scene=null,view=null,drag=null,suppressClick=false,raf=0,last=0,eye=0;
-    let visitId=0;
+    let visitId=0,acquireAfter=0,thrustTime=0,lastLook=0;
     const gear={merlin:true,boots:false,lens:false,tool:0,shield:false,outfit:5,tint:0};
     const keys=new Set();
     let steering=false,freeLook=null,foot=1,prevX=0,prevZ=0;
     function stop(){
+        acquireAfter=0;thrustTime=0;lastLook=0;
+        if(view?.space){
+            const s=view.space;
+            delete s.guide;delete s.steering;delete s.tracking;delete s.preview;delete s.boostProgress;delete s.fine;
+        }
         if(view?.actor){Object.assign(view.actor,{hold:null,tap:null,speed:0,velocity:0,bank:0,
             trim:view.space?view.actor.trim||0:0,climb:0,boost:false});}
         keys.clear();cancelAnimationFrame(raf);raf=0;drag=null;steering=false;freeLook=null;
@@ -327,13 +370,63 @@ export function sceneNavigation(button,environment,changed,action){
         prints.set([x+foot*.096*c,z+foot*.096*s,s,c]);
         foot=-foot;
     }
-    function move(dx,dz,dy=0){
+    // Adopt a local tangent frame once, including at a pole or a head-on
+    // arrival. Keep the course projected on the surface whenever possible.
+    function enterSurface(o,yaw,pitch,orbit=false){
+        const {space,frame,actor}=view;
+        const unit=a=>{const n=Math.hypot(...a);return a.map(x=>x/n);};
+        const cross=(a,b)=>a.map((x,i)=>a[(i+1)%3]*b[(i+2)%3]-a[(i+2)%3]*b[(i+1)%3]);
+        const up=unit(space.delta),c=Math.cos(yaw),s=Math.sin(yaw);
+        const forward=frame[1].map((x,i)=>x*Math.sin(pitch)+(s*frame[0][i]-c*frame[2][i])*Math.cos(pitch));
+        let right=cross(forward,up);
+        if(Math.hypot(...right)<.001)right=frame[0].map((x,i)=>c*x+s*frame[2][i]);
+        const back=unit(cross(right,up));
+        view.frame=[cross(up,back),up,back];
+        view.pitch=Math.asin(clamp(forward.reduce((n,x,i)=>n+x*up[i],0),-1,1));
+        view.yaw=actor.yaw=actor.trim=0;
+        if(orbit){
+            view.pitch=-.44;
+            leaveSurface();
+        }else{
+            const r=surfaceRadius(o,up,space)*1.003;
+            space.delta=up.map(x=>x*r);
+            delete space.remainder;
+            space.skimming=true;
+            space.level=true;
+        }
+        freeLook=null;acquireAfter=0;
+        delete space.guide;delete space.course;delete space.tracking;
+    }
+    function leaveSurface(){
+        if(view?.space){delete view.space.skimming;delete view.space.level;}
+    }
+    function move(dx,dz,dy=0,dt=0){
         if(!scene)return;
         if(scene.fire||!scene.ground){
             view.yaw+=dx*.8;
             view.zoom=clamp(view.zoom*Math.exp(dz*.56),.4,3.3);
         }else{
             const pilot=view.space&&view.actor;
+            if(view.space?.skimming){
+                if(!pilot||dz<0||dy>0){
+                    // Reverse flies away from the limb even after looking up.
+                    if(dz<0)view.pitch=Math.min(view.pitch,-.32);
+                    leaveSurface();
+                }else{
+                    const o=current(view.space),r=Math.hypot(...view.space.delta);
+                    const yaw=freeLook===null?view.yaw:pilot.yaw,s=Math.sin(yaw),c=Math.cos(yaw);
+                    view.frame=travel(view.frame,dx*c+dz*s,dx*s-dz*c,0,r);
+                    const next=surfaceRadius(o,view.frame[1],view.space)*1.003;
+                    view.space.delta=view.frame[1].map(x=>next*x);
+                    if(view.space.level){
+                        view.pitch+=(-.22-view.pitch)*(1-Math.exp(-dt*5));
+                        if(Math.abs(view.pitch+.22)<.001)delete view.space.level;
+                    }
+                    if(freeLook===null)pilot.yaw=yaw;
+                    pilot.trim=0;
+                    return;
+                }
+            }
             const yaw=freeLook!==null&&pilot?pilot.yaw:freeLook??view.yaw;
             const c=Math.cos(yaw),s=Math.sin(yaw);
             const aim=view.space&&(steering||freeLook===null||pilot);
@@ -345,11 +438,15 @@ export function sceneNavigation(button,environment,changed,action){
                 const vertical=dy+(aim?dz*Math.sin(pitch):0);
                 // Fly in the inertial frame. The old early return skipped
                 // the actor's entire heading update after leaving Earth.
-                if(pilot&&(dx||dz||dy)&&freeLook===null){
-                    if(dx||dz)pilot.yaw=yaw+Math.atan2(dx,reach);
-                    pilot.trim=Math.atan2(vertical,Math.hypot(dx,reach));
+                if(pilot&&(dx||dz)&&freeLook===null){
+                    pilot.yaw=yaw+Math.atan2(dx,reach);
+                    pilot.trim=Math.atan2(aim?dz*Math.sin(pitch):0,Math.hypot(dx,reach));
                 }
-                if(fly(view.space,right.map((v,i)=>east*v+vertical*up[i]+south*back[i]))){
+                // Lift uses the local up axis. It does not pitch the rider or
+                // add thrust to a diagonal. Only Shift changes cruise speed.
+                const size=Math.hypot(east,vertical,south);
+                const norm=size?Math.hypot(dx,dz,dy)/size:0;
+                if(fly(view.space,right.map((v,i)=>norm*(east*v+vertical*up[i]+south*back[i])))){
                     const d=view.space.delta,r=Math.hypot(...d),n=d.map(x=>x/r);
                     const x=n[0]*radius,z=n[2]*radius;
                     // Keep the sight line when reattaching to the ground
@@ -364,7 +461,12 @@ export function sceneNavigation(button,environment,changed,action){
                     if(pilot){pilot.yaw=view.yaw;pilot.trim=0;pilot.bank=0;}
                     prevX=view.x=x;prevZ=view.z=z;
                     view.y=scene.ground[17]+r-radius;eye=r-radius;
+                    if(view.space.days!==undefined)view.orbitDays=view.space.days;
                     delete view.space;
+                }else if(pilot&&(dx||dz||dy)&&dz>=0&&dy<=0){
+                    const o=current(view.space);
+                    if(o.type>=1&&o.type<=5&&Math.hypot(...view.space.delta)<=surfaceRadius(o,view.space.delta,view.space)*1.003)
+                        enterSurface(o,yaw,pitch);
                 }
                 return;
             }
@@ -428,7 +530,11 @@ export function sceneNavigation(button,environment,changed,action){
                 const r=radius+view.y-scene.ground[17];
                 if(view.actor)Object.assign(view.actor,{flight:true,jumps:0,hold:null,tap:null,
                     trim:view.actor.ride?view.actor.trim:view.pitch,bank:0});
-                view.space={anchor:0,delta:view.frame[1].map(x=>r*x),band:0};
+                view.space={anchor:0,delta:view.frame[1].map(x=>r*x),band:0,days:view.orbitDays};
+                // A right drag may have started on the ground. Keep a
+                // straight outbound climb free until the next turn or W.
+                if(steering)view.space.steering=true;
+                acquireAfter=Infinity;
             }
             if(local&&!view.actor?.jumps&&!view.actor?.flight)step();
             else if(scene.island){prevX=view.x;prevZ=view.z;}
@@ -442,21 +548,93 @@ export function sceneNavigation(button,environment,changed,action){
     function tick(now){
         raf=0;
         const a=view?.actor;
-        if(!scene||(!keys.size&&!a?.jumps&&!a?.speed&&!a?.velocity&&!a?.vy&&!a?.bank&&!a?.climb&&!a?.trim))return;
-        // A delayed frame is not an instruction to catch up a whole
-        // sprint. Drop the backlog, including after a shader compilation.
-        const dt=clamp((now-last)/1000,0,view.space ? .05 : .08);last=now;
+        const s=view?.space;
+        if(!scene||(!keys.size&&!s?.steering&&!s?.level&&!a?.jumps&&!a?.speed&&!a?.velocity&&!a?.vy&&!a?.bank&&!a?.climb&&!a?.trim))return;
+        // Count time held separately from the capped simulation step.
+        // Never catch up a whole sprint after a shader compilation.
+        const elapsed=clamp((now-last)/1000,0,.1);last=now;
+        const dt=Math.min(elapsed,s ? .05 : .08);
         const down=(...labels)=>Number(labels.some(k=>keys.has(k)));
         const dx=down('d','arrowright')-down('a','arrowleft'),dz=down('w','arrowup')-down('s','arrowdown');
-        if(a?.ride&&!view.space){
+        if(a?.ride){
             drive(a,dx,dz,dt,down('space')-down('control'));
             update();
             if(keys.size||a.velocity||a.vy||a.bank||a.climb||a.trim)raf=requestAnimationFrame(tick);
             return;
         }
-        const boost=view.space?flightScale(view.space)*(keys.has('shift')?4:1):scene.island?pace(eye,keys.has('shift')):1;
-        const speed=dt*boost*2.35*(a?.boots&&!a.flight?1.25:1)/Math.max(1,Math.hypot(dx,dz));
-        let vertical=(down('space')-down('control'))*dt*3.4*boost;
+        const lift=down('space')-down('control');
+        const fine=keys.has('alt')&&!!(s||a?.flight);
+        // A right drag can line up a point at rest. Sample once per frame,
+        // then reuse that very point when the pilot presses W.
+        if(s?.steering&&!s.skimming&&!dx&&!dz&&!lift&&!s.course&&!s.preview&&now>=acquireAfter){
+            s.preview=guide(view);
+            acquireAfter=now+90;
+            if(!a)update();
+        }
+        const forward=s&&!s.skimming&&!s.band&&freeLook===null&&dz===1&&!dx&&!lift;
+        if(forward&&s.preview){
+            s.guide=s.preview;
+            delete s.preview;
+        }
+        // The mouse changes heading. Forward flight owns the approach, so
+        // releasing the button cannot strand us at an unresolved group.
+        if(s)s.tracking=!!(forward&&a?.flight&&!s.course&&acquireAfter!==Infinity&&
+            (s.guide||distantFlight(s)));
+        if(forward){
+            if(s.steering||s.tracking){
+                // Resample an empty sight even without new mouse events.
+                if(!s.guide&&!s.course&&now>=acquireAfter){
+                    s.guide=guide(view);
+                    acquireAfter=now+90;
+                }
+                const parent=s.guide??s.course;
+                const child=!fine&&parent&&resolveApproach(s,parent);
+                if(child){
+                    delete s.course;
+                    s.guide=child;
+                }
+                // Follow a member immediately at a change of scale. Ease the
+                // camera onto an off-centre light once the mouse is still.
+                if(!fine&&(child||s.guide&&now-lastLook>120)){
+                    const ray=relative(s.guide,s);
+                    const [x,y,z]=view.frame.map(axis=>axis[0]*ray[0]+axis[1]*ray[1]+axis[2]*ray[2]);
+                    const turn=Math.atan2(x,-z)-view.yaw;
+                    const mix=child?1:1-Math.exp(-dt*9);
+                    view.yaw+=mix*Math.atan2(Math.sin(turn),Math.cos(turn));
+                    view.pitch+=mix*(Math.atan2(y,Math.hypot(x,z))-view.pitch);
+                }
+            }else if(acquireAfter&&now>=acquireAfter){
+                s.guide=guide(view);
+                acquireAfter=0;
+            }
+        }
+        // Shift increases the selected throttle only while moving. Alt
+        // overrides it without charging or draining it. Approach limits
+        // still follow the remaining range, including changes of origin.
+        const moving=dx||dz||lift;
+        if(!moving)thrustTime=0;
+        else if(!fine&&keys.has('shift'))thrustTime+=s?elapsed:dt;
+        else if(!s&&!a?.flight)thrustTime=0;
+        if(s){
+            thrustTime=Math.min(thrustTime,boostSeconds);
+            s.boostProgress=thrustTime/boostSeconds;
+            s.fine=fine;
+        }
+        const thrust=!fine&&thrustTime>0;
+        const lock=view.space&&dz===1&&!dx&&!lift&&(view.space.guide??view.space.course);
+        // Follow the selected range across changes of origin. A foreground
+        // neighbour must not throttle a distant flight to its local speed.
+        const remaining=lock?Math.hypot(...relative(lock,view.space)):0;
+        const cruise=s&&thrust?flightScale(s,lock):1;
+        const boost=s?(thrust?spaceSpeed(cruise,thrustTime)/normalSpeed:1):
+            scene.island?pace(a?.flight&&!thrust?0:eye,a?.flight?thrust:keys.has('shift'))*(a?.flight&&thrust?1+thrustTime:1):1;
+        const flight=view.space||a?.flight;
+        // Bound free flight on every axis before splitting off lift. A slow
+        // frame must not carry a vertical descent past the entire planet.
+        const stride=dt*boost*normalSpeed*(a?.boots&&!a.flight?1.25:1);
+        const speed=(s&&!lock&&!s.skimming?Math.min(stride,cruise*normalSpeed):stride)/
+            Math.max(1,Math.hypot(dx,dz,flight?lift:0));
+        let vertical=lift*(flight?speed:dt*3.4*boost);
         if(a){
             a.speed=(dx||dz)&&!a.flight&&!a.jumps?1:0;
             if(a.hold!==null&&keys.has('space')&&now-a.hold>=950){
@@ -472,13 +650,33 @@ export function sceneNavigation(button,environment,changed,action){
             }
         }
         if(dx||dz||vertical||a){
-            move(dx*speed,dz*speed*(steering&&!view.space&&(!a||a.flight)?Math.cos(view.pitch):1),vertical);
+            // Leave time to see the stellar disc grow at high boost.
+            // A free approach also gets a fresh bearing before crossing
+            // the nearest light, even after a long uninterrupted burn.
+            const close=lock&&remaining<180*lock.radius;
+            const searching=s?.tracking||s?.steering&&acquireAfter!==Infinity;
+            const step=lock?Math.min(speed,(close?Math.min(.27,dt*3):.27)*remaining):
+                searching&&forward?Math.min(speed,cruise*.5):speed;
+            move(dx*step,dz*step*(steering&&!view.space&&(!a||a.flight)?Math.cos(view.pitch):1),vertical,dt);
             update();
         }
-        if(keys.size||a?.jumps)raf=requestAnimationFrame(tick);
+        if(keys.size||a?.jumps||view.space?.level)raf=requestAnimationFrame(tick);
     }
     function board(kind){
-        if(!scene.island||view.space||view.diving)return false;
+        if(!scene.island||view.diving)return false;
+        if(view.space){
+            const o=current(view.space);
+            if(kind!=='racer'||view.space.band||o.type>5)return false;
+            if(!view.actor)toggleWalker();
+            const a=view.actor;
+            stop();
+            if(a.ride){a.ride=null;a.flight=true;}
+            else{
+                enterSurface(o,view.yaw,view.pitch,true);
+                a.ride='racer';a.flight=false;
+            }
+            update();return true;
+        }
         if(!view.actor)toggleWalker();
         const a=view.actor;
         if(a.ride){
@@ -516,21 +714,44 @@ export function sceneNavigation(button,environment,changed,action){
         // W is a throttle. Shift adds thrust. Coasting, braking and reverse
         // have different response times, including on slow frames.
         a.boost=boost&&throttle>0;
-        const target=throttle>0?(boat?(boost?9:4.7):(boost?148:59)):throttle*(boat?2.4:16);
+        const target=throttle>0?(boat?(boost?9:4.7):59):throttle*(boat?2.4:16);
         const braking=throttle&&a.velocity*throttle<0;
-        const acceleration=boat?(braking?7:boost?4.8:2.9):braking?76:!throttle?24:boost?43:19;
-        const delta=acceleration*dt;
-        a.velocity+=clamp(target-a.velocity,-delta,delta);
+        let displacement;
+        if(!boat&&a.boost&&!braking){
+            displacement=accelerateRacer(a,dt);
+        }else{
+            const acceleration=boat?(braking?7:boost?4.8:2.9):braking?76:!throttle?24:accelerationMps2;
+            const delta=acceleration*dt+(!boat&&a.velocity>59?
+                (a.velocity-59)*(1-Math.exp(-(braking?10:4)*dt)):0);
+            a.velocity+=clamp(target-a.velocity,-delta,delta);
+            displacement=a.velocity*dt;
+        }
         const speed=Math.abs(a.velocity);
-        const spin=turn*dt*(boat?1.06:1.88/(1+.012*speed));
+        const spin=turn*dt*(boat?1.06:Math.max(.5,1.88/(1+.012*speed)));
         const yaw=a.yaw+spin;
-        const trim=boat?0:clamp((steering?view.pitch:0)+vertical*.69,-.88,.88);
+        if(view.space){
+            // Transport the local frame on the sphere analytically, including
+            // multiple complete turns per frame. Only lift changes height.
+            const s=view.space,o=current(s),r=Math.hypot(...s.delta);
+            const clearance=r-surfaceRadius(o,s.delta,s);
+            a.climb=vertical*(boost?1e5:1e4);
+            const path=displacement;
+            view.frame=travel(view.frame,path*Math.sin(yaw),-path*Math.cos(yaw),0,r);
+            const surface=surfaceRadius(o,view.frame[1],s);
+            const next=surface+Math.max(1,clearance+dt*a.climb);
+            s.delta=view.frame[1].map(x=>next*x);
+            a.yaw=yaw;view.yaw+=spin;
+            a.bank+=(turn*clamp(speed/24,0,1)-a.bank)*(1-Math.exp(-5*dt));
+            if(!turn&&Math.abs(a.bank)<.01)a.bank=0;
+            return;
+        }
+        const trim=boat?0:clamp(steering?view.pitch:0,-.88,.88);
         a.trim+=(trim-a.trim)*(1-Math.exp(-4.3*dt));
         const climb=boat?0:speed*Math.sin(a.trim)+vertical*(boost?43:12);
         a.climb+=(climb-a.climb)*(1-Math.exp(-5.4*dt));
         if(!trim&&Math.abs(a.trim)<.001)a.trim=0;
         if(!vertical&&!a.trim&&Math.abs(a.climb)<.04)a.climb=0;
-        const path=dt*a.velocity*Math.cos(a.trim);
+        const path=displacement*Math.cos(a.trim);
         if(boat){
             const b=view.boat;
             const next=travel(b.frame,path*Math.sin(yaw),-path*Math.cos(yaw),0);
@@ -540,14 +761,17 @@ export function sceneNavigation(button,environment,changed,action){
             view.x=view.frame[1][0]*radius;view.z=view.frame[1][2]*radius;
             eye=eyeM+sloop.deck;view.y=scene.ground[17]+eye;
         }else{
-            const parts=Math.max(1,Math.ceil(Math.abs(path)/.72));
+            // Sub-metre contact checks near the ground. Above the terrain
+            // one exact great-circle step replaces millions of samples.
+            const high=view.y-scene.ground[17]>12000;
+            const parts=high?1:clamp(Math.ceil(Math.abs(path)/.72),1,96);
             for(let i=0;i<parts;i++){
                 const next=travel(view.frame,path*Math.sin(yaw)/parts,-path*Math.cos(yaw)/parts,view.y-scene.ground[17]);
                 const floor=support(scene,next);
                 // Brake at a wall. Carry momentum over the lip of a drop.
                 if(floor>view.y-1.11&&path){a.velocity=0;break;}
                 const x=next[1][0]*radius,z=next[1][2]*radius;
-                if(nearLagoon(next[1])){
+                if(!high&&nearLagoon(next[1])){
                     slideCoast(scene.ground,view,x,z);
                     if(Math.hypot(view.x-x,view.z-z)>.002){a.velocity=0;view.frame=planetFrame(view.x,view.z);break;}
                 }
@@ -568,8 +792,8 @@ export function sceneNavigation(button,environment,changed,action){
             }
         }
         if(!boat&&radius+view.y-scene.ground[17]>=transfer){
-            view.space={anchor:0,delta:view.frame[1].map(x=>(radius+view.y-scene.ground[17])*x),band:0};
-            Object.assign(a,{flight:true,velocity:0,climb:0,bank:0,trim:0,boost:false});
+            view.space={anchor:0,delta:view.frame[1].map(x=>(radius+view.y-scene.ground[17])*x),band:0,days:view.orbitDays};
+            Object.assign(a,{flight:false,climb:0,bank:0,trim:0});
         }
         a.bank+=((boat?0:turn*clamp(speed/24,0,1))-a.bank)*(1-Math.exp(-5*dt));
         a.yaw=yaw;view.yaw+=spin;
@@ -578,7 +802,7 @@ export function sceneNavigation(button,environment,changed,action){
     function toggleWalker(){
         if(view.diving)return;
         if(view.space){
-            if(view.actor)delete view.actor;
+            if(view.actor){leaveSurface();delete view.actor;}
             else view.actor={...gear,yaw:view.yaw,trim:view.pitch,distance:3.85,stride:0,speed:0,jumps:0,flight:true,hold:null};
             update();return;
         }
@@ -619,14 +843,30 @@ export function sceneNavigation(button,environment,changed,action){
             return;
         }
         if(kind==='reset'){stop();reset();changed();return;}
+        if(kind==='pick'){
+            const target=pickLight(view,x,y);
+            if(target)api.aim(target,true);
+            return;
+        }
         if(kind==='steer'){
             steering=x>0&&!!scene.ground;
             freeLook=x<0?view.yaw:null;
+            if(view.space&&!view.space.band){
+                if(steering){
+                    view.space.steering=true;
+                    if(!raf){last=performance.now();raf=requestAnimationFrame(tick);}
+                }else{
+                    delete view.space.steering;
+                    if(freeLook!==null)delete view.space.preview;
+                }
+                acquireAfter=0;
+                update();
+            }
             return;
         }
         if(kind==='key'){
             key=key.toLowerCase();
-            if(key==='e'&&x&&view.space&&!view.space.band&&bodies[view.space.anchor].name==='nara'&&
+            if(key==='e'&&x&&view.space&&!view.space.band&&current(view.space).name==='nara'&&
                 Math.hypot(...view.space.delta)<radius*8){
                 api.visit('lyshamn');action?.('arrive');return;
             }
@@ -651,27 +891,65 @@ export function sceneNavigation(button,environment,changed,action){
                 return;
             }
             if(key==='r'&&x){input('reset');return;}
-            if(key==='f'&&view.space&&x){
-                stop();view.frame=faceSun(view.space);view.pitch=view.yaw=0;
+            if(key==='f'&&view.space&&x&&!view.actor?.ride){
+                stop();leaveSurface();delete view.space.course;view.frame=faceSun(view.space);view.pitch=view.yaw=0;
                 if(view.actor){view.actor.yaw=0;view.actor.trim=0;}
                 update();return;
             }
-            if(!/^(w|a|s|d|space|control|shift|arrow(left|right|up|down))$/.test(key))return;
-            if(key==='shift'&&!scene.island)return;
+            if(!/^(w|a|s|d|space|control|shift|alt|arrow(left|right|up|down))$/.test(key))return;
+            if((key==='shift'||key==='alt')&&!scene.island)return;
             if(!scene.ground&&(key==='space'||key==='control'))return;
             if(view.actor&&!view.space&&!view.actor.ride&&key==='space'){
                 if(x&&!keys.has(key))jump(view.actor,performance.now());
                 if(!x)view.actor.hold=null;
             }
+            if(x&&view.space&&!['w','arrowup','shift','alt'].includes(key)){
+                delete view.space.course;delete view.space.guide;delete view.space.tracking;delete view.space.preview;
+                acquireAfter=0;
+            }
+            if(view.space&&!view.space.skimming&&(key==='arrowup'||key==='w')){
+                if(!x){delete view.space.guide;delete view.space.tracking;acquireAfter=0;}
+                else if(!keys.has(key)&&freeLook===null)acquireAfter=performance.now();
+            }
             if(x)keys.add(key);else keys.delete(key);
+            if(!x&&![...keys].some(k=>k!=='shift'&&k!=='alt')){
+                thrustTime=0;
+                if(view.space)view.space.boostProgress=0;
+            }
+            if(key==='alt'&&view.space&&!view.actor?.ride){
+                view.space.fine=!!x;
+                if(x&&acquireAfter===Infinity)acquireAfter=0;
+                update();
+            }
             if(!raf&&keys.size){last=performance.now();raf=requestAnimationFrame(tick);}
             return;
         }
         const rates=environment()?.rates??{yaw:.225,pitch:.15,limit:75};
         if(kind==='look'){
             const orbit=scene.fire||!scene.ground,limit=(scene.island?89.99:rates.limit)*radians;
-            view.yaw+=(orbit?-1:1)*x*rates.yaw*radians;
-            view.pitch=clamp(view.pitch-y*rates.pitch*radians,orbit?-.35:-limit,orbit?1.14:limit);
+            const gain=keys.has('alt')&&!view.actor?.ride&&(view.space||view.actor?.flight) ? .25 : 1;
+            view.yaw+=(orbit?-1:1)*x*rates.yaw*radians*gain;
+            view.pitch=clamp(view.pitch-y*rates.pitch*radians*gain,orbit?-.35:-limit,orbit?1.14:limit);
+            if(view.space&&(x||y)){
+                const s=view.space;
+                delete s.preview;
+                lastLook=performance.now();
+                if(y)delete s.level;
+                if(s.steering){
+                    if(!keys.has('w')&&!keys.has('arrowup')){
+                        acquireAfter=0;
+                        if(!raf){last=lastLook;raf=requestAnimationFrame(tick);}
+                    }else if(acquireAfter===Infinity)acquireAfter=0;
+                    if(s.course){s.guide=s.course;delete s.course;}
+                    if(s.guide&&(!onBearing(view,s.guide)||(keys.has('alt')||!thrustTime)&&distantFlight(s))){
+                        delete s.guide;
+                        acquireAfter=0;
+                    }
+                }else{
+                    delete s.guide;delete s.course;
+                    acquireAfter=s.skimming?0:performance.now()+150;
+                }
+            }
             if(view.space&&view.actor&&steering){
                 view.actor.yaw=view.yaw;view.actor.trim=view.pitch;
             }
@@ -699,6 +977,11 @@ export function sceneNavigation(button,environment,changed,action){
     button.addEventListener('contextmenu',e=>{if(scene)e.preventDefault();});
     button.addEventListener('click',e=>{
         if(suppressClick&&e.detail){e.preventDefault();e.stopImmediatePropagation();}
+        else if(e.detail&&view?.space&&!view.space.band){
+            const r=button.getBoundingClientRect(),width=Math.min(r.width,r.height*16/9);
+            input('pick',2*(e.clientX-r.left-r.width/2)/width,-2*(e.clientY-r.top-r.height/2)/(width*9/16));
+            e.preventDefault();e.stopImmediatePropagation();
+        }
         suppressClick=false;
     },true);
     button.addEventListener('wheel',e=>{
@@ -707,19 +990,38 @@ export function sceneNavigation(button,environment,changed,action){
     },{passive:false});
     for(const name of ['keydown','keyup'])button.addEventListener(name,e=>{
         const key=e.key===' '?'space':e.key.toLowerCase();
-        if(!scene||!/^(w|a|s|d|space|control|shift|r|f|e|b|n|v|g|p|arrow(left|right|up|down))$/.test(key))return;
+        if(!scene||!/^(w|a|s|d|space|control|shift|alt|r|f|e|b|n|v|g|p|arrow(left|right|up|down))$/.test(key))return;
         if(/^[ebnvgp]$/.test(key)&&(!scene.island||e.ctrlKey))return;
         if(key==='f'&&(!view.space||e.ctrlKey))return;
-        if(key==='shift'&&!scene.island)return;
-        if(name==='keydown'&&(e.altKey||e.metaKey||key==='r'&&e.ctrlKey))return;
+        if((key==='shift'||key==='alt')&&!scene.island)return;
+        const altFlight=scene.island&&!view.actor?.ride&&(view.space||view.actor?.flight)&&
+            /^(alt|w|a|s|d|space|control|shift|arrow(left|right|up|down))$/.test(key);
+        if(name==='keydown'&&(e.altKey&&!altFlight||e.metaKey||key==='r'&&e.ctrlKey))return;
         if(!scene.ground&&(key==='space'||key==='control'||e.ctrlKey))return;
         e.preventDefault();e.stopPropagation();
         if(!e.repeat)input('key',Number(name==='keydown'),0,key);
     });
     button.addEventListener('blur',stop);window.addEventListener('blur',stop);
-    const api={get view(){return view;},input,stop,visit(name){
+    const api={get view(){return view;},input,stop,aim(name,keepThrust=false){
+        if(!view?.space)return false;
+        if(view.actor?.ride)board('racer');
+        delete view.space.preview;
+        const frame=aim(view.space,name);
+        if(!frame)return false;
+        if(keepThrust){
+            delete view.space.guide;
+            acquireAfter=0;
+        }else stop();
+        leaveSurface();view.frame=frame;view.pitch=view.yaw=0;
+        if(view.actor)view.actor.trim=view.actor.yaw=0;
+        update();return true;
+    },visit(name){
         const target=scene?.island&&destination(name);
         if(!target)return false;
+        if(target.space&&view?.space?.splats)target.space.splats=true;
+        if(target.space&&!target.space.deep?.address&&view?.space?.model===false)target.space.model=false;
+        const days=view?.space?.days??view?.orbitDays;
+        if(target.space&&days!==undefined)target.space.days=days;
         stop();reset();
         const {frame,pitch,lift}=target,up=frame[1];
         eye=lift;

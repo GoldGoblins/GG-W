@@ -1,5 +1,6 @@
 import {MAX_BYTES,combine} from './RelationCloudContext.js';
-import {atlas,bands,location as spaceDistance} from './RelationCloudCosmos.js';
+import {loadSurvey,survey} from './RelationCloudSurvey.js';
+import {atlas,bands,catalogue,neighbours,location as spaceDistance,physicsLabel,timeLabel,setOrbitTick,moonList} from './RelationCloudCosmos.js';
 import {nearby,shiftTick} from './RelationCloudEncounters.js';
 import {harbours} from './RelationCloudFleet.js';
 import {propose} from './RelationCloudGuilds.js';
@@ -50,6 +51,7 @@ function lane(progress,partial){
 export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,previewAquarius,hud,caption,fireState,hasPreview,environment=()=>null,clearPreview,coastPolicy,retainCoast,motionPolicy,retainMotion}){
     const el=name=>document.getElementById('geom-context-'+name);
     if(!el('train'))return null;
+    loadSurvey();
     const navigation=sceneNavigation(el('image'),environment,refreshCamera,act);
     el('image').addEventListener('click',()=>{
         const canvas=el('image').querySelector('canvas');
@@ -99,6 +101,40 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         return player.frozen&&player.cursor!=null?player.cursor:
             Math.max(0,Math.round((seconds+(now-player.epoch-(player.delay??0))*.001)*60));
     }
+    // Playback is tied to the existing pauseable scene clock and stops
+    // on a change of destination. Each rendered frame carries its own epoch.
+    let orbitFrame=0;
+    function orbitTime(space,arg){
+        const help='@tid spela · @tid bakåt · @tid stopp · @tid +30 · @tid -30 · @tid 0';
+        if(!arg)return timeLabel(space)+' · '+help;
+        const sign=arg==='spela'?1:arg==='bakåt'?-1:0;
+        if(!sign&&arg!=='stopp'&&!/^[+-]?\d+$/.test(arg))return help;
+        const start=Math.round((space.days??0)*60);
+        const limit='JPL-modellen täcker åren 1800–2050. Välj ett kortare steg.';
+        const offset=sign||arg==='stopp'?start:arg==='0'?0:start+Number(arg)*60;
+        if(!setOrbitTick(space,offset))return limit;
+        cancelAnimationFrame(orbitFrame);orbitFrame=0;
+        if(sign&&player?.running&&player.hd){
+            freezeIsland(false);
+            const epoch=sceneTick(),owner=player;
+            let previous=start;
+            function advance(){
+                orbitFrame=0;
+                if(player!==owner||!owner.running||navigation.view?.space!==space||owner.frozen)return;
+                const tick=start+sign*(sceneTick()-epoch);
+                if(!setOrbitTick(space,tick)){put('status',limit);return;}
+                if(previous!==tick){
+                    refreshCamera();
+                    if(Math.floor(previous/60)!==Math.floor(tick/60))put('status',timeLabel(space)+' · @tid stopp');
+                    previous=tick;
+                }
+                orbitFrame=requestAnimationFrame(advance);
+            }
+            orbitFrame=requestAnimationFrame(advance);
+        }
+        refreshCamera();
+        return timeLabel(space)+(orbitFrame?' · '+sign+' dygn/s · @tid stopp':' · B/N ±1 dygn');
+    }
     const story=chronicle(),adventure=instruments(hud,()=>navigation.view,()=>scene,story);
     let offerSerial=0;
     async function advise(){
@@ -122,6 +158,10 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         if(!scene?.island||!player?.hd||!player.running||busy)return;
         if(key==='b'||key==='n'){
             if(!player.frozen)freezeIsland(true);
+            const space=navigation.view?.space;
+            if(space&&space.days!==undefined){
+                put('status',orbitTime(space,key==='b'?'-1':'+1'));return;
+            }
             const tick=sceneTick();
             player.cursor=shiftTick(tick,key==='b'?-Math.min(60,tick):60);
             player.delay=player.freezeTime-player.epoch+(seconds-player.cursor/60)*1000;
@@ -230,7 +270,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         navigation.set(scene);adventure.paint(true);
         el('motion').hidden=el('nav').hidden=!scene;
         el('back').hidden=el('forward').hidden=!scene?.fire;
-        if(scene)put('nav',scene.ground?'WASD · Högerdra för att styra · Space upp · Ctrl ned'+(scene.island?' · P racer · @båt och E ombord/av · G tredje person · Space hoppa ×2, håll andra för flyg, dubbeltryck för att landa · Shift sprint · Ctrl dyk · E möt vid @torget eller @varg · V byt vargens väg · B −1 s · N +1 s · F sikta mot solen i rymden · @1561 · @städer · @biomer · @rymd':'')+' · R återställer':
+        if(scene)put('nav',scene.ground?'WASD · Högerdra för att styra · Space upp · Ctrl ned'+(scene.island?' · P racer · @båt och E ombord/av · G tredje person · Space hoppa ×2, håll andra för flyg, dubbeltryck för att landa · Shift sprint · Ctrl dyk · E möt vid @torget eller @varg · V byt vargens väg · B −1 s · N +1 s · Klicka på ljus · W flyg · Shift ökar farten · Alt finstyr · F sikta mot solen · @1561 · @städer · @biomer · @rymd':'')+' · R återställer':
             'Dra eller A/D för att rotera · hjul eller W/S för avstånd · R återställer vyn');
     }
     function presentImage({width,height,pixels}={width:320,height:180}){
@@ -623,6 +663,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         turns.length=Math.min(6,turns.length);
         put('turns',turns.join('\n\n'));el('log').hidden=false;
     }
+    let lastPickByAngle=true;
     async function resolve(move=0,query=move?'@eld':el('prompt').value.trim()){
         if((booting||resolving)&&!move&&query){
             queued=query;put('status','Nästa kommando · '+query);return;
@@ -630,6 +671,17 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         if(!aquarius||!query||busy)return;
         const name=!move&&query.startsWith('@')?query.slice(1).toLowerCase():'';
         const space=navigation.view?.space;
+        const moons=/^månar(?:\s+(.+))?$/.exec(name);
+        if(moons){
+            const msg=moonList(moons[1]);
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
+        const time=/^tid(?:\s+(.+))?$/.exec(name);
+        if(time||name==='fysik'){
+            const msg=!space?'Öppna ett rymdmål, till exempel @jorden.':
+                time?orbitTime(space,time[1]):physicsLabel(space);
+            put('output',msg);put('status',msg);remember(query,msg);caption?.(msg);return;
+        }
         if(space&&(name==='synligt'||bands.includes(name))){
             space.band=bands.indexOf(name)+1;
             refreshCamera();
@@ -638,7 +690,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         }
         if(scene?.island&&name==='racer'){
             navigation.input('key',1,0,'p');
-            put('status',navigation.view.actor?.ride==='racer'?'Racer · W gas · S broms/back · A/D styr · Shift turbo · P kliv av':'På marken kan P växla till racer.');return;
+            put('status',navigation.view.actor?.ride==='racer'?'Racer · W gas · S broms/back · A/D styr · Håll Shift för att accelerera · P kliv av':'På marken kan P växla till racer.');return;
         }
         if(scene?.island&&name==='spelare'){
             navigation.input('key',1,0,'g');
@@ -671,6 +723,52 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         if(name==='biomer'){
             put('output',atlasText);put('status',atlasText);
             remember(query,atlasText);return;
+        }
+        const search=name==='kalender'?['','kalender']:/^sök(?:\s+(.*))?$/.exec(name);
+        const point=/^sikta(?:\s+(.*))?$/.exec(name);
+        const inspect=name==='nära'||name==='identifiera';
+        if(name==='modell'&&space){
+            space.model=space.model===false;
+            const msg=space.model?'Modellagret med 10²⁴ stjärnor visas · @modellstjärna 1':'Lagret med 10²⁴ modellstjärnor är dolt.';
+            refreshCamera();put('status',msg);remember(query,msg);return;
+        }
+        if(name==='splat'&&space){
+            space.splats=!space.splats;
+            const msg=space.splats?'Gaussiska ljuspunkter · @splat återställer gasen':'Gas, stoft och ljuspunkter';
+            refreshCamera();put('status',msg);remember(query,msg);return;
+        }
+        const direct=/^dit(?:\s+([1-6]))?$/.exec(name);
+        if(name==='filter'&&space){
+            space.spectrum=((space.spectrum??0)+1)%4;
+            const msg='Orion A · '+(space.spectrum%2?'Webb IR':'Webb + Chandra/XMM')+' · Pelarna · '+['Hubble','Webb NIRCam','Webb MIRI','Hubble närbild'][space.spectrum]+
+                ' · Klipporna · '+['Webb + Chandra','Webb','Chandra','Webb'][space.spectrum]+
+                ' · Kattögat · '+(space.spectrum%2?'Chandra':'Hubble')+' · Även Södra ringen, Katthuvudet, Lejonet, Centaurus A och M77 har alternativ';
+            refreshCamera();put('output',msg);put('status',msg);remember(query,msg);return;
+        }
+        if(name==='kosmos'||inspect||direct||search||point||name&&!survey&&!visit(name)){
+            if(!survey){
+                resolving=true;
+                try{await loadSurvey();}finally{resolving=false;}
+            }
+            if(direct){
+                const target=space&&survey&&neighbours(navigation.view,lastPickByAngle,Number(direct[1]||1));
+                const msg=!space?'Öppna @rymd först.':target&&navigation.aim(target)?
+                    'Mot '+target.name+' · håll Shift + ↑':'Ingen träff på den raden. Prova @identifiera.';
+                put('status',msg);remember(query,msg);caption?.(msg);return;
+            }
+            if(inspect){
+                lastPickByAngle=name==='identifiera';
+                const msg=neighbours(navigation.view,lastPickByAngle);
+                put('output',msg);put('status',msg);remember(query,msg);return;
+            }
+            if(point||search||name==='kosmos'){
+                const msg=point&&point[1]?(!navigation.view?.space?'Öppna @rymd och välj ett resmål först.':
+                    navigation.aim(point[1])?spaceDistance(navigation.view.space)+' · Shift + ↑':catalogue(point[1])):
+                    catalogue(search?.[1]);
+                put('output',msg);put('status',msg);remember(query,msg);
+                if(point)caption?.(msg);
+                return;
+            }
         }
         const landmark=name&&visit(name);
         if(landmark){
@@ -725,7 +823,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             if(result.wasmBytes)showHeap(result.wasmBytes);
             if(visual){
                 if(!move)setScene(result.camera,query);
-                if(landmark){navigation.visit(name);caption?.(introduction(name));}
+                if(landmark){navigation.visit(name);caption?.(introduction(name)||(landmark.space?spaceDistance(landmark.space):''));}
                 presentImage(result.image);
                 auto=!move&&!!scene&&(live||scene.island);
             }

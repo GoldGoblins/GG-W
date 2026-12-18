@@ -4,6 +4,200 @@
 
 Det här är arbetsunderlaget för spelet i [den befintliga motorn](qml/components/engine/RelationCloud.js). Filen läses av människor och utvecklingsverktyg. Själva spelreglerna körs i koden. [Spelbilder från 174](docs/LOGIKLABB-174.md) visar invånare, djur och växtlighet. [Merlin i spelmotorn och Cycles](docs/LOGIKLABB-173.md) visar vad 173 ändrar. [Provet för 172](docs/LOGIKLABB-172.md) visar nattvyn och rymdstyrningen. [Underlaget för 171](docs/LOGIKLABB-171.md) tar upp närbilder och väntetider mellan passen.
 
+## Sparad gas och finstyrning · 183
+
+Högerdra för att sikta. Håll **W** och tryck **Shift** för att öka gasen. I rymden tar det 3,5 sekunder från noll till full gas. Släpp **Shift** med **W** kvar så behålls gasnivån som visas under kompassen. Nästa tryck fortsätter därifrån. Avståndet till målet begränsar fortfarande farten under inflygningen.
+
+Håll **Alt** på kvasten för att flyga i grundfart och sikta med en fjärdedel av musens vanliga utslag. Även med **Shift** nedtryckt ligger gasen kvar medan du finstyr. Släpp **Alt** för att återgå till sparad gas. Släpp alla rörelseknappar för att stanna och nollställa gasen. **S** backar från stjärnytan. Racern har kvar sin egen fartkurva.
+
+### Kontroll i Desktop 183
+
+De 13 berörda rörelse- och rymdproven klarades efter riktade omprov. Under arbetet gick den första inflygningen för långsamt och ett snabbare försök gav för stora steg vid lodrät återfärd. Fri flygning begränsar nu steget på alla axlar. Vid byte av koordinatursprung mäter provet ändrat avstånd till samma mål. Med 50 ms steg gav Alt 0,1175 m per steg även ute i nätet. Från stranden gick det att släppa Shift, nå konernas ytterkant och vända tillbaka till en stjärnyta med W kvar.
+
+Speldokumentet klarade inflygning och backning i M87, kosmiska nätet och Andromeda med simulerad tangentstyrning. Helt avstängd grafik kunde inte skapa en WebGL-kontext. Omprovet använde SwiftShader. Tre varv mellan sju platser i scenprovet behöll samma 8 853 432 byte för position och ljus i stjärnfältens punktbuffertar. Den lokala läsaren avkodar atlasens 30 MiB bilddata i den befintliga bufferten. Proven mäter varken hela datorns minne eller grafikkortets stabilitet.
+
+Kör från projektroten i en ny PowerShell-process.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v -k test_planet_steered -k test_planet_outer_survey -k test_planet_gaussian -k test_planet_deep_galaxy -k test_planet_distance_atlas -k test_planet_continuous_space -k test_planet_flight_controls -k test_planet_stellar -k test_planet_cosmos_ranges -k test_planet_light_gravity -k test_planet_walk_ride -k test_planet_light_pass -k test_island_relief_walk tests.test_game_engine_cloud_causal_language
+$env:QTWEBENGINE_CHROMIUM_FLAGS='--use-gl=angle --use-angle=swiftshader'
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_approach_in_game_document
+```
+
+## Tidigare styrning i galaxer · 182
+
+Stå still på kvasten och håll höger musknapp medan du siktar. En turkos ring visar punkten som **W** kommer att följa. Håll **W + Shift** för att färdas långt. Släpp **Shift** med **W** kvar för att återgå direkt till 2,35 m/s i simuleringen. Nästa tryck på **Shift** bygger upp farten på nytt under 3,5 sekunder. På nära håll begränsas steget av avståndet till målet. Släpp **W** för att stanna eller använd **S** för att backa från en stjärnyta. Racern har kvar sin egen fartkurva.
+
+### Vad som hände
+
+Styrningen fick ingen katalog eftersom spelsidans regel `connect-src 'none'` stoppade den direkta läsningen. Bildmotorn läste samma lokala fil i sin arbetstråd och kunde rita punkterna ändå. I 182 får styrningen filens data från en kortlivad lokal arbetstråd. Säkerhetsregeln är oförändrad. Sikteshjälpen ger svaga bakgrundspunkter lägre prioritet i ett upplöst stjärnfält. Små steg som ryms under koordinatens avrundningsgräns sparas till nästa steg.
+
+### Kontroll i Desktop 182
+
+I Qt WebEngine gav samma siktlinje först tom katalog och inget mål. Efter rättningen lästes 401 979 katalogposter. Provet öppnar `RelationCloud.html` och matar in styrning automatiskt med 60 ms mellan bildrutorna. Det kontrollerar att det går att bromsa, accelerera igen, nå en synlig stjärnskiva i scenen och backa. I M87 nåddes modellstjärnan NGC4486 / S22007, i kosmiska nätet en modellstjärna i värdgalaxen till SDSS J17234+2620 och i Andromeda LGGS J004044.75+410549.8 med modellerat djup. Det är tre provvägar. Enskilda modellstjärnor har inga anspråk på uppmätta positioner.
+
+De 13 berörda rörelse- och rymdproven godkändes efter riktade omprov. Två äldre testförväntningar behövde ändras för den nya accelerationen och färdvägen under sväng. Både kvasar och gammablixt ingår fortfarande. Ett nytt fartprov behövde även starta kameran före resan. Med 50 ms steg blev förflyttningen 0,1175 m direkt efter att Shift släpptes. GPU-provet klarade gränsen 5 ms för medianen i samtliga 16 mätfönster. Dessa prov körs från projektroten i PowerShell.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v -k test_planet_steered -k test_planet_outer_survey -k test_planet_gaussian -k test_planet_deep_galaxy -k test_planet_distance_atlas -k test_planet_continuous_space -k test_planet_flight_controls -k test_planet_stellar -k test_planet_cosmos_ranges -k test_planet_light_gravity -k test_planet_walk_ride -k test_planet_light_pass -k test_island_relief_walk tests.test_game_engine_cloud_causal_language
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+$env:GG_TEST_AQUARIUS_DEEP='1'
+$env:GG_TEST_AQUARIUS_ATLAS='1'
+$env:GG_TEST_AQUARIUS_RIDER='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_flight_budget
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_approach_in_game_document
+```
+
+## Fortsätt genom punktfältet · 181
+
+Högerdra mot en ljuspunkt och håll **W + Shift** på kvasten. När den turkosa ringen syns kan du släppa högerknappen och fortsätta framåt. Flygningen följer punkten vidare genom galaxen till en stjärna. Vill du byta mål kan du vrida undan eller släppa **W**, sikta om och trycka **W** igen. **S** backar från stjärnytan.
+
+[Sex vyer från styrprovet](docs/LOGIKLABB-181-styrning.jpg) visar en flygning från kanten av konen, ett stopp bland de blå och röda punkterna, ett nytt mål i fältet och ankomsten till stjärnan. Spelmotorn renderade de sex vyerna i WebGL. Bildserien visar även spelets Qt-gränssnitt för respektive läge. Stjärnan och galaxen i den här flygningen är modellerade.
+
+I 180 kunde flygningen fastna vid galaxens centrum när högerknappen släpptes. En punkt 24 bildpunkter från mitten hamnade också utanför det tidigare siktet. I 181 fortsätter kvasten söka vid framåtrörelse ute i galaxerna. Sökavståndet har ökat från cirka 13 till 36 bildpunkter vid 720p. Närmast solen är det oförändrat.
+
+Styrprovet startar i `@nätet` med **G**. Musen flyttas 100 steg åt höger i spelets indata. I ett fält med 5 970 modellerade grupper släpps **W + Shift**. Musen flyttas 13 steg åt höger och 8 nedåt, högerknappen släpps och kvasten fortsätter med **W + Shift**. Testet följer kopplingen mellan grupp, galax, fält, hop och stjärna och kontrollerar att det går att backa från ytan. Det körs med automatiserad inmatning i spelmotorn. Upprepa från projektroten i PowerShell.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v -k test_planet_steered tests.test_game_engine_cloud_causal_language
+```
+
+Alla 12 berörda speltester gick igenom. Ett separat prov med tidssteg på 17, 32 och 60 ms nådde en stjärnyta med både nedtryckt och släppt högerknapp. Grafikprovet över fyra resmål överskred först gränsen 5 ms med en GPU-median på 5,213 ms vid LGGS-källan medan andra tester pågick. En fristående körning av samma prov klarade samtliga 16 intervall med som högst 4,789 ms i median. Provet begränsar medianen, enskilda bildrutor kan ta längre tid.
+
+```powershell
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+$env:GG_TEST_AQUARIUS_DEEP='1'
+$env:GG_TEST_AQUARIUS_ATLAS='1'
+$env:GG_TEST_AQUARIUS_RIDER='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_flight_budget
+```
+
+## Från konens ytterkant till en stjärna · 180
+
+Håll **höger musknapp** på kvasten och styr med musen. Håll **W + Shift** och placera ljuspunkten mitt i siktet. En turkos ring visar vilken punkt du följer. Små rörelser behåller målet. Vrid undan för att byta eller släpp **W**. När en galax eller hop fyller synfältet väljer spelet automatiskt en av dess stjärnor längs inflygningsriktningen. Du kan också styra mot en annan stjärna i fältet. **S** backar från ytan och **mellanslag** lyfter.
+
+### Två provflygningar i spelmotorn
+
+I båda proven startade Merlin vid lagunen. Efter uppstigningen fortsatte flygningen med högerstyrning och **W + Shift** genom hela svängen. Styrprovet jämförde alla 401 979 poster i grundkatalogen och valde den som låg längst ut i vyn, mätt som vinkel från riktningen tillbaka mot solen. När svängen tog längre tid hann kameran flytta sig och en annan källa hamnade ytterst.
+
+| Sväng | Yttersta katalogkälla | Stjärna i källans modellerade värdgalax | Bilder |
+| --- | --- | --- | --- |
+| Snabb | Kvasaren CFHQS J00331-0125 | S14693 | [Följ den blå spiralgalaxen](docs/LOGIKLABB-180-flygning.jpg) |
+| Gradvis | Gammablixten GRB 080913 | S7050 | [Följ den gulvita galaxen](docs/LOGIKLABB-180-gammablixt.jpg) |
+
+Varje bildserie visar sex lägen från flygningen, renderade med WebGL i 1280 × 720 och förminskade med förklarande text, ringar och en förstoring av startpunkten. R anger stjärnans radie. I båda fallen nådde kvasten 1,003 R från centrum och kunde backa. Katalogen anger de två källorna. Spelet beräknar deras värdgalaxer och enskilda stjärnor. Proven gäller just dessa resor.
+
+Styrprovet skickade musrörelser och knapptryckningar till spelets navigering i steg om 32 ms utan målklick eller hopp till objekt längs de två rutterna. Det kontrollerade kopplingen mellan katalogpost, galax och stjärna samt att stjärnskivan växte med samma rendering som solen. Gammablixten fångade först styrningen vid galaxens centrum. Nu leder en inflygning utifrån vidare till en stjärna. Sikta inifrån galaxen om du vill följa själva utbrottet eller kärnan. Vid första bildkontrollen stod provklockan stilla. Efter korrigeringen visade WebGL sex skilda vyer per resa.
+
+Alla 12 berörda speltester gick igenom i 180. Det separata grafikprovet med ryttare i Andromeda, vid en LGGS-källa, i en modellgalax och vid en modellstjärna klarade prestandagränsen. Siktets placering och synlighet kontrollerades separat i Qt. Kör följande från projektroten i PowerShell för att upprepa styrprovet och grafikprovet.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v -k test_planet_steered tests.test_game_engine_cloud_causal_language
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+$env:GG_TEST_AQUARIUS_DEEP='1'
+$env:GG_TEST_AQUARIUS_ATLAS='1'
+$env:GG_TEST_AQUARIUS_RIDER='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_flight_budget
+```
+
+## Från konerna till fotosfären · 179
+
+Öppna `@nätet` och klicka på en ljuspunkt. Namnet och avståndet visas överst. Håll **W + Shift** på kvasten och släpp när du ser en grupp eller galax som du vill undersöka. Klicka igen för att välja nästa mål. **S** backar ut från ytan. Vrid kameran för att släppa kursen. Flera källor kan dela en bildpunkt. Använd då `@identifiera` och `@dit 1` till `@dit 6` eller flyg närmare.
+
+[Sex vyer från spelmotorn](docs/LOGIKLABB-179-atlas.jpg) visar två riktningar utifrån, Andromeda, en LGGS-källa, en modellgalax och en modellstjärna. Prova följande kommandon.
+
+| Kommando | Vad du ser |
+| --- | --- |
+| `@nätet 55 0` | Samma karta sedd från rektascension 55° och deklination 0°. Ange 0 till under 360° och −90 till 90°. Kartkameran börjar 68 miljarder ljusår från solen för att rymma hela urvalet. |
+| `@andromeda` och `@triangeln` | 368 765 respektive 145 704 källor med uppmätta himmelsriktningar. |
+| `@sikta LGGS J003806.42+401342.0` | Rikta in en flygning till en källa i Andromedafältet. `@sök LGGS J003806.42+401342.0` visar mätvärden och osäkerhet. |
+| `@modell` | Växla det nya modellagret i rymdvyn. Den äldre kartans gas och modellfält finns kvar. |
+| `@modellgalax 842835001` och `@modellstjärna 842835000000000000002` | Två stopp från provflygningen via 3C 279. Skriv ett heltal från 1 till 10²⁴ efter `@modellstjärna`. |
+| `@fysik` | Nära stjärnan visas bl.a. ljusflöde och hur mycket väte som skulle behöva omvandlas till helium per sekund för att ge den uppskattade effekten. |
+
+### Hur kartan är byggd
+
+Grundkatalogen har 401 979 poster. [Massey, Neugent och Smart, LGGS 2016, tabell 5 och 6](https://vizier.cfa.harvard.edu/viz-bin/VizieR-3?-source=J%2FAJ%2F152%2F62%2Fcatalog) tillför 514 469 källor efter bortval av 3 932 spektroskopiska icke-medlemmar. Av de behållna är 1 994 bekräftade medlemmar. Övriga har osäker eller okänd tillhörighet. En katalograd kan representera flera objekt eller samma källa som i en annan katalog. Källnamn, korrigerade J2000-koordinater, V, B−V och medlemskod bevaras. För ombyggnad använder `tools/world/build_distance_atlas.py` även `lggs.tsv` från den offentliga frågan `LGGS_URL` i filen.
+
+Stjärnornas djup antas följa lutande skivor med en liten spridning i höjd. För M31 används positionsvinkel 38° och lutning 77°, för M33 21° och 49°, med nordvästra sidan närmast enligt [den valda geometrin](https://academic.oup.com/mnras/article/418/3/2014/1066169). Gasens orientering i M31 har anpassats efter huvudaxeln i bilden. Passningen är ungefärlig. `S`-nummer från de gamla modellfälten i dessa två galaxer fungerar nu som radval i LGGS. Använd LGGS-namnet för återbesök.
+
+[ESA uppskattar](https://www.esa.int/articles/about-us/directorates/science/how-many-stars-are-there-in-the-universe) det observerbara universums stjärnantal till storleksordningen 10²²–10²⁴. Spelet använder 10²⁴ som övre scenario. Katalogens 167 510 kvasarer och aktiva galaxkärnor förankrar en miljard simulerade grupper. Varje grupp innehåller 1 000 modellgalaxer med vardera 10 000 fält à 10 000 hopar à 10 000 stjärnor. Indelningen är ett beräkningsval. Adressen anger vägen genom nivåerna och detaljpositioner beräknas vid behov. Kartans koner följer observationernas täckning. Luckor, tätheter och modellerade positioner har ingen säker fysisk tolkning.
+
+En tvådimensionell kärntäthetsskattning i logaritmerad ljusstyrka och temperatur använder 2 970 närbelägna källor och en separat fördelning för 1 865 LGGS-medlemmar med användbar färg. V- och G-band ger approximationer av total effekt. Sambandet mellan färg och ljusstyrka är statistiskt och tar ingen hänsyn till individuell utsläckning i stoft. För B−V används [Ballesteros temperaturformel](https://arxiv.org/abs/1201.1809). Radier följer Stefan–Boltzmanns lag. Blandningen av fördelningarna beror på lokal källtäthet och är ett antagande. I översikten bidrar förväntad sammanlagd effekt per område till ljuset vid katalogpunkten. Flödet avtar med avståndet i kvadrat före skärmens tonkurva. Nära en modellstjärna uppskattas gravitationen från ett antaget samband mellan massa och ljusstyrka på huvudserien. Spelet använder en energiekvivalent för vätefusion och en förenklad rumslig modell utan stjärnutveckling, kosmologisk strålningstransport eller full gravitationssimulering.
+
+### Kontroll av 179
+
+Från sex riktningar rymdes samtliga 401 979 positioner i kartkameran. För varje riktning valdes den yttersta kvasaren i projektionen. Flygningen nådde målet och samma punkt gick att välja efter återgång till kartan. I ett annat prov valdes sex successivt mindre mål med kamerans inmatning från 3C 279 till en fotosfär. Alla LGGS-namn kontrollerades för dubbletter inom respektive fält, var 128:e riktning jämfördes med katalogen och en källa i vardera galaxen besöktes med backning. Proven täcker stickprov av resor. Bilden visar WebGL-utdata utan QML-panelen. Musrörelser i den körande skrivbordsappen har inte provats manuellt.
+
+Två äldre flygprov nådde först inte sina mål. Efter gemensam beräkning av fart från målavståndet klarade båda proven tidsgränsen. Vid 3C 279 och modellgalaxen var de första uppmätta GPU-medianerna 5,37 respektive 5,57 ms. Efter avtoning av överlappande lager och borttagning av dubblerad grafik klarade båda rutterna 5 ms-gränsen. För Andromeda, LGGS-källan, modellgalaxen och modellstjärnan var de 16 medianerna 3,00–4,32 ms och högsta p95 8,60 ms. Tillfälliga hack kan förekomma.
+
+De åtta datafilerna tar 29 270 216 byte (27,91 MiB) på disk. Kartpaketet blev 3 686 376 byte mindre tack vare förlustfri differenskodning av bildlagren. Vid ompackning jämfördes det återställda gamla innehållet byte för byte. Arbetsminne och grafikminne tillkommer.
+
+Reproducera från projektroten i PowerShell. De två sista körningarna använder hårdvarans GPU-tidtagning.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v -k test_planet_ tests.test_game_engine_cloud_causal_language
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+$env:GG_TEST_AQUARIUS_DEEP='1'
+$env:GG_TEST_AQUARIUS_RIDER='1'
+$env:GG_TEST_AQUARIUS_ATLAS='0'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu
+$env:GG_TEST_AQUARIUS_ATLAS='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_flight_budget
+```
+
+## Flyg från jorden till stjärnorna · 178
+
+Skriv `@omloppsbana`, öppna 3D-vyn och tryck **P**. Med **W + Shift** ökar farten hela tiden. Från stillastående når racern [12 000 km/h efter 30 spelsekunder](docs/LOGIKLABB-178-racer.jpg) och ljushastigheten efter tre minuter. Startaccelerationen är tre gånger så hög som med enbart W. Släpp Shift för att sakta ned. **S** bromsar och backar. **A/D** styr. **Space** höjer banan och **Ctrl** sänker den medan du behåller siktet. P växlar tillbaka till kvasten.
+
+Racern följer en storcirkel med automatisk höjdhållning, från början 400 km över jorden. Det är en styrd flygbana. Spelet tillåter överljusfart och bortser från krafterna som skulle behövas för att hålla höjden. Vid extrem markfart är kollisionsproven glesare.
+
+På kvasten kan du flyga mot `@solen` eller `@jupiter` med **W**. När du når fotosfären eller molntopparna följer kvasten ytan. **S** eller **pil ned** backar ut och **Space** lyfter. Vid fri flygning styr Shift accelerationen. Diagonalrörelse ger ingen extra fart.
+
+[Jämför ljuset på fyra avstånd och under en panorering nära solen](docs/LOGIKLABB-178-ljus.jpg). Först ändras avståndet med fast siktlinje. Därefter vrids kameran från 48° till 75° från solens centrum på 5,5 solradiers avstånd. De sista sex vyerna visar ytor och former. Varje vy kommer från spelets rymd- och ljuspass i Qt WebEngine, renderad i 1280 × 720 och förminskad till halva bredden.
+
+För stjärnor med känd ljusstyrka räknas flödet med inversa kvadratlagen. Kameran väger in skivans synliga del, förmörkelser och ströljus. Svaga detaljer förstärks mer långt från den ljusa kanten. Detta är en visuell tolkning med teleskopliknande känslighet. Färg och ljusstyrka i sammansatta nebulosabilder är inte kalibrerade flödesmätningar.
+
+* `@månar` listar 66 månar. Begränsa med `@månar jupiter` eller res direkt till `@io`, `@europa` eller `@phobos`. För 34 månar har jag använt olika radier längs axlarna. De övriga visas som klot. Ytmönster och orientering är förenklade.
+* `@tid spela` och `@tid bakåt` går ett dygn per spelad sekund. Stoppa med `@tid stopp`. `@tid +30` och `@tid -30` flyttar 30 dygn. `@tid 0` återgår till J2000. B och N stegar ett dygn när bantiden är aktiverad. Reverseringen gäller planeternas och månarnas lägen.
+* `@fysik` visar bland annat ljusgångstid och uppskattat flöde nära stjärnan. Lokal gravitation summeras från solen, planeterna och månar med känd gravitationsparameter. Klockjämförelsen gäller en stillastående observatör i ett förenklat fält. Värdena är avläsningar och styr inte flygfarkostens rörelse.
+
+Underlaget kommer från JPL:s [planetbanor 1800–2050](https://ssd.jpl.nasa.gov/planets/approx_pos.html), [medelbanor för månar](https://ssd.jpl.nasa.gov/sats/elem/), [fysikaliska data](https://ssd.jpl.nasa.gov/sats/phys_par/), [gravitationsparametrar](https://ssd.jpl.nasa.gov/astro_par.html) och [NAIF:s radier och poler](https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/pck00011.tpc). Modellen använder jordens och månens gemensamma masscentrum för jordbanan. Månarnas fas beräknas med medelelement och kan avvika från exakta lägen, särskilt långt från referenstiden. Spelvärlden `@hem` är skild från `@jorden`.
+
+### Körprov för 178
+
+Racerprovet följer 185 spelsekunder med 50 ms steg och upprepar med 37 ms steg efter första bilden. Båda körningarna nådde 12 000 km/h vid 30 s och 1 c vid 180 s. Höjdfelet var under 1 cm. Bilden visar den frysta spelvyn efter 600 steg på 50 ms, utan QML-panelen. Första försöket att spara bilden nådde provets tidsgräns. Flygprovets normala tidsgräns räckte.
+
+Vid fem avstånd svepte kameran i steg om 0,001 radian över solkanten. Största steg var mindre än 0,025 på exponeringsskalan 0–1. I de fyra renderade panoramavyerna steg det ljusaste värdet i ett centralt mätfält från 11 till 28, 106 och 180 av 255. Det mäter en bildregion medan kameran vrids. Olika stjärnor passerar fältet.
+
+38 prov för planeten och ön gick igenom, inklusive det separata Aquarius-provet. Berörda prov kördes om efter justering av kamera och gaspådrag. Vid Cartwheel överskred två tidigare körningar gränsen 5 ms i GPU-median. Efter ändringen låg medianerna för de 16 mätintervallen i fjärrymden på 2,44–4,40 ms med ryttare. Högsta p95 var 17,46 ms vid 3C 279, så korta hack kan fortfarande förekomma.
+
+I version 178 tog det komprimerade kartpaketet, tre himmelskartor, stjärn- och måntabellerna samt texturerna för jorden och månen sammanlagt 31,43 MiB på disk. Arbetsminne och grafikminne tillkommer.
+
+Reproducera med den installerade Aquarius-versionen från projektroten i PowerShell.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v -k test_planet_ -k test_island_ tests.test_game_engine_cloud_causal_language
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu
+$env:GG_TEST_AQUARIUS_DEEP='1'
+$env:GG_TEST_AQUARIUS_RIDER='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_flight_budget
+```
+
 ## Vad vi ville från början
 
 Låt en spelare kliva från stranden ut i en filmiskt belyst värld, resa från ett marknadsstånd till omloppsbana och vända tillbaka utan att tappa känslan för skala. Låna färgdjupet från de första druvorna, hårlagren från vargen och speglingarna vid bryggan. När någon väljer en annan väg ska bilden, spåren och mötet svara på det valet.
@@ -22,7 +216,7 @@ Låt en spelare kliva från stranden ut i en filmiskt belyst värld, resa från 
 | Flyga på kvasten | Hoppa, släpp, hoppa igen och håll andra Space minst 950 ms. Space stiger, Ctrl sjunker. Två nya tryck inom 360 ms återför gravitationen. Merlin har kvast. Övriga dräkter har vanligt flygläge. |
 | Styra i rymden | Prova `@solen` och G. Dra med höger musknapp för att rikta figuren. Dra med vänster för att se den från sidan. Hjulet zoomar. Shift + pil upp följer siktet. Shift + Space stiger. F riktar figur och kamera mot systemets stjärna. |
 | Hitta stjärnorna | `@stjärntecken` visar de tolv himmelsvyerna och deras städer. Välj exempelvis `@oxen` från jordens omloppsbana eller `@aldebaran` för en närbild. `@karlavagnen`, `@lilla björnen` och `@orions bälte` fungerar också. |
-| Resa på ytan | `@båt` och E för att borda, W/S för fart och A/D för roder. E för att lämna. `@passet` och P växlar svävare. Håll W för att accelerera och Shift för extra fart. A/D styr, Space höjer nosen och Ctrl sänker den. |
+| Resa på ytan | `@båt` och E för att borda, W/S för fart och A/D för roder. E för att lämna. `@passet` och P växlar svävare. Håll W och Shift för att fortsätta accelerera. A/D styr, Space höjer farkosten och Ctrl sänker den. |
 | Samtala | E eller vänsterklick nära målet. V vid `@varg` under de första 14 sekunderna växlar utflyktens sida. Vänsterklick använder närhetsvalet. |
 | Navigera | M visar karta och mål. Följ styr kompassen. Res flyttar spelaren. J visar journalen. C visar kläder, redskap och fynd. L öppnar fälthandboken. H visar sällskap. Esc stänger. |
 | Prova tid och väder | B och N pausar och flyttar scenklockan ±1 s. Starta uppspelningen igen för att gå vidare. `@regn`, `@dimma` och `@klart` ger jämförbara väderlägen. |
@@ -33,7 +227,23 @@ Välj `@orions bälte`. Från vänster ser du Alnitak, Alnilam och Mintaka. Flyg
 
 Spelet använder ett lokalt [urval ur HYG 4.1](qml/components/engine/RelationCloudStarData.js) av David Nash, Astronexus, CC BY-SA 4.0. Av 6 805 poster delar två samma position. Deras ljus räknas ihop. Med solen blir det 6 805 separata lägen. Riktningar och avstånd följer katalogens ögonblicksbild. De flesta närbilder har uppskattade radier utifrån färg och ljusstyrka. Ytdetaljerna är simulerade.
 
-De 33 661 punkterna i den stora kartan kommer från [Véron-katalogen hos NASA HEASARC](https://heasarc.gsfc.nasa.gov/w3browse/galaxy-catalog/veroncat.html). Konerna visar var kartläggningen har observationer. Övriga områden kan innehålla galaxer även när kartan är tom.
+### Från det kosmiska nätet till en stjärna
+
+Öppna `@rymd` och välj `@nätet` för översikten. Utöver LGGS och den äldre stjärnhimlen har kartan 401 979 poster och 5 595 exoplaneter. Skriv ett namn för att resa direkt. För en sammanhängande flygning väljer du exempelvis `@sikta pelarna` och håller **Shift + pil upp**. Släpp när du är framme.
+
+När en punkt i konen växer fram kan du styra mot den med musen och hålla **W** eller **pil upp**. Håll **Shift** för högre fart. Spelaren kan sitta kvar på kvasten. Om en punkt ligger inom ungefär två bildpunkter från mitten vid 720p hjälper spelet dig att hålla kursen. En ny musrörelse släpper greppet. Efter en kort stund med stilla sikte kan flygningen följa en annan punkt.
+
+I en galaxhop växer medlemsgalaxerna fram. Flyg in i en av dem och välj en stjärna på samma sätt. Du kan också hoppa till `@3c 279 / värd`, `@abell2744 / g45` eller `@cartwheel / s10`. G och S anger en modellerad galax respektive stjärna. Numret är lokalt för just det området. Kataloguppgifter och spelmodeller hålls isär i `@identifiera` och `@avstånd`.
+
+| Du vill | Gör så här |
+| --- | --- |
+| Hitta ett mål | `@kosmos` ger förslag. `@sök ngc` ger träffar. `@sök SN 2023ono` visar information. `@post Carina` öppnar dvärggalaxen, `@carina` nebulosan. |
+| Flyga till något du ser | `@identifiera` visar kandidater längs siktlinjen. `@nära` söker i tre dimensioner. Låt kameran stå stilla, välj `@dit 1` till `@dit 6` från den senaste söktypen och håll **Shift + pil upp**. `@avstånd` visar aktuell position och eventuell kurs. |
+| Jämföra instrument | Välj `@pelarna`, `@orion a`, `@klipporna` eller `@kattögat` och växla med `@filter`. Prova `@pelartoppen` för närbild. `@splat` växlar mellan ljuspunkterna och den sammansatta gasvyn i närfältet. |
+| Se hur fälten hänger ihop | `@Taffy` visar galaxparet. `@UGC12914` och `@UGC12915` delar samma bildfält. `@roman` visar Vintergatans centrum. `@irs3` är ett mindre fält i samma riktning. |
+| Jämföra hela himlen | `@ir`, `@uv`, `@halfa`, `@gamma`, `@cmb` och `@jämför` visar kartor från solsystemet. `@synligt` återgår till flygvyn. |
+
+Konerna i översikten speglar var himlen är kartlagd. Gasens täthet bygger på katalogens fördelning, och djup inne i bildfälten är till stor del modellerat. [Se flygningen från galax till stjärna](docs/LOGIKLABB-177.md) eller [läs om kartans källor och mätgränser](docs/LOGIKLABB-176.md).
 
 ### En spelbar väg genom berättelsen
 
@@ -114,6 +324,6 @@ De 15 spåren i ordning är `herd, birds, fish, insects, dolphin, ray, boat, wav
 
 Fältbokens bildblad är visuella förlagor och platsberättelser. 72 val av roll och dräkt delar geometri. Verktyg och vapen ger utseende, medan t.ex. vindstövlarna ändrar rörelsen. Stadskvarteren använder gemensamma byggfamiljer. Spelaren kan möta invånare, men det finns ännu ingen komplett ekonomisk simulation eller stridsmodell. Rörelser för fyra nya ensamlevande djur är författade slingor. Var särskilt försiktig med att kalla dem inlärd jakt.
 
-B/N styr `1.25 + sceneTick()/60` för tidsberoende scener. Kameran, flockens minne, journalen och modellens uppdateringar spolas inte tillbaka. Gratis och exakt återställning av hela världen är ett öppet mål. Planetens radie är 6 371 km. Agartha och Naras mark återanvänder terrängkärnan lokalt. Atmosfär, ljus, päls, närsand och vatten har avgränsade beräkningar. Hela universum är varken observerat, simulerat partikel för partikel eller färdigskannat i alla våglängder.
+Utanför läget för planetbanor styr B/N `1.25 + sceneTick()/60` för tidsberoende scener. Kameran, flockens minne, journalen och modellens uppdateringar spolas inte tillbaka. Gratis och exakt återställning av hela världen är ett öppet mål. Planetens radie är 6 371 km. Agartha och Naras mark återanvänder terrängkärnan lokalt. Atmosfär, ljus, päls, närsand och vatten har avgränsade beräkningar. Hela universum är varken observerat, simulerat partikel för partikel eller färdigskannat i alla våglängder.
 
 Arbetsgången tar fasta på [PJ Accetturos spelguide](https://gist.github.com/theatlas-hub/3b0c9acff4ae13ce65025151faa184ae). Motorn, förflyttningarna, uppdragen och acceptansproven ovan är GG:s egna.

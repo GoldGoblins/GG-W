@@ -7,16 +7,16 @@
     "application-code": 717,
     "configuration": 14,
     "contracts": 6,
-    "documentation": 37,
+    "documentation": 47,
     "entrypoints-and-guidance": 55,
     "gg-skills": 9,
     "gpt-knowledge": 285,
     "installation-and-packaging": 7,
-    "interface": 509,
+    "interface": 515,
     "native-engine": 1191,
     "shared-support": 323,
     "tests": 1075,
-    "tools": 43
+    "tools": 44
   },
   "files": [
     {
@@ -67,8 +67,8 @@
       "path": "GAME.md",
       "category": "entrypoints-and-guidance",
       "kind": "file",
-      "bytes": 21082,
-      "sha256": "acb817f5fc1f825ce67f0c94e88dc587950d931bbbfc1774c0e0bf13f629e207",
+      "bytes": 46477,
+      "sha256": "b44111c70873178ca1d317f2323585b6ba22cff60443606edbc6b47295ce451c",
       "mode": "0o644"
     },
     {
@@ -91,24 +91,24 @@
       "path": "README.md",
       "category": "entrypoints-and-guidance",
       "kind": "file",
-      "bytes": 139863,
-      "sha256": "966db0622aed99c24b148fef484187cb83ef748463fbc597068384ef370009f4",
+      "bytes": 142243,
+      "sha256": "b706fcb32023a09004ea88112672b6ed5d886f5ba016b180f0f46cf3c7b10ad7",
       "mode": "0o644"
     },
     {
       "path": "SOURCE-MANIFEST.json",
       "category": "entrypoints-and-guidance",
       "kind": "file",
-      "bytes": 865084,
-      "sha256": "028c30801edd448ce52bd51e84c86c1fb5a71a6f05e150033232db484f2ad9ad",
+      "bytes": 867834,
+      "sha256": "732bba4f34222ea49ca8dc82c0ecd19b2c9cd5be0976beb32011b1fd5defee03",
       "mode": "0o644"
     },
     {
       "path": "WINDOWS-PORT.json",
       "category": "entrypoints-and-guidance",
       "kind": "file",
-      "bytes": 1803778,
-      "sha256": "b71066fb90a14e1d32f9fcf9fc39dfb529b7b3f77b8aad4275eced8dac9015a5",
+      "bytes": 1807050,
+      "sha256": "a52141bdbf36a81cc8e897e9c2daa026e3722b7ef70eaa55f223368d6da465fe",
       "mode": "0o644"
     },
     {
@@ -187,8 +187,8 @@
       "path": "backend/app_patch.py",
       "category": "application-code",
       "kind": "file",
-      "bytes": 1239,
-      "sha256": "c4e905254f50a6accefd74c13b2ff5eef3363ecb5816dbbe2d28a9d4369d0121",
+      "bytes": 1284,
+      "sha256": "98cea4414d2e0fe6e2eacebacae8317b62f0682eb10d2b4cdbc5c526804c973f",
       "mode": "0o644"
     },
     {
@@ -6213,6 +6213,86 @@
       "kind": "file",
       "bytes": 5526,
       "sha256": "b3ac8925e72f4e5da40802050894f79a1dc4ae334ebe95d8db582a77fe30b7d4",
+      "mode": "0o644"
+    },
+    {
+      "path": "docs/LOGIKLABB-176-rymden.jpg",
+      "category": "documentation",
+      "kind": "file",
+      "bytes": 200836,
+      "sha256": "2feebe6dd94aa162cff183b281d06079e399f4149307d389d1559d84367d169a",
+      "mode": "0o644"
+    },
+    {
+      "path": "docs/LOGIKLABB-176.md",
+      "category": "documentation",
+      "kind": "file",
+      "bytes": 10975,
+      "sha256": "cddff2346d0dd6e645bfe79049ff9d72e8b26f5a2bda494b114146def72a05c8",
+      "mode": "0o644"
+    },
+    {
+      "path": "docs/LOGIKLABB-177-flygning.jpg",
+      "category": "documentation",
+      "kind": "file",
+      "bytes": 314783,
+      "sha256": "52eddc9221a34863df8a96eaaf131b12782ef972ad0828fc6798f1c7a906924d",
+      "mode": "0o644"
+    },
+    {
+      "path": "docs/LOGIKLABB-177.md",
+      "category": "documentation",
+      "kind": "file",
+      "bytes": 5731,
+      "sha256": "1ae3a2a6f339f3374a339abaaa32573439983bcc0ebfa41ba8335e9e31d5f25b",
+      "mode": "0o644"
+    },
+    {
+      "path": "docs/LOGIKLABB-178-ljus.jpg",
+      "category": "documentation",
+      "kind": "file",
+      "bytes": 309120,
+      "sha256": "4158156e18b594da263ea0d7e0e3c933b3fa4e1ffb2d2854845ee175eb35803c",
+      "mode": "0o644"
+    },
+    {
+      "path": "docs/LOGIKLABB-178-racer.jpg",
+      "category": "documentation",
+      "kind": "file",
+      "bytes": 116522,
+      "sha256": "af98ede2396a7d16a0f7df3b39f3ca1ac9af7d151d85295acbc5b74b071d6f82",
+      "mode": "0o644"
+    },
+    {
+      "path": "docs/LOGIKLABB-179-atlas.jpg",
+      "category": "documentation",
+      "kind": "file",
+      "bytes": 159146,
+      "sha256": "06d1aacff4292113a4b027cba62e2e5c792e2107090e3b3ef619b73ddf87d8fa",
+      "mode": "0o644"
+    },
+    {
+      "path": "docs/LOGIKLABB-180-flygning.jpg",
+      "category": "documentation",
+      "kind": "file",
+      "bytes": 194405,
+      "sha256": "ef9b7d383fb3a49c2f6d73ec2c3f9f71033fc8c17513ed46a8e0ff9fca611910",
+      "mode": "0o644"
+    },
+    {
+      "path": "docs/LOGIKLABB-180-gammablixt.jpg",
+      "category": "documentation",
+      "kind": "file",
+      "bytes": 225525,
+      "sha256": "660e7c1f492fe81c662cac3d926ead180ff0f41400edd8a1b1442704d29c8705",
+      "mode": "0o644"
+    },
+    {
+      "path": "docs/LOGIKLABB-181-styrning.jpg",
+      "category": "documentation",
+      "kind": "file",
+      "bytes": 733904,
+      "sha256": "ea9a9d0e8d2b58cb09c50ecc7d77005fc0cc97af6f11633e4e538f346364c140",
       "mode": "0o644"
     },
     {
@@ -18419,8 +18499,8 @@
       "path": "packaging/source-base.json",
       "category": "installation-and-packaging",
       "kind": "file",
-      "bytes": 123358,
-      "sha256": "1b3e02e822a16a96d0ca87eb51c264c45866a3b99f0d18bb0d900f981898ba03",
+      "bytes": 123771,
+      "sha256": "ec8b3d2cc6bec54cefdb10f268415fbe8a3051fa1e8397dc754bc3adba48e052",
       "mode": "0o644"
     },
     {
@@ -18939,8 +19019,8 @@
       "path": "qml/components/GameEngineCloudLab.qml",
       "category": "interface",
       "kind": "file",
-      "bytes": 19127,
-      "sha256": "06138e04fd95d5a8f2541bcc24cb728e0dd7c86b30f7d255b42a160ac1cf170e",
+      "bytes": 19793,
+      "sha256": "6f4c468fdf2b7659e610611451fa1fc27a82d4e904b8a56a5390da37ed8c138a",
       "mode": "0o644"
     },
     {
@@ -20211,8 +20291,8 @@
       "path": "qml/components/engine/RelationCloudAdventure.js",
       "category": "interface",
       "kind": "file",
-      "bytes": 8611,
-      "sha256": "7de20ca975902eea244f1a2189ab83cb9f650505d3605a50b47ac3a93cbe93b8",
+      "bytes": 10955,
+      "sha256": "e4c111fbcdec720635a390fce964f6767c28c9eab287e001cd64fdf8de84282f",
       "mode": "0o644"
     },
     {
@@ -20291,8 +20371,8 @@
       "path": "qml/components/engine/RelationCloudBiosphere.js",
       "category": "interface",
       "kind": "file",
-      "bytes": 91722,
-      "sha256": "fa7e98c0907c333b3af1e2971f6bd059952b67aeb341ae47618ba5fe55103ba3",
+      "bytes": 92199,
+      "sha256": "1892474092ebd43d9c7cf4b8ec19ebbf5aabfcf35fe44e9e5e1273e69499417e",
       "mode": "0o644"
     },
     {
@@ -20459,8 +20539,8 @@
       "path": "qml/components/engine/RelationCloudContextWorkbench.js",
       "category": "interface",
       "kind": "file",
-      "bytes": 51339,
-      "sha256": "e7a3c22402079f20b7c3d9a98577820b6aee686993137f1321fb8845007e356c",
+      "bytes": 56068,
+      "sha256": "fbfc87e65f4062c3408c7f0961624a0ec6613f0dd056a73b6a8974f53cf0cbbc",
       "mode": "0o644"
     },
     {
@@ -20475,8 +20555,8 @@
       "path": "qml/components/engine/RelationCloudCosmos.js",
       "category": "interface",
       "kind": "file",
-      "bytes": 13057,
-      "sha256": "aa2d369e7746b3ba74b9933b9d0f4c3589f86df260777dbced7d83c6a97af9a4",
+      "bytes": 55706,
+      "sha256": "547d4f2c7de0f4c868596b78c0c257c842c48771fd0f7c0e1735f08523a83e7f",
       "mode": "0o644"
     },
     {
@@ -20515,8 +20595,8 @@
       "path": "qml/components/engine/RelationCloudDisplayWorker.js",
       "category": "interface",
       "kind": "file",
-      "bytes": 69889,
-      "sha256": "7f6236c5143446f5c3a4f2bebf19bde8b217ea258a405f8e4153500a53222e56",
+      "bytes": 70306,
+      "sha256": "6b9157d7cd7398e7e8c48f5cd894b5f48c8eb4a11748fc0406649729fbb381bd",
       "mode": "0o644"
     },
     {
@@ -20843,8 +20923,8 @@
       "path": "qml/components/engine/RelationCloudHud.qml",
       "category": "interface",
       "kind": "file",
-      "bytes": 37625,
-      "sha256": "59a8d0752b35b82a5652e250a04cee215ba496d730b489c52983d1aaf3e469d3",
+      "bytes": 38395,
+      "sha256": "a347d51db0b14fd90de1e9cab73f3f96eeef0fcf00da29c8a3415909626502a5",
       "mode": "0o644"
     },
     {
@@ -21032,11 +21112,27 @@
       "mode": "0o644"
     },
     {
+      "path": "qml/components/engine/RelationCloudModelStars.js",
+      "category": "interface",
+      "kind": "file",
+      "bytes": 13103,
+      "sha256": "fb72e5c1d8d15d426f6df014b68e53cd6102214ae3dd67c7d45ca8883538b103",
+      "mode": "0o644"
+    },
+    {
       "path": "qml/components/engine/RelationCloudMoon.jpg",
       "category": "interface",
       "kind": "file",
       "bytes": 457942,
       "sha256": "f7130a1822681fa7512d7dcfd40db8c10b9ba4f06777910348698260ed7a2170",
+      "mode": "0o644"
+    },
+    {
+      "path": "qml/components/engine/RelationCloudMoons.js",
+      "category": "interface",
+      "kind": "file",
+      "bytes": 7085,
+      "sha256": "c6e3f130fe36eede4161e2bfe5cecda2d7f511a1498ee0b7e98572cfad232019",
       "mode": "0o644"
     },
     {
@@ -21115,8 +21211,8 @@
       "path": "qml/components/engine/RelationCloudPlanet.js",
       "category": "interface",
       "kind": "file",
-      "bytes": 21401,
-      "sha256": "6b1d83199042ea23f07ba6b831ddb4af94e05319a7484fc28cb4b957c69d3fbb",
+      "bytes": 21026,
+      "sha256": "b05191a8216fa0dbe4677d6bff241857bf33f81b12bd66173cbf8c3e4b4a6e4b",
       "mode": "0o644"
     },
     {
@@ -21203,8 +21299,8 @@
       "path": "qml/components/engine/RelationCloudSceneCamera.js",
       "category": "interface",
       "kind": "file",
-      "bytes": 37399,
-      "sha256": "a394a371f6a4179dc9e524f6c2a03bb3d5eed47a8f5eb96970ca1086b75dac28",
+      "bytes": 52082,
+      "sha256": "0e38394d310d43f3c6f4b4a2b0e52336214b611f36613e0bd01a61de75d3e835",
       "mode": "0o644"
     },
     {
@@ -21216,11 +21312,19 @@
       "mode": "0o644"
     },
     {
+      "path": "qml/components/engine/RelationCloudSkySplats.js",
+      "category": "interface",
+      "kind": "file",
+      "bytes": 11327,
+      "sha256": "2da97109ef94ed1663c33904deb0df304b363c43ed07def419380541dcde958f",
+      "mode": "0o644"
+    },
+    {
       "path": "qml/components/engine/RelationCloudSpaceView.js",
       "category": "interface",
       "kind": "file",
-      "bytes": 25116,
-      "sha256": "750505306f9b39371431fefdb7452a17e6959023ca1ac5425c6466909014b052",
+      "bytes": 75273,
+      "sha256": "00143b3eceb1c7903d8da4356eeab608d894184ba391be50d596a587b6339c22",
       "mode": "0o644"
     },
     {
@@ -21296,6 +21400,14 @@
       "mode": "0o644"
     },
     {
+      "path": "qml/components/engine/RelationCloudStellarFields.js",
+      "category": "interface",
+      "kind": "file",
+      "bytes": 12148,
+      "sha256": "6773d463554f9226f8bdef6337a8fa8610118abf6ec1b5e20aff141db3390bf7",
+      "mode": "0o644"
+    },
+    {
       "path": "qml/components/engine/RelationCloudSubsea.js",
       "category": "interface",
       "kind": "file",
@@ -21325,6 +21437,22 @@
       "kind": "file",
       "bytes": 4402466,
       "sha256": "d1efde2b19e7d6791c357adda46b633c6ac1c01c097d92f31ea35e5630745e8a",
+      "mode": "0o644"
+    },
+    {
+      "path": "qml/components/engine/RelationCloudSurvey.bin",
+      "category": "interface",
+      "kind": "file",
+      "bytes": 26045382,
+      "sha256": "133710e42b21e92abd00e059de674626c3425b6dedf1f23d01a4e1f2c09690ad",
+      "mode": "0o644"
+    },
+    {
+      "path": "qml/components/engine/RelationCloudSurvey.js",
+      "category": "interface",
+      "kind": "file",
+      "bytes": 10511,
+      "sha256": "8a25e9de0cc4c3e1db2f64c0f2b81ad2fac3f64497f0279760b5e20a0d9c35b7",
       "mode": "0o644"
     },
     {
@@ -28187,8 +28315,8 @@
       "path": "tests/test_game_engine_cloud_causal_language.py",
       "category": "tests",
       "kind": "file",
-      "bytes": 229895,
-      "sha256": "8788f156236b5ba3ce6a3267c427bcdfc8e97c8fd60fc4f0a5e46f80248575c9",
+      "bytes": 271392,
+      "sha256": "ccce328f7b1c14be32049d50fa69a468f6116d9f08562593bea3134f2b51adac",
       "mode": "0o644"
     },
     {
@@ -28899,8 +29027,8 @@
       "path": "tests/test_game_engine_diffuse_gpu.py",
       "category": "tests",
       "kind": "file",
-      "bytes": 11315,
-      "sha256": "e8d3f0238d12a61dfca2719ba969be5bdb8d13e986fc7a8a8ab446e402d6e4a2",
+      "bytes": 19399,
+      "sha256": "4c44e9ded30a418880cdd64114af9d858a9eadeab424bd719ad6c6eef85aa54e",
       "mode": "0o644"
     },
     {
@@ -34107,6 +34235,14 @@
       "kind": "file",
       "bytes": 2436,
       "sha256": "7b7b9ed669f99eb2bb73c0d86376061394c2da15df4d478acc114c0a51533d0e",
+      "mode": "0o644"
+    },
+    {
+      "path": "tools/world/build_distance_atlas.py",
+      "category": "tools",
+      "kind": "file",
+      "bytes": 49944,
+      "sha256": "fa0700dc91c3273553553f81beef1331a111fa6a9c2d834dac5e02bb40fea055",
       "mode": "0o644"
     },
     {

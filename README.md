@@ -6,7 +6,11 @@ Windows repo: [github.com/GoldGoblins/GG-W](https://github.com/GoldGoblins/GG-W)
 
 ## Explore the islands in Logiklabb
 
-In Desktop 175, fly from Earth toward [Orion’s belt](GAME.md#från-jorden-till-orions-bälte). In Logiklabb, enter `@orions bälte`, press **G** to bring Merlin into view, and hold **Shift + Up**. As you approach Alnilam, the two nearer stars separate on either side of you.
+In Desktop 183, start at `@nätet` in Logiklabb. Press **G** to fly with Merlin. Hold the right mouse button to aim at a light and fly with **W**. Hold **Shift** for up to 3.5 seconds to build speed. Release Shift while moving to keep your throttle, hold **Alt** to fine-tune your approach, and press **S** to back away from a star.
+
+[See the flight from the cosmic web to a star](docs/LOGIKLABB-180-flygning.jpg) · [Flight guide](GAME.md) · [Atlas and data sources](docs/LOGIKLABB-176.md)
+
+The new atlas has **401,979 catalogue entries** plus **5,595 exoplanets**. Another **514,469 LGGS sources** in the Andromeda and Triangulum fields have measured sky coordinates and modelled depths. Entries can overlap. The game also generates **10²⁴ individually addressable model stars** around catalogue anchors. Each stellar light is a destination. Gas and dust form volumes you can fly through.
 
 Return to the islands with `@strand`. See [the controls and setup guide](docs/PATCH-NOTES-2026-12-16.md), [Merlin in flight](docs/LOGIKLABB-173.md) and [the new local scenes](docs/LOGIKLABB-174.md).
 
@@ -341,6 +345,38 @@ zoom and navigation use no model calls. A raster is not a physical simulation;
 alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
+
+## Patch notes · 2026-12-18 · Desktop 183
+
+[Space flight](GAME.md) keeps the selected throttle when you release Shift. Hold Alt for fine control. Atlas loading and star fields now reuse memory.
+
+## Patch notes · 2026-12-18 · Desktop 182
+
+[Space flight](GAME.md) now reads the local star catalogue in the game window. Preview a target at rest, hold Shift to accelerate over 3.5 seconds and release it for fine control.
+
+## Patch notes · 2026-12-18 · Desktop 181
+
+[Fly through the outer survey field](docs/LOGIKLABB-181-styrning.jpg) with W + Shift. The broom keeps following a light after you release the right mouse button.
+
+## Patch notes · 2026-12-18 · Desktop 180
+
+Hold the right mouse button and W + Shift to follow a light at the [edge of the survey](docs/LOGIKLABB-180-flygning.jpg) into its host galaxy and down to a star. S backs away from the surface.
+
+## Patch notes · 2026-12-18 · Desktop 179
+
+[Fly from the survey cones to a star](docs/LOGIKLABB-179-atlas.jpg) with `@nätet`, click and W + Shift. Explore 514,469 LGGS sources and a separate model with 10²⁴ stellar addresses.
+
+## Patch notes · 2026-12-18 · Desktop 178
+
+[Race at 400 km above Earth](docs/LOGIKLABB-178-racer.jpg) with `@omloppsbana`, P and W + Shift. Reach 12,000 km/h in 30 seconds, explore 66 moons and [watch the sky adapt as the Sun leaves the frame](docs/LOGIKLABB-178-ljus.jpg).
+
+## Patch notes · 2026-12-18 · Desktop 177
+
+[Fly from the cosmic web into a galaxy and up to a star](docs/LOGIKLABB-177.md) with the forward key. Modelled members are labelled in the sky search.
+
+## Patch notes · 2026-12-18 · Desktop 176
+
+Fly from `@nätet` to a catalogued star, explore `@pelarna` with `@filter` and compare [21 views and data sources](docs/LOGIKLABB-176.md).
 
 ## Patch notes · 2026-12-17 · Desktop 175
 

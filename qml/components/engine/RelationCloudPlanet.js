@@ -20,11 +20,11 @@ export function planetFrame(x,z,hemisphere=1){
     return [east,up,cross(east,up)];
 }
 
-export function travel(frame,dx,dz,altitude){
+export function travel(frame,dx,dz,altitude,bodyRadius=radius){
     const distance=Math.hypot(dx,dz);
     if(!distance)return frame;
     const [east,up,south]=frame;
-    const angle=distance/(radius+Math.max(0,altitude));
+    const angle=distance/(bodyRadius+Math.max(0,altitude));
     const s=Math.sin(angle),c=Math.cos(angle);
     const tangent=east.map((x,i)=>(dx*x+dz*south[i])/distance);
     const next=unit(up.map((x,i)=>c*x+s*tangent[i]));

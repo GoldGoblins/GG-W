@@ -7,7 +7,8 @@ import {legends} from './RelationCloudLegends.js';
 import {harbours} from './RelationCloudFleet.js';
 import {fieldGuide} from './RelationCloudFieldGuide.js';
 import {equipment} from './RelationCloudEquipment.js';
-import {bodies} from './RelationCloudCosmos.js';
+import {current,surfaceRadius,lightSpeed,relative,measure,ly,screenRay,sightRadius} from './RelationCloudCosmos.js';
+import {surveyStatus} from './RelationCloudSurvey.js';
 
 const pole=places.find(s=>s.name==='nordpolen').up;
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
@@ -90,13 +91,51 @@ export function instruments(send,getView,getScene,story){
         sent=now;serial=v.visitId;
         const [right,up,back]=v.frame;
         const site=localSite(up);
-        const area=v.space?bodies[v.space.anchor].name:v.nara?'Lyshamn':v.inside?'Agartha':
+        const area=v.space?current(v.space).name:v.nara?'Lyshamn':v.inside?'Agartha':
             site?.city?.title??(site?.kind==='roman'?'Forum':site?.name)??(nearLagoon(up)?'Lagun':'Vildmark');
         const packet={area,walking:!!v.actor,space:!!v.space,mode:v.actor?.ride==='racer'?'Svävare':
             v.actor?.ride==='boat'?'Segling':v.actor?.flight?(v.actor.merlin?'Flygkvast':'Flyger'):v.actor?'Till fots':'Fri kamera'};
+        if(v.space&&!v.space.band){
+            const target=v.space.guide??v.space.course??v.space.preview;
+            const throttle=Math.round((v.space.boostProgress||0)*100);
+            const drive=v.space.fine?'Alt · finfart · sparat '+throttle+' %':
+                throttle?'Gas '+throttle+' % · Alt finstyr':'Shift ökar · Alt finstyr';
+            packet.sight=!!(v.space.steering||v.space.tracking||v.space.preview)&&!v.space.skimming&&!v.actor?.ride;
+            if(packet.sight)packet.aperture=sightRadius(v.space);
+            if(target){
+                packet.area=target.name;
+                const offset=relative(target,v.space),d=Math.hypot(...offset);
+                if(packet.sight){
+                    const f=screenRay(v),depth=dot(f,offset);
+                    if(depth>0){
+                        const u=screenRay(v,1,0),w=screenRay(v,0,1);
+                        packet.aimX=(dot(u,offset)*Math.hypot(1,.55*16/9)/depth-1)/(.55*16/9)**2;
+                        packet.aimY=(dot(w,offset)*Math.hypot(1,.55)/depth-1)/(.55**2);
+                    }
+                }
+                const label=target.lggs?'LGGS · modelldjup':target.root?'Modell':'Mål';
+                packet.route=label+' · '+(target.type===1?measure(Math.max(0,d-target.radius))+' till ytan':measure(d))+' · '+drive;
+            }else if(v.space.skimming)packet.route='Vid ytan · S backar · '+drive;
+            else if(!v.actor?.ride){
+                if(Math.hypot(...v.space.delta)>1e8*ly)packet.area='Kosmiska nätet';
+                const action=packet.sight?'Söker ljuspunkt':'Högerdra mot en ljuspunkt';
+                packet.route=surveyStatus==='failed'?'Stjärnkatalogen kunde inte läsas':
+                    surveyStatus==='loading'?'Läser stjärnkatalogen…':action+' · '+drive;
+            }
+        }
         packet.kmh=Math.round(3.6*Math.hypot(v.actor?.velocity||0,v.actor?.climb||0));
         packet.boost=!!v.actor?.boost;
+        packet.flying=!!v.actor?.flight;
         packet.riding=!!v.actor?.ride;
+        if(v.actor?.ride==='racer'){
+            const speed=Math.hypot(v.actor.velocity,v.actor.climb);
+            packet.speedText=speed>=.01*lightSpeed?(speed/lightSpeed).toFixed(3)+' c':
+                speed>=1e5?Math.round(speed/1000)+' km/s':packet.kmh+' km/h';
+            if(v.space){
+                const s=v.space,alt=Math.hypot(...s.delta)-surfaceRadius(current(s),s.delta,s);
+                packet.altitude=alt>=1000?(alt/1000).toFixed(1)+' km':Math.round(alt)+' m';
+            }
+        }
         if((v.actor||force)&&!v.space){
             const north=pole.map((x,i)=>x-up[i]*dot(up,pole)),len=Math.hypot(...north);
             const n=len>1e-8?north.map(x=>x/len):back.map(x=>-x);

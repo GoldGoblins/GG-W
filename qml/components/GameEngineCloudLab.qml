@@ -103,18 +103,25 @@ Rectangle {
             }
         }
         function cameraKey(event, down) {
-            if (!bridge.fireAvailable || (down && event.modifiers & (Qt.AltModifier | Qt.MetaModifier))) return
+            if (!bridge.fireAvailable || (down && (event.modifiers & Qt.MetaModifier))) return
             var name = event.key === Qt.Key_Left ? "a" : event.key === Qt.Key_Right ? "d"
                      : event.key === Qt.Key_Up ? "w" : event.key === Qt.Key_Down ? "s"
                      : event.key === Qt.Key_Space ? "space" : event.key === Qt.Key_Control ? "control"
-                     : event.key === Qt.Key_Shift ? "shift" : String.fromCharCode(event.key).toLowerCase()
+                     : event.key === Qt.Key_Shift ? "shift" : event.key === Qt.Key_Alt ? "alt"
+                     : String.fromCharCode(event.key).toLowerCase()
+            // Let the pilot press Alt before or after a movement key.
+            // Leave Alt shortcuts outside flight to the enclosing window.
+            if (down && (name === "alt" || (event.modifiers & Qt.AltModifier))) {
+                if (!bridge.islandScene || overlay.pose.riding || !(overlay.pose.space || overlay.pose.flying)
+                        || !/^([wasd]|space|control|shift|alt)$/.test(name)) return
+            }
             if (overlay.visible && (event.key === Qt.Key_Escape || ["m","j","c","l","h"].indexOf(name) >= 0)) {
                 if (down && !event.isAutoRepeat) overlay.press(event.key === Qt.Key_Escape ? "escape" : name)
                 event.accepted = true
                 return
             }
             if (overlay.visible && overlay.panel !== "") return
-            if (!/^([wasdrfebnvgp]|space|control|shift)$/.test(name)) return
+            if (!/^([wasdrfebnvgp]|space|control|shift|alt)$/.test(name)) return
             if (/^[ebnvgp]$/.test(name) && (!bridge.islandScene || (event.modifiers & Qt.ControlModifier))) return
             if (name === "f" && (!bridge.islandScene || (event.modifiers & Qt.ControlModifier))) return
             if (bridge.fireScene && (name === "space" || name === "control" || name === "shift")) return
@@ -155,7 +162,8 @@ Rectangle {
             anchors.fill: parent
             enabled: bridge.fireAvailable
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+            cursorShape: overlay.pose.sight && (pressedButtons & Qt.RightButton) ? Qt.BlankCursor
+                         : pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
             property real dragRange: 0
             property real px: 0
             property real py: 0
@@ -168,12 +176,20 @@ Rectangle {
             }
             onReleased: function(mouse) {
                 bridge.cameraInput("steer", 0, 0, "")
-                if (dragRange < 4 && mouse.button === Qt.LeftButton && bridge.islandScene) overlay.press("e")
+                if (dragRange < 4 && mouse.button === Qt.LeftButton && bridge.islandScene) {
+                    if (overlay.pose.space && projection.width > 0) {
+                        const x = (mouse.x - projection.x) / projection.width
+                        const y = (mouse.y - projection.y) / projection.height
+                        if (x >= 0 && x <= 1 && y >= 0 && y <= 1)
+                            bridge.cameraInput("pick", 2*x-1, 1-2*y, "")
+                    } else overlay.press("e")
+                }
             }
             onCanceled: bridge.cameraInput("stop", 0, 0, "")
             onPositionChanged: function(mouse) {
                 if (!pressed) return
                 dragRange += Math.abs(mouse.x - px) + Math.abs(mouse.y - py)
+                if (dragRange < 4 && overlay.pose.space && (mouse.buttons & Qt.LeftButton)) return
                 bridge.cameraInput("look", mouse.x - px, mouse.y - py, "")
                 px = mouse.x
                 py = mouse.y

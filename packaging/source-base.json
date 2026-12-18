@@ -2172,6 +2172,17 @@
     "tools/world/build_native_presentation.py",
     "tools/world/build_native_world.py",
     "tools/world/engine_format_fixtures.py",
-    "tools/world/engine_game_data_fixtures.py"
+    "tools/world/engine_game_data_fixtures.py",
+    "docs/LOGIKLABB-176-rymden.jpg",
+    "docs/LOGIKLABB-176.md",
+    "docs/LOGIKLABB-177-flygning.jpg",
+    "docs/LOGIKLABB-177.md",
+    "docs/LOGIKLABB-178-ljus.jpg",
+    "docs/LOGIKLABB-178-racer.jpg",
+    "docs/LOGIKLABB-179-atlas.jpg",
+    "docs/LOGIKLABB-180-flygning.jpg",
+    "docs/LOGIKLABB-180-gammablixt.jpg",
+    "docs/LOGIKLABB-181-styrning.jpg",
+    "qml/components/engine/RelationCloudSurvey.bin"
   ]
 }

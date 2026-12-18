@@ -32,7 +32,8 @@ Item {
         if (d.entries) { book=d; return }
         pose=d
         if(d.pixels)pixels=d.pixels
-        if(inGame){dial.requestPaint();compass.requestPaint()}
+        if(inGame)dial.requestPaint()
+        if(inGame||d.route)compass.requestPaint()
     }
     function toggle(code) {
         panel=code===panel?"":code
@@ -73,11 +74,38 @@ Item {
             onClicked: chip.fired()
         }
     }
+    Item {
+        visible: !!hud.pose.sight && hud.panel===""
+        anchors.fill: parent
+        readonly property real reach: Math.max(8, height*(locked ? .02 : (hud.pose.aperture || .02))/.55/2)
+        readonly property bool locked: hud.pose.aimX!==undefined
+        Repeater {
+            model: 4
+            Item {
+                required property int index
+                anchors.centerIn: parent
+                rotation: index*90
+                Rectangle {
+                    x: parent.parent.reach; y:-1
+                    width: 7; height: 2; radius:1
+                    color:hud.cream
+                    border.width:.5; border.color:"#9534230d"
+                }
+            }
+        }
+        Rectangle {
+            visible:parent.locked
+            x:parent.width*(1+(hud.pose.aimX||0))/2-width/2
+            y:parent.height*(1-(hud.pose.aimY||0))/2-height/2
+            width:parent.reach*1.35; height:width; radius:width/2
+            color:"transparent"; border.width:1.5; border.color:"#79f5e1"
+        }
+    }
     readonly property bool inGame: !!pose.walking && panel===""
     readonly property int bearing: Math.round((pose.yaw||0)*180/Math.PI+360)%360
     function distanceText(m){return m>=1000?Math.round(m/1000)+" km":m+" m"}
     Item {
-        visible:hud.inGame
+        visible:hud.inGame || (!!hud.pose.route && hud.panel==="")
         anchors {top:parent.top;topMargin:7;horizontalCenter:parent.horizontalCenter}
         width:Math.min(394,hud.width*.51); height:66
         Canvas {
@@ -121,7 +149,7 @@ Item {
         Text {
             anchors.horizontalCenter:parent.horizontalCenter;y:51
             font.family:"Georgia";font.pixelSize:12;color:"#ffe7ad";style:Text.Outline;styleColor:"#aa181615"
-            text:hud.pose.goal?hud.pose.goal+"   "+hud.distanceText(hud.pose.metres):hud.pose.mode||""
+            text:hud.pose.route || (hud.pose.goal?hud.pose.goal+"   "+hud.distanceText(hud.pose.metres):hud.pose.mode||"")
         }
     }
     Rectangle {
@@ -180,8 +208,12 @@ Item {
     Rectangle {
         visible:hud.inGame&&hud.pose.riding===true
         anchors {left:parent.left;bottom:parent.bottom;margins:17}
-        width:108;height:40;radius:5;color:"#b612191b";border.color:hud.pose.boost?"#60eee5":"#a98149"
-        Text {anchors.centerIn:parent;font.pixelSize:16;font.family:"Georgia";color:hud.pose.boost?"#89f9ff":hud.cream;text:(hud.pose.kmh||0)+" km/h"}
+        width:122;height:hud.pose.altitude?56:40;radius:5;color:"#b612191b";border.color:hud.pose.boost?"#60eee5":"#a98149"
+        Column {
+            anchors.centerIn:parent
+            Text {anchors.horizontalCenter:parent.horizontalCenter;font.pixelSize:16;font.family:"Georgia";color:hud.pose.boost?"#89f9ff":hud.cream;text:hud.pose.speedText||((hud.pose.kmh||0)+" km/h")}
+            Text {anchors.horizontalCenter:parent.horizontalCenter;visible:!!hud.pose.altitude;font.pixelSize:12;color:hud.cream;text:"Höjd "+(hud.pose.altitude||"")}
+        }
     }
     Rectangle {
         anchors {horizontalCenter:parent.horizontalCenter;bottom:parent.bottom;bottomMargin:13}

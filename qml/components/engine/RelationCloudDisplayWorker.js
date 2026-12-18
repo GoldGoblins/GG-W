@@ -11,6 +11,7 @@ import {materialVolume,surfaceSamples} from './RelationCloudVolume.js';
 import {botanicalAtlas,surfaceShader} from './RelationCloudFoliage.js';
 import {lightPass,lightFormat} from './RelationCloudLightPass.js';
 import {radius} from './RelationCloudPlanet.js';
+import {bodies,relative} from './RelationCloudCosmos.js';
 import {motionSampler} from './RelationCloudMotion.js';
 import {sloop,pier,islandHeight,followView} from './RelationCloudSceneCamera.js';
 import {atmosphere,integrateClouds,cloudViews} from './RelationCloudIslandClouds.js';
@@ -1006,11 +1007,17 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight,
             minerals(camera,detail&&!state.view.diving);
             const eye=uniforms.observer.value,sun=uniforms.solarVector.value;
             if(state.view.inside)sun.set(eye.x,eye.y,eye.z);
+            const days=away?.days??state.view.orbitDays;
+            if(days&&!state.view.inside&&altitude>850){
+                const phase=T.MathUtils.smoothstep(altitude,850,9200);
+                const ray=new T.Vector3(...relative(bodies[1],{anchor:0,days,delta:[0,0,0]})).normalize();
+                sun.lerp(ray,phase).normalize();
+            }
             // Direct starlight is extinguished in dense daylight. As soon
             // as any is transmitted, sample the same sky as free flight.
             if(!away&&!state.view.inside&&!state.view.diving&&(altitude>5500||eye.x*sun.x+eye.y*sun.y+eye.z*sun.z<.18)){
                 const r=radius+altitude;
-                const origin={anchor:0,band:0,delta:[r*eye.x,r*eye.y,r*eye.z]};
+                const origin={anchor:0,days,band:0,delta:[r*eye.x,r*eye.y,r*eye.z]};
                 cosmos.update({space:origin},t,camera,sun);
                 scene.userData.cosmos=cosmos;
             }

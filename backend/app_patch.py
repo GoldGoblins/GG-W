@@ -13,11 +13,11 @@ class AppPatch:
 # One number per completed, coherent update. Keep the README patch ledger in
 # sync before refreshing FILE-CATALOG.json. Existing processes keep their copy.
 LOADED_PATCH = AppPatch(
-    number=175,
+    number=183,
     changes=(
-        'Välj @orions bälte och håll Shift + pil upp för att flyga till Alnilam.',
-        'Prova @stjärntecken för tolv vyer från jorden. @oxen visar stjärnbilden och @aldebaran tar dig närmare.',
-        'Stjärnpunkter och närbilder delar position. Vid Zeta Reticuli följer båda stjärnorna sina egna katalogavstånd.',
+        'På kvasten i rymden ger W + Shift full gas på 3,5 sekunder. Släpp Shift med W kvar för att behålla gasnivån.',
+        'Håll Alt för låg fart och finstyrning. Släpp Alt för att återgå till sparad gas. Släpp rörelseknapparna för att stanna.',
+        'Stjärnkatalogen läses med mindre minne och bildmotorn återanvänder buffertar mellan stjärnfält.',
     ),
 )
 
