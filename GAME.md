@@ -1,8 +1,639 @@
 # Logiklabb · Den trettonde klangen
 
+> **GitHub · Desktop 194** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
+
 **Spela i GG AI Desktop.** Öppna Game Engine → Logiklabb → 3D relationsmoln, använd Aquarius, skriv `@torget` och öppna bildfönstret. Tryck **G**. Merlin ska vara synlig framför kameran. I **C** väljer du en annan dräkt eller tar tillbaka Merlin. Öppna **L** för att besöka ett djur eller en plats. Prova **@barnen** och **E** för en kort spelbar scen.
 
 Det här är arbetsunderlaget för spelet i [den befintliga motorn](qml/components/engine/RelationCloud.js). Filen läses av människor och utvecklingsverktyg. Själva spelreglerna körs i koden. [Spelbilder från 174](docs/LOGIKLABB-174.md) visar invånare, djur och växtlighet. [Merlin i spelmotorn och Cycles](docs/LOGIKLABB-173.md) visar vad 173 ändrar. [Provet för 172](docs/LOGIKLABB-172.md) visar nattvyn och rymdstyrningen. [Underlaget för 171](docs/LOGIKLABB-171.md) tar upp närbilder och väntetider mellan passen.
+
+## Skala i bildfönstret
+
+Öppna **3D relationsmoln**, ladda Aquarius och öppna bildfönstret vid `@strand`. Dra **SKALA** för att byta huvudvyns bildbredd. Dra i bilden för att vrida modellen och rulla för att zooma. **Tillbaka**, dubbelklick på skalreglaget eller `@zoom av` återgår till din tidigare kamera. **LINS** är den vanliga kamerans optiska förstoring.
+
+| Utforska | Gör så här |
+|---|---|
+| Kartan för sig | Rulla över minikartan eller skriv `@zoom karta planet`. I **M** går det att välja plats eller material och föra över fokus med **Visa i 3D**. |
+| Sand | Klicka på **Prov** och välj sand vid strandkanten. Välj **Visa i 3D** och skriv `@zoom 1 cm`. Vänsterklicka på ett korn eller högerklicka för en skopa. Klicka igen där materialet ska landa. |
+| Växt | Besök `@växt gräs`. Prova `@zoom 80 cm`, `@zoom 48 µm` och `@zoom 17 nm` för växtform, bladcell och nukleosom. |
+| Rymden | Prova `@zoom planet`, `@zoom bana` och `@zoom universum`. Dra i bilden för att se stjärnorna framför och bakom det kosmiska nätet. |
+| Visa ett lager i taget | Vid den yttersta zoomen ersätts **Prov** uppe till höger av **Båda**, **Kurvan** och **Universum**. **Kurvan** visar enbart kurvans stjärnor. **Universum** döljer dem och deras markeringar. **Båda** är startläget. |
+| Kurvans stjärnor | Klicka på en stjärna i huvudvyn för att läsa och kopiera heltalen. Med `@kurvpunkt x y` kan du välja ett giltigt koordinatpar i decimalform direkt. |
+| Stjärnfält | Använd **Nästa ›** eller skriv exempelvis `@stjärnfält 37`. **‹** går ett fält bakåt och `@stjärnfält 0` visar översikten. Klicka i tomrummet för att avmarkera en stjärna. |
+| Ångra och gör om | I alla tre lägen går **B** eller **↶** tillbaka ett steg och **N** eller **↷** framåt. I övriga vyer styr **B/N** tiden som tidigare. |
+
+Lagerbytet behåller zoom, kameravinkel, stjärnfält och vald punkt. Atlas och minikartan har kvar sina egna vyer. Väljer du ett stjärnfält eller en kurvpunkt med ett kommando medan **Universum** är valt visas båda lagren igen.
+
+Sandprovet har egna rörliga korn och en fast botten. Fallet går i slow motion. Kornen stannar vid vertikal kontakt. Provet gäller en lokal yta under besöket. Den större terrängmodellen hanterar volym med `@gräv` och `@släpp`. Höjdändringarna ingår också i skalvyn. Ett flyttat provkorn uppdaterar inte hela strandens höjdkarta.
+
+Växter, vävnad och atomstruktur använder [de lokala modellerna och deras källor](tools/world/SURVEY-CREDITS.md#land-cover-plants-and-the-leaf-cross-section). Den valda växtformen styr helbilden. Cellens geometri är ett exempel och 1KX5 en separat referensstruktur. Saknade mätningar kan inte återskapas ur bilden. Strängen på de minsta skalorna är en hypotes.
+
+Kurvans läge är ett grafiskt val. Varje giltigt par på y² ≡ x³ + 7 modulo 2²⁵⁶ − 2³² − 977 får 16 Gaussviktade Fourierfrekvenser per koordinat, med sinus och cosinus för varje frekvens. Den första frekvensen placerar punkterna på en torus runt nätet. Dess stora radie är 1,10 gånger nätets radie och rörets radie är högst 0,06 gånger nätets radie. Stjärnorna har fasta lägen. Deras färger och ljusstyrkor är till för att skilja dem åt. De ingår inte i astronomiska kataloger.
+
+Översikten visar 4 096 kontrollerade punkter. De numrerade stjärnfälten täcker tillsammans alla giltiga par (x, y). Varje fält prövar upp till 4 096 olika x-värden i en fast ordning och visar samtliga giltiga y för dessa x. Steget mellan x-värdena är skilt från noll i primkroppen och ordningen går därför igenom varje x exakt en gång. Det sista fältet är kortare. Bara det valda fältet beräknas. Heltalskoordinaterna bevaras även när flera stjärnor hamnar på samma bildpunkt. Punkten i oändligheten saknar ett sådant koordinatpar.
+
+Stjärnvyn har en lokal historik på 128 steg. Den bevarar fältnummer, punktval, inmatade heltal, kameravinklar och skala. Vid återgång räknas fältets punkter fram igen i samma ordning. Ett nytt val efter ångra ersätter den senare grenen. Historiken släpps när du lämnar stjärnvyn. Den här återställningen gäller visningen. En ensam bildpunkt räcker inte för att bestämma de ursprungliga heltalen. Världens klocka, provboken och modellens träning har egna historiker.
+
+### Kontroll av lager i patch 194
+
+De två första testkommandona nedan för skalvyn och pilotfönstret gick igenom efter att knapparna kopplats direkt till Qt. Första försöket hittade inte knapparna. Den frysta WebGL-scenen på 480 × 270 kontrollerade mitten och ringens område var för sig samt jämförde bilden före och efter lagerbyte byte för byte. I HD-fönstret på 1 280 × 720 provades alla tre knapparna, fältbyte och B/N. Första bilden tog 26,1 s. HD-provet rensade 91 279 byte tillfälliga filer. Endast tester och sammanfattning sparades som underlag.
+
+### Kontroll av skalvyn i patch 193
+
+I den frysta WebGL-scenen på 480 × 270 gav ångra och gör om samma bild byte för byte efter fältbyte och vridning. Qt-provet kontrollerade att rullning över minikartan bara ändrar kartan. HD-provet för skalvyn gick igenom i bildfönstret på 1 280 × 720 med Aquarius, fält 37, B/N och återgång till kameran. Första HD-bilden tog 30,3 s vid kallstart. Det bredare HD-provet överskred femsekundersgränsen för att visa `@landskap` i den lilla vyn igen efter stängning. I ett separat försök hann höjden vid mellanslag inte ändras inom 350 ms. Dessa tidsgränser kvarstår i det breda provet.
+
+Kör från projektroten i PowerShell med projektets Python. Testerna använder egna tillfälliga kataloger. Källkod, tester och denna sammanfattning är kvar. Det godkända HD-provet för skalvyn rensade 91 320 byte temporära filer.
+
+```powershell
+$python = '.\.venv-windows\Scripts\python.exe'
+& $python -X utf8 -B -m unittest -v tests.test_game_engine_world_scale tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_pilot_world_scale_material_and_curve
+$env:GG_TEST_AQUARIUS_HD = '1'
+& $python -X utf8 -B -m unittest -v tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_pilot_projection_and_world_scale
+& $python -X utf8 -B -m unittest -v tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
+```
+
+## Hyperspace i Logiklabb · 192
+
+Starta **3D relationsmoln**, ladda Aquarius under **Textminne** och öppna `@sol`. Låt **Hyperspace · lär från vyn** vara ikryssad. Flytta kameran eller ändra tid och läs `@hyperspace här` igen. `@softspace` fungerar som samma kommando.
+
+| Vad vill du göra? | Skriv i Logiklabb |
+|---|---|
+| Förstora bilden eller byt skala | `@zoom 3` ger optisk zoom i rymden, från 1 till 6 gånger. `@zoom 1 AU`, `@zoom nätet` och `@zoom universum` styr huvudvyn i bildfönstret. Använd `@zoom karta nätet` för att bara ändra kartan. |
+| Se vad modellen följer | `@hyperspace här` visar värde och prognos för nästa förändrade prov. Prova `@yta jorden` och `@hyperspace väder`. |
+| Läs omgivningen vid olika förstoring | I `@sol`, välj `@zoom 1`, `@zoom 2`, `@zoom 3` eller `@zoom 5` och läs `@hyperspace fält` efter nästa bildrapport. Gaiafältet sammanfattar 4 096, 1 024, 256 respektive 64 celler runt den valda riktningen. |
+| Jämför kunskapsområden | `@hyperspace fråga 10000000000000000000` visar den sista kombinationen, en delfråga per område. `@hyperspace överlapp` ger 16 384 provomgångar. `@hyperspace överlapp 1000000` kör en miljon. Varje ruta anger hur ofta båda områdena fick rätt. Diagonalen visar varje områdes eget resultat. |
+| Se observation, modell och fel | `@hyperspace gaia`, `@hyperspace universum`, `@hyperspace fel`. Orange anger överskattning och cyan underskattning. `@hyperspace normal` släcker lagret. |
+| Jämför två värden från samma källa | `@hyperspace par` listar källor och antal. Prova `@hyperspace par dr1 200000000000`, `@hyperspace par meteor 3`, `@softspace par smhi` eller `@hyperspace par atom 301`. |
+| Ställ en numerisk fråga | `@hyperspace 48*19`, `@hyperspace vatten 293 101 0` (K, kPa, g/kg), `@hyperspace norad 15,34` (varv/dygn), `@hyperspace gaia 4` (mas) eller `@hyperspace desi 0,6` (rödförskjutning). |
+| Kör ett varv och jämför | `@hyperspace` visar status. `@hyperspace prov` gör stickprov. `@hyperspace kör` går igenom de numeriska träningsfrågorna en gång. Följ räknaren och prova igen efter varvet. `@hyperspace rsi` prövar ändringar av träningsregeln för Gaia. |
+| Pausa eller gå tillbaka | `@hyperspace stopp` avbryter varvet. `@hyperspace av` stänger även av inblandningen av övningar från vyn. `@hyperspace på` aktiverar den igen. **Pausa** avbryter pågående arbete. `@hyperspace ångra` återställer den senaste numeriska ändringen ett steg. |
+
+**Det som lärs under visningen.** Vid synliga bildrapporter hämtas förändringar från kameran och miljön. Vyn kan ge avstånd, himmelstäthet, kosmisk temperatur, vind, moln, fukt, lufttryck och temperatur beroende på plats. En stillastående signal ger inga nya träningsexempel. Varje storhet får tolv förändringar för anpassning och åtta följande för kontroll. En ny prognosregel behöver sänka absolutfelet med över en procent mot både föregående regel och oförändrat värde. Prognoserna skriver aldrig över fysiken eller observationerna.
+
+**Vad som delas.** Ordningen mellan modellens egna XYZ-koordinater återanvänds i sju typer av frågor när träningssvaren stämmer. Samma jämförelse används för kamerans förflyttningar. En separat ljusgräns avgör vilka markörer som kan hoppas över. När kameran lämnar området återgår vyn till det större urvalet. De vanliga språkstegen kan få en extra uppgift från vyn, ett par, svåra exempel eller något av de sex områdena räkning, logik, tillstånd, vetenskap, geometri och språk. Räknaren skiljer tilldelade pass från sparade.
+
+**Sex delfrågor per omgång.** I provscenen kan du välja bland tio triljoner kombinationer. Varje nummer väljer sex träningsrader. Enskilda frågor och svar kan återkomma i olika kombinationer. I ett vanligt språkpass får en prioriterad uppgift plats först. Logiklabb fyller sedan lediga platser från övriga områden upp till 32 exempel totalt. Var fjärde gång hämtas delarna från en numrerad kombination. Annars turas källorna om. Det separata överlappsprovet använder enbart provrader. Att två svar båda är rätt visar hur ofta förmågorna fungerar tillsammans. För att påvisa överföring måste också en kontrollmodell jämföras.
+
+**Vad som lagras.** Den numeriska modellen använder privata XYZ-sidor i arbetsminnet med en kontrollerad, reversibel differens och en cache. Ångra gäller dessa koefficienter och Gaia-vikterna. Vanliga sparade språkpass och världens förlopp påverkas inte. Hyperspace skapar ingen permanent separat modellfil. Gränsen 32 MiB räknar senast uppmätta modellfil, packade lektionsdata, parindex, 32 640 byte för Gaiafältet och en reserv på 320 KiB. Atlas, grafik och tillfälliga arbetsbuffertar tillkommer. [Källorna och deras täckning](tools/world/SURVEY-CREDITS.md#hyperspace-in-desktop-192) beskriver de lokala urvalen.
+
+<details>
+<summary>Verifiering på källversion Desktop 192 i Windows med Node och Qt</summary>
+
+* I det separata språkprovet började två kopior av samma modell med 13 872 parametrar på 0 av 360 helt rätt och loggförlust 5,7565. Efter 256 träningsförsök per kopia hade båda 20 helt rätt. Med Hyperspace godkändes 26 uppdateringar och förlusten blev 4,7607. Kontrollen utan extra frågor fick 28 uppdateringar och 4,9245. Hyperspace gav lägre förlust i logik, tillstånd och språk. Kontrollen hade lägre förlust i räkning, vetenskap och geometri. Varje område fick 60 provfrågor. Modellen fick se tidigare korrekta tecken i varje svar. Provet använder samma antal försök med olika antal exempel, ett startvärde, fast modellstorlek och minneskopior utan åtkomst till användarens modell. Skillnaden i förlust visar inget övertag i antal helt rätt.
+* Det reproducerbara språkprovet nedan läser modellens koordinater. Ett tidigare prov utgick från startscenen innan språkhuvudet installerades. Nio frågor om egna 3D-relationer skilde sig. Då fick båda 19 rätt, med förlust 4,7621 för Hyperspace och 4,9279 för kontrollen.
+* På samma miljon numeriska provomgångar fick modellen alla sex rätt 989 359 gånger före varvet och 999 117 gånger efter. Efteråt gav tillstånd 613 missar och geometri 271. En omgång hade fel i båda. Korta provserier återanvänds. Språk i detta prov betyder två ordningsord, ”innan” och ”efter”.
+* I provscenen med 6 624 punkter gick ett varv igenom 38 796 211 träningssvar. Fem ändrade regler gav 7 071 fler rätt på träningen. Kandidater med kortare koefficienter måste klara varje berörd träningskälla minst lika bra som förut. Den numeriska delen gick från 5 162 byte med separata regler till 4 997 med gemensam 3D-ordning och 4 843 efter varvet, utan Gaia-vikter. Det separata numeriska provet gick från 3 966 729 till **3 967 431 rätt av 3 967 658**. Av 227 fel gällde 225 vatten, ett DESI och ett NASA. Detta mäter bestämda frågetyper med givna enheter. I en separat kontroll fick ett nytt otränat språkhuvud 0 av 32 helt rätt.
+* De 14 lokala källgrupperna gav **1 117 436 624 603 möjliga träningsjämförelser**. Var sjuttonde par reserveras med alla sina fält. 3 584 av 3 584 jämförelser i stickprovet blev rätt. Frågorna genereras när de används. Antalet anger varken nya observationer eller utförda träningssteg. Ett Node-prov av `48*19` tog 707 ms inklusive första initieringen och 5,45 ms sammanlagt för 1 000 efterföljande frågor med varm modell.
+* Efter åtta synliga rapporter kan Hyperspace göra ett automatiskt Gaia-försök per atlas. Regeln ändrar steglängd och rörelsemängd hos en kopia av sig själv. Godkända kopior styr nästa försök. Anpassning, regeländring och kontroll använder 76 464, 12 744 respektive 12 744 celler. De 12 288 slutprovcellerna är maskerade. Tre av fyra ändringar godkändes. Medelabsolutfelet i logaritmerad källtäthet blev 0,01779142 dex mot 0,01804403 med ursprunglig regel vid 16 steg och 0,01800589 med minsta kvadratmetoden. En icke-rekursiv anpassning med lika många försök fick 0,01778995. Provet visar lokal förbättring, men ingen fördel för rekursionen eller generell RSI.
+* Qt gav identiska bilddata före och efter gallring vid solen i 640 × 360. Antalet markörer gick från 270 719 till 235 314. Fyra tidsprov per läge överlappade. De visar ingen säker fartökning. Inspektören höll 80 rader och rulläge stabila under nio verkliga AI-pass och paus. Provet kördes i en separat process.
+* Under utvecklingen rättades en saknad geometriuppsättning i provscenen, en enhet för parallax samt ett test som blandade ihop fältvisning och enskilda mätpunkter. De berörda proven gick sedan igenom. Kommandona nedan samlar delkörningarna. Inga testmodeller eller stora loggar sparas.
+
+```powershell
+$p = './.venv-windows/Scripts/python.exe'
+$env:GG_TEST_AQUARIUS = '1'
+$cpu = @(
+  'hyperspace_sources_are_disjoint_and_bounded', 'hyperspace_universe_pairs',
+  'hyperspace_memory_and_controls', 'hyperspace_view_and_sky', 'hyperspace_joint_learning', 'hyperspace_epoch',
+  'relation_lessons_pose_and_replay', 'gaussian_field_registration', 'camera_optical_settings',
+  'leaf_geometry_and_smooth_dive', 'chart_focus_and_navigation', 'distance_atlas_and_flight',
+  'single_weather_and_reflection_budget', 'electric_weather_and_corona', 'light_gravity_and_reversible_orbits'
+) | ForEach-Object { 'tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_planet_' + $_ }
+& $p -B -X utf8 -m unittest -v @cpu
+$env:GG_TEST_LAB_TRAINING = '1'
+& $p -B -X utf8 -m unittest -v tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_planet_hyperspace_balanced_training
+$env:GG_TEST_AQUARIUS_HD = '1'
+$env:GG_TEST_AQUARIUS_FLIGHT = '1'
+$gpu = @('hyperspace_sky_pixels', 'hyperspace_in_game_document', 'calendar_and_epoch_in_game_document',
+  'approach_in_game_document') | ForEach-Object { 'tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_' + $_ }
+& $p -B -X utf8 -m unittest -v @gpu
+& $p -B -X utf8 -m unittest -v tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_geometric_inspector_keeps_fixed_rows_and_scroll_during_real_causal_work
+```
+
+</details>
+
+## Historik, vatten och kosmisk tid · 192
+
+**Börja på samma plats och byt tid.** Prova kommandona ett i taget. Plats, fysik och tid hör till din pågående utforskning. Skillnaden mellan arkiv, modell och egna prov behövs för att kunna jämföra vad som faktiskt hände med vad beräkningen förutsäger.
+
+| Undersök | Prova i ordning | Avläsning |
+| --- | --- | --- |
+| Vänern | `@vatten vänern`, `@tid 2015-03-15`, `@flöde`, `@kurva nivå 2015 2025` | Vattenstånd och avbördningsserie. Vänern delar avrinningsmodell med Klarälven och Göta älv. |
+| Reglaget för värme | `@temperatur 0 C 1013.25 0`, `@värme -75`, `@tid +1 h`, `@tid -1 h` | Följ hur stor del av ytskiktet som blir is. Vid fasgränsen kan två faser finnas samtidigt. |
+| Tryck och salt | `@temperatur 95 C 800 0`, `@temperatur 95 C 1200 0`, `@temperatur -1 C 1013.25 35` | Temperatur i °C eller K, absolut tryck i hPa och salt i g/kg. Tryck och salthalt flyttar gränserna. |
+| Nedre gräns | `@temperatur 0 K`, sedan `@vatten auto` | Noll kelvin är en gräns i materialprovet. Bakgrundsstrålningen har i dag omkring 2,725 K. |
+| Vattnets rörelse | `@vatten göta älv`, `@regn 2`, `@tillrinning 310`, `@våg 0.2`, `@tid +1 s` | Nederbörd i mm/h, tillrinning i m³/s, vågamplitud i meter. Vågen använder Aquarius och den lokala grunda vattenmodellen. |
+| Prognos | `@vatten vänern`, `@historik 2025-01-01`, `@prognos nivå`, `@tid +7 dagar`, `@prognos av` | Jämför modellens framtid med senare observerade värden. Vid start får anpassningen bara se avslutade intervall. |
+| Rörelse och parallax | `@kurva bana halley 1985 1987`, `@kurva parallax proxima` | Historiska lägen från baneberäkningar respektive en synvinkel som ändras när jorden rör sig. |
+| Tidiga universum | `@nätet hela`, `@början`, `@epok +1 s`, `@epok z 1089`, `@epok nu` | Skalfaktor, temperatur och kosmisk tid. `@epok spela` och `@epok bakåt` går igenom utvecklingen. |
+| Observation eller uppskattning | `@nätet mätning`, `@nätet stöd`, `@nätet osäkerhet`, `@nätet massa`, `@nätdata` | Jämför katalogernas täckning med rekonstruktionen och dess spridning. `@linsning` visar Plancks projektion längs siktlinjen. |
+| Karta | `@karta hela`, `@karta vänern`, `@karta östersjön`, `@profil Vänern → Göteborg` | Klicka, dra, zooma och jämför relief, temperatur, salt och väder samma datum. Välj en punkt för att resa dit. |
+| Nedströms | `@flödesväg Vänern`, `@flödesväg Vänern via Nordre älv`, `@mynning Vänern via Nordre älv` | Följ ett sammanbundet vattendrag till havet eller sista kända förbindelsen. Se höjdprofilen, observerade kustvärden och utbytet med havsvatten. |
+| Mynningsvatten | `@kurva havsnivå 2019 2025`, `@kurva kustprov`, `@kurva salthalt`, `@kurva djupsalt`, `@kurva våghöjd` | Se datakällan och eventuella luckor för vald plats. Närmaste kuststation kan ligga flera mil bort. |
+| Vattenpelaren | `@vatten östersjön`, `@djupkurva temperatur`, `@djupkurva densitet`, `@vattentryck 30` | Följ det beräknade trycket ned till bottnen. Djupprofilen utgår från en klimatologi. |
+| Solen | `@sol`, `@solkärna 0,1`, `@kurva solprofil`, `@kurva solljud`, `@kurva soldensitet`, `@neutriner` | Jämför sex standardmodeller, följ temperaturen med djup och se vilka reaktioner som bidrar till neutrinoflödet. |
+| Solenergi | `@solinstrålning`, `@kurva solinstrålning 2003 2026`, `@kurva jordsol 2024` | Bläddra mellan dygn med satellitmätningar, historiska rekonstruktioner och årstidsvariation från jordbanan. |
+| Stjärnornas liv | `@stjärnliv sol`, `@kurva fusion`, `@kurva bränsle`, `@stjärntid 5 Gyr`, `@epok nu` | Följ en stjärna vid samma tid som den kosmiska expansionen. X-axeln följer utvecklingspunkter. Reglaget visar den faktiska stjärnåldern. |
+| Andra stjärnor | `@stjärnliv proxima`, `@stjärnliv sirius`, `@stjärnliv 10`, `@kurva stjärnliv`, `@stjärnprov`, `@stjärnliv av` | Ett tal är startmassan i solmassor för en provstjärna på huvudserien vid J2000. En namngiven stjärna utan känd ålder får en möjlig utvecklingsbana. |
+
+### Sjöarnas yttemperatur
+
+Prova `@vatten Vänern`, `@vatten auto`, `@tid 2019-07-14` och `@flöde`. [Tong m.fl., GLAST](https://zenodo.org/records/8322038) ger **15,70 °C** som modellvärde för sjön vid dagens mitt. `@kurva sjötemperatur 2019` visar dygnsvärden mot säsongsnormalen. Välj ett till tre år för dygnsvärden eller `@kurva sjötemperatur 1981 2020` för månadsmedel. Välj ett datum på kurvan för att besöka det i simuleringen.
+
+Underlaget omfattar 92 245 sjöar med dygnsvärden för 1981–2020. Punkten måste ligga i rätt HydroLAKES-polygon även där SMHI eller Syke ger en finare strandlinje. Modellen interpolerar mellan dygnens mittpunkter med en kontinuerlig derivata. Utanför serien används en normal för 1991–2020 utjämnad över 15 kalenderdagar. Noll grader är seriens nedre gräns och säger inget säkert om istjockleken.
+
+När du startar ett försök med exempelvis `@värme 50` används serien som startunderlag. Därefter styr värmebalansen tills du väljer `@vatten auto`. En aktiv prognos spärrar framtida arkivvärden. Från 35 till 40 °C får luftmodellen gradvis större vikt. Vid minst 40 °C, för särskilt salta sjöar och för serier med enbart nollor används GLAST bara som jämförelse.
+
+### Minikartan, atlasen och reglagen
+
+![Vandrare i lagunen med perspektivkarta nere till höger och tidslinje ovanför det mindre snabbfältet](docs/LOGIKLABB-192-pilot.jpg)
+
+Tryck **G** för att gå på stranden eller välj **Visa karta**. I rymden syns minikartan också under flygning. **M** växlar mellan liten och stor vy. Båda använder samma fokus, riktning, skala, tidsläge och mål. Punkten visar observatören. När du tittar på en annan plats kan du gå tillbaka med **Till mig**. Avståndet avser din plats i världen även när du bara flyttar kartans blickpunkt.
+
+| Styrning | Resultat |
+| --- | --- |
+| Dra med vänster knapp, högerdra, rulla | Vrid, flytta fokus och zooma i kartan. Vid marken följer förflyttningen den krökta ytan. |
+| Klicka, dubbelklicka eller sök | Välj en punkt, lägg den i fokus eller skriv till exempel `Stockholm`, `59.3293 18.0686`, `Mars` eller `Halley`. |
+| **+ Sätt mål**, **Mål**, **Res** | Märk ut målet. Välj det igen i listan. Res när du vill flytta själva observatören. |
+| **Höjd**, **Modell**, **Linjer**, **Rutnät** | Jämför höjdkurvor och djup, en belyst miniatyr och en linjeritning av samma underlag. |
+| **Fart**, **Lins**, **Skala** | Styr rörelse, kamerans inzoomning och kartans bredd i meter oberoende av varandra. Den logaritmiska skalan gör att varje lika lång förflyttning ger samma relativa förstoring. |
+| Dra tidslinjen eller tryck på pilarna | Backa, stanna och spela framåt. Klicka eller rulla på intervallet för att välja 30 sekunder, en timme, ett dygn, ett år, 50 år, kosmisk epok, 500 ys eller 1 ps. Återställ med ↺. |
+| **Prov** ute i världen | Klicka på en yta. När motorn kan identifiera materialet följer provet med in i atlasen. Högerklicka för att avbryta. |
+| **In ↓**, **Ut ↑**, **Paus** i stora kartan | Zooma fortlöpande. Knappen mellan pilarna växlar mellan ×⅓, ×1 och ×3. Paus här stannar zoomningen. Tidslinjen styr fortfarande tiden. |
+
+![Höjdkurvor, lagun, byggnader, bryggor och position i samma terräng](docs/LOGIKLABB-192-atlas.jpg)
+
+**Plats → Område → Planet → Banor → Stoft → Nätet** är genvägar på skalan. Du kan stanna emellan. Terrängen i lagunen bygger på spelvärldens egen ö, som ligger på GG:s hemplanet. Jorden har egna orter, kustlinjer och höjdunderlag. Nära ytan används en lokal referenspunkt. Därmed får centimeterrörelser plats även när positionen på planeten är flera miljoner meter från centrum. En beräkning av två stora tal i grafikprocessorn gav tidigare trappsteg på ungefär en halv meter i stammar, hustak och strandlinje. Nu gör motorn den subtraktionen med dubbel precision före ritning.
+
+![Solsystemet i ett referenssystem där solen rör sig](docs/LOGIKLABB-192-banor.jpg)
+
+**Följ solen** visar även solens förflyttning, approximativt längs tangenten till dess galaktiska bana under den korta tid som visas. Kurvorna blir slingor eftersom planeterna samtidigt går runt solen. Den streckade delen gäller framtida lägen. Banor är modellberäkningar. Vid **Stoft** syns den tredimensionella fördelningen av stoft utifrån ljuset från stjärnor. Kartan använder medelvärde och spridning i rekonstruktionen, från cirka 69 till 1 248 parsec. Utanför mätområdet är stoftmängden okänd. Kontrasten anpassas för att tunna strukturer ska gå att se. För det kosmiska nätet går det att granska observationstäckning och alternativa skattningar separat.
+
+#### Kvarter och marktäcke
+
+Öppna **M**, sök på `Stockholm` och välj **Område**. Zooma in och klicka på ett hus för att se vilket underlag som använts för höjden. [Overtures kartdata](tools/world/SURVEY-CREDITS.md#local-3d-atlas-and-built-up-areas) täcker utvalda kvarter kring 1 480 orter. När höjden saknas räknar modellen med 3,1 meter per våning eller en typhöjd om även våningsantal saknas. I flygvyn på jorden fyller `@stadskiss på` luckorna med illustrativa kvarter. Med `@stadskiss av` visas bara kartlagda hus.
+
+![Lokala kvarter i 3D-atlasen](docs/LOGIKLABB-192-stad.jpg)
+
+Prova `@karta marktäcke 52.75 23.88`. Copernicus LC100 visar markklassen 2019 från 80° N till 60° S. I översikten sammanfattas 64 × 64 rutor med vanligaste klass och andel giltiga rutor klassade som skog. Den andelen säger inget exakt om hur tätt trädkronorna sluter sig. Växterna i vyn är exempel. Kartan saknar uppgifter om enskilda arter på platsen.
+
+### Från material till kärna
+
+Zooma in på provet med hjulet eller välj **mm**, **Molekyl**, **Atom**, **Kärna**, **Kvark** och **Sträng**. En kameraträff ger ytans materialklass i modellen. Två sandkorn kan ha olika sammansättning i naturen. Kvarts visar ett möjligt korn av SiO₂ och snäckskal en modell av aragonit. Bindningslängder och struktur följer respektive material. En bestämd molekylposition i ett korn på stranden går inte att läsa ut från bilderna. På djupare nivåer visas sannolikhet, fördelningar och till sist ett uttryckligen hypotetiskt strängexempel. En obruten skala ger ingen ny mätinformation mellan underlagen.
+
+| Prov i Logiklabb | Vad det visar |
+| --- | --- |
+| `@atom syre-16`, `@skala kärna O16` | Nuklidens massa och laddningsradie där det finns uppgift. |
+| `@skala superposition`, `@tid +200 as`, `@tid -200 as` | Fas i ett väteliknande exempel. Tidens finaste del hålls separat från den astronomiska klockan. |
+| `@sönderfall kol-14 5700 år`, `@sönderfall H3`, `@tid +365`, `@sönderfall av` | Förväntad andel moderämne efter vald tid. En viss atoms sönderfallstid är okänd. |
+| `@jon Fe 12`, `@jonisering H 10000 1e17`, `@jonisering Fe sol 0,99`, `@kurva jonisering` | Successiva jonisationsenergier och en jämviktsberäkning vid angiven temperatur och elektrontäthet. |
+| `@kvarkar 0,1 10`, `@kurva kvarkar` | Fördelningen av protonens rörelsemängd mellan kvarkar, antikvarkar och gluoner vid andel x och energiskala Q. |
+| `@skala sträng`, `@tid +23 ys` | Ett klassiskt Nambu–Goto-exempel med vald period 120 ys. Ingen fysisk sträng har identifierats i provet. |
+
+#### Från blad till nukleosom
+
+Sök på `Bialowieza` i **M** och välj skogsträffen. Tryck på **Prov** i skalraden för att visa en millimeter. För blad ger **Cell → Cellk. → DNA → Atom** genvägar från vävnaden till en cellkärna och vidare till DNA lindat runt proteiner i en nukleosom. **Kärna** efter **Atom** avser atomkärnan.
+
+![Nukleosomen i atlasens DNA-vy](docs/LOGIKLABB-192-nukleosom.jpg)
+
+Bladet, cellerna och packningen i cellkärnan är illustrationer. [Nukleosomens koordinater](tools/world/SURVEY-CREDITS.md#land-cover-plants-and-the-leaf-cross-section) kommer från en separat röntgenstruktur, PDB 1KX5, med upplösningen 1,9 Å. Av 13 607 atompositioner ligger 6 021 i DNA-kedjorna. Vyn utgår från en fosforatom. Linjerna markerar korta avstånd inom en kedja och anger ingen bindningsordning.
+
+#### Spara och öppna ett prov
+
+Öppna fliken **Prov** i sidopanelen och välj **Spara prov** när materialet visas. Bläddra med **‹** och **›** och klicka på en rad för att återgå till platsen, skalan, materialet och en eventuell vald atom. Provboken följer den roterande himlakroppens yta genom tiden. Att öppna ett prov lämnar klockan orörd.
+
+Provboken använder Pbit och rymmer 4 096 sparningar under den pågående simuleringen. Flera sparningar på samma adress tar varsin plats men bara den senaste visas. **Ångra** tar bort den senaste sparningen i hela boken. Finns ett äldre prov på adressen blir det synligt igen.
+
+### Tryckprov på en millimeter
+
+Skriv `@tryckprov koppar 15`. Provet är en cylinder med 1 mm höjd och diameter vid 20 °C. Förkortningen anges i procent. Dra i kurvan och välj **Visa prov** för att jämföra start, maxlast efter 15 sekunder och avlastning efter 30 sekunder. Vid maxlast är höjden 0,850 mm. Kopparn fjädrar tillbaka till cirka 0,852 mm och behåller resten av deformationen. Att gå bakåt i kurvan läser ett tidigare tillstånd i samma försök.
+
+| Prova | Modell och gräns |
+| --- | --- |
+| `@tryckprov koppar 15` | Fri sidoyta, upp till 35 %. Modellen använder [hårdnande hos OFHC-koppar](https://pmc.ncbi.nlm.nih.gov/articles/PMC4538613/) och [materialdata för C10100](https://alloys.copper.org/alloy/C10100). Vi antar att 90 % av det plastiska arbetet blir värme som fördelas mellan prov och verktyg. [Andelen kan variera](https://www.mdpi.com/1996-1944/17/5/1078). |
+| `@tryckprov kvarts 0,05` | [Elastisk deformation längs kristallens c-axel](https://duffy.princeton.edu/sites/g/files/toruqf616/files/wang_pcm_15_revised.pdf#page=4), upp till 0,1 %. Sprickor och brott ingår inte. |
+| `@tryckprov vatten 2` och `@tryckprov havsvatten 2` | Sluten cylinder med fast tvärsnitt, upp till 3,5 %. EOS-80 ger övertrycket vid konstant temperatur. Vid 2 % blir det cirka 46,7 MPa i sötvatten och 50,3 MPa vid praktisk salthalt 35. |
+
+[Press It All](https://github.com/saturndec/press-it-all) gav inspiration till försöket. Logiklabb använder en egen beräkning utan importerad spelkod. Procentspärrarna avgränsar modellen och säger inget om säkra belastningar i verkliga material.
+
+### Skärpedjup vid stranden
+
+Öppna `@strand` i den levande vyn. Gå ned till vattenlinjen, titta snett mot sanden och närma dig en snäcka. Hjulet flyttar kameran i fri vy. `@zoom 3` ger tre gånger större avbildning från samma plats. Då ligger föremålen kvar i samma perspektiv. Vid ett avlägset motiv ovanifrån väljer automatiken motlut för en miniatyreffekt.
+
+| Kommando | Verkan i markvyn |
+| --- | --- |
+| `@objektiv` · `@objektiv återställ` | Visa eller återställ inställningarna. Kommandona fungerar även när visningsprocessen står på paus. |
+| `@zoom 2` · `@zoom 1` | Optisk förstoring 1–6×. Terräng, djup, himmel och spegling använder samma bildutsnitt. |
+| `@fokus 0,6 m` · `@fokus auto` | Ställ in avståndet längs kamerans framåtriktning vid bildens mitt, eller ta medianen av nio djupvärden. |
+| `@tilt -3°` · `@tilt 0` · `@tilt auto` | Styr objektivets lutning inom ±8°. Noll ger ett skärpeplan parallellt med sensorn. |
+| `@shift 15 %` · `@shift 0` | Förskjut bildutsnittet uppåt eller nedåt med upp till 35 % av bildhöjden utan att vrida kameran. |
+| `@bländare 2,4` · `@bländare 11` | Lägre tal ger större öppning och mer oskärpa utanför planet. Intervallet är f/1,4 till f/22. Exponeringen hålls separat. |
+
+[Objektivlutning](https://cdn.cambridgeincolour.com/tutorials/tilt-shift-lenses2.htm) och [förskjutning](https://cdn.cambridgeincolour.com/tutorials/tilt-shift-lenses1.htm) påverkar olika led i projektionen. Modellen använder en 36 mm bred sensor, en tunn lins och ett skärpeplan enligt Scheimpflugs princip. För en stråle med lutning **q** från linsens centrum är skärpeplanets inversa djup `D(q) = Dmitt + g·(q − qmitt)`. Linsnormalen dividerad med brännvidden är `(g, 1/v + D(0))` där v är avståndet till sensorn. Oskärperadien på sensorn i första ordningen är `v f |1/z − D(q)| / (2 N)` för bländartalet N. I närbilder följer automatiken en del av underlagets lutning. Korndetaljen filtreras efter projicerad yta över hela stranden.
+
+Realtidsbilden använder tolv till tjugofyra prov över öppningen och mjuk begränsning mot åtta bildpunkters oskärperadie före luft och rörelseoskärpa. Djupbufferten visar främsta synliga ytan. Dolda motiv, genomskinliga skikt, diffraktion och ett verkligt objektivs optiska fel kan därför avvika. Den lilla stillbilden före spelstart och rymdatlasen har egna projektioner.
+
+Tre provbilder från visningsprocessen i 1280 × 720 visar [strandkanten](docs/LOGIKLABB-192-strand.jpg), [samma kameraställe med 2× zoom](docs/LOGIKLABB-192-zoom.jpg) och [bryggan från ovan med 3,2× zoom och 12 % förskjutning](docs/LOGIKLABB-192-brygga.jpg). Jämför hur skärpan följer bryggans längd medan för och akter i båten ligger på andra avstånd.
+
+### Färgspill i 3D
+
+Stå vid bryggan i `@strand`. Från sidan syns ljuset under brädorna och hur seglets färger påverkar omgivningen. Ta sedan samma utsnitt genom `@zoom 3`. Vid ett tidshopp uppdateras solprojektionen också när solen byter riktning på oförändrad höjd.
+
+Kamerans djup och solens djup ger två vyer av ytorna. Motorn beräknar hur stor del av varje riktning en närmare yta täcker, räknar dess färg en gång och söker i återstående rymdvinkel efter solbelysta ytor. Två överlappande avståndsintervall delar samma ljusbidrag. På kort avstånd får provpunkternas läge större vikt och på långt avstånd vägs fler ljusriktningar samman. Djupskillnader begränsar blandningen över silhuetter. Ljuset når objektivet före skärpedjup och rörelseoskärpa.
+
+Detta är en diffus studs i linjärt RGB utifrån den befintliga materialberäkningen. Stegen når ungefär nio meter. Det finns ingen information om ytor som båda vyerna missar. Smala hinder, genomskinliga skikt och rörliga objekt utanför kameran kan därför ge fel. Solvyn innehåller fast geometri. Havets spegling, ljusfläckarna på botten, moln och stjärngas har egna beräkningar.
+
+### Ljuset i sanden och vattnet
+
+1. Öppna `@strand`. Prova `@spektrum vatten 5 m 45°`. Flytta reglaget eller klicka i kurvan. Tryck på **Prova våglängd**. Jämför hur stor del av blått respektive rött ljus som finns kvar i strålen efter samma väg i rent vatten. Vinkeln mäts i luft från normalen. Vid 550 nm återstår cirka 73 % i det här exemplet.
+2. Jämför `@kurva spektrum sand` och `@spektrum våt sand`. Kurvorna bygger på två verkliga USGS-prov. Knappen byter belysning i den levande strandvyn. Färgrutan anger provets sRGB före spelets exponering. Ett alternativ är `@ljus 455 nm` följt av `@ljus 625 nm`. `@ljus sol` återställer standardljuset.
+3. Prova `@ljus 2800 K`, `@ljus d65`, `@ljus väte`, `@ljus helium`, `@ljus natrium`, `@ljus kvicksilver` och `@spektrum sol`. Temperaturvalet beskriver ett svartkroppsspektrum. `@ljus 0 K` släcker provbelysningen. Varken klockan, vädret eller vattentemperaturen påverkas. Källornas relativa exponering hålls jämförbar.
+4. Kurvorna kan läsas i alla vyer. Prova `@spektrum is 1 cm`, `@spektrum guld`, `@spektrum Europa` och `@spektrum Neptunus`. Geometriskt albedo gäller en hel belyst skiva vid full fas. Luckor vid kanten av en mätserie markeras i kurvan. När en färg behöver hela det synliga området används en skattning från kanten.
+
+471 våglängder mellan 360 och 830 nm vägs med CIE 1931. Provet för vatten använder Fresnels ekvationer vid första ytan och Beer–Lamberts lag längs angiven inre ljusväg. I strandvyn tillkommer brytning, bottensvar, spridning och ytreflexer. Havet vid jordytan använder en egen tabell för längre ljusvägar. Partikelhalt och blandningen av mineral är antaganden. För äldre bildmaterial utan mätserier används en approximation med tre färgkanaler, även för självlysande detaljer i ljusprovet. Stjärnor får termisk färg från temperatur, planeter och månar med mätserier har ett spektralt skivvärde. Mikrovyn visar enskilda tillstånd. I landskapet beskriver mätvärden och modeller stora mängder materia tillsammans. Se [mätserier och bearbetning](tools/world/SURVEY-CREDITS.md#light-and-matter).
+
+### Vind och regn vid bryggan
+
+Öppna `@strand` och välj `@regn`. Jämför vattnet under bryggan med ytan strax intill. Bryggan stoppar direkta regnringar och lövverk släpper igenom en del av regnet. Svall och kölvatten kan fortfarande passera. Växla till `@klart` för att se var vinden krusar vattnet.
+
+[WateryJS](https://github.com/maxliebscher/WateryJS/blob/main/src/weather.js#L34-L99) gav idén att väga in hur långt vinden blåst över fritt vatten. GG läser fyra punkter i sitt eget höjdfält, upp till ungefär 5,6 meter mot vinden. En strand i vägen ger lä och de korta vågorna växer till igen över öppet vatten. Det är en lokal uppskattning av ytans krusningar. Den ändrar varken vattenmängden eller de beräknade långa vågorna.
+
+### Hur långt beräkningen bär
+
+- **Vatten.** En modell för avrinningsområdet bokför regn, snö, markvatten, grundvatten, avdunstning, utlopp, salt och värme. Vågor beräknas på ett lokalt rutnät. Avstånd från en flodmitt, antagen bredd och längsprofil ger en bädd där sjömätning saknas. Provet är förenklat och olämpligt som beslutsunderlag vid översvämning eller för sjöfart.
+- **Arkiv.** SMHI:s stationsserier förankrar tre svenska sjöområden. På andra platser används bland annat månadsfält från NCEP/NCAR. Prognosen anpassar flera ledtider, väljer blandning med oförändrat värde på en senare delserie och mäter felet på en ytterligare, avskild tidsperiod. Ett 80-procentigt intervall är kalibrerat på tidigare fel. Prognoserna överlappar i tid och är inte oberoende försök.
+- **Vänd tiden.** En registrerad händelse kan spelas om från sparade tillstånd. Det gäller till exempel en ändring av värmeflödet. Den diskreta gravitationsmodellen för nätet har heltalssteg som kan köras åt båda håll. Förlust av värme, blandning och ännu okända begynnelsevillkor kan inte återskapas ur en enda observation.
+- **Kosmiska nätet.** DESI, 2MRS och Cosmicflows-4 ger riktningar och avstånd med olika urval. Plancks linsning ger en samlad effekt längs synlinjen. Flera möjliga tredimensionella fördelningar ryms i samma observation. Modellens hela klot är ett försök att fylla luckorna. Avvikelsen där observationer finns kan mätas genom att undanhålla data.
+- **Tidsgräns.** Vid noll förfluten modelltid går skalfaktorn till noll. Storheter som saknar ett ändligt värde där visas som obestämda. Den allra första delen är en extrapolering. Modellen kan inte avgöra vad som föregick denna gräns.
+
+- **Flödesvägar.** SMHI:s vattendragslinjer ger en riktad karta över svenska vatten. Höjdprofilen är anpassad för sammanhängande fall vid jämvikt. Verkligt vatten kan även gå baklänges. För mynningar beräknas ett utbyte med ett djupare, saltare lager. Historiska prov ger lokala referenser där sådana finns. Varken flödesvägen eller djupkartan lämpar sig för navigering.
+- **Stjärnor.** MIST ger temperatur, massa, radie, sammansättning och fusionsenergi över tid för en fast metallhalt. Spåret slutar vid sista tillgängliga utvecklingspunkten. För solen avviker modellens råa ljusstyrka vid referensåldern med cirka 10,6 procent. Utvecklingen av radien och den utstrålade effekten förankras i referensvärden för solen, Proxima och Sirius A. Den aktuella solens djupberäkning använder B23. Ingen unik födelsetid kan läsas av ur färg och ljusstyrka.
+
+### Vad kartprojekten bidrog med
+
+Jag gick igenom 18 projekt, deras filträd och utvalda källfiler. Det finns en viktig skillnad mellan kartdata, verktyg som bearbetar geometri och program som visar ett resultat. Logiklabb använder kartmaterial från Natural Earth och egna beräkningar. Ingen programkod har kopierats och kartan behöver ingen extern karttjänst under en flygning.
+
+| Projekt | Nytta för samma jordmodell |
+| --- | --- |
+| [Natural Earth](https://github.com/nvkelso/natural-earth-vector) | Öppna vektordata för land, öar, sjöar, floder, glaciärområden och hav. Djupkurvorna är glesa. NOAA:s ETOPO ger ett sammanhängande höjdfält även mellan kurvorna. |
+| [H3](https://github.com/uber/h3) och [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) | Områden som går förbi 180° och återanvändning av kartblad på andra sidan datumgränsen. Behåll de befintliga bladen i grader så att mark och vatten delar koordinater. |
+| [Turf](https://github.com/Turfjs/turf), [OSRM](https://github.com/Project-OSRM/osrm-backend) och [Leaflet](https://github.com/Leaflet/Leaflet) | Avstånd till närmaste punkt på ett linjestycke och klippning mot kartkanten. Det gör flodbanker och avstånd användbara också när närmaste hörn ligger långt bort. Bilrutter ger ingen uppgift om flödesriktning. |
+| [Cesium](https://github.com/CesiumGS/cesium), [OpenLayers](https://github.com/openlayers/openlayers) och [BlenderGIS](https://github.com/domlysz/BlenderGIS) | Beräknade avstånd på ellipsoiden, bågar och skillnaden mellan geodetiska koordinater och skärmkoordinater. |
+| [NASA AMMOS 3DTilesRendererJS](https://github.com/NASA-AMMOS/3DTilesRendererJS) och [OpenFreeMap](https://github.com/hyperknot/openfreemap) | Välj detalj efter vad som kan ses, förbered kartblad och låt nyligen använda blad ligga kvar. Ett stort 3D- eller kartserverpaket behövs inte här. |
+| [OSMnx](https://github.com/gboeing/osmnx) | Bevara ändpunkter och förgreningar vid förenkling. En korsning i en plan bild är otillräcklig för att koppla två vattendrag hydrauliskt. |
+| [kepler.gl](https://github.com/keplergl/kepler.gl), [D3](https://github.com/d3/d3) och [Remotion](https://github.com/remotion-dev/remotion) | Tidsmarkör, mätserier och explicita regler vid ändpunkter. Framtida prognoser och luckor i mätserien måste synas i diagrammet. |
+| [cobe](https://github.com/shuding/cobe), [prettymaps](https://github.com/marceloprates/prettymaps) och [MapToPoster](https://github.com/originalankur/maptoposter) | Belysning, lagerordning, kontrast mot vatten och läsbara namn vid olika kartskalor. Dekorativa prickar på en glob tillför inga observationer. |
+
+[Källor och upplösning för Logiklabb](tools/world/SURVEY-CREDITS.md).
+
+## Från en sten till en solstorm · 191
+
+**En plats, olika avstånd.** Flyg från `@strand` upp genom molnen. `@moln` och `@molnkant` ger två vinklar på samma luft över kusten. Prova kommandona ett i taget.
+
+| Plats | Prova | Vad som ska hända |
+| --- | --- | --- |
+| `@strand` | `@tryck 1020 995 0 293`, sedan `@tryck 1020 995 85 293` | Samma tryckskillnad, först torr luft, sedan fuktig. De fyra talen är högre och lägre tryck i hPa, relativ fuktighet i procent och temperatur i kelvin. |
+| `@strand` eller `@yta jorden` | `@åska`, vänta en urladdningsperiod, `@klart` | Starta och avsluta väderprovet. Texten visar uppvind, blandfas och om fältet kan nå urladdningsgränsen. |
+| `@strand` | `@brasa ved 2 16 21`, sedan `@brasa` | Tänd ett nytt prov med 2 kg ved, 16 % vatten av våtvikten och 21 volymprocent syre. Läs av återstående torrsubstans, effekt och energi. Jämför med `@brasa kol 2 16 21`, `@brasa halm 2 16 21` och `@brasa ved 2 16 0`. |
+| `@strand` | `@gräv`, flytta dig ett steg, `@släpp` | Flytta sand. Prova `@sten` följt av `@kasta` från samma plats. En tillräckligt hård träff kan krossa den mindre stenen. |
+| `@yta månen` | `@skala 8 m`, klicka två gånger på olika markpunkter | Ta upp och lägg ned material. `@lavin` och `@lera` lägger till lika stora provvolymer med olika rasvinkel. `@återställ mark` rensar den lokala arbetsytan. |
+| `@yta månen` efter återställning | `@komet 20 20` | Beräkna den första kratern efter ett lodrätt nedslag. Talen är diameter i meter och hastighet vid marken i km/s. |
+| `@jorden 67.84 20.22` | `@geologi`, `@geologi 57.63 18.3` | Läs berggrund, jordart och närmaste registrerade mineralförekomst inom 5 km där det finns underlag. |
+| `@yta jorden` | `@skala 1 m`, `@skala 1 µm`, `@skala 1 nm`, `@skala av` | Ändra fältbredd, använd hjulet för att zooma och återgå till flygning. I vatten visas bland annat en långsam jämförelse av våglutningar och ett molekylprov. |
+| `@månar saturnus` | `@yta s/2023 s 63`, `@tid +1` | Besök en liten måne och flytta banmodellen i tiden. Katalogen har 115 månar hos Jupiter, 293 hos Saturnus, 29 hos Uranus och 16 hos Neptunus, plus Månen, Phobos och Deimos. |
+| `@solstorm` | Följ solranden i cirka 20 sekunder | Se ett återkommande modellutkast med 60 gånger snabbare tid. Jämför med `@solfläck` och `@plasma 100`. |
+
+### Vad som är mätt och vad som beräknas
+
+- **Luft och vatten.** Över hemvärlden beräknas kondensation i lyft luft med varierande fukt och inblandning av torr luft. Finare virvlar följer vindfältet. På håll samplas en filtrerad version av samma droppvolym. Is på hög höjd beror på mättnad över is längs siktlinjen. Jorden har en egen klimatmodell. Vågornas riktningar och faser är reproducerbara, så att samma tid ger samma vågor.
+- **Laddning.** I åskprovet ger tryckskillnaden en antagen uppvind. Underkylda droppar och is representeras med en blandfas. Lika stora motsatta laddningar separeras, läcker tillbaka och urladdas vid ett antaget tröskelfält. På solen kan elektroner och joner driva en ström i ett nästan neutralt plasma. Bågarna följer ett analytiskt magnetfält. En antagen andel av fältenergin ger utkastets hastighet. Det här är styrda prov, inga prognoser.
+- **Förbränning.** Den stora strandbrasan använder bränslets värmevärde, torkningsenergi och syretillförsel. Energiflödet styr ljus, lågans utbredning och gnistor. Sotutbytet styr röken. Facklorna har egna små bränslemängder. Den fristående scenen `@eld` har en egen modell.
+- **Underlag och rörelse.** Jordens kartor anger översiktliga ämnesklasser. Korn, hållfasthet och densitet är modellvärden. Hemstranden är fiktiv. En arbetsyta har 65 × 65 provpunkter och upp till 32 stenar. Lokala ändringar lever under besöket. Ras omfördelar volym. Kraterprovet flyttar material till kanten och beräknar varken inflygning genom atmosfären eller global deformation.
+- **Skala och banor.** Kamerans fältbredd är oberoende av bildens pixelantal. Vattenprovet, väteatomens 1s-täthet och `@skala planck` är märkta jämförelser. Ingen uppmätt atomkarta följer av en geologisk karta. Positionerna för 455 månar räknas fram från JPL:s medelbanelement. S/2009 S 1 har en antagen cirkelbana i B-ringen. Flera radier är grova uppskattningar.
+
+[Källor, upplösningar och beräkningsantaganden](tools/world/SURVEY-CREDITS.md).
+
+<details>
+<summary>Verifiering av Desktop 191 i PowerShell</summary>
+
+22 beräkningsprov och fem grafikprov gick igenom efter rättning. Först valde molnvolymen 960 × 540 från marken i stället för 576 × 324. Efter justering av höjdvillkoret gick det provet och de berörda omproven igenom med samma krav. Molnkanten kontrollerades i fem bildrutor. En separat bildjämförelse på stranden visade släckt eldstad vid 0 % syre och tända facklor med egen lufttillförsel. Provet avser lokala förhållanden. Det mäter ingen verklig brand.
+
+Kör från projektroten med samma urval. Temporära bilder sparas inte.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'
+$cpu = @'
+planet_geology_lens_and_moving_sediment planet_ground_atlas_and_transport
+planet_matter_exchange_and_energy planet_flight_controls_moon_shapes_and_boost
+planet_light_gravity_and_reversible_orbits island_relief_walk_flight_and_steering
+island_wakes_are_local_conservative_and_clocked
+island_water_column_transport_and_shore_memory island_coast_and_water_are_world_fixed
+island_wave_worker_finishes_before_buoyancy island_wave_flux_and_coast_response
+planet_fuel_and_cloud_water planet_electric_weather_and_corona
+planet_participating_matter island_cloud_projection_tracks_both_eyes
+planet_single_weather_and_reflection_budget
+planet_stellar_positions_and_constellation_flight planet_light_pass_and_baked_sky
+planet_continuous_space_and_gas_reuse planet_camera_batches_and_rain_targets
+planet_wolf_capture_and_storm_cache planet_distance_atlas_and_flight
+'@ -split '\s+' | ForEach-Object { 'tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_' + $_ }
+.venv\Scripts\python.exe -B -X utf8 -m unittest -q @cpu
+$env:GG_TEST_AQUARIUS=$null
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+$gpu = @'
+planet_surface_motion planet_cloud_edge planet_approach_in_game_document
+planet_native_cloud_resolution planet_flight_budget
+'@ -split '\s+' | ForEach-Object { 'tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_' + $_ }
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v @gpu
+```
+
+</details>
+
+## Hav, luft och gas i rymden · 190
+
+Prova **`@yta jorden`** och sedan **`@hav`**. Jämför `@hav 4 35` med `@hav 30 35` för att ändra temperaturen vid samma salthalt. Jämför sedan med `@hav 30 0` för sötvatten. Siffrorna anger startvärden i °C och g/kg. **`@hav auto`** återställer lokala modellvärden. Över land visar kommandot ett referenshav. Himlen över land använder den lokala luftmodellen.
+
+| Prova | Vad du kan följa |
+| --- | --- |
+| `@hav` och `@tid +1` | Ändrad belysning och månposition, vind, nettoavdunstning, ström i tre skikt, jämviktstidvatten och uppskattad molnbas |
+| `@strand` | Hemvärldens vind, rök och små vågor. Den här fiktiva kusten har egna vattenvärden. |
+| `@orion a` och `@gasdata` | Gravitation och lokalt gastryck i tre upplösningar. HOPS-370 värmer gasen i modellen. |
+| `@solfläck`, `@plasma 10` och `@plasma 100` | Magnetisk och elektrisk energi i solens två ytskikt, strålning, fusionsekvivalent samt ett separat vågprov vid vald frekvens i GHz |
+| `@bindningar 293` | Tre isolerade molekyldynamikprov. Jämför energidrift och vätebindningar i temperaturintervallet 250–350 K. |
+
+### Hur beräkningarna hänger ihop
+
+**Från ljus till hav och moln.** Stjärnans effekt och avstånd ger instrålningen. Solhöjd, atmosfär och en antagen temperaturskillnad ger ett tryckdrivet vindbidrag. Havssnittet har två kolumner 12 km från varandra med skikt på 12, 48 och 140 m. Tätheten följer temperatur och salthalt. Värme från ovan och underifrån, vindstress, tryck, jordrotation, blandning och motström påverkar två timmars respons i 60 steg. Det är en lokal beräkning för det valda läget. Den driver inga globala strömkartor och förutsäger inget hamntidvatten. Den fasta vattenvolymen innebär att avdunstat vatten bokförs separat utan att ändra salthalten.
+
+Hav och luft utbyter värme och vattenånga. En stigande luftvolym kyls. Där vatten kondenserar frigörs värme. 25 höjder upp till 4,8 km bestämmer hur mycket ljus dropparna släcker. Renderaren beräknar ljusets väg genom samma tredimensionella moln mot solen och mot kameran. Utgångsfuktigheten 76 %, dropparnas effektiva radie 10 µm, molnens småskaliga fördelning, förenklad dämpning per färgkanal och en bottenvärme på upp till 0,09 W/m² är modellval. Vid vattenytan påverkar ström, djup, ytspänning och viskositet vågorna. Brutna strålar dämpas genom vattenlagren. Temperatur och salthalt för brytningsindex begränsas till 30 °C och 35 g/kg.
+
+**Från gas till stjärnor.** Luft och molekylgas använder samma samband mellan temperatur, molmassa och tryck per densitet. I Orion A får varje cell ett temperaturvärde från en antagen bakgrund på 15 K och strålningsjämvikt med HOPS-370. Ett enda steg beräknar hur tryckskillnader och gravitation flyttar gas mellan celler. Övriga modellerade stjärnbildningsområden använder fortfarande lokala uppskattningar av Jeansmassan. Ingen fullständig tidsutveckling av en galax härleds ur en himmelsbild.
+
+**Energi och laddning.** Solens referenseffekt motsvarar ett antal ppI-cykler per sekund efter neutrinoavdrag. Detta är en stationär jämförelse. Fotosfärens simulering har en separat termisk rand. Plancks lag, Wiens lag och Stefan–Boltzmann ger spektral radians, toppvåglängd och utstrålat flöde. Ett tvärgående Maxwell–Drude-prov startar med 1 V/m och omvandlar elektronernas rörelseenergi till värme vid kollisioner. Kollisionstalet är ett antagande. Gränsfrekvens och grupphastighet anges separat för kall kollisionsfri plasma.
+
+I energijämförelsen summeras rörelseenergi och fältenergi i en lokal referensram. Den följer idén om bokföring i TSEU-underlaget. Den partiella summan delad med c² får inte adderas till en redan uppmätt gravitationsmassa. Allmän relativitet kräver ytterligare villkor för global massa och Maxwellfältet kräver en egen laddningsström. Modellen löser varken de fullständiga Einstein–Maxwell-ekvationerna eller kvantfältteori.
+
+**Molekyler.** Integratorn använder 300 steg à 0,1 fs för två flexibla vattenmolekyler och ett jonpar, fyra kopparatomer respektive en vätgasmolekyl. Vätebindning räknas geometriskt. Laddningarna står redan för dipolernas växelverkan. Havets materialvärden kommer från empiriska samband. De korta molekylproven beräknar inte havets egenskaper.
+
+[Källor och antaganden](tools/world/SURVEY-CREDITS.md#air-water-and-energy--190) · [Materialberäkning](qml/components/engine/RelationCloudMatter.js) · [Molekylprov](qml/components/engine/RelationCloudBonds.js) · [Plasma](qml/components/engine/RelationCloudPlasma.js)
+
+### Kontroll av 190
+
+Första körningen visade tre fel. Vindens integrerade läge avvek med en avrundningsenhet efter återspolning, en avståndsfunktion saknades i ytrenderingen och första vändningen mot solens riktning gav ett intervall på 1 bild/s. Vindens medelförflyttning beräknas nu direkt vid vald belysning. Renderaren återanvänder samma stjärnavstånd för ljus och väder. Orion A förbereds i bakgrunden och de färdiga gasvolymerna överförs till renderaren.
+
+Efter riktade omprov har 24 logikprov och sex WebGL-prov gått igenom. På sista rutten från stranden via solen till Orion gav de tolv mätintervallen 51–57 bilder/s vid 1280 × 720, med GPU-medianer på 1,57–3,56 ms. Vid 480 × 270 gav 4 → 30 °C med oförändrad salthalt en medelskillnad på 0,39 av 255 steg per färgkanal. Vid 4 °C gav 35 → 0 g/kg en skillnad på 0,34 steg. Bilderna visar att indata påverkar renderingen. Provet mäter varken överensstämmelse med uppmätt väder eller prestanda i 4K. Inga rådata från provkörningarna behövs.
+
+Kör följande i PowerShell från projektroten med Node, den lokala Pythonmiljön och Aquarius. Temperatur, salthalt, vind och bottenvärme varieras var för sig. Kontrollerna omfattar bland annat värmebalans, nettotransport, gasmassa, elektromagnetisk energi, rörelsemängd, rörelsemängdsmoment och laddning i de avgränsade försöken.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+$test='tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_'
+$cases='planet_ground_atlas_and_transport planet_flight_controls_moon_shapes_and_boost planet_light_gravity_and_reversible_orbits planet_distance_atlas_and_flight planet_cosmos_ranges_and_observations planet_continuous_space_and_gas_reuse planet_stellar_positions_and_constellation_flight planet_habitats_hunts_and_bands planet_outer_survey_to_photosphere planet_steered_flight_from_coast_to_distant_star planet_deep_galaxy_flight planet_nebula_atlas_and_stellar_birth_sites island_wave_worker_finishes_before_buoyancy island_coast_and_water_are_world_fixed island_water_column_transport_and_shore_memory island_wave_flux_and_coast_response planet_image_volumes_and_rider_joints planet_geodesics_relief_and_camera planet_resident_skins_and_surface_atlas island_relief_walk_flight_and_steering planet_matter_exchange_and_energy planet_orion_mass_and_tracers planet_single_weather_and_reflection_budget planet_rewind_and_branch_across_schedules_and_contact_poses'.Split(' ')
+$checks=$cases | ForEach-Object { $test + $_ }
+.venv\Scripts\python.exe -B -X utf8 -m unittest -q @checks
+$gpu='tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_'
+$graphics='planet_flight_budget planet_surface_motion nebula_volume_and_plasma planet_approach_in_game_document solar_exposure planet_cloud_edge'.Split(' ') | ForEach-Object { $gpu + $_ }
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v @graphics
+```
+
+## Från havet till solfläcken · 189
+
+Skriv `@solfläck` för att se solens fotosfär. Prova `@plasma` för att jämföra två magnetfält i samma gasmodell. `@fysik` visar lokala beräkningar vid ditt aktuella mål.
+
+| Solfläck | HH 30 | Sagittarius A* |
+| --- | --- | --- |
+| [![Solfläckens mörka kärna och omgivande stråk](docs/LOGIKLABB-189-solflack.jpg)](docs/LOGIKLABB-189-solflack.jpg) | [![Skiva, jetstrålar och molekylvind](docs/LOGIKLABB-189-hh30.jpg)](docs/LOGIKLABB-189-hh30.jpg) | [![Ljusböjning runt ett svart hål](docs/LOGIKLABB-189-sgr.jpg)](docs/LOGIKLABB-189-sgr.jpg) |
+| `@solfläck` | `@hh30` | `@sgr` |
+| [![Hav i solljus](docs/LOGIKLABB-189-hav.jpg)](docs/LOGIKLABB-189-hav.jpg) | [![Månterräng](docs/LOGIKLABB-189-manen.jpg)](docs/LOGIKLABB-189-manen.jpg) | [![Modellbebyggelse vid Londons koordinater](docs/LOGIKLABB-189-london.jpg)](docs/LOGIKLABB-189-london.jpg) |
+| `@yta jorden` | `@yta månen` | `@jorden london` |
+
+De sex bilderna är tagna direkt i WebGL-renderaren i 768 × 432 utan gränssnitt. Ljuset, himlen och materialen är beräknade vyer. [Källor, urval, licenser och bearbetning](tools/world/SURVEY-CREDITS.md#surface-sun-and-stellar-outflow-models--189).
+
+### Att flyga och undersöka
+
+- **Jorden.** `@strand` ligger kvar på den fiktiva hemvärlden. `@jorden` går till solsystemets jord. Ange en ort med `@jorden tokyo`, land med `@jorden london,gb` eller latitud och longitud med `@jorden -33.86 151.21`. Det finns 172 450 ortsposter från GeoNames och 652 430 regionala vägsegment från Natural Earth. Kvarter, hus och trafik är modellerade. Vid `@stockholm` används dessutom 77 byggnadskonturer och 221 väg- och gångstråk från [© OpenStreetMap-bidragsgivare](https://www.openstreetmap.org/copyright) i ett begränsat utsnitt.
+- **Ytor.** Följ målet med W och Shift eller gå direkt till `@yta mars`, `@tycho`, `@yta jupiter`, `@yta ceres`, `@yta vesta` eller `@yta trappist-1 e`. Alt ger finstyrning. Ctrl sänker höjden vid en ort. S backar från ytan och Space stiger. På gasjättar flyger du över moln och vid stjärnor över ett strålande skikt. Närterräng och styrning använder samma höjdfunktion. Hus och bilar är visuell bebyggelse utan egna kollisioner.
+- **Banor och ljus.** `@tid spela`, `@tid stopp`, `@tid bakåt`, `@tid +30` och `@tid 0` styr planetklockan. År 2000 är referens och 1800–2050 är styrningens intervall. Planetbanor, rotation och belysning beräknas för vald tid. Månfaser i banan, exoplaneternas startlägen och flera rotationsaxlar är uppskattade. Solsystemets gemensamma förflyttning relativt övriga stjärnor är en linjär approximation.
+- **Gravitation.** Prova `@sgr`, `@m87` och `@kvasar`. Strålar i en Schwarzschildmodell böjer bilden av det tillgängliga bakgrundsfältet. Modellskivan har riktningsberoende ljus och rödförskjutning. Underlaget för bakgrunden tar slut utanför synfältet. Vid infångning stannar vyn och S återställer spelaren utanför horisonten. `@vitt hål` visar ett hypotetiskt omvänt flöde vid samma källa.
+- **En ung stjärna.** Vid `@hh30` syns en stoftskiva, en pulserande jet och en bredare vind. Modellen använder 0,45 solmassor, en vald jethastighet på 150 km/s och molekylvind på 9,3 km/s. Formen och färgerna är en tolkning av observationerna.
+
+### Vad som simuleras
+
+**Solens plasma.** Fusionen i [solens inre](https://solarscience.msfc.nasa.gov/interior.shtml) är energikällan. Ytberäkningen använder ett värmeflöde underifrån. Två lokala volymer på 40 × 40 × 8 celler jämför 0,005 och 0,20 tesla. Cellbredden är 100 km. Varje steg på sex sekunder beräknar flytkraft, magnetisk spänning, tryckutjämning, värmetransport och strålningskylning. En bakgrundstråd packar 24 ögonblick över 432 sekunder i en volymtextur på 1 228 800 byte. Renderaren interpolerar i rum och tid, blandar över skarven och skalar försöket för andra stjärnor. Färgskala, solfläckens kontur och dess temperaturunderskott är modellval. Hela stjärnans inre, enskilda kärnreaktioner och en självutvecklande magnetisk dynamo ingår inte.
+
+**Elektriska fält.** `@plasma` visar bland annat det elektriska fältets effektivvärde från E = −v × B samt rörelseenergi per volym. `@plasma 10` och `@plasma 100` jämför vågor vid 10 och 100 GHz. En separat beräkning ger elektronernas tröghetsberoende respons med relativ permittivitet εᵣ = 1 − (fₚ/f)² för ett kallt, kollisionsfritt plasma. Den antagna elektrontätheten 10¹⁹ m⁻³ ger en gränsfrekvens kring 28,4 GHz. Approximationen bortser från magnetisk anisotropi och används som diagnostik. Ljus kan också färdas genom vakuum.
+
+**Atmosfär och vatten.** För jorden, Mars, Venus, Titan och de fyra gas- och isjättarna ingår referensvärden för atmosfären. Solhöjd, latitud, höjd över ytan och väg genom gasen påverkar olika delar av modellen. Vind och temperatur är förenklade uppskattningar. `@meteor` visar en modellerad meteoroid med luftmotstånd och massförlust. Ett vågspektrum med tolv riktningar och frekvenser ger svall på jorden och vid hemkusten. Reflexerna beror på våglutning, synvinkel och solriktning. [Gelatin](https://github.com/IanCadle/gelatin-ultra-water-native) och [Ocean WASM](https://tympanus.net/codrops/discover/ocean-wasm/) var tekniska referenser.
+
+### Kontroll av 189
+
+Ytprovet för version 191 går igenom 8 planeter, 456 månar, 5 dvärgplaneter, 1 023 asteroider och 5 595 exoplaneter. Det kontrollerar att startläget ligger ovanför respektive yta. För jorden, månen och Mars används globala medelhöjder per 20 bågminuter. Småskaliga höjder, andra kroppars terräng och större delen av bebyggelsen är simulerade. Provet fastställer inte varje kropps verkliga topografi.
+
+I de 20 logik- och styrproven ingick även manuell inflygning och reträtt. Fem grafikprov gick igenom med Aquarius och WebGL2. Ytprovet jämförde slutbilden i 480 × 270. Solfläcken ändrades i genomsnitt 15,52 steg per färgkanal på skalan 0–255 mellan 1 och 200 s och 0 steg vid återgång till 1 s. Havet ändrades 17,45 steg. Flygprovet i 1280 × 720 mätte medianer under 5 ms på GPU:n. Ett intervall vid den första kameravändningen föll till 1 bild/s med kall shadercache. Mätningen avser hela intervallet inklusive väntan. Testerna täcker varken alla rutter eller hela programmets minnesåtgång.
+
+Kör från projektroten i PowerShell med den lokala testmiljön och Node på PATH.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+$test='tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_'
+$cases='planet_ground_atlas_and_transport planet_flight_controls_moon_shapes_and_boost planet_light_gravity_and_reversible_orbits planet_distance_atlas_and_flight planet_cosmos_ranges_and_observations planet_continuous_space_and_gas_reuse planet_stellar_positions_and_constellation_flight planet_habitats_hunts_and_bands planet_outer_survey_to_photosphere planet_steered_flight_from_coast_to_distant_star planet_deep_galaxy_flight planet_nebula_atlas_and_stellar_birth_sites island_wave_worker_finishes_before_buoyancy island_coast_and_water_are_world_fixed island_water_column_transport_and_shore_memory island_wave_flux_and_coast_response planet_image_volumes_and_rider_joints planet_geodesics_relief_and_camera planet_resident_skins_and_surface_atlas island_relief_walk_flight_and_steering'.Split(' ')
+$checks=$cases | ForEach-Object { $test + $_ }
+.venv\Scripts\python.exe -B -X utf8 -m unittest -q @checks
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_flight_budget tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_surface_motion tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_nebula_volume_and_plasma tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_approach_in_game_document tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_solar_exposure
+```
+
+## Orion A från tre håll · 188
+
+Börja vid [`@orionfilament`](docs/LOGIKLABB-188-filament.jpg) för att se hela gasryggen. [`@orion a`](docs/LOGIKLABB-188-orion.jpg) tar dig till OMC-2. [`@orionsida`](docs/LOGIKLABB-188-sida.jpg) och [`@orionbak`](docs/LOGIKLABB-188-bak.jpg) flyttar kameran ett kvarts respektive ett halvt varv med samma avstånd till centrum. Håll **Alt** och flyg med **W** för att komma [in i gasen](docs/LOGIKLABB-188-inuti.jpg). Jämför `@filter` och `@gasdata` på samma plats. Siktets mål kan ligga långt bakom Orion.
+
+**Det som styr formen.** De 16 medelavstånden längs Orion A bygger på unga stjärnor i [Großschedl m.fl., tabell 2](https://arxiv.org/abs/1808.05952). I den norra delen ingår sju riktningar och uppskattade massor för gashöljena från [Bouvier m.fl., tabell 2](https://www.aanda.org/articles/aa/pdf/2020/04/aa37164-19.pdf#page=5) och fem observationscentrum från [VANDAM I, tabell 1](https://doi.org/10.3847/1538-4357/ab498f). För de tolv riktningarna uppskattar vi djupet från OMC-2:s atlasavstånd och avståndsgradienten i fyra omgivande Gaia-intervall. De 29 unga stjärnorna är fortfarande modellstjärnor. De behåller sina adresser men har flyttats till sex områden längs gasryggen.
+
+**Beräkning.** Vi använder en avrundad [radiell massprofil för filamentet](https://www.aanda.org/articles/aa/pdf/2021/07/aa38259-20.pdf#page=9). Att använda profilen även i svansen är ett antagande. Ett grovt rutnät och två finare områden med cellbredder på 1, 0,2 och 0,04 parsec följer samma bana. Det grövre nätets potential ger randvillkor till nästa. Massor i överlappande nät får därför aldrig summeras. Vi uppskattar stjärnmassor från katalogvärden och använder [VANDAM IV:s modell för HOPS-370](https://arxiv.org/abs/2011.01160) som inbäddad källa. Beräkningen omfattar 1 383 atlasobjekt och HOPS-370 i den stora volymen. I den minsta ingår 47 av atlasobjekten samt HOPS-370.
+
+Motorn löser Poissons ekvation approximativt och beräknar ett massbevarande steg från vila med isotermt tryck, antagen ljudhastighet 0,23 km/s och ett modellintervall på 48 000 år. Klockan interpolerar inom detta steg. Utanför intervallet hålls ändlägena fasta. Det finns ingen uppmätt fullständig hastighetskarta, magnetohydrodynamik eller kosmologisk tidsutveckling i beräkningen. Övriga lokala nebulosor använder en linjär uppskattning av tidvattenkrafter där atlasen har källor.
+
+**Ljus.** Strålen genom gasen väger samman tätheten mellan skalorna innan motorn beräknar absorption, spridning och emission. Stoft framför en ung modellstjärna dämpar dess ljus. Färgvikter från plåtarna och IR-, UV- och Hα-kartorna beskriver relativa signaler längs siktlinjer. Finstruktur, opacitet och färgskala är modellerade.
+
+### Kontroll i 188
+
+Tio modell- och navigeringstester och fem grafiktester gick igenom. Det nya testet för gasflöde hade först en namnkrock i testkoden, som rättades. Testet följer alla segment i de tre näten och kontrollerar att en förflyttad massa ändrar flödet åt rätt håll. Relativ skillnad i total gasmassa före och efter steget var under 0,0001 % i varje nät före bildkomprimering. Det testar massbalans, inte om den antagna tätheten stämmer med verkligheten.
+
+Bilderna kommer från WebGL-passet i 960 × 540. Start och slut gav identisk bild vid ett helt varv med fasta kvartsvyer. I grafiktestet vid 640 × 360 var medelskillnaden per färgkanal mot startbilden 13,98 av 255 från sidan, 14,66 inifrån och 0 vid återkomst. I ett kort prov med 3840 × 2160 rapporterade Orion A 22 bilder/s. Första beräkningen av gasnäten tog cirka 0,9 s i ett separat Node-prov. De tre lagrade volymerna är sammanlagt cirka 4,22 MiB, exklusive arbetsminne för beräkning och grafik. Drivrutinen varnade för en möjlig överflödig NaN-kontroll.
+
+```powershell
+$prefix = 'tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_planet_'
+$cases = 'orion_mass_and_tracers nebula_atlas_and_stellar_birth_sites uhd_cloud_tiles_and_flight continuous_space_and_gas_reuse distance_atlas_and_flight outer_survey_to_photosphere gaussian_field_registration deep_galaxy_flight light_gravity_and_reversible_orbits stellar_positions_and_constellation_flight'.Split(' ') | ForEach-Object { $prefix + $_ }
+.venv\Scripts\python.exe -B -X utf8 -m unittest -q @cases
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+$cases = 'nebula_volume_and_plasma planet_native_cloud_resolution planet_approach_in_game_document solar_exposure planet_flight_budget'.Split(' ') | ForEach-Object { 'tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_' + $_ }
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v @cases
+```
+
+## Moln, motljus och stoft · 187
+
+Öppna `@strand` i Logiklabb. Prova `@moln` och `@dag`. Byt sedan till `@molnkant` och skriv `@skymning`. Vyerna ligger vid samma molnbank över havet. Flyg åt sidan med A eller D för att se hur öppningarna förskjuts. Vinden fortsätter att flytta molnen, så vänta dig olika konturer vid återbesök. Skriv `@klart` för att lämna regn eller dimma.
+
+| [Dagsljus](docs/LOGIKLABB-187-moln.jpg) | [Låg sol](docs/LOGIKLABB-187-motljus.jpg) |
+|---|---|
+| ![Molnbanken sedd från sidan](docs/LOGIKLABB-187-moln.jpg) | ![Ljus i en öppning mellan två molntoppar](docs/LOGIKLABB-187-motljus.jpg) |
+
+Ljusberäkningen utgår från samma idéer som i [Cloud Labs ljusmodell](https://github.com/lovisdotio/cloud-lab/blob/main/engine/trace.glsl). Kamerastrålen samlar upp ljus genom hela volymen. Nära varje prov följer en andra stråle solriktningen genom samma virvlar. Längre bort tar grövre prov och två förberäknade solhöjder över. Beräkningen väger in skymd himmel, framåtspridning, indirekt ljus och hur mycket av strålen som når kameran. I luften framför molnet bidrar upplysta partiklar till strålarna. Motorn dämpar samtidigt bakgrunden där molnet skärmar av solen. Nära molnet används 18 prov längs siktlinjen för detta och längre bort 9. Smala strålar kan därför bli mjukare än i referensen.
+
+Kondensatet fördelas i 128 × 128 × 24 celler. Under sex inledande steg om sex sekunder flyttar flytkraft och blandning vatten mellan cellerna med bibehållen mängd. Därefter styr vind och tredimensionell skjuvning rörelsen. Vid brasan och vid skorstenar beräknas rökens stigning, utbredning och skuggning utifrån en förenklad plym. Partiklarna beskrivs som täthet per volym. Temperaturöverskott, optiska koefficienter och småskaliga virvlar är modellval. Det här är ingen väderprognos eller fullständig simulering av vätskedynamik.
+
+### Från Orion till Andromeda
+
+I bildstödda fält bestämmer grupper av mätpunkter färg, riktning och utbredning hos upp till 32 gasområden. Motorn samlar deras ljus och lokala stjärnbidrag i en volym på 48³ celler. I ett tätt stjärnfält används ett urval för det diffusa ljuset. De individuella positionerna finns kvar för navigering. Nebulosor har egen emission, stoftabsorption och skuggning. Vid `@orion a` visar `@gasdata` även en uppskattad hastighetsspridning i gaskärnorna utifrån deras antagna massor och radier. Bildfälten ger ingen unik lösning för djupet.
+
+| I motorn | Kontroll |
+|---|---|
+| [Orion A](docs/LOGIKLABB-187-orion.jpg) · [från sidan](docs/LOGIKLABB-187-sida.jpg) | Samma gas vid två vinkelräta kamerariktningar, 2,45 radier från centrum. |
+| [Collinder 70](docs/LOGIKLABB-187-collinder.jpg) | Siktning mot `Collinder70 / S1493` från OMC-2. Stjärnhoparna löses upp i enskilda medlemmar. |
+| [Modellgalax 5396465267](docs/LOGIKLABB-187-galax.jpg) | Simulerade spiralarmar, stjärnor och stoft. |
+| [Andromeda](docs/LOGIKLABB-187-andromeda.jpg) | LGGS-källorna behåller sina lägen. Deras markörer dämpas med avståndet för att minska dubbelräkning av ljus i täta fält. |
+
+I den första 20-sekundersfilmen syntes horisontella ränder till vänster om molnet vid 12 sekunder. När strålarna låg nästan parallellt med molnbasen fördelade motorn sina sista prov efter avståndet till lagrets övre gräns. I den korrigerade versionen följer stegen avståndet från kameran. När strålen passerar ett tomrum återgår den till samma provserie. De minsta virvlarna filtreras i volymen efter hur lång sträcka ett prov representerar. Rök, nebulosor, galaxstoft och det kosmiska nätet använder också avståndsanpassad filtrering.
+
+För att jämföra filmerna mättes medelvärdet av den absoluta andra differensen i gråskala mellan tre intilliggande bildrader i utsnittet x = 4–159, y = 205–332 räknat från övre vänstra hörnet. I bildrutorna 288–292 sjönk värdet från 6,63 till 1,75 på en skala där vitt är 255. Det beskriver bildens lokala variation, inklusive komprimering och verkliga detaljer. Testet `test_planet_cloud_edge` återskapar samma kamerabana och mäter i den gröna kanalen direkt från WebGL. Det kontrollerar även horisontell variation och kontrast så att en tom himmel underkänns.
+
+### Kontroll av 187
+
+De sju bilderna ovan är renderade i 960 × 540 från motorn. Planetbilderna är hämtade ur en 20 sekunder lång flygning vid 0 och 12 sekunder. En styrd kamerabana passerar mellan de två vyerna medan ljuset går från dag till skymning. De övriga fem bilderna är stillbilder från rymdvyn. Molnpasset använder 960 × 540 nära molnbasen och 576 × 324 för den vanliga översikten. Regn och spegling har egna lägre upplösningar. 4K-provet avser rymdvyn.
+
+Vid grafikprovet i 640 × 360 ändrades bildvärdena för Orion A i snitt med 12,14 av 255 från sidan och 30,16 inifrån. Efter ett byte till andra objekt var avvikelsen 0 vid återkomst. De här mätningarna kontrollerar att kameravinkeln påverkar bilden och att scenen går att återskapa. De säger inget om hur väl antagna gasdjup stämmer med verkliga avstånd.
+
+I korta 4K-prov uppmättes 15 bilder/s i Orion, 29 vid Pelarna och 32 under inflygningen. Vid standardflygning i 1280 × 720 låg uppmätta medianer för GPU-tid mellan 1,85 och 4,11 ms i rymden. Siffrorna gäller denna dator och dessa sekvenser. Grafikdrivrutinen varnade för en möjlig överflödig NaN-kontroll. Ett tidigt kameraförsök saknade ljusprofil och avbröts. Efter korrigering av testets ljusprofil gick det att filma hela banan. Två tidiga tester hittade för hög grundupplösning och för många aktiva stjärnhopar nära solen. Båda felen rättades och samma tester gick igenom.
+
+```powershell
+$prefix = 'tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_planet_'
+$cases = 'nebula_atlas_and_stellar_birth_sites distance_atlas_and_flight outer_survey_to_photosphere steered_flight_from_coast_to_distant_star deep_galaxy_flight gaussian_field_registration cosmos_ranges_and_observations stellar_positions_and_constellation_flight flight_controls_moon_shapes_and_boost light_gravity_and_reversible_orbits uhd_cloud_tiles_and_flight continuous_space_and_gas_reuse light_pass_and_baked_sky image_volumes_and_rider_joints wolf_capture_and_storm_cache single_weather_and_reflection_budget camera_batches_and_rain_targets participating_matter volume_and_camera_sorted_captures camera_shutter_and_light_atlas geodesics_relief_and_camera'.Split(' ') | ForEach-Object { $prefix + $_ }
+.venv\Scripts\python.exe -B -X utf8 -m unittest -q @cases tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_island_tiles_bake_once_per_view
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu
+```
+
+## Flyg genom gasen · 186
+
+Börja vid `@orionfilament` för att se Orion A från sidan. Med `@orion a` hamnar du vid OMC-2. Flyg in med **W** och håll **Alt** för kortare förflyttningar. Prova `@filter` på samma plats och skriv `@gasdata` för att se vilka mätningar och antaganden som används. Bilder från spelmotorn visar OMC-2 [framifrån](docs/LOGIKLABB-186-orion.jpg), [från sidan](docs/LOGIKLABB-186-sida.jpg) och [inifrån](docs/LOGIKLABB-186-inuti.jpg).
+
+| Prova | Vad du ser |
+|---|---|
+| `@WISE G317.059-00.937` | Ett H II-område där gasens finstruktur bygger på andra områden med liknande siktlinjer. |
+| `@omc-2 / s1` och `@stoftskiva` | Samma unga modellstjärna på nära håll och från 115 AU. Skivans förtätningar rör sig i Keplerbanor. Luckorna är illustrativa. |
+| `@modellfält 1` och `@modellhop 1` | Gasen följer ljuskällor i [en simulerad hop](docs/LOGIKLABB-186-modellhop.jpg). `@modellstjärna 1` tar dig vidare till en stjärna i hopen. |
+| `@sol`, `@sgr` och `@m87` | [Solens korona](docs/LOGIKLABB-186-sol.jpg) och [gasen kring Sagittarius A*](docs/LOGIKLABB-186-sgr.jpg) visas med olika modeller för hur ljus bildas och dämpas. |
+| `@vitt hål` | Hypotetiskt experiment vid Sgr A* med omvänd rotation och en lysande inre rand. `@sgr` återgår till det svarta hålet. |
+
+### Mätningar och modellantaganden
+
+Orion A följer 16 medelavstånd för unga stjärnobjekt från tabell 2 i [Großschedl med flera, Gaia DR2](https://arxiv.org/abs/1808.05952). Avstånden styr en sammanhängande struktur i ett rutnät med en parsek per cell. Bredden, fördelningen mellan mätpunkterna och djupet hos enskilda slöjor är modellerade.
+
+Motorn analyserar alla 64 bildfält. 27 referenser ger underlag för färg och kontrast i gas och stoft. IRAS, GALEX och WHAM ger relativa kartvärden längs siktlinjer från solen. Där data saknas används tillgängliga band. WMAP och Fermi redovisas separat. [DESI DR1](https://data.desi.lbl.gov/doc/releases/dr1/) bidrar till nätets fördelning på stora skalor. Antalet i `@gasdata` avser grupperade galaxer och kvasarer i samma himmelscell över flera avstånd. Varken det antalet eller bakgrundsstrålningen avgör temperaturen i ett lokalt moln.
+
+För 14 bildfält med stjärnbildning söker modellen kontrastkanter nära ljusa områden. För atlasens 1 381 [WISE H II-områden](https://www.ipac.caltech.edu/doi/10.26131/IRSA146) jämför den siktlinjer med bildfält i Vintergatan. Ett test mot Jeansmassan använder antagna temperaturer, kärnradier och tätheter. I den här versionen ger det 288 unga modellstjärnor i 11 bildfält och 33 257 i 1 273 WISE-poster. De 33 545 besöksmålen har modelladresser. Flera katalogposter kan täcka samma gas. Antalet är varken en observation eller en prognos för stjärnbildning.
+
+I modellfälten styr fördelningen av galaxer och närliggande ljuskällor vilka hopar som får gas. Upp till sex ljuskällor per aktivt fält hämtas ur samma koordinater som flygningen använder. En tät ansamling i projektion ger ingen entydig tredimensionell lösning. B och N ändrar den signerade simuleringstiden. Det går att återställa banorna och gasens förskjutning till samma tidpunkt. Modellen räknar inte baklänges fram universums historia.
+
+### Ljus och beräkning
+
+Logiklabbs egen implementation använder principer från [Cloud Lab](https://github.com/lovisdotio/cloud-lab/blob/main/engine/README.md). Ett avståndsfält byggs upp av överlappande ellipsoider. Erosion formar gasen och en separat volym sparar optiskt djup och omgivningsljus. Detaljberäkningen använder ett gemensamt par 3D-texturer på 160 × 112 × 160 och 96 × 72 × 96 för det dominerande molnet. Övriga moln har enklare skuggning. Stillastående i 4K används upp till 64 prov per stråle i den detaljerade gasen. Renderingsminne och uppackad atlas tillkommer utöver den komprimerade katalogfilen.
+
+Stjärnornas koronor har modellerade stråk av plasma. För svarta hål integreras ljusbanor numeriskt i en Schwarzschildgeometri med en föreskriven roterande gasskiva och förenklad dopplerförskjutning. Spinn, magnetohydrodynamik och kärnreaktioner simuleras inte. [NASA beskriver hur skivan och skuggan uppstår](https://science.nasa.gov/universe/black-holes/anatomy/). Det finns [inga observationsbelägg för vita hål](https://cmns.umd.edu/news-events/news/ronald-gamble-reddit-ama-black-holes). Experimentet har ingen egen plats i katalogen.
+
+### Kontroll av rymdvyn i 186
+
+Atlasprovet räknar igenom 1 586 poster i klasserna nebulosa, planetarisk nebulosa, supernovarest och stoft. Det är poster med överlapp och några breda bildfält. Det kontrollerar bland annat sista giltiga stjärnadressen per område och att en extra adress saknas. Ett första test för det hypotetiska läget förväntade sig fel returvärde för ett saknat katalogobjekt. Efter rättningen gick provet igenom.
+
+Grafikprovet läser bildpunkter från motorn i 640 × 360. Det jämför Orion från olika vinklar, byter till WISE och en modellhop, återvänder till Orion och testar en tidsändring vid stoftskivan. Vid återkomsten var skillnaden i RGB noll. Täthetsvolymens 160 skikt och ljusvolymens 96 skikt återanvändes. De sex granskningsbilderna ovan är separata ögonblicksbilder från motorn i 960 × 540. De tar sammanlagt 463 296 byte.
+
+I korta 4K-prov ökade bildfrekvensen under inflygningen mot pelarna från 23 till 36 bilder/s efter att förhandsvisningen börjat återanvända beräknade skuggor. Bildfrekvensen under uppbyggnaden av de två stillbilderna varierade mellan 16 och 53 bilder/s. Ett separat 720p-prov överskred gränsen 5 ms vid solen med 5,63 ms. Tätare provtagning vid koronans ljusa rand och glesare i de yttre delarna gav sedan 3,80–4,05 ms i fyra mätperioder. Provet mäter korta flygningar på en dator. Långtidsstabilitet och visuell likvärdighet med Cloud Lab har inte fastställts. Upprepa de berörda kontrollerna från projektroten med följande kommandon.
+
+```powershell
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_planet_nebula_atlas_and_stellar_birth_sites
+$env:GG_TEST_AQUARIUS_HD='1'
+$env:GG_TEST_AQUARIUS_FLIGHT='1'
+.venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_nebula_volume_and_plasma tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_native_cloud_resolution tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_flight_budget
+```
+
+## Nebulosor och rymdvy i 4K · 185
+
+Besök `@orion a`, skriv `@4k` och förstora spelfönstret. [Se Orion A i 3840 × 2160 från spelmotorn](docs/LOGIKLABB-185-orion.jpg). Flyg fram med **W + Shift**, håll **Alt** för att finstyra och backa med **S**. Släpp rörelsetangenterna för att se de finaste stoftstråken. Prova `@pelarna` och byt våglängdsbild med `@filter`. Prova också `@plejaderna`, `@fiskhuvudet` och `@klipporna`.
+
+**Upplösning.** Rymdvyn börjar i 1280 × 720. På enheter med tillräckligt stora WebGL-buffertar höjer `@4k` bildytan till 3840 × 2160. Fönstrets storlek och skärmens upplösning avgör hur mycket man ser. Stjärnor ritas direkt i bildens upplösning. Den dominerande gasvolymen beräknas under rörelse i upp till 720 × 405 i 4K-läget. Vid stillastående fylls dess del av bilden i upp till 16 omgångar med 56 prov per stråle. Bilden byts när alla delar är klara. Övriga moln har lägre upplösning. `@720p` frigör de större måltexturerna. Markvyn behåller sin tidigare upplösning.
+
+**Vad bilderna säger.** DESI och övriga avståndskataloger styr det storskaliga nätets täthet. Atlasens 64 bildfält på 384 × 320 pixlar ger färg och projicerad struktur för utvalda objekt. Djup, finstruktur och stoftets täthet är modellvärden. För moln utan eget bildfält hämtas färgtoner från andra nebulosor. Den relativa belysningen utgår från en närliggande katalogstjärna där en sådan finns i det lokala stjärnurvalet, annars från bildens ljuscentrum eller en modellerad källa. Ingen stjärna får en ny katalogposition från färgen i en bild.
+
+**Ljus och gas.** Motorn följer ljuset genom lagren med exponentiell dämpning och uppskattar lokala skuggor mot ljuskällan. Stoft, dimma och rök använder vinkelberoende spridning med olika parametrar. [Cloud Lab av Lovis Odin](https://github.com/lovisdotio/cloud-lab) var en referens för hur täthet och belysning kan behandlas separat. Här används Logiklabbs egen volymtextur och renderare. Röken driver med tiden medan nebulosornas struktur ligger fast i deras lokala koordinater. Det här är en visuell modell med förenklad ljustransport.
+
+### Kontroll av rymdvyn i 185
+
+Lokalt prov den 19 december 2026 med Qt WebEngine, ANGLE och AMD Radeon Graphics. Tolv kontroller av atlas, flygning, ljus och bildminne samt fem WebGL-prov gick igenom. Kör från projektroten i PowerShell med den lokala Aquarius-installationen.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'; .venv\Scripts\python.exe -B -X utf8 -m unittest -v -k test_planet_outer_survey -k test_planet_steered -k test_planet_deep_galaxy -k test_planet_gaussian -k test_planet_distance_atlas -k test_planet_continuous_space -k test_planet_uhd -k test_planet_stellar_positions -k test_planet_light_pass -k test_planet_light_gravity -k test_planet_single_weather -k test_planet_flight_controls tests.test_game_engine_cloud_causal_language
+$env:GG_TEST_AQUARIUS_HD='1';$env:GG_TEST_AQUARIUS_FLIGHT='1'; .venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu
+```
+
+I ett första prov föll bildfrekvensen till 7 bilder/s vid pelarna. Stora överlappande ljuskärnor begränsades och gasens upplösning anpassades till rörelsen. Ett prov med bara en sekunds acceleration gav ingen mätbar förflyttning. Det utökade provet kräver minst 3,6 sekunders gaspådrag och kontrollerar förflyttningen relativt molnet. Vid omprov av `test_planet_native_cloud_resolution` gav en kort mätperiod i 4K 52 bilder/s vid Orion A, 47 vid pelarna och 34 under inflygningen. Totalt tillryggalades 2,35 molnradier. Återgången till 720p gav 53 bilder/s. Det är stickprov i renderaren, utan garanti för andra scener eller långvarig drift. Drivrutinen varnade för överflödiga NaN-kontroller under kompilering.
+
+För att återskapa bilden ovan, använd `approach('orion a')` med noll gir och lutning, sätt avståndet längs kamerans bakåtriktning till 1,33 gånger objektets radie och tiden till 3 s. Rita med `spaceView` tills inga omritningar begärs och använd `lightPass.drawSpace` på bildytan i 4K. Bilden visar gasen och stjärnorna före gränssnittet.
+
+## DESI i samma rymdmodell · 184
+
+Öppna `@nätet` och håll höger musknapp medan du siktar. Flyg med **W + Shift**, håll **Alt** för finstyrning och backa med **S**. Ljus, gas, siktning och inflygning använder samma inbyggda atlas. Inga nätanrop behövs när du spelar.
+
+| Prova | Vad du ser |
+| --- | --- |
+| `@sök DR1` | Skillnaden mellan lokala DR1-nummer och ursprungliga DESI-nummer. |
+| `@sök DESI 39628096101421346` | En galax med mätningar från DESI och SDSS. `@SDSS DR17 832119513150416896` tar dig till samma plats. |
+| `@sök CF4 PGC 2060513` | Avståndsmodul från Cosmicflows-4 samt rödförskjutningar från DESI och SDSS. |
+| `@DESI 39627077367893298` | En observerad stjärna med parallax och G-magnitud. Radien är uppskattad. |
+| `@sikta DR1 3000000` | Ställ in kursen mot en modellerad galax i ett observerat område. Besök sedan `@DR1 3000000 / S10`. |
+| `@DR1 15000000 / värd` | Värdgalax kring en modellerad kvasar. |
+| `@DR1 18000000` och `@DR1 20415123` | Två stjärnor. Den första har ett intervall från parallax. Den andra har antaget djup. |
+
+### Hur mycket är uppmätt?
+
+[DESI DR1](https://data.desi.lbl.gov/doc/releases/dr1/) ger 18 659 804 användbara spektra från huvudundersökningen, 141 473 specialobservationer och 1 613 846 från driftsättning och validering. Av 28 425 963 rader i zall-pix uppfyllde 20 415 123 urvalet `ZCAT_PRIMARY AND OBJTYPE='TGT' AND ZWARN=0`. Varje TARGETID förekom en gång i urvalet. Fördelningen är 14 179 871 galaxer, 1 645 842 kvasarer och 4 589 410 stjärnor. Flera instrument kan observera samma fysiska källa.
+
+* **Direkt i atlasen** finns 660 038 resmål inklusive de tidigare 401 979. Bland de tillkommande 258 059 resmålen har 53 356 stöd i flera kataloger, varav 9 900 i tre. 204 703 har en enda källa och får tillägget **(trolig)**. Sammanlagt finns 321 315 katalogkopplingar för dessa resmål. 173 224 gäller DESI och omfattar 7 000 enskilda stjärnor. De tidigare 514 469 LGGS-källorna ligger kvar i sina egna galaxfält.
+* **I modellens mätceller** ingår övriga 20 241 899 DESI-mål. `DR1 1` till `DR1 173224` hänvisar till de direkta posterna. Resterande nummer fram till `DR1 20415123` återskapar var sin plats inom en mätcell. Ett DR1-nummer gäller denna atlasversion. Det är ingen astronomisk beteckning. Inom varje cell ordnas målen efter TARGETID. Modellen lagrar antal, klass och område. Den tilldelar ett reproducerbart läge inom cellen och visar **(trolig)**. En sådan position har inte den enskilda observationens precision.
+* **Katalogmatchning** kräver en entydig närliggande riktning samt förenlig klass och förenligt avstånd eller rödförskjutning. Vanlig sökradie är 1,5 bågsekunder, upp till 3 för det första CF4-steget. Matchning är ett indicium. En vald primärkälla ger riktning och avstånd. De andra ger jämförelsemätningar. Kataloger kan ha gemensamma ursprungsdata. Dubbletter mellan kataloger kan finnas kvar. M31, M33, Centaurus A och Magellanska molnen använder befintliga resmål även med CF4-namn.
+* **Modellstjärnor** i galaxerna och modellens 10²⁴ stjärnadresser är simuleringar. En kartlagd galax ger ingen observation av varje stjärna i den.
+
+Rektascension och deklination har 296 × 148 fack, cirka 1,22° per koordinat. Avstånd från rödförskjutning är komovande med H₀ = 67,4 km/s/Mpc och Ωₘ = 0,315 i en plan ΛCDM-modell. Egenrörelser i synlinjen kan ge stora fel vid låga rödförskjutningar. Galaxernas 64 avståndsfack är 250 miljoner ljusår breda, kvasarernas 48 cirka 667 miljoner ljusår. Gasen på de två största skalorna använder fördelningen av dessa källor. Direktlänkar dras av från cellerna. Instrumentens täckning och urval påverkar bilden.
+
+Stjärnornas 16 avståndsfack bygger på invers parallax vid 0,2 till under 32 mas, med cirka 1 040 ljusår per fack. Osäkerhet i parallax saknas här. Två egna lager för 70 267 galaxer och 1 274 591 stjärnor med otillräckligt djup använder antagna avstånd. Stjärnors rödförskjutning används aldrig för att placera dem på kosmologiska avstånd. Storlek, ljus och värdgalaxer är uppskattningar.
+
+### Bygg om och kontrollera underlaget
+
+[Datakällor, citering och erkännanden](tools/world/SURVEY-CREDITS.md). Byggverktygen använder Python med NumPy och DuckDB. Använd en tom arbetskatalog för källdatan. `import_desi_dr1.py` läser valda kolumner ur 75 HATS-filer från en fixerad LSDB-version av DESI. Tillfälliga byggdata behöver mer utrymme än spelmodellen. De importerade DESI-kolumnerna tog 777 MiB. Med övriga källor, packning och anpassning användes en arbetsbudget på 2 GiB. Den färdiga filen `RelationCloudSurvey.bin` är 33 407 081 byte, 31,86 MiB komprimerad. Detta mått avser filen. Avkodning, JavaScript och grafik använder ytterligare minne. Högst tre områden ur den nya cellfördelningen visas samtidigt.
+
+I `tools/world/extend_distance_atlas.py` finns källfrågorna. Spara CF4 från `CF4_URL` som `cf.tsv`, Euclids `EUCLID_ADQL` via [ESA TAP](https://eas.esac.esa.int/tap-server/tap) som `eu3.csv` och SDSS-frågan `SDSS_SQL` via [SkyServer DR17](https://skyserver.sdss.org/dr17/) i 24 intervall om 15° som `sdss000-015.csv.gz` till `sdss345-360.csv.gz`. Använd SkyServers CSV-format med två inledande rader. CF4 omfattade 55 877 rader. SDSS gav 3 372 089 efter kvalitetsurval. Euclid är ett urval av 15 000 kandidater, vars ordning kan ändras vid ett nytt TOP-uttag. Återskapande från aktuella nätkällor kan därför ge ett annat urval. Den installerade filen bevarar urvalet i 184.
+
+```powershell
+.venv\Scripts\python.exe -B tools/world/import_desi_dr1.py $inputs
+$atlas = 'qml/components/engine/RelationCloudSurvey.bin'
+.venv\Scripts\python.exe -B tools/world/extend_distance_atlas.py $inputs $atlas $output
+.venv\Scripts\python.exe -B tools/world/extend_distance_atlas.py $inputs $atlas --targetid 2253318910902272
+```
+
+Sätt `$inputs` till arbetskatalogen och `$output` till en ny fil. Sista kommandot spårar en observation till `@DR1 19583898` med hjälp av byggunderlaget. Den fullständiga råtabellen behövs bara vid ombyggnad och sådan spårning.
+
+### Kontroll i Desktop 184
+
+En oberoende genomgång av den packade filen och alla 75 indatadelar bekräftade varje direkt DESI-koppling mot rätt mätvärde och samtliga cellantal. Ursprungliga GGS4-data kunde återställas byte för byte. Tidiga prov hittade dubblerade Magellanska moln, bakgrundsval i M87 och växling av mål nära en galax. Efter rättning klarades 13 berörda tester, inklusive riktade omprov. Vid samma musrörelse som tidigare valdes nu en ny DESI-kvasar. Provet kör även vägen via den tidigare SDSS-kvasaren. Fyra positioner i mätceller provades från fri kamera med val, inflygning och återval.
+
+Qt WebEngine med SwiftShader klarade sikte, inflygning, synlig stjärnskiva och backning i M87, vid nätets DESI-kvasar, i Andromeda och vid DR1 3000000. Testerna täcker ett urval av färdvägar och mäter inte hårdvarans bildfrekvens eller hela processens minnesförbrukning.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'; .venv\Scripts\python.exe -B -X utf8 -m unittest -v -k test_planet_walk_ride -k test_island_relief_walk -k test_planet_steered -k test_planet_outer_survey -k test_planet_gaussian -k test_planet_deep_galaxy -k test_planet_distance_atlas -k test_planet_continuous_space -k test_planet_flight_controls -k test_planet_stellar -k test_planet_cosmos_ranges -k test_planet_light_gravity -k test_planet_light_pass tests.test_game_engine_cloud_causal_language
+$env:GG_TEST_AQUARIUS_HD='1';$env:GG_TEST_AQUARIUS_FLIGHT='1'; $env:QTWEBENGINE_CHROMIUM_FLAGS='--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader'; .venv\Scripts\python.exe -B -X utf8 -m unittest -v tests.test_game_engine_diffuse_gpu.DiffuseGPUTest.test_planet_approach_in_game_document
+```
 
 ## Sparad gas och finstyrning · 183
 
@@ -169,7 +800,7 @@ På kvasten kan du flyga mot `@solen` eller `@jupiter` med **W**. När du når f
 
 För stjärnor med känd ljusstyrka räknas flödet med inversa kvadratlagen. Kameran väger in skivans synliga del, förmörkelser och ströljus. Svaga detaljer förstärks mer långt från den ljusa kanten. Detta är en visuell tolkning med teleskopliknande känslighet. Färg och ljusstyrka i sammansatta nebulosabilder är inte kalibrerade flödesmätningar.
 
-* `@månar` listar 66 månar. Begränsa med `@månar jupiter` eller res direkt till `@io`, `@europa` eller `@phobos`. För 34 månar har jag använt olika radier längs axlarna. De övriga visas som klot. Ytmönster och orientering är förenklade.
+* `@månar` listar 456 månar. Begränsa med `@månar jupiter` eller res direkt till `@io`, `@europa` eller `@phobos`. För 34 månar har jag använt olika radier längs axlarna. De övriga visas som klot. Ytmönster och orientering är förenklade.
 * `@tid spela` och `@tid bakåt` går ett dygn per spelad sekund. Stoppa med `@tid stopp`. `@tid +30` och `@tid -30` flyttar 30 dygn. `@tid 0` återgår till J2000. B och N stegar ett dygn när bantiden är aktiverad. Reverseringen gäller planeternas och månarnas lägen.
 * `@fysik` visar bland annat ljusgångstid och uppskattat flöde nära stjärnan. Lokal gravitation summeras från solen, planeterna och månar med känd gravitationsparameter. Klockjämförelsen gäller en stillastående observatör i ett förenklat fält. Värdena är avläsningar och styr inte flygfarkostens rörelse.
 

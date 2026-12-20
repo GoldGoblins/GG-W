@@ -6,6 +6,7 @@ import argparse
 import collections
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import re
@@ -80,8 +81,42 @@ def category(relative: str) -> str:
     }.get(first, "entrypoints-and-guidance")
 
 
+LARGE_LAYER = 16 * 1024**2
+
+
+def _file_record(project: Path, relative: str, declared_mode: str) -> dict:
+    p = project / relative
+    if not p.is_file() or p.is_symlink() or not p.resolve().is_relative_to(project.resolve()):
+        raise ValueError("SOURCE_FILE_MISSING_OR_EXTERNAL: " + relative)
+    mode = oct(int(declared_mode, 8)) if os.name == "nt" else oct(p.stat().st_mode & 0o777)
+    def inspect(data):
+        # Report locations only: matching credential values never leave this process.
+        if any(pattern.search(data) for pattern in SECRET_PATTERNS):
+            raise ValueError("CREDENTIAL_PATTERN_IN_SOURCE: " + relative)
+        return {"path": relative, "category": category(relative), "kind": "file",
+                "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "mode": mode}
+
+    # The world archive includes individual layers larger than 512 MiB.
+    # Scan and hash the entire layer without allocating a heap copy.
+    if p.stat().st_size >= LARGE_LAYER:
+        with p.open('rb') as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            return inspect(data)
+    return inspect(p.read_bytes())
+
+
 def make_catalog(project: Path = PROJECT) -> dict:
+    # Keep library callers synchronous. Only the CLI schedules large
+    # independent layer checks concurrently, with bounded CPU demand.
+    if __name__ == "__main__" and (os.cpu_count() or 1) >= 4:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=min(4, os.cpu_count() // 2)) as pool:
+            return _collect(project, pool)
+    return _collect(project)
+
+
+def _collect(project: Path, pool=None) -> dict:
     records = []
+    pending = {}
     declared_modes = {}
     manifest_path = project / "SOURCE-MANIFEST.json"
     if os.name == "nt" and manifest_path.is_file():
@@ -94,14 +129,14 @@ def make_catalog(project: Path = PROJECT) -> dict:
                 raise ValueError("INVALID_APPLICATION_LINK: " + relative)
             records.append({"path": relative, "category": category(relative), "kind": "symlink", "target": os.path.relpath(p.resolve(), p.parent).replace(os.sep, '/')})
             continue
-        if not p.is_file() or p.is_symlink() or not p.resolve().is_relative_to(project.resolve()):
-            raise ValueError("SOURCE_FILE_MISSING_OR_EXTERNAL: " + relative)
-        data = p.read_bytes()
-        # Report locations only: matching credential values never leave this process.
-        if any(pattern.search(data) for pattern in SECRET_PATTERNS):
-            raise ValueError("CREDENTIAL_PATTERN_IN_SOURCE: " + relative)
-        mode = oct(int(declared_modes.get(relative, "0644"), 8)) if os.name == "nt" else oct(p.stat().st_mode & 0o777)
-        records.append({"path": relative, "category": category(relative), "kind": "file", "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "mode": mode})
+        declared_mode = declared_modes.get(relative, "0644")
+        if pool is not None and p.is_file() and p.stat().st_size >= LARGE_LAYER:
+            pending[len(records)] = pool.submit(_file_record, project, relative, declared_mode)
+            records.append(None)
+        else:
+            records.append(_file_record(project, relative, declared_mode))
+    for index, result in pending.items():
+        records[index] = result.result()
     return {"schema": "gg.ai-desktop.file-catalog.v1", "application": "GG AI DESKTOP", "source_root": ".", "dependency_catalog": "config/dependencies.json", "categories": dict(sorted(collections.Counter(r["category"] for r in records).items())), "files": records}
 
 

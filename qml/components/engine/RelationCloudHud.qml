@@ -5,16 +5,13 @@ Item {
     property var pose: ({})
     property var book: ({})
     property string panel: ""
-    property string pixels: ""
-    property string world: ""
-    property int chosen: 0
     property bool merlin: true
     property bool inspectWizard: true
     property bool boots: false
     property bool glass: false
     readonly property color gilt: "#eac986"
     readonly property color cream: "#fff2ca"
-    readonly property color oak: "#ed191915"
+    readonly property color oak: "#ed212121"
     readonly property var names: ["Skrivare","Stjärnräknare","Stenhuggare","Köpman","Läkare","Kurir","Skriftlärd","Urmakare","Vävare","Gotisk resenär","Sjöfarare","Bågmakare","Budbärare","Ryttare","Tryckarlärling","Gjutare","Fjäderkonstnär","Keramiker","Bronsgjutare","Jägare","Navigatör","Ljusvävare","Sändebud","Pilot","Spjutvakt","Bågskytt","Vagnsvakt","Sjökrigare","Hoplit","Legionär","Stadsvakt","Janitsjar","Keltisk vakt","Gotisk fotsoldat","Nordisk vakt","Spejare","Utryttare","Livvakt","Stadsknekt","Pikenerare","Örnkrigare","Byvakt","Palatsvakt","Kustvakt","Havsvakt","Solriddare","Fältvakt","Hamnväktare","Tempelprästinna","Hovastronom","Överstepräst","Drottning","Prästinna","Pontifex","Rabbin","Imam","Äldste","Biskop","Lagman","Rådsäldste","Khan","Munk","Predikant","Klosterbroder","Kalenderpräst","Byäldste","Tempelpräst","Berättare","Havsdrottning","Soldrottning","Stjärnäldste","Arkivarie"]
     property int tool: 0
     property int outfit: 5
@@ -26,13 +23,14 @@ Item {
     property int portrait: 5
     readonly property var tones: ["#123447","#255362","#4e9188","#deba7e","#aca966","#849153","#455f42","#ac784b","#85583e","#e8dec2"]
     signal command(string kind, real amount, string key)
+    signal pilot(string kind, real x, real y, string key)
+    readonly property bool starFieldActive: deck.outerSky && panel===""
+    onPanelChanged: deck.route()
     function receive(data) {
         const d=JSON.parse(data)
-        if (d.world) { world=d.world; atlas.requestPaint(); return }
+        if (d.instrument) { deck.receive(d.instrument); return }
         if (d.entries) { book=d; return }
         pose=d
-        if(d.pixels)pixels=d.pixels
-        if(inGame)dial.requestPaint()
         if(inGame||d.route)compass.requestPaint()
     }
     function toggle(code) {
@@ -53,7 +51,7 @@ Item {
         property string label
         property bool picked: false
         signal fired()
-        color: hit.pressed?"#845839":picked?"#55442c":hit.containsMouse?"#443624":hud.oak
+        color: hit.pressed?"#756044":picked?"#594b34":hit.containsMouse?"#443e33":hud.oak
         border.color: picked||hit.containsMouse?hud.cream:"#a68250"
         radius: 4
         height: 32
@@ -98,7 +96,7 @@ Item {
             x:parent.width*(1+(hud.pose.aimX||0))/2-width/2
             y:parent.height*(1-(hud.pose.aimY||0))/2-height/2
             width:parent.reach*1.35; height:width; radius:width/2
-            color:"transparent"; border.width:1.5; border.color:"#79f5e1"
+            color:"transparent"; border.width:1.5; border.color:"#ffe4a0"
         }
     }
     readonly property bool inGame: !!pose.walking && panel===""
@@ -116,8 +114,8 @@ Item {
                 const c=getContext("2d"),r=width/2
                 c.clearRect(0,0,width,height)
                 const g=c.createLinearGradient(0,0,width,0)
-                g.addColorStop(0,"#00100e0d");g.addColorStop(.24,"#b7101014")
-                g.addColorStop(.76,"#b7101014");g.addColorStop(1,"#00100e0d")
+                g.addColorStop(0,"#00181818");g.addColorStop(.24,"#b7181818")
+                g.addColorStop(.76,"#b7181818");g.addColorStop(1,"#00181818")
                 c.fillStyle=g;c.fillRect(0,0,width,55)
                 c.fillStyle="#efd097";c.fillRect(5,27,width-10,1)
                 for(let a=-60;a<=60;a++){
@@ -152,74 +150,29 @@ Item {
             text:hud.pose.route || (hud.pose.goal?hud.pose.goal+"   "+hud.distanceText(hud.pose.metres):hud.pose.mode||"")
         }
     }
-    Rectangle {
-        visible:hud.inGame&&!hud.pose.space
-        anchors { right:parent.right; top:parent.top; margins:17 }
-        width:Math.min(156,hud.width*.185);height:width;radius:width/2
-        border.width:2;border.color:"#37221b"
-        gradient:Gradient {
-            GradientStop {position:0;color:"#ffe3a2"}
-            GradientStop {position:.28;color:"#a57236"}
-            GradientStop {position:.66;color:"#38211d"}
-            GradientStop {position:1;color:"#d7a05d"}
-        }
-        Rectangle {
-            anchors {fill:parent;margins:5}
-            radius:width/2;color:"#201f20";border.color:"#f1cb85"
-        }
-        Canvas {
-            id:dial
-            anchors { fill:parent; margins:8 }
-            onVisibleChanged:if(visible)requestPaint()
-            onPaint:{
-                const c=getContext("2d"),r=width/2,t=hud.pose
-                c.clearRect(0,0,width,width);c.save();c.translate(r,r)
-                c.beginPath();c.arc(0,0,r,0,Math.PI*2);c.clip()
-                const p=hud.pixels,cell=r/26
-                for(let i=0;i<p.length;i++){
-                    const x=(i%63-31.5+(t.dx||0)*26)*cell,y=(Math.floor(i/63)-31.5+(t.dy||0)*26)*cell
-                    c.fillStyle=hud.tones[Number(p[i])];c.fillRect(x,y,cell+1,cell+1)
-                    if(p[i-63]>p[i]){c.fillStyle="#45271b12";c.fillRect(x,y,cell+1,cell)}
-                    if(p[i-63]<p[i]){c.fillStyle="#4cfce8ae";c.fillRect(x,y,cell+1,cell)}
-                }
-                const edge=c.createRadialGradient(0,0,.62*r,0,0,r)
-                edge.addColorStop(0,"#00121919");edge.addColorStop(1,"#af0f1213")
-                c.fillStyle=edge;c.fillRect(-r,-r,r*2,r*2)
-                for(let j=0;j<60;j++){
-                    c.fillStyle=j%5?"#accca86d":"#fff3c8"
-                    c.fillRect(-.65,-r,1.3,j%5?2:6);c.rotate(Math.PI/30)
-                }
-                const marks=t.markers||[]
-                for(let j=0;j<marks.length;j++){
-                    const a=marks[j]
-                    c.fillStyle=a[2]?"#ffe784":a[3]==="fyr"?"#ff8b67":"#f5f2d0"
-                    c.strokeStyle="#352419"
-                    c.beginPath();c.arc(a[0]*r,a[1]*r,a[2]?5:3,0,Math.PI*2);c.fill();c.stroke()
-                }
-                c.rotate(t.yaw||0);c.fillStyle="#fff6c1";c.strokeStyle="#251905";c.lineWidth=1.6
-                c.beginPath();c.moveTo(0,-11);c.lineTo(7,8);c.lineTo(0,4);c.lineTo(-7,8);c.closePath();c.fill();c.stroke()
-                c.fillStyle="#cb8133";c.beginPath();c.moveTo(0,-9);c.lineTo(5,6);c.lineTo(0,3);c.fill();c.restore()
-            }
-        }
-        Text {anchors.horizontalCenter:parent.horizontalCenter;y:-8;color:hud.cream;style:Text.Outline;styleColor:"black";font.bold:true;text:"N"}
-        Text {anchors.horizontalCenter:parent.horizontalCenter;y:parent.height+1;color:hud.cream;style:Text.Outline;styleColor:"#89100b04";font.pixelSize:11;text:hud.bearing+"°   ·   "+hud.distanceText(hud.pose.range||0)}
-        MouseArea {anchors.fill:parent;onClicked:hud.toggle("m");cursorShape:Qt.PointingHandCursor}
+    RelationCloudFlightDeck {
+        id: deck
+        host: hud
+        anchors.fill: parent
+        visible: hud.panel===""||hud.panel==="m"
+        z: 5
     }
     Rectangle {
         visible:hud.inGame&&hud.pose.riding===true
         anchors {left:parent.left;bottom:parent.bottom;margins:17}
-        width:122;height:hud.pose.altitude?56:40;radius:5;color:"#b612191b";border.color:hud.pose.boost?"#60eee5":"#a98149"
+        width:122;height:hud.pose.altitude?56:40;radius:5;color:"#d0222222";border.color:hud.pose.boost?"#ffb44d":"#a98149"
         Column {
             anchors.centerIn:parent
-            Text {anchors.horizontalCenter:parent.horizontalCenter;font.pixelSize:16;font.family:"Georgia";color:hud.pose.boost?"#89f9ff":hud.cream;text:hud.pose.speedText||((hud.pose.kmh||0)+" km/h")}
+            Text {anchors.horizontalCenter:parent.horizontalCenter;font.pixelSize:16;font.family:"Georgia";color:hud.pose.boost?"#ffe4a0":hud.cream;text:hud.pose.speedText||((hud.pose.kmh||0)+" km/h")}
             Text {anchors.horizontalCenter:parent.horizontalCenter;visible:!!hud.pose.altitude;font.pixelSize:12;color:hud.cream;text:"Höjd "+(hud.pose.altitude||"")}
         }
     }
     Rectangle {
-        anchors {horizontalCenter:parent.horizontalCenter;bottom:parent.bottom;bottomMargin:13}
+        anchors {horizontalCenter:parent.horizontalCenter;bottom:parent.bottom;bottomMargin:7}
         height:55;width:bar.width+22;radius:11
-        color:"#dc110f12";border.color:"#c29554";visible:hud.inGame
-        scale:Math.min(1,(hud.width-(hud.pose.riding?266:24))/width)
+        color:"#dc1c1c1c";border.color:"#c29554";visible:hud.inGame
+        transformOrigin: Item.Bottom
+        scale:Math.min(.79,hud.width*(hud.pose.riding?.50:.54)/width)
         Row {
             id:bar;anchors.centerIn:parent;spacing:5
             Repeater {
@@ -246,13 +199,13 @@ Item {
                     }
                     Rectangle {
                         x:-2;y:-2;width:slot.key==="space"?25:16;height:16;radius:4
-                        color:"#dc111214";border.color:"#bd9456"
+                        color:"#dc1c1c1c";border.color:"#bd9456"
                         Text {anchors.centerIn:parent;text:slot.key==="space"?"␣":slot.key.toUpperCase();color:hud.cream;font.bold:true;font.pixelSize:11}
                     }
                     Rectangle {
                         anchors {bottom:parent.top;horizontalCenter:parent.horizontalCenter;bottomMargin:7}
                         width:caption.implicitWidth+20;height:26;radius:4;visible:hit.containsMouse
-                        color:"#ed191821";border.color:hud.gilt
+                        color:"#ed242424";border.color:hud.gilt
                         Text {id:caption;anchors.centerIn:parent;text:slot.modelData[1];color:hud.cream;font.family:"Georgia";font.pixelSize:13}
                     }
                     MouseArea {
@@ -267,13 +220,13 @@ Item {
         }
     }
     Rectangle {
-        visible:hud.panel!==""
+        visible:hud.panel!==""&&hud.panel!=="m"
         anchors.centerIn:parent
         width:Math.min(990,parent.width-22); height:Math.min(592,parent.height-16)
         gradient:Gradient {
-            GradientStop {position:0;color:"#fc24252a"}
-            GradientStop {position:.28;color:"#f5161d20"}
-            GradientStop {position:1;color:"#fa151314"}
+            GradientStop {position:0;color:"#fc303030"}
+            GradientStop {position:.28;color:"#f5212121"}
+            GradientStop {position:1;color:"#fa181818"}
         }
         border.color:"#b08a54";border.width:2;radius:9
         Rectangle {anchors.fill:parent;anchors.margins:5;radius:6;color:"transparent";border.color:"#816744"}
@@ -310,7 +263,7 @@ Item {
                     required property int index
                     required property var modelData
                     height:61;width:roster.width;radius:4
-                    color:index===societies.index?"#553d24":rosterClick.containsMouse?"#433625":"#282820"
+                    color:index===societies.index?"#553d24":rosterClick.containsMouse?"#433625":"#282828"
                     border.color:index===societies.index?hud.gilt:"#614b32"
                     Text {x:11;y:8;width:parent.width-20;font.family:"Georgia";font.pixelSize:16;color:hud.cream
                         text:modelData.name;elide:Text.ElideRight}
@@ -423,104 +376,6 @@ Item {
                     Text {width:parent.width;wrapMode:Text.Wrap;color:"#c4b799";font.pixelSize:13
                         text:"Välj en bild på bladet. Resan går till platsen. Bara motiv märkta ”I scenen” har ett eget möte här."}
                 }
-            }
-        }
-        Item {
-            id:mapPage
-            anchors {fill:parent;leftMargin:16;rightMargin:16;bottomMargin:16;topMargin:60}
-            visible:hud.panel==="m"
-            readonly property var stops: hud.book.destinations||[]
-            readonly property var selected: stops[hud.chosen]||{}
-            Canvas {
-                id:atlas
-                width:parent.width-Math.min(parent.width*.31,238)-14
-                height:Math.min(width*.5,parent.height-58)
-                anchors.verticalCenter:parent.verticalCenter
-                onVisibleChanged:if(visible)requestPaint()
-                onPaint:{
-                    const c=getContext("2d"),p=hud.world
-                    const x=width/480,y=height/240
-                    c.fillStyle="#244e56";c.fillRect(0,0,width,height)
-                    for(let i=0;i<p.length;i++){
-                        const u=(i%480)*x,v=Math.floor(i/480)*y
-                        const a=Number(p[i]),b=Number(p[i-480])
-                        c.fillStyle=a===2&&b>2?"#a2bb91":a>2&&b<3?"#efce94":hud.tones[a]
-                        c.fillRect(u,v,x+.6,y+.6)
-                        if(a!==b&&a>=3){
-                            c.fillStyle=b>a?"#6228180d":"#40fff1be"
-                            c.fillRect(u,v,x+.8,y+.5)
-                        }
-                    }
-                    c.fillStyle="#20e3c48f"
-                    for(let j=1;j<12;j++)c.fillRect(width*j/12,0,1,height)
-                    for(let k=1;k<6;k++)c.fillRect(0,height*k/6,width,1)
-                    c.strokeStyle="#c6a066";c.lineWidth=2;c.strokeRect(0,0,width,height)
-                    c.lineWidth=.7;c.strokeRect(4,4,width-8,height-8)
-                }
-                Repeater {
-                    model:mapPage.stops
-                    Rectangle {
-                        required property var modelData
-                        required property int index
-                        visible:!!modelData.point
-                        property bool picked:index===hud.chosen||hover.containsMouse
-                        width:picked?14:9;height:width;radius:modelData.city?1:width/2
-                        x:(modelData.point?modelData.point[0]*atlas.width:0)-width/2
-                        y:(modelData.point?modelData.point[1]*atlas.height:0)-height/2
-                        rotation:45
-                        color:picked?"#ffe16a":modelData.city?"#f3bf74":"#fdf1cf"
-                        Rectangle {
-                            rotation:-45;visible:hover.containsMouse||index===hud.chosen
-                            anchors.centerIn:parent
-                            anchors.verticalCenterOffset:-19;anchors.horizontalCenterOffset:-19
-                            height:21;width:mapLabel.implicitWidth+12;color:"#ee111a1d";border.color:hud.gilt;radius:3
-                            Text {id:mapLabel;text:modelData.title;anchors.centerIn:parent;color:hud.cream;font.family:"Georgia";font.pixelSize:11}
-                        }
-                        border.color:"#322319"
-                        z:picked?2:1
-                        MouseArea {
-                            id:hover
-                            anchors { fill:parent; margins:-2 }
-                            hoverEnabled:true
-                            cursorShape:Qt.PointingHandCursor
-                            onClicked:{hud.chosen=index;list.positionViewAtIndex(index,ListView.Contain)}
-                        }
-                    }
-                }
-                Rectangle {
-                    visible:!!hud.pose.point
-                    width:12;height:12;radius:6;color:"#71edff";border.color:"black";z:3
-                    x:(hud.pose.point?hud.pose.point[0]*atlas.width:0)-6
-                    y:(hud.pose.point?hud.pose.point[1]*atlas.height:0)-6
-                }
-                Text {
-                    anchors.top:parent.bottom; anchors.topMargin:7
-                    color:hud.gilt
-                    text:"●   Du      ◆   Stad      ○   Resmål      "+(mapPage.selected.title||"")
-                    font.family:"Georgia"; font.pixelSize:14
-                }
-            }
-            ListView {
-                id:list
-                anchors {right:parent.right; left:atlas.right; top:parent.top;bottom:mapControls.top;bottomMargin:10;leftMargin:14}
-                clip:true
-                spacing:2
-                model:mapPage.stops
-                delegate:Rectangle {
-                    required property int index
-                    required property var modelData
-                    width:list.width; height:29
-                    color:index===hud.chosen?"#5d482b":rowMouse.containsMouse?"#322e26":"transparent"
-                    Text {anchors { fill:parent; leftMargin:9 }verticalAlignment:Text.AlignVCenter;text:modelData.title;color:hud.cream;elide:Text.ElideRight;font.pixelSize:14}
-                    MouseArea {id:rowMouse;anchors.fill:parent;hoverEnabled:true;onClicked:hud.chosen=index}
-                }
-            }
-            Row {
-                id:mapControls
-                anchors {right:parent.right;bottom:parent.bottom}
-                spacing:4
-                Chip {label:"Följ";visible:!!mapPage.selected.point;onFired:{hud.command("pin",0,mapPage.selected.id);hud.toggle("")}}
-                Chip {label:"Res";onFired:{hud.command("travel",0,mapPage.selected.id);hud.toggle("")}}
             }
         }
         Flickable {

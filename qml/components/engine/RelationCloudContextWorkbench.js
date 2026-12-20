@@ -1,14 +1,42 @@
+import {presetEvent} from './RelationCloudInterception.js';
 import {MAX_BYTES,combine} from './RelationCloudContext.js';
 import {loadSurvey,survey} from './RelationCloudSurvey.js';
-import {atlas,bands,catalogue,neighbours,location as spaceDistance,physicsLabel,timeLabel,setOrbitTick,moonList} from './RelationCloudCosmos.js';
+import {bondLabel} from './RelationCloudBonds.js';
+import {plasmaReport} from './RelationCloudPlasma.js';
+import {combustion} from './RelationCloudMatter.js';
+import {stormColumn,stormLabel} from './RelationCloudFields.js';
+import {epochOf,parseAge,epochLabel as cosmicLabel,year,endTime,today,historyTicks,epochIndex,setEpoch,timingHelp} from './RelationCloudCosmology.js';
+import {webStatus,webStats,probeLabel} from './RelationCloudCosmicWeb.js';
+import {forecastCurve} from './RelationCloudForecast.js';
+import {lakeInventory} from './RelationCloudHydroAtlas.js';
+import {underIceReport,prepareWater,profile,mapCentre,mapPoint,showMap,toPlace,drainageMap,drainageProfile} from './RelationCloudEarthMap.js';
+import {lookup,starFor,starProperties} from './RelationCloudCosmos.js';
+import {openTracks,identifyTrack,stellarLabel,stellarCurve,starYears,starEpoch,stellarValidation} from './RelationCloudStellarEvolution.js';
+import {solarLabel,solarSource,incidentSolar} from './RelationCloudSolar.js';
+import {pressureCurve} from './RelationCloudCompression.js';
+import {trajectory,showCurve,depthCurve} from './RelationCloudTrajectories.js';
+import {weatherClock} from './RelationCloudWeatherClock.js';
+import {missingWeather,supplyWeather} from './RelationCloudHydrosphere.js';
+import {atHour,utc,weatherHelp,weatherQuery,weatherBase,
+    weatherLabel,weatherComparison,weatherCurve} from './RelationCloudStationWeather.js';
+import {readWindow,weatherDistance,weatherAt} from './RelationCloudWeatherBoundary.js';
+import {dayOf,dateOf} from './RelationCloudEphemeris.js';
+import {clockStep} from './RelationCloudMicro.js';
+import {microReadout,activityLabel} from './RelationCloudMicroReadout.js';
+import {scaleLabel} from './RelationCloudScale.js';
+import {lo,hi,spanText} from './RelationCloudChartSpace.js';
+import {au,ly,pc} from './RelationCloudCosmos.js';
+import {bodyFrame,current,geologyLabel,oceanLabel,atlas,bands,catalogue,neighbours,location as spaceDistance,physicsLabel,timeLabel,climateLabel,forecastRequest,advanceHistory,setTimeSeconds,setEarthStorm,setObservations,earthWater,groundSite,waterLabel,temperatureLabel,coastTemperature,moonList,gasData} from './RelationCloudCosmos.js';
 import {nearby,shiftTick} from './RelationCloudEncounters.js';
 import {harbours} from './RelationCloudFleet.js';
 import {propose} from './RelationCloudGuilds.js';
 import {motionLearner} from './RelationCloudMotion.js';
 import {instruments} from './RelationCloudAdventure.js';
 import {cityList,zodiac,chronicle,introduction} from './RelationCloudCities.js';
+import {plantLabel,plantNamed,herbarium} from './RelationCloudFlora.js';
 import {atlasText,visit} from './RelationCloudPlanet.js';
-import {sceneNavigation} from './RelationCloudSceneCamera.js';
+import {spectrumCommand} from './RelationCloudRadiometry.js';
+import {sceneNavigation,photoControl} from './RelationCloudSceneCamera.js';
 import {liveDisplay} from './RelationCloudDisplay.js';
 import {coastLearner,coastPrompt,coastHome,coastSeed,coastSerial} from './RelationCloudCoast.js';
 
@@ -48,7 +76,7 @@ function lane(progress,partial){
     };
 }
 
-export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,previewAquarius,hud,caption,fireState,hasPreview,environment=()=>null,clearPreview,coastPolicy,retainCoast,motionPolicy,retainMotion}){
+export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,previewAquarius,hud,caption,fireState,hasPreview,environment=()=>null,clearPreview,coastPolicy,retainCoast,motionPolicy,retainMotion,labCommand,labStop,labObserve}){
     const el=name=>document.getElementById('geom-context-'+name);
     if(!el('train'))return null;
     loadSurvey();
@@ -65,6 +93,24 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     let worker=null,reference=null,busy=false,run=0,loaded=false,retainedBytes=0;
     let staging=null,aquarius=null,lesson='',history=null,adding=false,player=null;
     let scene=null,live=false,rendering=null,revision=0,queued='',booting=false,resolving=false,seconds=0,light=null,weather='';
+    let requestId=0;
+    function stopLab(){
+        requestId++;labStop?.();
+        const row=document.getElementById('geom-lab-status');
+        if(row)row.textContent='';
+    }
+    const climateClock=weatherClock();
+    const nearerThan=(a,b,km)=>weatherDistance(a,b.lon,b.lat)<km;
+    function localWeather(){
+        const space=navigation.view?.space;
+        const here=space?.skimming&&space.days!=null&&current(space)?.name==='jorden'?groundSite(space):null;
+        const mode=space?.stationMode;
+        climateClock.follow(space,here,{
+            valid:()=>space===navigation.view?.space&&mode===space.stationMode&&space.skimming&&
+                nearerThan(here,groundSite(space),.05),
+            refresh:refreshCamera,error:()=>put('status','Kunde inte läsa lokalt väder. Visar bakgrundsfältet.')
+        });
+    }
     const turns=[];
     function sceneFrame(width,steps=0,parallel=false){
         return worker.request({op:scene.fire?'fire':'field',width,steps,parallel,view:navigation.view,
@@ -73,7 +119,9 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     // Paused views are redrawn on demand. Coalesce all motion received during
     // a render into a single next view, sharing the same simulation worker.
     function refreshCamera(){
+        localWeather();
         adventure.paint();
+        el('output')?.querySelector('.geom-map')?.onLabTime?.(navigation.view?.space);
         if(player?.display)player.display.send({view:navigation.view,light,weather});
         if(!scene||scene.island||busy||player||reference)return;
         revision++;
@@ -103,29 +151,256 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     }
     // Playback is tied to the existing pauseable scene clock and stops
     // on a change of destination. Each rendered frame carries its own epoch.
-    let orbitFrame=0;
-    function orbitTime(space,arg){
-        const help='@tid spela · @tid bakåt · @tid stopp · @tid +30 · @tid -30 · @tid 0';
+    let orbitFrame=0,orbitSeek=0,orbitVersion=0,pendingSeek=false,afterSeek='';
+    function completeSeek(){
+        pendingSeek=false;
+        if(!afterSeek)return;
+        const next=afterSeek;afterSeek='';
+        void resolve(0,next);
+    }
+    function cancelOrbit(){
+        orbitVersion++;pendingSeek=false;afterSeek='';
+        cancelAnimationFrame(orbitFrame);orbitFrame=0;
+        clearTimeout(orbitSeek);orbitSeek=0;
+    }
+    // The map and the flight camera share the same clocks. A scrub has
+    // one immutable origin. Never accumulate rounded move-event deltas.
+    let timeDrag;
+    function dialTime(action,offset,unit){
+        const view=navigation.view,space=view?.space;
+        if(!player?.hd||!view||!scene?.island||!Number.isFinite(offset)||!Number.isInteger(unit))return;
+        if(action==='release'){timeDrag=null;return;}
+        if(action==='resume'){
+            timeDrag=null;cancelOrbit();freezeIsland(false);return;
+        }
+        if(action==='begin'||!timeDrag||timeDrag.view!==view||timeDrag.unit!==unit){
+            cancelOrbit();
+            timeDrag={view,unit,scene:sceneTick(),seconds:Math.round((space?.days??view.orbitDays??0)*86400),
+                fine:(space??view).physics?.fine??0,age:epochOf(space??view)?.age??today()};
+        }
+        if(action==='begin')return;
+        if(action==='pause'){freezeIsland(true);timeDrag=null;return;}
+        const zero=action==='reset';
+        if(unit===0){
+            freezeIsland(true);
+            player.cursor=zero?0:Math.min(60*86400*365,Math.max(0,Math.round(timeDrag.scene+offset*60)));
+            player.delay=player.freezeTime-player.epoch+(seconds-player.cursor/60)*1000;
+            player.display.send({cursor:player.cursor,delay:player.delay,view});
+        }else if(unit===2){
+            const host=space??view;
+            const t=zero?0:Math.round(timeDrag.fine+offset);
+            if(!Number.isSafeInteger(t))return;
+            (host.physics??={}).fine=t;
+            refreshCamera();
+        }else if(unit===3){
+            // Preserve the pilot's position. The chart samples the very
+            // same epochs and mesh history used by @epok in the main view.
+            const ticks=historyTicks(),a=Math.min(1,Math.max(0,offset))*(ticks.length-1);
+            const left=Math.min(ticks.length-2,Math.floor(a)),t=a-left;
+            const b=ticks[left],c=ticks[left+1],age=b?b*(c/b)**t:t*c;
+            if(setEpoch(space??view,zero?today():Math.min(endTime(),age)))refreshCamera();
+        }else if(unit===1){
+            const next=zero?0:Math.max(-73048*86400,Math.min(18262*86400,Math.round(timeDrag.seconds+offset)));
+            if(space){
+                if(space.timeline){cosmicTime(space,'nu');timeDrag=null;return;}
+                const delta=next-Math.round((space.days??0)*86400);
+                if(delta)put('status',orbitTime(space,(delta>0?'+':'')+delta+' s').split('\n')[0]);
+                else if(zero||space.days==null){setTimeSeconds(space,next,view);refreshCamera();}
+            }else{
+                view.orbitDays=next/86400;
+                refreshCamera();
+            }
+        }
+        if(zero)timeDrag=null;
+    }
+    let cosmicHome=null;
+    // Keep an exact calendar offset instead of adding individual seconds
+    // to a 10^17 second floating-point age. On return restore the original
+    // place and all of its events, even when the map has been rotated.
+    function epochLabel(s,short=false){
+        const msg=cosmicLabel(s,short),stellar=stellarLabel(s,undefined,short);
+        return [msg,stellar,activityLabel(s)].filter(Boolean).join(short?' · ':'\n');
+    }
+    function nowAt(space){return today()+(space.days??0)*86400;}
+    function cosmicTime(s,arg='',forced=null){
+        if(!s)return 'Öppna @nätet för att följa universums historia.';
+        const dir=arg==='spela'||arg==='framåt'?1:arg==='bakåt'?-1:0;
+        const t=epochOf(s)?.age??(s.timeline?today():nowAt(s));
+        const ticks=historyTicks();
+        const left=epochIndex(t,1),base=ticks[left],next=ticks[left+1];
+        const ix=left+(next==null||t===base?0:base>0?Math.log(t/base)/Math.log(next/base):t/next);
+        const one=arg==='nästa'?1:arg==='förra'?-1:0;
+        const target=forced??(one?ticks[Math.max(0,Math.min(ticks.length-1,epochIndex(t,one)+one))]:
+            dir||arg==='stopp'||!arg?t:parseAge(arg,t));
+        if(target==null)return timingHelp;
+        cancelOrbit();
+        if(!arg&&forced==null||arg==='stopp')return epochLabel(s);
+        const leave=()=>arg==='nu'||arg==='nutid'||arg==='idag';
+        if(leave()){
+            const restore=s.timeline&&s.cosmicMap;
+            setEpoch(s,today());delete s.timeline;
+            if(restore&&cosmicHome){
+                navigation.restoreTimeView(cosmicHome,s.physics,s.days??0);cosmicHome=null;
+            }
+            cosmicHome=null;
+            const home=navigation.view.space;
+            refreshCamera();return epochLabel(home)+'\n'+(home?timeLabel(home):'Tillbaka på hemvärlden');
+        }
+        if(!s.cosmicMap){
+            cosmicHome=navigation.timeView();
+            navigation.visit('nätet hela');
+            s=navigation.view.space;
+        }
+        if(!s)return timingHelp;
+        s.timeline=true;s.band=0;
+        if(s.physics?.web===1)s.physics.web=0;
+        if(!setEpoch(s,target))return timingHelp;
+        refreshCamera();
+        if(dir){
+            const begun=performance.now();
+            const origin=ix;
+            const update=time=>{
+                orbitFrame=0;
+                if(navigation.view?.space!==s||!s.timeline||!live&&!player?.running)return;
+                const cursor=Math.min(ticks.length-1,Math.max(0,origin+dir*(time-begun)/95));
+                const j=Math.floor(cursor),p=cursor-j;
+                const a=ticks[j],b=ticks[Math.min(ticks.length-1,j+1)];
+                const t=!p?a:a>0?a*(b/a)**p:p*b;
+                setEpoch(s,t);
+                refreshCamera();
+                const done=dir>0?cursor>=ticks.length-1:cursor<=0;
+                const status=epochLabel(s,true)+(done?'':' · @epok stopp');
+                put('status',status);
+                if(!el('output').querySelector('.geom-series'))put('output',epochLabel(s));
+                if(!done)orbitFrame=requestAnimationFrame(update);
+            };
+            orbitFrame=requestAnimationFrame(update);
+        }
+        return epochLabel(s);
+    }
+    // Do not advance to an incompletely prepared state. All solver days
+    // are tied to their own site and to the start of the experiment.
+    const waterInFlight=new WeakMap();
+    function requestWeather(item){
+        const {run,day}=item;
+        const previous=waterInFlight.get(run);
+        if(previous?.day===day)return previous.promise;
+        const promise=climateClock.daily(run.site,day).then(w=>supplyWeather(run,day,w))
+            .finally(()=>{if(waterInFlight.get(run)?.promise===promise)waterInFlight.delete(run);});
+        waterInFlight.set(run,{day,promise});
+        return promise;
+    }
+    function weatherSeek(space,offset,start,arg,history){
+        const jobs=missingWeather(space,offset);
+        if(!jobs.length)return '';
+        const token=orbitVersion,owner=player;
+        const active=()=>orbitVersion===token&&player===owner&&navigation.view?.space===space&&
+            Math.round((space.days??0)*86400)===start;
+        const status=i=>'Läser nederbörd, vind och värme · '+i+'/'+jobs.length+' dygn · @tid stopp avbryter';
+        async function supply(){
+            for(let i=0;i<jobs.length;i++){
+                if(!active())return;
+                await requestWeather(jobs[i]);
+                if(active()&&i+1<jobs.length)put('status',status(i+1));
+            }
+            if(!active())return;
+            const next=afterSeek;
+            const msg=orbitTime(space,arg,history);
+            afterSeek=next;
+            put('status',msg.split('\n')[0]);
+            if(!el('output').querySelector('.geom-series'))put('output',msg);
+            if(!pendingSeek)completeSeek();
+        }
+        pendingSeek=true;
+        // Coalesce a stream of slider positions before scheduling reads.
+        orbitSeek=setTimeout(()=>{
+            orbitSeek=0;
+            supply().catch(()=>{
+                if(!active())return;
+                cancelOrbit();put('status','Kunde inte läsa vattenområdets väder. Tiden är oförändrad.');
+            });
+        },timeDrag?100:0);
+        return status(0);
+    }
+    function orbitTime(space,arg,history=false){
+        const micro=clockStep(space,arg);
+        if(micro){cancelOrbit();refreshCamera();return [micro,activityLabel(space)].filter(Boolean).join('\n');}
+        if(space.timeline){
+            if(!arg)return epochLabel(space);
+            if(dayOf(arg)!=null){
+                cosmicTime(space,'nu');space=navigation.view.space;
+                if(!space)return 'Välj ett resmål på jorden för datumstyrning.';
+            }else{
+                const shift=/^[+-]?\d+$/.test(arg)&&arg!=='0'?arg+' dygn':arg;
+                return cosmicTime(space,shift);
+            }
+        }
+        const help='@tid 1986-02-09 · @tid spela · @tid bakåt · @tid stopp · @tid +30 · @tid -2 h · @tid +1 s · @tid 0';
         if(!arg)return timeLabel(space)+' · '+help;
         const sign=arg==='spela'?1:arg==='bakåt'?-1:0;
-        if(!sign&&arg!=='stopp'&&!/^[+-]?\d+$/.test(arg))return help;
-        const start=Math.round((space.days??0)*60);
-        const limit='JPL-modellen täcker åren 1800–2050. Välj ett kortare steg.';
-        const offset=sign||arg==='stopp'?start:arg==='0'?0:start+Number(arg)*60;
-        if(!setOrbitTick(space,offset))return limit;
-        cancelAnimationFrame(orbitFrame);orbitFrame=0;
+        const shift=/^([+-]?\d+)\s*(s|min|h|d|dygn|dag|dagar)?$/.exec(arg);
+        const calendar=dayOf(arg);
+        if(!sign&&arg!=='stopp'&&!shift&&calendar==null)return help;
+        const start=Math.round((space.days??0)*86400);
+        const size=({s:1,min:60,h:3600})[shift?.[2]]??86400;
+        const limit='Tidsaxeln sträcker sig från '+dateOf(-73048)+' till '+dateOf(18262)+'.';
+        const offset=sign||arg==='stopp'?start:calendar!=null?Math.round(calendar*86400):
+            arg==='0'?0:start+Number(shift[1])*size;
+        if(!Number.isSafeInteger(offset)||offset< -73048*86400||offset>18262*86400)return limit;
+        cancelOrbit();
+        if(arg!=='stopp'&&space.physics?.water?.length){
+            const pending=weatherSeek(space,offset,start,arg,history);
+            if(pending)return pending;
+        }
+        const describe=()=>[history&&current(space).name==='jorden'?climateLabel(space):timeLabel(space),activityLabel(space)].filter(Boolean).join('\n');
+        if(Math.abs(offset-start)>86400&&space.physics?.water?.length){
+            const owner=player;
+            // A finite time seek must finish in the hidden inspector
+            // as well. Unlike playback it needs no requestAnimationFrame.
+            function warm(){
+                orbitSeek=0;
+                if(player!==owner||navigation.view?.space!==space||Math.round((space.days??0)*86400)!==start)return;
+                const f=advanceHistory(space,offset);
+                if(f<1){
+                    put('status','Beräknar vattenbalans till '+dateOf(offset/86400).slice(0,10)+' · '+
+                        Math.floor(f*100)+' % · @tid stopp avbryter');
+                    orbitSeek=setTimeout(warm,0);return;
+                }
+                setTimeSeconds(space,offset,navigation.view);refreshCamera();
+                put('status',describe().split('\n')[0]);
+                if(!el('output').querySelector('.geom-series'))put('output',describe());
+                completeSeek();
+            }
+            if(advanceHistory(space,offset)<1){
+                pendingSeek=true;
+                orbitSeek=setTimeout(warm,0);return 'Beräknar förloppet till '+dateOf(offset/86400)+' · @tid stopp avbryter';
+            }
+        }
+        if(!setTimeSeconds(space,offset,navigation.view))return limit;
         if(sign&&player?.running&&player.hd){
             freezeIsland(false);
-            const epoch=sceneTick(),owner=player;
-            let previous=start;
+            const owner=player,version=orbitVersion;
+            let epoch=sceneTick(),previous=start;
             function advance(){
                 orbitFrame=0;
                 if(player!==owner||!owner.running||navigation.view?.space!==space||owner.frozen)return;
-                const tick=start+sign*(sceneTick()-epoch);
-                if(!setOrbitTick(space,tick)){put('status',limit);return;}
+                const tick=start+sign*(sceneTick()-epoch)*1440;
+                if(space.physics?.water?.length){
+                    const item=missingWeather(space,tick)[0];
+                    if(item){
+                        const from=sceneTick();
+                        requestWeather(item).then(()=>{
+                            if(orbitVersion!==version)return;
+                            epoch+=sceneTick()-from;
+                            orbitFrame=requestAnimationFrame(advance);
+                        },()=>{if(orbitVersion===version)put('status','Uppspelningen stannade. Väderdata kunde inte läsas.');});
+                        return;
+                    }
+                }
+                if(!setTimeSeconds(space,tick,navigation.view)){put('status',limit);return;}
                 if(previous!==tick){
                     refreshCamera();
-                    if(Math.floor(previous/60)!==Math.floor(tick/60))put('status',timeLabel(space)+' · @tid stopp');
+                    if(Math.floor(previous/86400)!==Math.floor(tick/86400))put('status',timeLabel(space)+' · @tid stopp');
                     previous=tick;
                 }
                 orbitFrame=requestAnimationFrame(advance);
@@ -133,9 +408,9 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             orbitFrame=requestAnimationFrame(advance);
         }
         refreshCamera();
-        return timeLabel(space)+(orbitFrame?' · '+sign+' dygn/s · @tid stopp':' · B/N ±1 dygn');
+        return describe()+(orbitFrame?' · '+sign+' dygn/s · @tid stopp':' · B/N ±1 dygn');
     }
-    const story=chronicle(),adventure=instruments(hud,()=>navigation.view,()=>scene,story);
+    const story=chronicle(),adventure=instruments(hud,()=>navigation.view,()=>scene,story,true);
     let offerSerial=0;
     async function advise(){
         const offer=story.society.offer(),serial=++offerSerial;
@@ -159,6 +434,10 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         if(key==='b'||key==='n'){
             if(!player.frozen)freezeIsland(true);
             const space=navigation.view?.space;
+            if(space?.timeline){
+                const msg=cosmicTime(space,key==='b'?'förra':'nästa');
+                put('status',msg.split('\n')[0]);put('output',msg);return;
+            }
             if(space&&space.days!==undefined){
                 put('status',orbitTime(space,key==='b'?'-1':'+1'));return;
             }
@@ -247,6 +526,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             '. För brant '+start.steep+' → '+control.steep+' av 72. Öppna en ny vy för att använda senare förbättringar.';
     }
     function setScene(camera,query=''){
+        cancelOrbit();cosmicHome=null;
         coast=null;round=0;lastLesson='';ramOnly=false;
         el('coast').hidden=true;
         encounter=null;
@@ -315,15 +595,31 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         const start=performance.now();
         session.epoch=performance.timeOrigin+start;
         function report(data,popup){
+            if(data.instrument&&player===session&&scene.island){
+                hud?.(JSON.stringify({instrument:data.instrument}));return;
+            }
             if(data.ready||player!==session||!session.hd||session.frozen)return;
             const now=performance.now(),elapsed=now-from;
             if(elapsed<500)return;
-            if(scene.island&&!data.hidden&&data.fps>0){study(3);studyMotion(data.motion);}
-            const stats=(popup?'Fönster':'Scen')+' · 1280 × 720 · '+data.fps.toFixed(1)+' bilder/s';
+            if(scene.island&&!data.hidden&&data.fps>0){
+                study(3);studyMotion(data.motion);
+                if(live&&ready()&&labObserve){
+                    const target=navigation.view?.space;
+                    const order=labObserve(navigation.view,weights=>{
+                        const active=navigation.view?.space;
+                        if(active?.gaiaMode){active.gaiaWeights=weights;refreshCamera();}
+                    });
+                    if(target&&(target.labOrder??null)!==order){
+                        target.labOrder=order;refreshCamera();
+                    }
+                }
+            }
+            const size=data.size?.join(' × ')??'1280 × 720';
+            const stats=(popup?'Fönster':'Scen')+' · '+size+' · '+data.fps.toFixed(1)+' bilder/s';
             const gpu=data.gpuMs>0?' · GPU '+data.gpuMs.toFixed(2)+' ms':'';
             const physics=fire?' · '+(steps*1000/elapsed).toFixed(1)+' steg/s · '+
                 (steps*stepMs/elapsed).toFixed(2)+'× realtid · interpolerad':'';
-            put('time',stats+gpu+physics);
+            put('time',stats+gpu+physics+(data.skipped?' · '+fmt(data.skipped)+' färre katalogpunkter per bild':''));
             steps=0;from=now;
         }
         try{
@@ -496,7 +792,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             player.frozen=frozen;
             player.cursor=null;
             player.display.send({frozen,cursor:null,freezeTime:player.freezeTime,delay:player.delay??0});
-            put('time',frozen?'Öar · pausad · 1280 × 720':'Öar · spelar…');
+            put('time',frozen?'Öar · pausad':'Öar · spelar…');
             updatePlay();
         }
         return true;
@@ -538,6 +834,8 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         el('cancel-reference').hidden=!reference;
     }
     function release(message='Textminnet frigjort.'){
+        stopLab();
+        cancelOrbit();climateClock.close();
         el('time').classList.remove('live-display');el('time').removeAttribute('title');
         booting=resolving=false;queued='';turns.length=0;put('turns','');el('log').hidden=true;
         if(player){player.running=false;player.wake?.();player.display?.close();player.painter?.close();player=null;}
@@ -664,19 +962,620 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         put('turns',turns.join('\n\n'));el('log').hidden=false;
     }
     let lastPickByAngle=true;
+    function plantMenu(query,form=null){
+        const index=Object.values(herbarium);
+        const title=form?plantLabel(form):'Växter och revliv · '+index.length+' former';
+        const message=title+'\n'+(form?'Modellprov · '+(form.group==='lagoon'?'Lagunen':navigation.view?.shoot?.site==='aggraba'?'Oasen':'Ängen')+
+            ' · nominell höjd · WeedsJS':'Välj i listan eller skriv @växt solros, @växt blåbär eller @växt sjögräs.');
+        put('output',message+'\n');put('status',title);remember(query,message);
+        const list=document.createElement('select');
+        list.setAttribute('aria-label','Välj växt eller organism');
+        list.add(new Option('Välj modell…',''));
+        const collator=new Intl.Collator('sv');
+        for(const s of index.sort((a,b)=>collator.compare(a.label,b.label))){
+            list.add(new Option(plantLabel(s),s.id,false,s===form));
+        }
+        list.onchange=()=>{if(list.value)resolve(0,'@växt '+list.value);};
+        el('output').append(list);
+    }
     async function resolve(move=0,query=move?'@eld':el('prompt').value.trim()){
+        const name=!move&&query.startsWith('@')?query.slice(1).toLowerCase():'';
+        const lab=/^(?:hyperspace|softspace)(?: (.+))?$/.exec(name.trim().replace(/\s+/g,' '));
+        const action=lab?.[1]??'';
+        if(lab&&/^(stopp|av)$/.test(action)&&resolving)labStop?.();
         if((booting||resolving)&&!move&&query){
             queued=query;put('status','Nästa kommando · '+query);return;
         }
         if(!aquarius||!query||busy)return;
-        const name=!move&&query.startsWith('@')?query.slice(1).toLowerCase():'';
-        const space=navigation.view?.space;
+        let space=navigation.view?.space;
+        if(pendingSeek&&/^(historik$|kurva väder|temperatur|värme|vattentryck|regn|tillrinning|vatten$|flöde|våg)/.test(name)){
+            afterSeek=query;put('status','När vattenbalansen är klar · '+query);return;
+        }
+        if(space?.skimming&&space.days!=null&&current(space)?.name==='jorden'&&
+            /^(historik$|kurva väder|temperatur|värme|vattentryck|regn|tillrinning|vatten$|flöde|våg)/.test(name)){
+            localWeather();
+            const token=run,date=space.days;
+            resolving=true;
+            try{await climateClock.settle(space);}
+            finally{if(token===run)resolving=false;}
+            if(token!==run)return;
+            if(queued){const next=queued;queued='';return resolve(0,next);}
+            if(space!==navigation.view?.space||date!==space.days)return;
+        }
+        if(/^(?:ljus|(?:kurva +)?spektrum)(?:\s|$)/.test(name)){
+            const lens=scene?.island?navigation.view:null;
+            const result=spectrumCommand(name,lens,space?current(space).name:'');
+            if(result){
+                const plot=({message,chart})=>{
+                    const output=el('output');
+                    put('output',message);
+                    if(chart)showCurve(output,chart,w=>{
+                        const target=scene?.island?navigation.view:null;
+                        const next=spectrumCommand('ljus '+w+' nm',target);
+                        if(!next.changed){
+                            put('status','Välj @strand och ange @ljus '+w+' nm för att prova i miljön.');
+                            return;
+                        }
+                        refreshCamera();
+                        // Reflectance and absorption figures must use the new illuminant.
+                        const sample=spectrumCommand(name,target);
+                        if(sample.chart){
+                            sample.chart.selected=w-360;
+                            plot(sample);
+                            output.querySelector('button').focus({preventScroll:true});
+                        }
+                        put('status',next.message.split('\n')[0]);
+                    });
+                };
+                plot(result);put('status',result.message.split('\n')[0]);remember(query,result.message);
+                if(result.changed)refreshCamera();
+                return;
+            }
+        }
+        const zoom=lab?action:name;
+        if(/^stjärnfält(?:\s|$)/.test(zoom)){
+            const args=/^stjärnfält\s+([0-9]{1,78})$/.exec(zoom);
+            const {fieldCount}=await import('./RelationCloudCurve.js');
+            if(!args||BigInt(args[1])>fieldCount){
+                put('status','Ange @stjärnfält och ett nummer från 0 till '+fieldCount+'.');return;
+            }
+            if(!scene?.island||!player?.display?.pilotVisible){
+                put('status','Öppna bildfönstret i Logiklabb för att visa stjärnfältet.');return;
+            }
+            const field=BigInt(args[1]);
+            await player.display.chart({key:'world:level',x:6,y:0,field});
+            put('output',field?'Stjärnfält '+field+' · klicka på en stjärna för exakta koordinater.':'Kurvans stjärnor · översikt');
+            put('status','Matematisk projektion utanför det kosmiska nätet.');return;
+        }
+        if(/^kurvpunkt(?:\s|$)/.test(zoom)){
+            const pair=/^kurvpunkt\s+([0-9]{1,78})\s+([0-9]{1,78})$/.exec(zoom);
+            const {curvePoint}=await import('./RelationCloudCurve.js');
+            const point=pair&&{x:BigInt(pair[1]),y:BigInt(pair[2])};
+            if(!point||!curvePoint(point.x,point.y)){
+                put('status','Ange @kurvpunkt x y med två heltal på kurvan inom fältet.');return;
+            }
+            if(!scene?.island||!player?.display?.pilotVisible){
+                put('status','Öppna bildfönstret i Logiklabb för att visa punkten.');return;
+            }
+            await player.display.chart({key:'world:level',x:6,y:0,point});
+            put('output','Vald punkt på y² = x³ + 7 · markerad i guld i 3D-vyn.');
+            put('status','Punkten ligger på kurvan.');return;
+        }
+        const leaveMap=()=>player?.display?.chart({key:'panel:'});
+        if(/^zoom (?:karta )?av$/.test(zoom)){
+            if(zoom==='zoom av')await player?.display?.chart({key:'world:reset'});
+            await leaveMap();
+            put('output','Tillbaka från zoom.');put('status','Tillbaka från zoom.');return;
+        }
+        const width=/^zoom (?:karta )?(?:(plats|område|planet|bana|stoft|nätet|universum)|([\d.,]+(?:e[+-]?\d+)?) (fm|pm|nm|µm|μm|um|mm|cm|m|km|au|ljusår|ly|pc|kpc|mpc|gpc))$/.exec(zoom);
+        if(width){
+            const level=['','plats','område','planet','bana','stoft','nätet','universum'].indexOf(width[1]);
+            const units={fm:1e-15,pm:1e-12,nm:1e-9,'µm':1e-6,'μm':1e-6,um:1e-6,mm:.001,cm:.01,
+                m:1,km:1e3,au,ljusår:ly,ly,pc,kpc:1e3*pc,mpc:1e6*pc,gpc:1e9*pc};
+            const metres=level<0?Number(width[2].replace(',','.'))*units[width[3]]:null;
+            const value=level<0?Math.log10(metres):Math.min(6,level);
+            if(level<0&&!(value>=lo&&value<=hi)){put('status','Utanför kartans skala.');return;}
+            if(!scene?.island||!player?.display){put('status','Öppna @strand eller @sol för 3D-kartan.');return;}
+            const mapOnly=zoom.startsWith('zoom karta ');
+            try{await player.display.chart({key:(mapOnly?'':'world:')+(level<0?'metres':'level'),x:value,y:0});}
+            catch{put('status','Kunde inte öppna 3D-kartan.');return;}
+            const message=(mapOnly?'3D-karta':'3D-skala')+' · '+(width[1]??spanText(metres))+' · rulla för att zooma · @zoom av stänger';
+            put('output',message);put('status',message);return;
+        }
+        const optical=/^zoom(?: |$)/.test(zoom);
+        if(lab&&labCommand&&!optical){
+            const id=requestId;
+            if(!space&&/^(universum|gaia|fel)$/.test(action)){
+                await resolve(0,'@sol');
+                if(id!==requestId||!aquarius)return;
+                space=navigation.view?.space;
+                if(!space){put('status','Kunde inte öppna @sol.');return;}
+            }
+            const ticket=run;resolving=true;
+            const report=text=>{
+                if(id!==requestId||ticket!==run)return;
+                put('status',text.split('\n')[0]);put('output',text);
+            };
+            put('status',action==='prov'?'Kontrollerar separata prov…':'Läser träningskällorna…');
+            try{
+                const result=await labCommand(action,report);
+                if(ticket===run&&id===requestId){
+                    if(result.mode&&space){
+                        if(result.mode==='off'){delete space.gaiaMode;delete space.gaiaWeights;}
+                        else if(epochOf(space)||space.span){
+                            report('Avsluta med @epok nu eller @skala av innan du visar Gaia.');return;
+                        }else{
+                            leaveMap();
+                            space.band=0;space.gaiaMode=result.mode;space.gaiaWeights=result.weights;
+                        }
+                        refreshCamera();
+                    }else if(result.weights&&space?.gaiaMode){
+                        space.gaiaWeights=result.weights;refreshCamera();
+                    }
+                    const message=result.message??result;
+                    report(message);remember(query,message);
+                }
+            }catch(error){
+                report(error.message==='LAB_CANCELLED'?'Avbrutet.':'Kunde inte läsa modell eller övningar.');
+            }finally{if(ticket===run)resolving=false;}
+            if(ticket===run&&queued){const next=queued;queued='';return resolve(0,next);}
+            return;
+        }
+        const press=pressureCurve(name);
+        if(press){
+            const output=el('output');
+            put('output',press.message);put('status',press.message.split('\n')[0]);remember(query,press.message);
+            const plotPress=data=>showCurve(output,data,i=>{
+                const next=press.at(i);
+                put('output',next);
+                put('status',next.split('\n')[2]);
+                data.selected=i;
+                plotPress(data);
+                output.querySelector('button')?.focus({preventScroll:true});
+            });
+            plotPress(press);
+            return;
+        }
+        const photo=photoControl(optical?zoom:name,scene?.island?navigation.view:null);
+        if(photo){
+            if(optical)leaveMap();
+            put('output',photo);put('status',photo.split('\n')[0]);remember(query,photo);
+            if(scene?.island)refreshCamera();
+            return;
+        }
+        if(name==='4k'||name==='720p'){
+            if(space){
+                space.ultra=name==='4k';
+                refreshCamera();
+            }
+            const msg=!space?'Öppna ett rymdmål först, till exempel @orion a.':
+                space.ultra?'4K i rymden · Håll kameran stilla för full detalj · @720p för lägre belastning':
+                    'Rymdvyn återgår till 1280 × 720';
+            put('status',msg);remember(query,msg);return;
+        }
+        const particle=microReadout(name,space);
+        if(particle){
+            const msg=particle.message;
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);
+            if(name.startsWith('atom')&&space?.span)refreshCamera();
+            showCurve(el('output'),particle,point=>{
+                if(particle.at){
+                    const info=particle.at(point);put('output',info);put('status',info.split('\n')[0]);return;
+                }
+                if(!space||space!==navigation.view?.space){put('status','Öppna @nätet och välj kurvan på nytt.');return;}
+                const msg=cosmicTime(space,'',point);
+                space=navigation.view.space;put('status',msg.split('\n')[0]);
+            });
+            return;
+        }
+        const life=/^(stjärnliv|stjärntid|kurva (?:stjärnliv|fusion|bränsle))(?:\s+(.+))?$/.exec(name);
+        if(name==='stjärnprov'){
+            const msg=stellarValidation();
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
+        if(life){
+            if(!space){
+                await resolve(0,'@sol');
+                space=navigation.view?.space;
+                if(!space){put('status','Välj en stjärna, till exempel @sol.');return;}
+            }
+            cancelOrbit();
+            const p=space.physics??={},token=run,key=life[1],arg=life[2]?.trim();
+            const say=msg=>{put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);};
+            if(key==='stjärnliv'&&arg==='av'){delete p.stellar;say('Stjärnspårning av.');return;}
+            resolving=true;
+            try{
+                await openTracks();
+                if(run!==token||navigation.view?.space!==space)return;
+                const subject=key==='stjärntid'?'':arg;
+                let ref=!subject&&key!=='stjärnliv'?p.stellar:null;
+                if(!ref){
+                    const target=subject?lookup(subject):starFor(current(space));
+                    const o=target?.type===1?target:target?.host;
+                    ref=o?identifyTrack(o.name,starProperties(o),o.ageYears):identifyTrack(subject??'sol');
+                }
+                if(!ref){say('Prova @stjärnliv sol, @stjärnliv sirius eller en startmassa på 0,1–300 solmassor.');return;}
+                if(key==='stjärntid'&&arg){
+                    const age=parseAge(arg,starYears(space,ref)*year);
+                    const epoch=age==null?null:starEpoch(ref,age/year);
+                    if(epoch==null||epoch<0||epoch>endTime()){
+                        say('Ange stjärnålder eller tidshopp, exempelvis @stjärntid 5 Gyr eller @stjärntid -100 Myr.');return;
+                    }
+                    p.stellar=ref;
+                    say(cosmicTime(space,'',epoch));return;
+                }
+                p.stellar=ref;
+                if(!key.startsWith('kurva ')){
+                    say(stellarLabel(space)+(key==='stjärnliv'?'\n@stjärnprov · @stjärnliv av':''));return;
+                }
+                const chart=stellarCurve(ref,key.slice(6));
+                say(chart.message);
+                showCurve(el('output'),chart,t=>{
+                    if(navigation.view?.space!==space)return;
+                    const msg=cosmicTime(space,'',t);
+                    space=navigation.view.space;put('status',msg.split('\n')[0]);
+                    let readout=el('output').querySelector('.geom-star');
+                    if(!readout){
+                        readout=document.createElement('div');readout.className='geom-star';el('output').append(readout);
+                    }
+                    readout.textContent=stellarLabel(space,ref);
+                });
+            }catch{
+                if(run===token)say('Utvecklingsbanan gick inte att läsa. Prova @stjärnliv sol.');
+            }finally{
+                if(run===token){
+                    resolving=false;
+                    const next=queued;queued='';
+                    if(next)resolve(0,next);
+                }
+            }
+            return;
+        }
+        const core=/^(solkärna|neutriner)(?:\s+(.+))?$/.exec(name);
+        if(core||name==='solinstrålning'){
+            const q=core?null:incidentSolar(space?.days??0,space?.physics?.projection);
+            const msg=core?solarLabel(core[2],core[1]):solarSource(q)+
+                '\nJorden · '+(q.incident==null?'utanför DE440':q.incident.toFixed(3)+' W/m² ovanför atmosfären, vinkelrät yta')+
+                '\n@kurva solinstrålning 2003 2026 · @kurva jordsol 2024';
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
         const moons=/^månar(?:\s+(.+))?$/.exec(name);
         if(moons){
             const msg=moonList(moons[1]);
             put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
         }
+        const epoch=/^(?:epok|universumstid)(?:\s+(.+))?$/.exec(name);
+        const first=/^(?:början|big bang|bigbang|tid (?:big bang|början)|t=0)$/.test(name);
+        const layer=/^(?:nätet (mätning|observationer|osäkerhet|stöd|massa|modell|mörk materia)|mörk materia)$/.exec(name);
+        const probe=/^nätdata(?:\s+(.+))?$/.exec(name);
+        const cosmic=/^kurva (universum|expansion|bao|avstånd|galaxer|bakgrund|mörk materia|tillväxt|kosmisk temperatur|täthet|hubble)$/.test(name);
+        if(first||epoch||layer||probe||cosmic){
+            if(!space||layer&&!space.cosmicMap){
+                const home=!layer&&!space&&navigation.timeView();
+                await resolve(0,'@nätet hela');
+                if(home)cosmicHome=home;
+                space=navigation.view?.space;
+                if(!space){put('status','Kunde inte öppna nätet.');return;}
+            }
+            if(!cosmic){
+                let msg;
+                if(layer){
+                    const mode=({mätning:1,observationer:1,osäkerhet:2,stöd:4,massa:0,modell:0})[layer[1]]??3;
+                    if(mode===1&&epochOf(space)){
+                        cancelOrbit();
+                        setEpoch(space,today());
+                    }
+                    (space.physics??={}).web=mode;
+                    space.band=0;
+                    msg=webStatus(space)+'\n'+(mode===1?'Mätpunkter, avståndsmodeller och rumsliga fack. Luckorna är tomma.':
+                        mode===2?'Ljust orange där spridningen är stor · mörkare där lösningarna är lika.':
+                        mode===3?'Kollisionsfri modell · mörk andel följer medeltätheten för materia.':
+                        mode===4?'Vitt där galaxdata väger tungt · mörkt där sådant stöd saknas.':
+                        'Bärnsten där katalogerna ger stöd · blåviolett där simuleringen dominerar.');
+                    refreshCamera();
+                }else if(probe)msg=probe[1]?probeLabel(space,probe[1]):webStats();
+                else msg=cosmicTime(space,first?'början':epoch[1]);
+                put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);caption?.(msg.split('\n')[0]);return;
+            }
+        }
+        const predict=/^prognos(?:\s+(.+))?$/.exec(name);
+        if(predict){
+            const request=forecastRequest(space,predict[1]);
+            if(!request){put('status','Välj en plats på jorden, till exempel @vatten Vänern.');return;}
+            cancelOrbit();
+            const physics=space.physics??={};
+            if(predict[1]==='av'||predict[1]==='auto'){
+                delete physics.projection;
+                const msg='Lokal prognos av. Tidigare vattenförsök behåller sina startvillkor. @vatten auto avslutar ett sådant försök.';
+                put('status',msg);put('output',msg);refreshCamera();return;
+            }
+            const prior=physics.projection;
+            const reusing=prior&&prior.basin===request.basin&&prior.from===request.from&&Math.abs(prior.lon-request.lon)<1e-6&&Math.abs(prior.lat-request.lat)<1e-6;
+            const token=run;
+            resolving=true;
+            try{
+                put('status','Tränar och prövar tidsserier fram till '+dateOf(request.from).slice(0,10)+'…');
+                const q=reusing?prior:await worker.request(request);
+                if(run!==token||navigation.view?.space!==space)return;
+                const now=forecastRequest(space,predict[1]);
+                if(!now||now.from!==request.from||Math.abs(now.lat-request.lat)>1e-5||Math.abs(now.lon-request.lon)>1e-5){
+                    put('status','Platsen eller tiden ändrades under beräkningen.');return;
+                }
+                const series=forecastCurve(q,predict[1]),msg=series.message;
+                put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);
+                if(series.values){
+                    physics.projection=q;
+                    refreshCamera();
+                    showCurve(el('output'),series,d=>{
+                        if(navigation.view?.space===space)put('status',orbitTime(space,dateOf(d)));
+                    });
+                }
+            }catch{
+                if(run===token)put('status','Prognosen kunde inte beräknas för denna serie.');
+            }finally{
+                if(run===token){
+                    resolving=false;
+                    const next=queued;queued='';
+                    if(next)resolve(0,next);
+                }
+            }
+            return;
+        }
+        const climate=/^(?:väder|vader|kurva väder)(?:\s+(.+))?$/.exec(name);
+        if(climate){
+            const arg=climate[1]?.trim()??'';
+            const view=navigation.view,earth=space&&current(space)?.name==='jorden';
+            const time=()=>1.25+(player?sceneTick()/60:seconds);
+            const finish=msg=>{put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);};
+            if(arg==='jämför'||arg==='jamfor'){finish(weatherComparison());return;}
+            if(arg==='auto'){
+                if(earth){setObservations(space,null);delete space.stationMode;delete space.weather;}
+                if(view?.storm?.window){delete view.storm;weather='';}
+                refreshCamera();finish('Valt väderfönster borttaget. '+weatherHelp);return;
+            }
+            const chart=name.startsWith('kurva väder');
+            const variables={'':'air',temperatur:'air',tryck:'pressure',fukt:'humidity',moln:'cover',
+                'vind öst':'east','vind nord':'north',ir:'brightness',infraröd:'brightness',derivata:'change',lutning:'change'};
+            const at=earth&&space.skimming?groundSite(space):null;
+            const here=at?{lon:at.lon,lat:at.lat,hour:atHour(space.days??0),label:at.lat.toFixed(3)+'° '+at.lon.toFixed(3)+'°'}:null;
+            const previous=earth?weatherAt(space,atHour(space.days??0)):view?.storm?.window;
+            const apply=(w,v,h)=>{
+                if(!scene?.island||!navigation.view)return '';
+                if(!space){
+                    const start=time();
+                    const base=weatherBase(w,h);
+                    delete navigation.view.showers;
+                    navigation.view.storm={window:{...w,focus:h},T:v.air??base.air,low:(v.pressure??base.pressure)/100,
+                        rh:100*(v.humidity??base.humidity),start};
+                    weather='station';refreshCamera();
+                    return 'Strand · lokalt väder från '+w.label+' · omgivningen behåller sitt referensklimat.';
+                }
+                if(!earth)return 'Jordens data visas utan att ändra den valda himlakroppen.';
+                const seconds=Math.round((h-atHour(0))*3600);
+                if(seconds< -73048*86400||seconds>18262*86400)
+                    return 'Utanför jordvyns kalender. Visar bara stationens serie.';
+                if(space.physics?.projection)return 'Låst prognos pågår. Stationerna visas separat.';
+                if(!here||weatherDistance(w,here.lon,here.lat)>.15){
+                    if(!navigation.visit(toPlace(w).slice(1)))return 'Välj platsen på @jorden först.';
+                    space=navigation.view.space;
+                }
+                cancelOrbit();
+                delete space.weather;
+                setObservations(space,w);
+                space.stationMode={source:w.source,label:w.label,lon:w.lon,lat:w.lat,elevation:w.elevation};
+                setTimeSeconds(space,seconds,navigation.view);
+                refreshCamera();
+                return 'Jorden · väderfönstret följer @tid vid vald plats.';
+            };
+            const plot=(w,k)=>{
+                const data=weatherCurve(w,k);
+                if(data)showCurve(el('output'),data,h=>{
+                    if(!navigation.view||space!==navigation.view.space)return;
+                    const x=readWindow(w,h);
+                    if(x)put('status',utc(h)+' · '+apply(w,x,h));
+                });
+            };
+            if(chart){
+                if(variables[arg]==='brightness'&&(!previous||!weatherCurve(previous,'brightness'))){
+                    finish('Ingen IR-bild för denna plats och tid. Prova @väder Visby 2025-07-06 08:00 och @kurva väder IR.');return;
+                }
+                if(!previous||!Object.hasOwn(variables,arg)){
+                    finish('Välj @väder först. @kurva väder temperatur, derivata, vind öst, vind nord, moln, fukt eller tryck.');return;
+                }
+                finish(previous.label+' · '+previous.origin+' · '+utc(previous.focus));
+                plot(previous,variables[arg]);return;
+            }
+            const token=run;
+            resolving=true;
+            const stamp=space?.days;
+            put('status','Matchar stationer och prognoser i UTC…');
+            try{
+                const q=await weatherQuery(arg,here);
+                if(token!==run||queued)return;
+                if(q.error){finish(q.error);return;}
+                const {at:site,hour,source}=q;
+                const {sample:obs,window:w}=await climateClock.inspect(site,hour,source);
+                if(token!==run||queued||navigation.view!==view||space?.days!==stamp)return;
+                if(!obs){finish('Serien saknar stöd vid vald plats och tid. '+weatherHelp);return;}
+                const applied=w?apply(w,obs,hour):'Inga lokala stationsvärden vid vald tid.';
+                const tail=w?'\n@kurva väder derivata · @väder jämför · @väder auto':'';
+                finish(weatherLabel(obs)+'\n'+applied+tail);
+                if(w)plot(w,'air');
+            }catch(error){
+                if(token===run)finish('Kunde inte läsa väderserien. '+weatherHelp);
+                console.warn('Väderanalys',error.message);
+            }finally{
+                if(token===run){
+                    resolving=false;
+                    const next=queued;queued='';
+                    if(next)resolve(0,next);
+                }
+            }
+            return;
+        }
+        const iceLake=/^underis(?:\s+(.+))?$/.exec(name);
+        if(iceLake){
+            const result=underIceReport(iceLake[1]??'',space),msg=result.message;
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);
+            if(result.centre)showMap(el('output'),result.centre,space,command=>resolve(0,command));
+            return;
+        }
+        let preparedWater;
+        const here=space?.skimming&&current(space)?.name==='jorden'&&
+            /^(?:kurva (?:sjötemperatur|glast)|flöde|temperatur|värme|vattentryck|våg|regn|tillrinning|vatten auto)(?: |$)/.test(name);
+        if(here||/^(?:vatten|sjö|bäck|å|älv|flod|vattendrag|jorden|karta|mynning|flödesväg|profil|sjöar)(?: |$)/.test(name)){
+            const token=run;
+            resolving=true;
+            try{
+                preparedWater=await prepareWater(space,here?'vatten':name,()=>run===token&&!queued);
+            }catch{
+                put('status','Detaljskiktet för vatten är inte tillgängligt. Visar grundkartan.');
+            }finally{if(run===token)resolving=false;}
+            if(run!==token)return;
+            if(queued){
+                const next=queued;queued='';
+                await resolve(0,next);return;
+            }
+            if(/^sjöar(?: |$)/.test(name)){
+                const msg=lakeInventory(name.slice(5).trim());
+                put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+            }
+        }
+        const earth=/^(karta|profil|flödesväg|mynning)(?:\s+(.+))?$/.exec(name);
+        if(earth){
+            if(!space?.timeline){cancelOrbit();}
+            const arg=earth[2]??'';
+            const arrive=async command=>{
+                await resolve(0,command);
+                const now=navigation.view?.space,here=mapCentre(now);
+                if(!now||!here||!now.skimming||current(now)?.name!=='jorden')return;
+                const msg=mapPoint(here,now);
+                put('output',msg+'\n@karta · @profil Göteborg · @flöde · @geologi');
+                put('status',msg.split('\n')[0]);refreshCamera();
+            };
+            if(earth[1]==='profil'||earth[1]==='flödesväg'){
+                const data=earth[1]==='profil'?profile(space,arg):drainageProfile(space,arg,preparedWater);
+                put('output',data.message);put('status',data.message.split('\n')[0]);remember(query,data.message);
+                showCurve(el('output'),data,i=>arrive(toPlace(data.points[i])));
+            }else{
+                const path=/^(flödesväg|mynning)(?:\s+(.+))?$/.exec(arg);
+                const flow=earth[1]==='mynning'?drainageMap(space,arg,true,preparedWater):
+                    path?drainageMap(space,path[2]??'',path[1]==='mynning',preparedWater):null;
+                const centre=flow?flow.centre:mapCentre(space,arg);
+                const msg=flow?flow.message:centre?'Klicka för att läsa av. Dra för att flytta kartan. Byt lager eller välj Besök.\n'+
+                    'Skalan gäller kartans mitt. Grått hav saknar klimatdata. Översiktens kust är förenklad.\n'+
+                    'Natural Earth · SMHI SVAR · Syke · HydroLAKES · GLAKES · RiverATLAS · GeoNames · NOAA ETOPO och WOA23 · @sjöar · @underis':
+                    'Okänd plats. Prova @karta hela, @karta Östersjön eller @karta 59.33 18.06.';
+                put('output',msg);put('status',centre?'Jordkarta · '+centre.name:msg);remember(query,msg);
+                if(centre)showMap(el('output'),centre,space,arrive,space&&!space.timeline?delta=>{
+                    if(navigation.view?.space===space)put('status',orbitTime(space,delta).split('\n')[0]);
+                }:null);
+            }
+            return;
+        }
+        const deep=/^djupkurva(?:\s+(.+))?$/.exec(name);
+        if(deep){
+            const series=depthCurve(space,deep[1]);
+            put('output',series.message);put('status',series.message.split('\n')[0]);remember(query,series.message);
+            showCurve(el('output'),series,d=>{
+                if(!space||space!==navigation.view?.space)return;
+                put('status',waterLabel(space,'vattentryck',String(d)));
+            });
+            return;
+        }
+        const chart=/^(kurva|parallax|bana)(?:\s+(.+))?$/.exec(name);
+        if(chart){
+            const series=trajectory(space,(chart[1]==='kurva'?'':chart[1]+' ')+(chart[2]??''));
+            const msg=series.message;
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);
+            showCurve(el('output'),series,d=>{
+                if(!space||space!==navigation.view?.space){put('status','Öppna kurvan igen vid rätt mål.');return;}
+                if(series.solar){
+                    const msg=solarLabel(String(d)+' '+series.code);
+                    put('output',msg);put('status',msg.split('\n')[0]);
+                }else if(series.epoch){
+                    const msg=cosmicTime(space,'',d);
+                    space=navigation.view.space;put('status',msg.split('\n')[0]);
+                }else put('status',orbitTime(space,dateOf(d)));
+            });
+            return;
+        }
+        const archive=/^historik(?:\s+(.+))?$/.exec(name);
+        if(archive){
+            const msg=!space?'Välj en plats, till exempel @vatten Vänern.':archive[1]?orbitTime(space,archive[1],true):
+                (current(space).name==='jorden'?climateLabel(space):timeLabel(space))+
+                '\n@historik 1999-12-01 · @prognos · @kurva nivå 2015 2025 · @kurva regn · @bana jorden · @parallax proxima';
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
         const time=/^tid(?:\s+(.+))?$/.exec(name);
+        const earthwork=/^(gräv|släpp|kasta|sten|lavin|lera|komet|återställ mark)(?:\s+(.+))?$/.exec(name);
+        if(earthwork){
+            const msg=navigation.earthwork(earthwork[1],earthwork[2]);
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
+        const sketch=/^stadskiss(?: (på|av))?$/.exec(name);
+        if(sketch){
+            const earth=space&&current(space)?.name==='jorden';
+            if(earth&&sketch[1]){
+                space.districtSketch=sketch[1]==='på';refreshCamera();
+            }
+            const msg=earth?'Stadsskiss i flygvyn '+(space.districtSketch?'på':'av')+
+                ' · @stadskiss på fyller luckor i bebyggelsen med illustrativa kvarter. @stadskiss av visar enbart kartlagda hus.':
+                'Välj en plats på @jorden först.';
+            put('output',msg);put('status',msg);remember(query,msg);return;
+        }
+
+        const geo=/^geologi(?:\s+(.+))?$/.exec(name);
+        if(geo){
+            const msg=geologyLabel(space,geo[1]);
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
+        const scale=/^skala(?:\s+(.+))?$/.exec(name);
+        if(scale){
+            const msg=scaleLabel(space,scale[1]);
+            if(space){if(space.span)navigation.stop();refreshCamera();}
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
+        const bonds=/^bindningar(?:\s+(.+))?$/.exec(name);
+        if(bonds){
+            const msg=bondLabel(bonds[1]?Number(bonds[1].replace(',','.')):undefined);
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
+        const hydro=/^(flöde|vatten|vattentryck|temperatur|värme|våg|tillrinning|regn)(?:\s+(.+))?$/.exec(name);
+        if(hydro&&(hydro[1]!=='vatten'||!hydro[2]||hydro[2]==='auto')&&
+            (hydro[1]!=='regn'||earthWater(space))){
+            let msg=hydro[1]==='temperatur'?
+                (scene?.island&&!space?coastTemperature(navigation.view,hydro[2]):temperatureLabel(space,hydro[2])):
+                waterLabel(space,hydro[1],hydro[2],aquarius.wave);
+            if(space?.physics?.water?.length&&hydro[2]&&['temperatur','regn','värme','tillrinning'].includes(hydro[1])){
+                const token=run,date=space.days,stamp=Math.round((date??0)*86400);
+                const start=missingWeather(space,stamp).filter(j=>j.run.start===stamp);
+                if(start.length){
+                    resolving=true;
+                    try{
+                        for(const item of start)await requestWeather(item);
+                        if(space===navigation.view?.space&&date===space.days&&token===run)msg=waterLabel(space);
+                    }catch(e){msg+='\nKunde inte läsa dygnets väder. Visar bakgrundsfältet.';}
+                    finally{if(token===run)resolving=false;}
+                    if(token!==run)return;
+                    if(queued){const next=queued;queued='';return resolve(0,next);}
+                    if(space!==navigation.view?.space||date!==space.days)return;
+                }
+            }
+            if(space||scene?.island)refreshCamera();
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
+        const sea=/^hav(?:\s+(.+))?$/.exec(name);
+        if(sea){
+            const msg=oceanLabel(space,sea[1]);
+            if(space)refreshCamera();
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
+        const plasma=/^plasma(?:\s+([0-9.,]+))?$/.exec(name);
+        if(plasma){
+            const msg=await plasmaReport(plasma[1]?Number(plasma[1].replace(',','.')):undefined);
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
         if(time||name==='fysik'){
             const msg=!space?'Öppna ett rymdmål, till exempel @jorden.':
                 time?orbitTime(space,time[1]):physicsLabel(space);
@@ -707,9 +1606,57 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             const msg=name==='rymd'?atlas:space?spaceDistance(space):'Öppna @rymd för resmål utanför hemvärlden.';
             put('output',msg);put('status',msg);remember(query,msg);return;
         }
-        if(['regn','dimma','klart'].includes(name)){
+        const hearth=/^brasa(?:\s+(.+))?$/.exec(name);
+        if(hearth){
+            if(!scene?.island||space){put('status','Öppna @strand först.');return;}
+            const now=1.25+(player?sceneTick()/60:seconds);
+            const view=navigation.view;
+            const help='@brasa ved 2 16 21 · ved, kol eller halm · kg · fukt % · syre % (0–21)';
+            const parts=hearth[1]?.replaceAll(',','.').split(/\s+/);
+            let fire=view.fireBed??{};
+            if(parts){
+                const [fuel,mass='2',water='16',gas='20.95']=parts;
+                fire={fuel,mass:Number(mass),moisture:Number(water),oxygen:Number(gas),start:now};
+            }
+            let state;
+            try{state=combustion(fire,now);}catch{put('status',help);return;}
+            if(parts?.length>4){put('status',help);return;}
+            if(parts){view.fireBed=fire;refreshCamera();}
+            const msg='Eldstad · '+(fire.fuel??'ved')+' · '+(state.watts/1000).toFixed(2)+' kW · '+
+                state.remaining.toFixed(3)+' kg torrsubstans kvar · förbrukar '+(1000*state.oxygenUsed).toFixed(2)+' g syre/s'+
+                '\nModell · avgiven energi '+(state.energy/1e6).toFixed(3)+' MJ · '+help;
+            put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
+        const pressure=/^(?:åska|tryck)(?:\s+(.+))?$/.exec(name);
+        if(pressure){
+            const args=pressure[1]?.trim().replaceAll(',','.').split(/\s+/).map(Number)??[];
+            if(!scene?.island||space&&(!space.skimming||current(space).name!=='jorden')){
+                put('status','Öppna @strand eller @yta jorden för åskmodellen.');return;
+            }
+            if(args.length&&!((args.length===3||args.length===4&&args[3]>=250&&args[3]<=315)&&args[0]>=args[1]&&args[1]>=850&&args[0]<=1100&&args[2]>=0&&args[2]<=100)){
+                put('status','@tryck 1020 995 85 293 · tryck 850–1100 hPa · fukt 0–100 % · valfri temperatur 250–315 K');return;
+            }
+            const c=stormColumn(...args);
+            const view=navigation.view;
+            c.start=space?.days!=null?space.days*86400:1.25+(player?sceneTick()/60:seconds);
+            if(space){
+                // Fix the weather cell to the ground at selection, even after turning.
+                const axes=bodyFrame(current(space),space);
+                c.frame=view.frame.map(v=>axes?axes.map(a=>a.reduce((s,q,i)=>s+q*v[i],0)):v.slice());
+            }
+            if(space)setEarthStorm(space,c);
+            else{delete view.showers;view.storm=c;}
+            if(!space)weather=c.water>0&&c.updraft>0?'regn':'klart';
+            const msg=stormLabel(c);
+            refreshCamera();put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+        }
+        if(name==='klart'&&space?.storm){
+            setEarthStorm(space,null);refreshCamera();put('status','Lokalt åskprov avslutat.');return;
+        }
+        if(['regn','snö','dimma','klart'].includes(name)){
             if(!scene?.island||navigation.view?.space){put('status','Öppna @strand eller en biom för att byta väder.');return;}
-            weather=name;refreshCamera();
+            presetEvent(navigation.view,name,time());
+            delete navigation.view.storm;weather=name;refreshCamera();
             put('status','Väder · '+name);remember(query,'Väder · '+name);return;
         }
         if(name==='1561'||name==='lore'||name==='dagbok'){
@@ -738,6 +1685,11 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             refreshCamera();put('status',msg);remember(query,msg);return;
         }
         const direct=/^dit(?:\s+([1-6]))?$/.exec(name);
+        if(name==='gasdata'&&space){
+            if(!survey)await loadSurvey();
+            const msg=survey?gasData(space):'Atlasen är inte tillgänglig.';
+            put('output',msg);put('status',msg);remember(query,msg);return;
+        }
         if(name==='filter'&&space){
             space.spectrum=((space.spectrum??0)+1)%4;
             const msg='Orion A · '+(space.spectrum%2?'Webb IR':'Webb + Chandra/XMM')+' · Pelarna · '+['Hubble','Webb NIRCam','Webb MIRI','Hubble närbild'][space.spectrum]+
@@ -770,12 +1722,28 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
                 return;
             }
         }
+        const plant=name.startsWith('växt ')?plantNamed(name.slice(5)):null;
+        if(name==='växter'||name==='herbarium'||name.startsWith('växt ')&&!plant){
+            plantMenu(query);
+            if(name.startsWith('växt '))put('status','Saknar den växten. Välj en av formerna i listan.');
+            return;
+        }
         const landmark=name&&visit(name);
+        const waterVisit=landmark?.space&&/^(vatten|sjö|bäck|å|älv|flod|vattendrag)( |$)/.test(name);
+        const arrival=s=>waterVisit?waterLabel(s):webStatus(s)+'\n@början · @epok spela · @nätdata · @kurva universum · @mörk materia';
         if(landmark){
             if(navigation.visit(name)){
+                if(!navigation.view?.space?.timeline)cosmicHome=null;
                 caption?.(introduction(name)||(landmark.space?spaceDistance(landmark.space):''));
                 encounter=null;
                 player?.display?.send({encounter:null,view:navigation.view});
+                if(plant){plantMenu(query,plant);caption?.(plantLabel(plant));return;}
+                if(landmark.space?.cosmicMap||waterVisit){
+                    const s=navigation.view.space;
+                    if(name==='nätet hela')(s.physics??={}).web=0;
+                    const msg=arrival(s);
+                    refreshCamera();put('output',msg);put('status',msg.split('\n')[0]);remember(query,msg);return;
+                }
                 const msg=introduction(name)|| (landmark.space?'Rymd · @'+name+' · '+spaceDistance(landmark.space)+' · R hem':'Planet · @'+name+' · @biomer · R hem');
                 put('status',msg);remember(query,msg);return;
             }
@@ -824,6 +1792,8 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             if(visual){
                 if(!move)setScene(result.camera,query);
                 if(landmark){navigation.visit(name);caption?.(introduction(name)||(landmark.space?spaceDistance(landmark.space):''));}
+                if(plant){plantMenu(query,plant);caption?.(plantLabel(plant));}
+                if((waterVisit||landmark?.space?.cosmicMap)&&navigation.view?.space)put('output',arrival(navigation.view.space));
                 presentImage(result.image);
                 auto=!move&&!!scene&&(live||scene.island);
             }
@@ -837,7 +1807,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             if(local||!result.lesson&&!result.ranked&&!coastPrompt.test(query)&&!/^@landskap$/i.test(query))put('decoder','Aquarius · lokalt');
             put('time',(performance.now()-start).toFixed(1)+' ms · '+result.kind+
                 (result.ports?' · '+result.ports+' WASM-laganrop':''));
-            put('status',landmark&&introduction(name)?introduction(name):landmark?.space?'Rymd · @'+name+' · '+spaceDistance(landmark.space)+' · R hem':result.camera?.island?'Planet · '+(landmark?'@'+name:query)+' · @biomer · R hem':result.profile?(result.ranked?'GG valde vind · ':'Vind · ')+result.profile:
+            put('status',plant?plantLabel(plant):landmark&&introduction(name)?introduction(name):landmark?.space?'Rymd · @'+name+' · '+spaceDistance(landmark.space)+' · R hem':result.camera?.island?'Planet · '+(landmark?'@'+name:query)+' · @biomer · R hem':result.profile?(result.ranked?'GG valde vind · ':'Vind · ')+result.profile:
                 result.lesson?'Aquarius · 9/9 klot redo':'Klar · '+result.kind);
             // A prompt sent from the overlay can arrive with the inspector
             // scrolled down. Reveal the new answer once, never during playback.
@@ -926,6 +1896,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     el('import').addEventListener('click',()=>build(null,true,el('files').value));
     function submit(){
         if(el('resolve').disabled)return;
+        requestId++;
         if(aquarius||booting)resolve();else generate();
         el('prompt').select();
     }
@@ -956,6 +1927,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     el('stop').addEventListener('click',()=>release());
     el('cancel-reference').addEventListener('click',stopReference);
     function pause(){
+        stopLab();
         live=false;queued='';navigation.stop();if(!freezeIsland(true))stopPlayback();
         if(reference)stopReference();
         else if(busy)release('Avbrutet · textminnet frigjort.');
@@ -1000,6 +1972,12 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             }
         },
         cameraInput(kind,x,y,key){
+            if(kind==='dialTime'){dialTime(key,x,y);return;}
+            if(kind==='chart'){
+                if(scene?.island&&Number.isFinite(x)&&Number.isFinite(y)&&typeof key==='string'&&key.length<240)
+                    player?.display?.chart?.({x,y,key});
+                return;
+            }
             if(kind==='society'&&scene?.island){
                 if(story.society.action(key,x)){
                     if(['take','cancel','rival','back','share'].includes(key))adventure.action('pin',story.society.target());
@@ -1038,5 +2016,5 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             if(scene&&play!==(!!player?.running&&!player.frozen))togglePlayback();
         },
         pause,
-        close(){live=false;navigation.stop();if(!busy&&scene&&hasPreview?.()){buttons();return;}if(busy||loaded)release();}};
+        close(){stopLab();live=false;navigation.stop();if(!busy&&scene&&hasPreview?.()){buttons();return;}if(busy||loaded)release();}};
 }

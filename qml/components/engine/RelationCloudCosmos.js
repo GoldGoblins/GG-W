@@ -1,8 +1,31 @@
+import {epochOf,epochLabel} from './RelationCloudCosmology.js';
+import {coastReading,sourceText,seaLevel} from './RelationCloudCoastalHistory.js';
+import {mouthText} from './RelationCloudEstuary.js';
+import {seaSurface,seaSource,atDepth,depthColumn,oceanPressure} from './RelationCloudOceanAtlas.js';
+import {datedAir,historyLabel,localGauge,weatherHistory} from './RelationCloudHistory.js';
+import {solarState,cometState,cometInfo,stellarVelocity,dateOf,lunarState,forecastOrbit} from './RelationCloudEphemeris.js';
+import {stellarMass} from './RelationCloudStellarEvolution.js';
+import {sunlight,solarSource,solarInterior} from './RelationCloudSolar.js';
+import {solarLabel} from './RelationCloudFields.js';
+import {surfaceEdit} from './RelationCloudSediment.js';
+import {geologicalReport,substrate} from './RelationCloudGeology.js';
+import {findWater,waterSite,basinOf,gaugeFor} from './RelationCloudWaterways.js';
+import {hydraulicState,lakeReference,setWater,evolveWater,evolveAll,weatherChanged,precomputeWater,localRun,startWave,wavePatch} from './RelationCloudHydrosphere.js';
+import {lakeTemperatureLabel} from './RelationCloudLakeTemperature.js';
+import {surfacePrior} from './RelationCloudCatchment.js';
+import {thermalLabel,zeroC,phaseDiagram,waterAt,background,radiantEquilibrium,radiantSample} from './RelationCloudThermodynamics.js';
+import {terrain,envelope,surfaceLabel,elevation} from './RelationCloudSurface.js';
+import {ocean,tide,cloudColumn,radiation,solarPower,irradiance,sunAtOneAU} from './RelationCloudMatter.js';
+import {photosphere} from './RelationCloudPlasma.js';
+import {climate,meteorTrack,dailyMean,solarMean} from './RelationCloudClimate.js';
+import {findPlace} from './RelationCloudGeography.js';
+import {belt} from './RelationCloudBelt.js';
 import {satelliteData} from './RelationCloudMoons.js';
 import {data as hyg} from './RelationCloudStarData.js';
 
-import {modelAddress,modelFields,resolveModel} from './RelationCloudModelStars.js';
-import {hostGalaxy,stellarField} from './RelationCloudStellarFields.js';
+import {modelAddress,modelFields,resolveModel,dr1Fields,dr1Object} from './RelationCloudModelStars.js';
+import {hostGalaxy,stellarField,profiles} from './RelationCloudStellarFields.js';
+import {forming,cloudCores,flowSpeed,sightline,neighbourhood,cloudAxes,orionEnvironment,omcAngle} from './RelationCloudNebula.js';
 import {survey,compact,labels} from './RelationCloudSurvey.js';
 
 // Metres, ICRS axes, J2000 snapshot. The imaginary archipelago remains a
@@ -18,7 +41,8 @@ const add=(a,b,s=1)=>a.map((x,i)=>x+s*b[i]);
 const scale=(a,s)=>a.map(x=>x*s);
 const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
 const {sin,cos}=Math;
-// JPL approximate elements, Table 1 at T=0. Earth uses the EM barycentre.
+// The planet and Earth-centred lunar trajectories use DE440 throughout
+// the lab clock. Keep JPL elements for other bodies and standalone estimates.
 // https://ssd.jpl.nasa.gov/planets/approx_pos.html
 function orbit(a,e,inc,l,peri,node){
     const M=(l-peri)*rad,w=(peri-node)*rad,i=inc*rad,n=node*rad;
@@ -30,7 +54,7 @@ function orbit(a,e,inc,l,peri,node){
     return [u*cos(n)-v*sin(n)*cos(i),b*cos(ob)-c*sin(ob),b*sin(ob)+c*cos(ob)];
 }
 const earthElements=[1.00000261,.01671123,-.00001531,100.46457166,102.93768193,0];
-const earth=orbit(...earthElements);
+const earth=solarState("jorden",0).slice(0,3);
 const origin=add(earth,[0,0,1.8e9]);
 // Orient the original shore so its local noon aims at the physical Sun.
 function basis(z){
@@ -50,6 +74,7 @@ function body(name,position,radius,type,colour,angle=0){
 }
 body('hem',origin,earthRadius,0,0x217ea3);
 const solar=body('sol',[0,0,0],695700000,1,0xffd989);
+solar.axes=[[1,0,0],[0,1,0],[0,0,1]];solar.spin=25.38;
 const stars=new Float32Array(Uint8Array.from(atob(hyg),c=>c.charCodeAt(0)).buffer);
 // Zero-based rows in the bundled HYG subset, not public catalogue IDs.
 const starPosition=row=>[0,1,2].map(j=>stars[5*row+j]*pc);
@@ -66,7 +91,7 @@ for(const [name,r,type,c,...elements] of [
     ['saturnus',58232000,4,0xeac88b,9.53667594,.05386179,2.48599187,49.95424423,92.59887831,113.66242448],
     ['uranus',25362000,3,0x94e7e6,19.18916464,.04725744,.77263783,313.23810451,170.95427630,74.01692503],
     ['neptunus',24622000,3,0x567ede,30.06992276,.00859048,1.77004347,-55.12002969,44.96476227,131.78422574]
-])body(name,orbit(...elements),r,type,c).elements=elements;
+])body(name,solarState(name,0).slice(0,3),r,type,c).elements=elements;
 const earthBody=body('jorden',earth,6371000,5,0x2563a6);
 earthBody.elements=earthElements;
 const moon=body('månen',earth,1737400,2,0xb5b0aa);
@@ -83,9 +108,10 @@ const rates={
     neptunus:[.00026291,.00005105,.00035372,218.45945325,-.32241464,-.00508664]
 };
 const planets=bodies.filter(o=>o.elements);
+for(const o of planets)o.periodDays=360*36525/rates[o.name][3];
 const sunGM=1.3271244004127942e20;
 export const lightSpeed=299792458;
-const mapRange=68e9*ly;
+const mapRange=68e9*ly,wholeRange=106e9*ly;
 // DE440, convert km³/s² to m³/s². Giant planets include their satellites.
 // https://ssd.jpl.nasa.gov/astro_par.html
 const gm={sol:sunGM,merkurius:22031.868551e9,venus:324858.592e9,jorden:398600.435507e9,
@@ -114,21 +140,38 @@ function lunarOrbit(record){
     }};
 }
 export const moons=[];
-const paths=new Map();
+const paths=new Map(),dwarfOrbit=new Map();
+export const dwarfs=[];
 let lastDay;
 const positions=[];
 export function positionAt(o,space){
     const days=space.days;
-    if(!days||o.index<0||o.index>moon.index&&!o.naif||o.index===solar.index)return o.p;
+    if(o.host&&days)return add(positionAt(o.host,space),planetOffset(o,space));
+    if(o.motion&&days)return add(o.p,o.motion,days);
+    if(days&&dwarfOrbit.has(o.index)){
+        const orbit=dwarfOrbit.get(o.index);
+        if(orbit.day!==days){orbit.day=days;orbit.point=orbit(days);}
+        return orbit.point;
+    }
+    if(!days||o.index<0||o.index>moon.index&&!o.satellite||o.index===solar.index)return o.p;
     if(days!==lastDay){
         const T=days/36525;
         for(const p of planets){
-            const xyz=orbit(...p.elements.map((x,j)=>x+rates[p.name][j]*T));
+            const xyz=solarState(p.name,days)?.slice(0,3)??orbit(...p.elements.map((x,j)=>x+rates[p.name][j]*T));
             positions[p.index]=world(add(xyz,origin,-1));
         }
         positions[0]=add(positions[earthBody.index],earthBody.p,-1);
-        for(const m of moons)positions[m.index]=add(positions[m.parentIndex],paths.get(m.index).at(days));
+        // Materially cheaper for the water clock. Evaluate a satellite
+        // only if a requested position or tide actually uses it.
         lastDay=days;
+    }
+    if(o.satellite){
+        const path=paths.get(o.index);
+        if(path&&path.day!==days){
+            const lunar=o===moon&&lunarState(days);
+            positions[o.index]=add(positions[o.parentIndex],lunar?world(lunar.slice(0,3)):path.at(days));
+            path.day=days;
+        }
     }
     return positions[o.index]??o.p;
 }
@@ -136,24 +179,75 @@ export function positionAt(o,space){
 // Body coordinates run along long, polar and intermediate axes. Assume
 // the long axis faces the planet when a spin solution is unavailable.
 export function bodyFrame(o,space){
-    if(!o.naif)return o.axes;
+    const days=space.days??0;
+    if(o===earthBody){
+        // Greenwich mean sidereal angle, neglecting nutation and polar motion.
+        const a=(280.46061837+360.98564736629*days)*rad;
+        return [world([-cos(a),-sin(a),0]),world([0,0,1]),world([-sin(a),cos(a),0])];
+    }
+    if(!o.satellite){
+        if(!o.spin||!days)return o.axes;
+        const [x,y,z]=o.axes,a=days*2*Math.PI/o.spin;
+        return [add(scale(x,cos(a)),z,-sin(a)),y,add(scale(z,cos(a)),x,sin(a))];
+    }
     const radial=unit(add(positionAt(o,space),positionAt(bodies[o.parentIndex],space),-1));
     const normal=paths.get(o.index).normal;
-    return [radial,normal,cross(radial,normal)];
+    // The ephemeris radius need not lie in the mean orbital plane.
+    // Keep the planet-facing axis; remove the normal's radial component
+    // so using the transpose really is the inverse even for the Moon.
+    const transverse=unit(cross(radial,normal));
+    return [radial,cross(transverse,radial),transverse];
 }
 export function surfaceRadius(o,direction,space){
     if(!o.semiaxes||!length(direction))return o.radius;
     const frame=bodyFrame(o,space);
     return length(direction)/Math.hypot(...frame.map((axis,i)=>dot(axis,direction)/o.semiaxes[i]));
 }
+// The mathematical ellipsoid stays available for orbit calculations.
+export function groundSite(space){
+    const o=current(space),p=unit(space.delta),frame=bodyFrame(o,space);
+    const [x,y,z]=frame?frame.map(a=>dot(p,a)):p;
+    const u=.5+Math.atan2(z,-x)/(2*Math.PI),v=.5-Math.asin(Math.max(-1,Math.min(1,y)))/Math.PI;
+    const gravity=gm[o.name]?gm[o.name]/o.radius**2:4*Math.PI*6.67430e-11*2800*o.radius/3;
+    return {lon:(u-.5)*360,lat:90-180*v,material:substrate(o.name,u,v),gravity,measured:!!gm[o.name]};
+}
+export function geologyLabel(space,arg){
+    const help='@geologi 67.84 20.22 · latitud och longitud, eller @geologi på en yta';
+    if(arg){
+        const coords=arg.trim().replaceAll(',','.').split(/\s+/).map(Number);
+        const [lat,lon]=coords;
+        return coords.length===2&&Math.abs(lat)<=90&&Math.abs(lon)<=180?geologicalReport(lon,lat):help;
+    }
+    if(!space?.skimming||envelope(current(space)))return help;
+    const {lon,lat,material,gravity,measured}=groundSite(space);
+    const description=current(space)===earthBody?geologicalReport(lon,lat):current(space).name+' · '+material.name+' · modell';
+    return description+'\nTyngdacceleration ≈ '+gravity.toPrecision(4)+' m/s² · '+(measured?'GM och medelradie':'antagen medeldensitet');
+}
+export function groundRadius(o,direction,space){
+    const length0=length(direction);
+    const r=surfaceRadius(o,direction,space);
+    if(!length0||o.type<2||o.type>5||envelope(o))return r;
+    const v=scale(direction,1/length0),frame=bodyFrame(o,space);
+    const q=frame?frame.map(axis=>dot(v,axis)):v;
+    return r+terrain(o,space)(...q)+(space?.soil?.body===o.name?surfaceEdit(space.soil,...q):0);
+}
+export function ridingRadius(o,direction,space){
+    const r=groundRadius(o,direction,space);
+    return r+(space.clearance||0)+(envelope(o)?Math.max(2.4,r*(space.lowFlight?.0011:.003)):2.4);
+}
 // Irradiance in units of sunlight at 1 au. Use V-band absolute magnitude
 // when available. Otherwise estimate bolometric luminosity from R and T.
 export function luminosity(o){
+    if(o.bolometric>0)return o.bolometric;
     if(Number.isFinite(o.magnitude))return 10**(.4*(4.83-o.magnitude));
     return (o.radius/solar.radius)**2*((o.value||5772)/5772)**4;
 }
-export function starlight(o,range){
-    return luminosity(o)*(au/Math.max(range,o.radius))**2;
+function stellarPower(o,space){
+    if(o===solar&&space)return sunlight(space.days??0,space.physics?.projection).value*(4*Math.PI*au**2);
+    return luminosity(o)*solarPower;
+}
+export function starlight(o,range,space=null){
+    return irradiance(stellarPower(o,space),Math.max(range,o.radius))/sunAtOneAU;
 }
 function polar(ra,dec,distance){
     const a=ra*rad,b=dec*rad;
@@ -162,8 +256,12 @@ function polar(ra,dec,distance){
 // Rounded ICRS bearings and representative distances. Distant redshifts
 // are not a dynamical reconstruction of the expanding Universe.
 export const schwarzschild=mSolar=>2*sunGM*mSolar/lightSpeed**2;
-stellar(3983,'proxima',107e6,0xff8045);
-stellar(1875,'sirius',1190e6,0xb1ceff);
+// Preserve catalogue V photometry for visible rendering. Surface heating
+// needs total power. Ribas et al. 2017 and Bond et al. 2017.
+Object.assign(stellar(3983,'proxima',.146*solar.radius,0xff8045),
+    {bolometric:.00151,mass:.120,value:2980,ageYears:4.8e9});
+Object.assign(stellar(1875,'sirius',1.7144*solar.radius,0xb1ceff),
+    {bolometric:24.74,mass:2.063,value:9845,ageYears:242e6});
 body('orion',polar(83.822,-5.391,1344),12*ly,7,0xe75187);
 body('krabban',polar(83.633,22.014,6500),5.5*ly,7,0xf89667);
 body('vintergatan',polar(266.4168333333,-29.00780556,26670),53000*ly,6,0xeecf94);
@@ -212,9 +310,12 @@ for(const [row,name,field] of [
 // Photometry supplies an approximate radius for the close-up only.
 // Ballesteros B−V temperature and V luminosity as a bolometric proxy.
 // The catalogue position and magnitude are never inferred from this size.
-function visualStar(i,m,bv){
+function colourTemperature(bv){
     const b=.92*Math.max(-.4,Math.min(2,bv));
-    const temp=4600*(1/(b+1.7)+1/(b+.62));
+    return 4600*(1/(b+1.7)+1/(b+.62));
+}
+function visualStar(i,m,bv){
+    const temp=colourTemperature(bv);
     const r=solar.radius*10**(.2*(4.83-m))*(5772/temp)**2;
     const o=stellar(i,names.get(i)??'stjärna '+(i+1),r,
         bv<.1?0xb7d2ff:bv<.48?0xe5edff:bv<.8?0xffeed3:bv<1.24?0xffcd94:0xff9056);
@@ -268,28 +369,104 @@ for(const [name,equatorial,polarRadius,ra,dec] of [
     p.semiaxes=[equatorial*1000,polarRadius*1000,equatorial*1000];
     p.axes=referencePlane(ra,dec);
 }
+// Mean rotations in Earth days. Longitude zero is modelled except on Earth.
+for(const [name,period,ra,dec] of [
+    ['merkurius',58.646,281.01,61.45],['venus',-243.025,272.76,67.16],
+    ['mars',1.025957,317.68,52.89],['jupiter',.41354],['saturnus',.444],
+    ['uranus',-.71833],['neptunus',.67125]
+]){
+    const p=planets.find(o=>o.name===name);
+    p.axes??=referencePlane(ra,dec);p.spin=period;
+}
 const moonColours={io:0xe9bd58,europa:0xd9bf9f,ganymede:0x9e9181,callisto:0x837977,
     titan:0xe4aa51,enceladus:0xf2f9ff,phobos:0x977762,deimos:0xb09884,triton:0xc2bdb8};
 for(const row of satelliteData){
     const [code,label,a,b,c,d,,,,,,period,,,,mu,r]=row;
-    const host=planets.find(o=>o.name===['jorden','mars','jupiter','saturnus','uranus','neptunus'][Math.floor(code/100)-3]);
+    const number=code===0?6:Math.floor(code/(code>999?10000:100));
+    const host=planets.find(o=>o.name===['jorden','mars','jupiter','saturnus','uranus','neptunus'][number-3]);
     const name=code===301?'månen':['atlas','janus','pandora'].includes(label)?'saturnus '+label:label;
     const path=lunarOrbit(row),mean=(r||Math.cbrt(a*b*c))*1000;
     const o=code===301?moon:body(name,origin,mean,2,moonColours[name]??0xafa79f);
     if(o!==moon)landmarks.push(o);
-    o.p=add(host.p,path.at(0));o.naif=code;o.parentIndex=host.index;
+    o.p=add(host.p,o===moon?world(lunarState(0).slice(0,3)):path.at(0));o.naif=code||null;o.parentIndex=host.index;
+    o.satellite=true;o.inclination=row[9];o.eccentricity=row[6];o.periodDays=period;
     if(a!==c||b!==c)o.semiaxes=[a*1000,c*1000,b*1000];
-    o.info='Måne vid @'+host.name+' · JPL '+code+' · '+(o.semiaxes?'halvaxlar '+[a,b,c].join(' × ')+' km':'sfärisk modell')+
-        ' · medelbana '+d+' km · '+period+' dygn · simulerad fas';
+    const size=o.semiaxes?'halvaxlar '+[a,b,c].join(' × ')+' km':
+        code===65304?'antagen radie':'sfärisk modell';
+    const reference=code?'JPL '+code:'modellbana i B-ringen';
+    const plane=row[12]===270&&row[13]===66.56072?'ekliptikan':'lokalt referensplan';
+    o.info='Måne vid @'+host.name+' · '+reference+' · '+size+
+        ' · a '+d+' km · e '+o.eccentricity+' · i '+o.inclination+'° ('+plane+') · '+period+
+        ' dygn · '+(o===moon?'DE440':'beräknad fas');
     if(mu&&o!==moon){
         gm[name]=mu*1e9;
         gm[host.name]-=gm[name]; // system GM already contains the moons
     }
     paths.set(o.index,path);moons.push(o);
 }
+// JPL SBDB osculating ecliptic elements at JD 2461200.5. Propagate
+// mean anomaly in a two-body model. Pluto uses JPL Table 1 at J2000.
+for(const [name,radius,colour,a,e,i,node,w,M,n] of [
+    ['ceres',469700,0x928982,2.765552595034094,.07969229514816586,10.58802780183462,80.24862682043221,73.29421453021587,274.4193463761342,.21430445064843],
+    ['eris',1163000,0xdddbe4,67.93394687853566,.4382385347971672,43.9258279471791,36.00477044417249,150.7949235840312,211.774434275007,.001760247770619088],
+    ['makemake',715000,0xbb7d62,45.57093317300052,.1588889953992523,29.02785603743067,79.2948338209406,297.0922733397207,169.9379962048232,.003203850120050116],
+    ['haumea',797500,0xcacdd6,43.06029023650952,.1944430148898797,28.20847393040364,121.7860561329425,240.6905472508661,223.2104118812299,.003488097731816818],
+    ['pluto',1188300,0xc39d89,39.48211675,.24882730,17.14001206,110.30393684,224.06891629-110.30393684,238.92903833-224.06891629,145.20780515/36525]
+]){
+    const epoch=name==='pluto'?0:9655.5;
+    const at=days=>world(add((name==='pluto'&&solarState(name,days)?.slice(0,3))||
+        orbit(a,e,i,node+w+M+(days-epoch)*n,node+w,node),origin,-1));
+    const o=body(name,origin,radius,2,colour);
+    o.p=at(0);o.periodDays=360/n;
+    if(name==='haumea'){
+        o.semiaxes=[1161000,513000,852000];
+        o.axes=referencePlane(282.6,-10.25); // fixed orientation, spin phase unknown
+    }
+    o.info='Dvärgplanet · banelement från JPL · beräknad position och modellerad yta';
+    dwarfOrbit.set(o.index,at);dwarfs.push(o);landmarks.push(o);
+}
+// Hubble circumstellar disk catalogue, J2000, JPL entry 78.
+const hh30=body('hh30',polar(67.906125,18.20688889,140*pc/ly),1.25*solar.radius,1,0xffbb87);
+hh30.young=true;hh30.value=4060;hh30.mass=.45;
+hh30.info='HH 30 · 140 pc · skiva 420 AU · uppskattad stjärnradie och temperatur';
+landmarks.push(hh30);
 const byName=new Map([...originalNames,...bodies.map(o=>[o.name,o])]);
-const starXYZ=new Float64Array(sources.length*3);
-for(const o of sources)starXYZ.set(o.p,3*o.point);
+// Append to the address table only. All belt points share one draw call.
+export const asteroids=[];
+const minorNames=new Map();
+for(const [spk,id,label,a,e,i,node,w,M,n,epoch,diameter] of belt){
+    const at=days=>world(add(orbit(a,e,i,node+w+M+(days+2451545-epoch)*n,node+w,node),origin,-1));
+    const o=body('asteroid '+id,origin,diameter*500,2,0xa5998f);
+    o.p=at(0);o.periodDays=360/n;o.spk=spk;o.label=label;
+    o.info='JPL SBDB · '+id+' '+label+' · '+diameter+' km · beräknad bana, modellerad form';
+    dwarfOrbit.set(o.index,at);asteroids.push(o);
+    minorNames.set(o.name,o);minorNames.set('asteroid '+label.toLowerCase(),o);
+    if(['Vesta','Pallas','Hygiea'].includes(label))minorNames.set(label.toLowerCase(),o);
+}
+// Append comet nuclei after the former address range. Positions come
+// from JPL Horizons and the sizes and colours are approximate.
+export const comets=[];
+for(const [id,name,r,other] of [
+    ['1P','halley',5500,['halleys komet','komet','1p']],
+    ['67P','67p',1650,['churyumov-gerasimenko','tjurjumov-gerasimenko']],
+    ['C/1995 O1','hale-bopp',30000,['hale bopp','c/1995 o1']]
+]){
+    const at=days=>world(add(cometState(id,days).slice(0,3),origin,-1));
+    const o=body(name,origin,r,2,0xa69b85);
+    o.p=at(0);o.comet=id;
+    const info=cometInfo(id);
+    o.info='Komet · JPL Horizons · observationsbåge '+info.arc+' · interpolerad bana och antagen kärnradie';
+    dwarfOrbit.set(o.index,at);comets.push(o);landmarks.push(o);
+    for(const alias of [name,'komet '+name,...other])byName.set(alias,o);
+}
+const starXYZ=new Float64Array(sources.length*3),starRates=new Float64Array(sources.length*3);
+for(const o of sources){
+    starXYZ.set(o.p,3*o.point);
+    if(o.row!==undefined){
+        o.motion=scale(world(stellarVelocity(o.row)),86400);
+        starRates.set(o.motion,3*o.point);
+    }
+}
 function starField(name){
     const target=byName.get(fields.get(name));
     const observer=byName.get('jorden'),back=unit(add(observer.p,target.p,-1));
@@ -305,17 +482,18 @@ export function comoving(z){
     for(let i=0;i<64;i++)sum+=1/Math.sqrt(.315*(1+(i+.5)*step)**3+.685);
     return 299792.458/67.4*1e6*pc*step*sum;
 }
-export const bands=['cmb','ir','uv','halfa','gamma','jämför'];
-export const atlas='@'+landmarks.slice(1).map(o=>o.name).join(' · @')+
-    ' · @kosmos · @sök · @sikta · @nätet · @orions bälte · @alnilam · @karlavagnen · @stjärntecken'+
-    ' · @tid · @fysik · @universum · @horisont · @ir · @uv · @halfa · @gamma · @jämför · @cmb · @synligt · @avstånd · R hem';
+export const bands=['cmb','ir','uv','halfa','gamma','jämför','linsning'];
+export const atlas='@'+landmarks.slice(1).filter(o=>!o.satellite||o===moon).map(o=>o.name).join(' · @')+
+    ' · @månar · @månar jupiter · @månar saturnus · @månar uranus · @månar neptunus'+
+    ' · @kosmos · @sök · @sikta · @nätet hela · @nätdata · @början · @epok · @kurva universum · @historik · @vatten Vänern · @orions bälte · @alnilam · @karlavagnen · @stjärntecken'+
+    ' · @jorden tokyo · @jorden 59.33 18.06 · @yta månen · @tycho · @vesta · @tid · @fysik · @solfläck · @solstorm · @plasma · @åska · @hav · @geologi · @gräv · @kasta · @komet · @skala 1 m · @bindningar · @universum · @horisont · @ir · @uv · @halfa · @gamma · @jämför · @cmb · @linsning · @synligt · @avstånd · R hem';
 
 // Negative indices identify survey rows, planets and local model objects.
 // Carry only the current row in
 // the view so an asynchronous worker can draw it before its index is ready.
 export const current=space=>space.deep??bodies[space.anchor];
 export const surveyEye=space=>{
-    const v=relative(solar,space);
+    const v=add(relative(solar,space),drift(space),-1);
     return [0,1,2].map(j=>-(v[0]*equator[0][j]+v[1]*equator[1][j]+v[2]*equator[2][j])/ly);
 };
 const shortcuts={
@@ -355,7 +533,7 @@ export function observed(i){
 // Modelled components are discovered by physical position, regardless
 // of whether the pilot ever selected a target or changed anchors.
 export function modelHost(o){
-    const radius=o.name==='kvasar'?47000:survey?.hosts[-o.index-1];
+    const radius=o.name==='kvasar'?47000:o.drHost??survey?.hosts[-o.index-1];
     if(!radius)return null;
     return hostGalaxy(o,radius*ly);
 }
@@ -371,7 +549,7 @@ function modelLookup(name){
     for(const part of parts){
         if(!o||o.address||o.type===1)return null;
         if(part==='värd'){o=modelHost(o);continue;}
-        if(!/^[gs][1-9]\d{0,5}$/.test(part)||(part[0]==='g'?o.type!==14:![6,12,13,22].includes(o.type)))return null;
+        if(!/^[gs][1-9]\d{0,5}$/.test(part)||(part[0]==='g'?o.type!==14:![6,12,13,22].includes(o.type)&&!forming(o)))return null;
         o=population(o).point(Number(part.slice(1))-1);
     }
     return o;
@@ -380,12 +558,16 @@ const ramp=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x);};
 export function localFields(space){
     if(space.band)return [];
     const list=[];
+    // Resolve the outskirts gradually beyond the measured solar vicinity.
+    const clusterReach=6+18*ramp((length(relative(solar,space))/ly-25)/250);
     function addField(o){
-        if(![6,12,13,14,22].includes(o.type))return;
+        if(![6,12,13,14,22].includes(o.type)&&!(space.model!==false&&forming(o)))return;
         const centre=scale(relative(o,space),1/o.radius);
         const d=length(centre);
-        if(d>=6)return;
-        let weight=ramp((6-d)/3.5);
+        const stellarCluster=o.type===12||o.type===13;
+        if(d>=(stellarCluster?clusterReach:6))return;
+        if(o.type===7&&!cloudCores(o,profiles).some(c=>c.ratio>1))return;
+        let weight=stellarCluster?ramp((clusterReach-d)/(.75*clusterReach)):ramp((6-d)/3.5);
         // Keep the solar neighbourhood for catalogue stars. Continue
         // through the far side of the Milky Way with model stars.
         if(o.name==='vintergatan')weight*=ramp((length(relative(solar,space))/ly-3000)/5000);
@@ -396,8 +578,10 @@ export function localFields(space){
         if(o.type===9)addField(modelHost(o));
         else if(o.type===6)addField(o);
     }
-    if(survey)survey.query(surveyEye(space),0,6,i=>{
-        if(!survey.hosts[i]&&![6,12,13,14,22].includes(survey.words[i*7+5]&255))return;
+    if(survey)survey.query(surveyEye(space),0,clusterReach,(i,ratio)=>{
+        const kind=survey.words[i*7+5]&255;
+        if(ratio<1/6&&kind!==12&&kind!==13)return;
+        if(!survey.hosts[i]&&![6,7,12,13,14,22].includes(survey.words[i*7+5]&255))return;
         const o=observed(i);
         addField(modelHost(o)??o);
     },true);
@@ -412,19 +596,31 @@ export function localFields(space){
     // clusters, even if a different core is momentarily closer.
     const focus=current(space);
     const lock=space.guide??space.course;
+    const eye=surveyEye(space);
+    const tiles=dr1Fields(survey,eye,lock,focus,ly,world,sources);
+    // Keep an approaching DR1 host visible at the exact same position
+    // when the tile, renderer or local stellar buffer changes.
+    for(const obj of [lock,focus]){
+        const root=obj?.root??obj;
+        if(!root?.dr1||root.type===1)continue;
+        const galaxy=modelHost(root)??root;
+        if(!list.some(f=>f.o.index===galaxy.index))addField(galaxy);
+    }
     const rank=item=>lock&&(item.o.index===lock.fieldIndex||item.o.index===lock.index||item.o.root?.index===lock.index)?-2:
         item.o.index===focus.fieldIndex||item.o.index===focus.index?-1:item.d;
     const fields=list.filter(item=>item.o.type!==14).sort((a,b)=>rank(a)-rank(b)).slice(0,4);
     for(const item of fields)item.field=population(item.o);
-    const mapped=groups.concat(fields);
+    const mapped=groups.concat(fields.filter(f=>f.field.count));
     // Fade distant, simulated structure as the actual host's own sky
     // resolves. Keep a selected simulation branch on a continuous path.
     const blend=focus.address||space.course?.address||space.guide?.address?1:
         ramp((mapped.reduce((d,item)=>Math.min(d,item.d),6)-3)/3);
-    if(!blend)return mapped;
-    const models=modelFields(space,survey,observed,ly,surveyEye(space),relative,focus,world,sources,observationFrame);
+    // Galactic foreground stars remain visitable inside the Milky Way.
+    if(!blend)return mapped.concat(tiles.filter(t=>!t.field.group));
+    const models=modelFields(space,survey,observed,ly,eye,relative,focus,world,sources,observationFrame);
     for(const item of models)item.weight*=blend;
-    return mapped.concat(models);
+    for(const tile of tiles)if(tile.field.group)tile.weight*=blend;
+    return mapped.concat(models,tiles);
 }
 
 // Linear, allocation-free inner loop on a bounded local set. Materialise
@@ -461,13 +657,15 @@ export function satellites(o){
         const phase=.77+2.4*j;
         const axis=add(scale(y,cos(inc*rad)),z,sin(inc*rad));
         const offset=scale(add(scale(x,cos(phase)),axis,sin(phase)),a*au);
-        return {name,index,host,offset,p:add(host.p,offset),radius:r*earthRadius,
+        return {name,index,host,offset,period,quadrature:scale(add(scale(axis,cos(phase)),x,-sin(phase)),a*au),
+            p:add(host.p,offset),radius:r*earthRadius,
             type:r>=3?3:2,colour:r>=3?0x9abace:0xc78766,method:1,angle:phase,
             info:'NASA Exoplanet Archive '+year+' · '+a+' AU'+(period?' · '+period+' dygn':'')+' · illustrerad fas och yta'};
     });
 }
 export function lookup(name){
     name=name.trim().toLowerCase();
+    name=name.replace(/^s\/?(\d{4})[ _]*([jsun])[ _]*(\d+)$/,'s/$1 $2 $3');
     const address=modelAddress(name);
     if(address)return resolveModel(address,survey,observed,ly,world,sources,observationFrame);
     if(survey&&/^lggs j0[01]/.test(name)){
@@ -475,15 +673,18 @@ export function lookup(name){
         return population(byName.get(key)).find?.(name)??null;
     }
     if(name.includes(' / '))return modelLookup(name);
+    const dr=/^dr1 ([1-9]\d{0,7})(?: \(trolig\))?$/.exec(name);
+    if(dr)return dr1Object(Number(dr[1]),survey,observed,ly,world,sources);
     if(name.startsWith('post ')){
         const row=survey?.find(name.slice(5))[0];
         return row?fromRow(row):null;
     }
     const raw=compact(name);
-    if(raw==='m31')return byName.get('andromeda');
+    if(raw==='m31'||/^cf4(pgc)?2557$/.test(raw))return byName.get('andromeda');
+    if(/^cf4(pgc)?5818$/.test(raw))return byName.get('triangeln');
     if(Object.hasOwn(shortcuts,raw))name=shortcuts[raw];
     if(Object.hasOwn(aliases,name))name=aliases[name];
-    const base=byName.get(name);
+    const base=byName.get(name)??minorNames.get(name);
     if(base||!survey)return base;
     const k=compact(name);
     const star=hygByRow.get(survey.legacy[k]);
@@ -514,10 +715,13 @@ export function catalogue(query){
     if(query==='kalender')return 'ESA/Hubble & Webb 2027 · '+calendar.map((name,i)=>
         (i===0?'Omslag':i===13?'Baksida':i)+' @'+name).join(' · ');
     if(!query)return count+' katalogposter + 514 469 LGGS-källor · modell med 10²⁴ stjärnor · @modellstjärna 1 · @modell · '+survey.planets.size+' exoplaneter · @sök ngc · @post Carina · @sikta m57 · @avstånd\n'+
-        '@omloppsbana · @månar · @tid · @fysik · @nätet · @nära · @identifiera · @dit 1 · @filter · @splat · @pelarna · @pelartoppen\n'+
+        (survey.dr1?'DESI DR1 · 20 415 123 observationer · @DR1 1–20415123 · @sök DR1 · @sikta DR1 3000000\n':'')+
+        (survey.redshifts?'@sök DESI · @sök CF4 · @sök SDSS · @sök Euclid · trolig = en katalog eller läge inom mätcell · @sök följt av namnet visar mätningarna\n':'')+
+        '@omloppsbana · @månar · @tid · @fysik · @nätet · @nära · @identifiera · @dit 1 · @filter · @gasdata · @splat · @pelarna · @pelartoppen\n'+
+        'Rymdvy · @4k för hög detalj · @720p för lägre belastning\n'+
         'Flyg mot ljuset med W eller ↑ · modellområden · @3c 279 / värd · @abell2744 / g45 · @cartwheel / s10\n'+
         '@Taffy · @Pennans front · @Mystic Mountain · @Klipporna · @Kattögat · @ESO 480-G11 · @SN 2023ono · @m16 · @m57 · @orion\n'+
-        '@virgo · @NGC4522 · @NGC4402 · @orion a · @omc-2\n'+
+        '@virgo · @NGC4522 · @NGC4402 · @orion a · @omc-2 · @orionsida · @orionbak · @orionfilament · @stoftskiva\n'+
         '@fiskhuvudet · @IC1795 · @NGC896 · @plejaderna · @merope\n'+
         '@kalender · @roman · @irs3 · @sgr · @ir · @uv · @halfa · @gamma · @jämför · @synligt\n'+
         '@carina · @carinas hjärta · @m77 centrum · @södra ringens halo · @lejonets halo\n'+
@@ -525,18 +729,30 @@ export function catalogue(query){
         '@cartwheel · @pelarna · @southernring · @rosetten · @pismis24 · @mice · @galaxparet\n'+
         '@TRAPPIST-1 e · @ngc1999 · @ic63 · @n44 · @twinjet · @ic486 · @webb · @hästhuvudet · @ringnebulosan · @casa · @plejaderna · @m13\n'+
         '@pulsar · @magnetar · @nova · @supernova · @hypernova · @kilonova · @gammablixt\n'+
-        '@m51 · @m87 galax · @galaxhop · @coma · @3c 279 · @cygnus x-1';
+        '@m51 · @m87 galax · @galaxhop · @coma · @3c 279 · @cygnus x-1 · @vitt hål (hypotes)';
+    if(survey.dr1&&query.toLowerCase()==='dr1')return 'DESI DR1 · 20 415 123 observationer · '+survey.dr1.direct.length.toLocaleString('sv-SE')+
+        ' med individuella katalognummer, resten inom uppmätta områden. DR1-numren är lokala i den här utgåvan.\n'+
+        'Prova @DR1 3000000 · @DR1 20000000 · @sök DESI 39628096101421346 · @sök DESI 39627077367893298';
     const target=lookup(query);
     if(target)return describe(target);
     const hits=survey.find(query,10,false);
-    return hits.length?hits.map(o=>'@'+o.name+' · '+labels[o.type]).join('\n'):
+    return hits.length?hits.map(o=>{
+        const extra=-o.index>survey.baseCount;
+        const links=extra?o.names.split('|').slice(1).filter(alias=>!o.name.startsWith(alias)):[];
+        return '@'+o.name+' · '+labels[o.type]+(links.length?' · @'+links.join(' · @'):'');
+    }).join('\n'):
         'Ingen träff med känt avstånd. Prova @kosmos.';
 }
 export const calendar=['IC348','NGC5134','N44','OMC-2','NGC6543','NGC7722','NGC6723','Centaurus A','MACS J0553.4-3342','M82','Krabban','M88','Westerlund 2','Helix'];
 const amount=x=>x.toLocaleString('sv-SE',{maximumSignificantDigits:5});
 export const measure=x=>x>=.001*ly?amount(x/ly)+' ljusår':x>1e10?amount(x/au)+' AU':amount(x/1000)+' km';
 export function describe(o){
-    const info=o.info?' · '+o.info:'';
+    let info=o.info?' · '+o.info:'';
+    if(o.xyz&&survey?.redshifts&&-o.index>survey.baseCount){
+        const [x,y,z]=o.xyz;
+        const ra=(Math.atan2(y,x)/rad+360)%360,dec=Math.atan2(z,Math.hypot(x,y))/rad;
+        info+=' · RA '+ra.toFixed(5)+'° · Dec '+dec.toFixed(5)+'°';
+    }
     const size=o.name===bulge.name?'bildvolym':o.index<0?['från vinkelmått','katalog','fotometri','illustrativ','2GM/c²'][o.method]:
         o.estimated?'fotometri':'cirka';
     const label=o===bulge?'Vintergatans centrum':labels[o.type]||'himlakropp';
@@ -550,7 +766,7 @@ export function describe(o){
 // Coordinates are normalized to the image, excluding letterboxing.
 export function screenRay(view,x=0,y=0){
     const {frame,pitch=0,yaw=0}=view;
-    const h=.55*x*16/9,v=.55*y;
+    const half=.55/(view.photo?.zoom??1),h=half*x*16/9,v=half*y;
     const f=cos(pitch)-v*sin(pitch);
     return unit(add(add(scale(frame[0],sin(yaw)*f+h*cos(yaw)),frame[1],sin(pitch)+v*cos(pitch)),
         frame[2],-cos(yaw)*f+h*sin(yaw)));
@@ -566,7 +782,7 @@ export function neighbours(view,angular,selection=0,pick=null,aperture=pick?.000
     const eye=surveyEye(space);
     const ray=pick??screenRay(view);
     const fields=localFields(space),observer=length(eye);
-    const layer=ramp((observer-5e8)/8.5e9)*ramp((fields.reduce((r,f)=>f.o.sector?r:Math.min(r,f.d),6)-3.8)/2.2);
+    const layer=ramp((observer-5e8)/8.5e9)*ramp((fields.reduce((r,f)=>f.o.sector||f.o.drTile?r:Math.min(r,f.d),6)-3.8)/2.2);
     const [a,b,c]=[0,1,2].map(j=>ray[0]*equator[0][j]+ray[1]*equator[1][j]+ray[2]*equator[2][j]);
     const picks=[];
     function candidate(index,x,y,z,o,field=null,slot=0){
@@ -591,11 +807,11 @@ export function neighbours(view,angular,selection=0,pick=null,aperture=pick?.000
                     // Inside a resolved galaxy a barely visible background
                     // tracer can be a pixel closer than a foreground star.
                     // Keep exact bearings and explicit clicks unchanged.
-                    if(automatic&&fields.length)score*=Math.max(1,.03/power);
+                    if(automatic&&fields.length)score*=Math.max(1,.08/power);
                 }
             }else if(pick&&o&&o!==host&&o.type<6){
                 if(d2>1e12)return;
-                if(o.type>1&&Math.sqrt(d2)*ly>o.radius*(o.naif?1.5e5:o.host?1000:2e6))return;
+                if(o.type>1&&Math.sqrt(d2)*ly>o.radius*(o.satellite?1.5e5:o.host?1000:2e6))return;
                 if(o.point!==undefined&&(observer>1e5*pc/ly||luminosity(o)*(pc/ly)**2/d2<1e-7))return;
             }
             // All the nearby sky fits in a fraction of a pixel at the
@@ -705,7 +921,7 @@ export function resolveApproach(space,target){
     // A distant transient can be the only visible point of its host.
     // Aiming again from inside the galaxy reaches the event or nucleus.
     const host=modelHost(target);
-    if(!host&&![6,12,13,14,22].includes(target.type))return;
+    if(!host&&![6,12,13,14,22].includes(target.type)&&!forming(target))return;
     const ray=relative(target,space),range=length(ray);
     if(!range||range>1.8*(host??target).radius||host&&range<.6*host.radius)return;
     const key=(host??target).index;
@@ -723,7 +939,19 @@ export function resolveApproach(space,target){
     return slot>=0?field.point(slot):undefined;
 }
 
-const aliases={moon:'månen',ganymedes:'ganymede',kallisto:'callisto',fobos:'phobos',zeta:'zeta2','zeta reticuli':'zeta2',sagittarius:'sgr','sgr a*':'sgr','svart hål':'sgr',solen:'sol',måne:'månen',jord:'jorden',m31:'andromeda',svartahål:'sgr','3c273':'kvasar'};
+const aliases={'hh 30':'hh30',moon:'månen',ganymedes:'ganymede',kallisto:'callisto',fobos:'phobos',zeta:'zeta2','zeta reticuli':'zeta2',sagittarius:'sgr','sgr a*':'sgr','svart hål':'sgr',solen:'sol',måne:'månen',jord:'jorden',m31:'andromeda',svartahål:'sgr','3c273':'kvasar'};
+export function planetOffset(o,space){
+    if(!o.period||!space.days||!o.quadrature)return o.offset??[0,0,0];
+    const a=2*Math.PI*(space.days%o.period)/o.period;
+    return add(scale(o.offset,cos(a)),o.quadrature,sin(a));
+}
+// Local linearisation of the Solar orbit along Galactic longitude 90°.
+// Keep the offset separate from metre-scale solar coordinates.
+const galacticMotion=world([.49410943,-.44482963,.74698224]);
+const solarMember=o=>o.index===0||o.index===1||o.motion||o.host?.motion||o.elements||o.satellite||dwarfOrbit.has(o.index)?1:0;
+export function drift(space){
+    return scale(galacticMotion,(space.days??0)*86400*250000);
+}
 export function relative(o,space){
     // Subtract origins first. A local centimetre must survive even at 3C 273.
     const here=current(space);
@@ -739,8 +967,10 @@ export function relative(o,space){
         return add(v,space.delta,-1);
     }
     if((o.host||here.host)&&(o.host??o).index===(here.host??here).index)
-        return add(add(o.offset??[0,0,0],here.offset??[0,0,0],-1),space.delta,-1);
-    return add(add(positionAt(o,space),positionAt(here,space),-1),space.delta,-1);
+        return add(add(planetOffset(o,space),planetOffset(here,space),-1),space.delta,-1);
+    const v=add(add(positionAt(o,space),positionAt(here,space),-1),space.delta,-1);
+    const direction=solarMember(o)-solarMember(here);
+    return space.days&&direction?add(v,drift(space),direction):v;
 }
 // Project the separation vector on the observed line of centres. Both
 // members share a fixed basis as the observer flies around the pair.
@@ -762,7 +992,7 @@ export function pairFrame(o){
 // the north-up convention for fields without an orientation solution.
 const northAngles=new Map([
     ['Taffy',90],['UGC12914',90],['UGC12915',90],['NGC2736',-5],['Pennans front',-5],['Cosmic Cliffs',103],
-    ['ESO 480-G11',151.85693],['Mystic Mountain',-165.5],['NGC4522',-56.7],['OMC-2',77.4],['Fish Head',3.94849],['Mel022',90.76],['IRS 3 Field',14.9],['romanfältet',120.81694],['ESO 350-40',-28],['M77 centrum',-26.5],['Carinas hjärta',51.9],
+    ['ESO 480-G11',151.85693],['Mystic Mountain',-165.5],['NGC4522',-56.7],['OMC-2',omcAngle],['Fish Head',3.94849],['Mel022',90.76],['IRS 3 Field',14.9],['romanfältet',120.81694],['ESO 350-40',-28],['M77 centrum',-26.5],['Carinas hjärta',51.9],
     ['Treasure Chest',-18.2],["Cat's Head",-.5],['Pillars of Creation',-35],
     ['Södra ringens halo',112],['NGC3132',112],['Lejonets halo',-167.5],
     ['NGC2392',-167.5],['M2-9',-92.9],['NGC1999',24.8]
@@ -775,7 +1005,107 @@ export function observationFrame(o){
     const t=(northAngles.get(o.name)??0)*rad;
     return [add(scale(west,cos(t)),north,sin(t)),add(scale(north,cos(t)),west,-sin(t)),back];
 }
+export function geoFrame(o,space,longitude,latitude){
+    const [x,y,z]=bodyFrame(o,space)??[[1,0,0],[0,1,0],[0,0,1]];
+    const a=longitude*rad,b=latitude*rad,east=add(scale(x,sin(a)),z,cos(a));
+    const up=add(scale(add(scale(x,-cos(a)),z,sin(a)),cos(b)),y,sin(b));
+    return [east,up,cross(east,up)];
+}
 export function approach(name){
+    const hydrology=/^(?:vatten|sjö|å|bäck|älv|flod|vattendrag)(?: +(.+))?$/.exec(name);
+    if(hydrology){
+        const body=findWater(name.startsWith('sjö ')?name:hydrology[1]??name);
+        if(!body)return null;
+        const {lon,lat}=body,site=waterSite(lon,lat,elevation('jorden',lon,lat));
+        if(!site)return null;
+        const named=site.source==='RiverATLAS'&&body.key===site.key;
+        const space={anchor:earthBody.index,band:0,skimming:true,site:named?body.name:site.name,
+            ...(named?{reachName:{key:site.key,name:body.name,snap:body.snap}}:{}),
+            clearance:site.width?Math.max(4,Math.min(260,site.width*.7)):130};
+        const frame=geoFrame(earthBody,space,lon,lat);
+        space.delta=scale(frame[1],ridingRadius(earthBody,frame[1],space));
+        return {space,frame,pitch:-.74,yaw:site.width?Math.atan2(site.east,site.north):0,lift:transfer};
+    }
+    if(name.startsWith('jorden ')&&name!=='jorden stockholm'){
+        const place=findPlace(name.slice(7));
+        if(!place)return null;
+        const space={anchor:earthBody.index,band:0,skimming:true,site:place.name,clearance:530};
+        const frame=geoFrame(earthBody,space,place.lon,place.lat);
+        space.delta=scale(frame[1],ridingRadius(earthBody,frame[1],space));
+        return {space,frame,pitch:-.59,lift:transfer};
+    }
+    if(name==='hh30'||name==='hh 30'){
+        const frame=observationFrame(hh30);
+        return {space:{anchor:hh30.index,band:0,delta:scale(frame[2],560*au)},frame,pitch:0,lift:transfer};
+    }
+    if(name==='meteor'){
+        const space={anchor:earthBody.index,band:0,skimming:true,site:'Meteor',clearance:60};
+        const frame=geoFrame(earthBody,space,174,-12);
+        space.delta=scale(frame[1],ridingRadius(earthBody,frame[1],space));
+        return {space,frame,pitch:.6,lift:transfer};
+    }
+    if(name==='solstorm'){
+        // Look tangentially across the active region on the +X limb.
+        return {space:{anchor:1,band:0,solarStorm:true,delta:[1.12*solar.radius,0,.84*solar.radius]},
+            frame:[[1,0,0],[0,1,0],[0,0,1]],pitch:0,lift:transfer};
+    }
+    if(name==='solfläck'){
+        return {space:{anchor:1,band:0,delta:[0,0,solar.radius*1.011]},
+            frame:[[1,0,0],[0,1,0],[0,0,1]],pitch:0,lift:transfer};
+    }
+    if(name==='asteroidbältet')return approach('vesta');
+    if(name==='stockholm'||name==='jorden stockholm'||name==='tycho'){
+        const city=name!=='tycho',o=city?earthBody:moon;
+        const space={anchor:o.index,band:0,skimming:true,site:city?'Stockholm':'Tycho'};
+        const frame=geoFrame(o,space,city?18.0635:-11.32,city?59.3365:-43.37);
+        space.delta=scale(frame[1],ridingRadius(o,frame[1],space)+(city?94:1400));
+        space.clearance=city?94:1400;
+        return {space,frame,pitch:city?-.87:-.39,lift:transfer};
+    }
+    if(name.startsWith('yta ')){
+        const at=/^yta (.+) ([+-]?[0-9.]+) ([+-]?[0-9.]+)$/.exec(name);
+        const o=lookup(at?at[1]:name.slice(4));
+        if(!o||o.type<1||o.type>5)return null;
+        const space={anchor:o.index,band:0,lowFlight:true,skimming:true};
+        if(o.index<0)space.deep=o;
+        if(at){
+            const lat=+at[2],lon=+at[3];
+            if(!(Math.abs(lat)<=90&&Math.abs(lon)<=180))return null;
+            const frame=geoFrame(o,space,lon,lat);
+            space.clearance=110;
+            space.delta=scale(frame[1],ridingRadius(o,frame[1],space));
+            return {space,frame,pitch:-.57,lift:transfer};
+        }
+        const sun=o.type===1?[0,0,1]:unit(o.offset?scale(o.offset,-1):add(starFor(o).p,o.p,-1));
+        const right=basis(sun)[0],up=unit(add(sun,cross(right,sun),2.3));
+        const back=cross(right,up);
+        space.delta=scale(up,ridingRadius(o,up,space));
+        return {space,frame:[right,up,back],pitch:-.19,lift:transfer};
+    }
+    if(name==='vitt hål'){
+        // A reversible display experiment at Sgr A*, never an atlas record.
+        const view=approach('sgr');
+        view.space.whiteHole=true;
+        return view;
+    }
+    if(name==='orionsida'||name==='orionbak'){
+        const v=approach('omc-2');
+        if(!v)return null;
+        const [x,y,z]=v.frame;
+        v.frame=name==='orionsida'?[z,y,scale(x,-1)]:[scale(x,-1),y,scale(z,-1)];
+        v.space.delta=scale(v.frame[2],length(v.space.delta));
+        return v;
+    }
+    if(name==='orionfilament'||name==='stoftskiva'){
+        const disc=name==='stoftskiva';
+        const o=lookup(disc?'omc-2 / s1':'omc-2');
+        if(!o)return null;
+        const [east,north,away]=cloudAxes.map(world);
+        const frame=disc?observationFrame(o):[east,away,scale(north,-1)];
+        const delta=disc?scale(frame[2],115*au):
+            add(add(scale(away,420*pc),scale(frame[2],122*pc)),add(solar.p,o.p,-1));
+        return {space:{anchor:o.index,deep:o,delta,band:0},frame,pitch:0,lift:transfer};
+    }
     if(name==='omloppsbana'||name==='låg omloppsbana'){
         // Start on the day side, looking along a tangent in low Earth orbit.
         const up=unit(add(solar.p,earthBody.p,-1)),east=basis(up)[0];
@@ -790,13 +1120,14 @@ export function approach(name){
         return v;
     }
     const bearing=/^nätet (\d{1,3}(?:\.\d+)?) ([+-]?\d{1,2}(?:\.\d+)?)$/.exec(name);
-    if(bearing||['nätet','cosmicweb','kosmiska nätet','cosmic web'].includes(name)){
+    if(bearing||['nätet','nätet hela','cosmicweb','kosmiska nätet','cosmic web'].includes(name)){
         if(bearing&&(Number(bearing[1])>=360||Math.abs(Number(bearing[2]))>90))return null;
         const direction=bearing?polar(Number(bearing[1]),Number(bearing[2]),1):[0,0,1];
         const frame=basis(world(direction));
         // A map observer outside the data, with the entire survey inside
         // the frustum from every bearing. All positions remain unchanged.
-        return {space:{anchor:1,band:0,delta:scale(frame[2],mapRange)},frame,pitch:0,lift:transfer};
+        const whole=name==='nätet hela';
+        return {space:{anchor:1,band:0,cosmicMap:true,whole,delta:scale(frame[2],whole?wholeRange:mapRange)},frame,pitch:0,lift:transfer};
     }
     if(Object.hasOwn(aliases,name))name=aliases[name];
     if(fields.has(name))return starField(name);
@@ -824,38 +1155,118 @@ export function approach(name){
     }
     return {space,frame:pair??basis(direction),pitch:0,lift:transfer};
 }
+export function gasData(space){
+    const here=current(space),target=here.address?here:here.root??here;
+    const xyz=target.xyz??equator[0].map((_,j)=>equator.reduce((s,row,i)=>s+row[j]*(target.p[i]-solar.p[i])/ly,0));
+    if(!length(xyz))return 'Välj ett objekt utanför solen för att jämföra siktlinjer.';
+    const b=sightline(xyz),fmt=x=>x==null?'lucka':x.toFixed(3);
+    const lines=[target.name+' · från solen · relativa kartvärden per band',
+        'IRAS 100 µm '+fmt(b.ir)+' · GALEX UV '+fmt(b.uv)+' · WHAM Hα '+fmt(b.ha),
+        'Fermi γ '+fmt(b.gamma)+' · WMAP ΔT ≈ '+Math.round(b.cmb)+' µK · DESI DR1 i samma himmelscell '+b.traces+' (grupperade galaxer och kvasarer)',
+        'Siktlinjen omfattar flera avstånd. Gasens djup och färg mellan mätpunkterna är modellerade.'];
+    if(forming(target)){
+        if(target.name==='OMC-2'){
+            const {stars,knots,path}=orionEnvironment();
+            lines.push('Orion A · '+(path.length-knots.length)+' Gaia-medelavstånd och '+knots.length+
+                ' himmelspositioner i OMC-2/3 · djup mellan dem är modellvärden',
+                'Gasens egengravitation, gastryck och '+stars.length+' atlasobjekt med uppskattad massa samt HOPS-370 · lokalt beräkningssteg',
+                'Temperaturmodell · 15 K bakgrund och uppvärmning från HOPS-370 (314 solluminositeter)',
+                'Cellstorlek 1 / 0,2 / 0,04 pc · @orionsida · @orionbak · @orionfilament');
+        }
+        const cores=cloudCores(target,profiles),stars=population(target).count;
+        lines.push((profiles.has(target.name)?'Bildstödd modell':'Modell från liknande siktlinjer')+' · '+
+            cores.filter(c=>c.ratio>1).length+' av '+cores.length+' kärnor över Jeansmassan · '+stars+' unga modellstjärnor');
+        if(cores.length){
+            const kyr=cores.map(c=>Math.round(c.years/1000));
+            lines.push('Beräknad hastighetsspridning i gaskärnorna ≈ '+Math.round(flowSpeed(target,profiles))+' m/s (virialmodell)');
+            lines.push('Tid för fritt fall vid antagen täthet ≈ '+Math.min(...kyr)+'–'+Math.max(...kyr)+' tusen år');
+        }
+        const region=neighbourhood(xyz,target.radius/ly);
+        lines.push('Närliggande atlasobjekt · '+region.stars+(region.stars===1?' stjärna':' stjärnor')+' · '+region.holes+' svarta hål');
+    }
+    return lines.join('\n');
+}
 export function location(space){
+    if(space.timeline||epochOf(space))return epochLabel(space,true);
+    if(space.captured)return 'Händelsehorisont · färden avslutad · S återställer vyn utanför';
+    if(space.whiteHole&&current(space).name==='sgr')return 'Hypotetiskt vitt hål · omvänt gasflöde vid Sgr A* · @sgr återställer vyn';
     const r=length(relative(bodies[0],space));
     if(space.band)return 'Solens himmel · '+['','WMAP · temperatur i mikrovågor','IRAS · 100 µm · svart visar luckor','GALEX · nära UV · svart visar luckor',
         'WHAM · Hα · joniserat väte','Fermi LAT · gamma · flödesviktade källor',
-        'IR orange · UV blå · Hα röd · gamma grön'][space.band];
+        'IR orange · UV blå · Hα röd · gamma grön','Planck PR4 · CMB-linsning längs siktlinjen · orange positiv κ, blå negativ κ · svart mask'][space.band];
     if(fields.has(space.field))return 'Från jordens omloppsbana · '+space.field+' · flyg till @'+fields.get(space.field);
     const o=current(space),d=length(space.delta);
-    if(space.skimming)return '@'+o.name+' · '+(o.type===1?'fotosfär':o.type===3||o.type===4?'molntoppar':'yta')+
-        ' · höjd ≈ '+measure(d-surfaceRadius(o,space.delta,space))+' · S eller mellanslag för att lyfta';
+    if(space.site==='Meteor')return 'Modellmeteor · 21 kg · 21 km/s · luftmotstånd och massförlust · upprepad bana';
+    if(space.solarStorm&&o===solar)return solarLabel();
+    if(space.skimming)return '@'+o.name+(space.site?' · '+space.site:'')+' · '+surfaceLabel(o)+
+        (o===earthBody?' · GeoNames · Natural Earth · © Overture Maps Foundation · © OpenStreetMap contributors (ODbL) · hushöjder delvis skattade · trafik modellerad'+
+            (space.districtSketch?' · skiss utanför täckningen':''):'')+
+        ' · höjd ≈ '+(d-groundRadius(o,space.delta,space)).toLocaleString('sv-SE',{maximumFractionDigits:1})+
+        ' m · S eller mellanslag för att lyfta';
     const fmt=v=>v>=.01*ly?(v/ly).toLocaleString('sv-SE',{maximumSignificantDigits:5})+' ljusår':
         v>1e10?(v/au).toFixed(4)+' AU':Math.round(v/1000).toLocaleString('sv-SE')+' km';
     const hint=o.name==='nara'?'E landa i Lyshamn · ':o.name==='zeta2'||o.name==='zeta1'?'Zeta Reticuli · @nara för de grås hemvärld · ':'';
     const courseTarget=space.guide??space.course;
     const course=courseTarget?'Mot @'+courseTarget.name+' · '+measure(length(relative(courseTarget,space)))+' · ':'';
-    if(r>5e8*ly)return course+'Kosmiska nätet · modellerad gas och katalogens täckning · '+fmt(r)+' från hemvärlden'+(space.deep?' · '+describe(o):'');
+    if(r>5e8*ly)return course+'Kosmiska nätet · '+(['beräknad materia','katalogtäckning','osäkerhet','mörk materia · modell','mätstöd'][space.physics?.web??0])+' · '+fmt(r)+' från hemvärlden'+(space.deep?' · '+describe(o):'');
     if(o.name===bulge.name||space.deep||o.info)return course+describe(o)+' · till centrum '+measure(d);
     return course+hint+'Från hemvärlden '+fmt(r)+(space.anchor?' · till centrum av @'+o.name+' '+fmt(d):'')+
         (o.estimated?' · uppskattad stjärnradie':'');
 }
 // A day is 60 scene ticks at the accelerated playback setting. Keep
 // signed ticks as integers so a forward/backward pair restores the orbit.
-export function setOrbitTick(space,tick){
+export function setOrbitTick(space,tick,view){
     if(!Number.isSafeInteger(tick)||tick< -73048*60||tick>18262*60)return false;
-    space.days=tick/60;
+    return setTimeSeconds(space,tick*1440,view);
+}
+// A camera riding a rotating surface keeps its initial axes until the
+// operator steers. Never compound tiny rotations into the next day's pose.
+const poses=new WeakMap();
+export function setTimeSeconds(space,seconds,view){
+    if(!Number.isSafeInteger(seconds)||seconds< -73048*86400||seconds>18262*86400)return false;
+    const o=current(space),axes=space.skimming&&bodyFrame(o,space);
+    const site=axes&&o===earthBody?earthWater(space):null;
+    let pose=poses.get(space);
+    const same=(a,b)=>a===b||a&&b&&a.length===b.length&&a.every((x,j)=>x===b[j]);
+    if(axes&&(!pose||pose.index!==o.index||!same(pose.last,space.delta)||!same(pose.frame,view?.frame.flat()))){
+        pose={index:o.index,days:space.days??0,up:space.delta.slice(),axes,initial:view?.frame.map(a=>a.slice())};
+        poses.set(space,pose);
+    }else if(!axes)poses.delete(space);
+    space.days=seconds/86400;
+    if(space.physics?.storms){
+        if(o===earthBody){
+            const cell=site??groundSite(space);
+            space.storm=weatherCell(space,seconds,cell);
+        }else delete space.storm;
+    }
+    if(space.physics?.water?.length)evolveAll(space,climateAt(space));
+    if(axes){
+        const next=bodyFrame(o,space),home=space.days===pose.days;
+        const turn=v=>unit(pose.axes.reduce((a,axis,i)=>add(a,next[i],dot(axis,v)),[0,0,0]));
+        if(view)view.frame=pose.initial.map(v=>home?v.slice():turn(v));
+        const up=home?unit(pose.up):turn(pose.up);
+        const radius=ridingRadius(o,up,space);
+        space.delta=home&&Math.abs(length(pose.up)-radius)<1e-7?pose.up.slice():scale(up,radius);
+        pose.last=space.delta.slice();pose.frame=view?.frame.flat();
+    }
     return true;
 }
 export function timeLabel(space){
-    return 'Planetbanor · J2000 '+((space.days??0)>=0?'+':'')+(space.days??0).toFixed(2)+' dygn';
+    const d=space.days??0;
+    const precise=Number.isInteger(d*60)?'':' · '+Math.round(d*86400)+' s';
+    const q=space.physics?.projection;
+    const mode=q?(d<q.from||d>q.dates.at(-1)?' · utanför prognosen':' · lokal prognos'):'';
+    return dateOf(d)+' · J2000 '+(d>=0?'+':'')+d.toFixed(2)+' dygn'+precise+mode;
+}
+// Circular Kepler flow. Evaluate the signed epoch directly, so rewinding
+// also recovers the inner dust rings after a large forward time jump.
+export function dustOrbit(star,days,radiusAU=1){
+    const mu=sunGM*starProperties(star).mass;
+    return days*86400*Math.sqrt(mu/(radiusAU*au)**3);
 }
 
-// Use the measured Solar System GMs. For generated stars only, estimate
-// the field using a main-sequence mass-luminosity approximation.
+// Prefer measured masses. A binary-calibrated relation estimates the
+// remaining stellar fields, with a fallback outside catalogue support.
 // The redshift diagnostic is a separate, single-source static approximation.
 export function localPhysics(space){
     const gravity=[0,0,0],target=current(space);
@@ -863,7 +1274,13 @@ export function localPhysics(space){
     for(const o of [solar,...planets,...moons]){
         if(!gm[o.name])continue;
         const v=relative(o,space),r=length(v);
-        if(r<o.radius)continue;
+        if(r<o.radius){
+            if(o===solar&&r>0){
+                const layer=solarInterior(r/o.radius);
+                for(let i=0;i<3;i++)gravity[i]+=layer.g*v[i]/r;
+            }
+            continue;
+        }
         const mu=gm[o.name],factor=mu/(r*r*r);
         for(let i=0;i<3;i++)gravity[i]+=factor*v[i];
         const strength=2*mu/(r*lightSpeed**2);
@@ -875,31 +1292,439 @@ export function localPhysics(space){
         if(ratio>compactness){dominant=target;compactness=ratio;}
     }
     const star=starFor(target),ray=relative(star,space),range=length(ray);
-    const power=luminosity(star)*3.828e26;
+    const power=stellarPower(star,space);
     // Energy equivalent if all the luminosity were due to H -> He.
     // No claim about the actual fuel, stellar age or neutrino losses.
     const hydrogen=power/(.007*lightSpeed**2);
     let modelGravity=null;
-    if(star.address&&range>=star.radius){
-        const mu=sunGM*luminosity(star)**(1/3.5);
+    if(star!==solar&&star.type===1&&range>=star.radius){
+        const mu=sunGM*starProperties(star).mass;
         modelGravity=mu/range**2;
         for(let i=0;i<3;i++)gravity[i]+=modelGravity*ray[i]/range;
         const strength=2*mu/(range*lightSpeed**2);
         if(strength>compactness){compactness=strength;dominant=star;}
     }
-    return {gravity,dominant,distance,star,range,power,hydrogen,modelGravity,flux:starlight(star,range),
+    return {gravity,dominant,distance,star,range,power,hydrogen,modelGravity,flux:starlight(star,range,space),
         clock:compactness<1?Math.sqrt(1-compactness):null,
         lag:compactness<1?compactness/(1+Math.sqrt(1-compactness)):null};
+}
+// The tide is the degree-two part of the disturbing potential at
+// Earth's centre, divided by surface gravity. No harbour corrections.
+export function earthWater(space){
+    if(!space?.skimming||current(space)!==earthBody)return null;
+    const {lon,lat}=groundSite(space);
+    const site=waterSite(lon,lat,elevation('jorden',lon,lat));
+    if(site&&space.reachName?.key===site.key){
+        site.name=space.reachName.name;
+        site.snap=space.reachName.snap;
+    }
+    if(site?.kind==='ocean'){
+        const t=space.days??0;
+        const projection=space.physics?.projection;
+        site.normal=seaSurface(lon,lat,t,weatherHistory(t,lon,lat,projection).skin,projection);
+        if(site.normal?.S!=null)site.salinity=site.normal.S;
+        else if(site.regional)site.salinity=lon<13?25:lat>63?3:6;
+        site.levelSource=coastReading(lon,lat,t,6,false,projection);
+    }else if(site?.hylak)site.thermal=lakeReference(site,space.days??0,space.physics?.projection);
+    return site;
+}
+function earthWeather(space,up,level=0,duration=0){
+    const [x,pole,z]=bodyFrame(earthBody,space),lat=dot(up,pole);
+    const lon=Math.round(Math.atan2(dot(up,z),-dot(up,x))/rad*1e10)/1e10;
+    const earth=positionAt(earthBody,space);
+    const sun=add(positionAt(solar,space),earth,-1),dir=unit(sun);
+    const base=climate('jorden',lat,dot(dir,pole),starlight(solar,length(sun),space),level,dot(up,dir));
+    const air=datedAir(base,space.days??0,lon,Math.asin(Math.max(-1,Math.min(1,lat)))/rad,level,1,space.physics?.projection,duration,space.physics?.observations,space.weather);
+    // The reanalysis already includes the seasonal cycle and an observed
+    // air temperature. Modulate only the day's shortwave forcing by TSI.
+    air.solar=sunlight(space.days??0,space.physics?.projection);
+    air.daily*=air.solar.value/sunAtOneAU;
+    if(space.storm){
+        const c=space.storm;
+        air.wind+=.26*c.wind;
+        air.rain=c.water>0?Math.min(35,Math.abs(c.wind)*.4):0;
+        air.humidity=c.rh*.01;
+        air.temperature=c.T;
+        air.H=287.05*air.temperature/9.81;
+        air.pressure=100*c.low*Math.exp(-Math.max(0,level)/air.H);
+        air.density=air.pressure/(287.05*air.temperature);
+        air.cloudFraction=c.water>0?1:0;
+    }
+    // The global shortwave analysis is a mean over day and night. Restore
+    // the local solar hour before transferring energy to a water column.
+    const decl=dot(dir,pole);
+    const start=Math.atan2(-dot(dir,cross(pole,up)),dot(dir,up)-lat*decl);
+    const lit=solarMean(lat,decl,start,duration),mean=dailyMean(lat,decl);
+    const reference=air.history.referenceCover??air.cloudFraction;
+    const change=(1-.63*air.cloudFraction)/(1-.63*reference);
+    air.shortwave=mean>1e-10?lit*Math.max(0,Math.min(base.daily,air.daily*change))/mean:0;
+    const tideOf=o=>{
+        const ray=add(positionAt(o,space),earth,-1);
+        return tide(gm[o.name],earthRadius,length(ray),dot(up,unit(ray)));
+    };
+    const lunar=tideOf(moon),sunTide=tideOf(solar);
+    return {air,lat,lunar,sunTide,tide:lunar+sunTide};
+}
+function weatherCell(space,t,site){
+    const events=space.physics?.storms;
+    if(!events)return space.storm;
+    const event=events.findLast(e=>e.t<=t);
+    if(!event?.cell)return null;
+    const lon=(site.lon-event.lon+540)%360-180;
+    // A prescribed column perturbs only its local footprint or the
+    // catchment whose lumped forcing was explicitly edited.
+    const km=111.195*Math.hypot(site.lat-event.lat,lon*Math.cos(site.lat*rad));
+    return km<=15||event.basin!=null&&site.kind&&event.basin===basinOf(site)?event.cell:null;
+}
+// The map reads the same analysis, forecast and local intervention as a
+// visit. Use native K, m/s and the equivalent daily precipitation rate.
+export function weatherPoint(space,lon,lat){
+    const w=weatherHistory(space?.days??0,lon,lat,space?.physics?.projection,0,space?.physics?.observations,space?.weather);
+    if(!space?.storm&&!space?.physics?.storms?.length)return w;
+    const c=weatherCell(space,Math.round((space.days??0)*86400),waterSite(lon,lat)??{lon,lat});
+    if(!c)return w;
+    return {...w,air:c.T,pressure:c.low*100,east:w.east+.26*c.wind,humidity:c.rh*.01,
+        cover:c.water>0?1:0,rain:c.water>0?24*Math.min(35,Math.abs(c.wind)*.4):0,storm:true};
+}
+export function setObservations(space,window){
+    const physics=space.physics??={},old=physics.observations;
+    if(window)physics.observations=window;else delete physics.observations;
+    if(!physics.water?.length||!old&&!window)return;
+    const hour=Math.min(old?.times[0]??Infinity,window?.times[0]??Infinity);
+    weatherChanged(space,Math.floor((hour-Date.UTC(2000,0,1,12)/3600000)*3600));
+    evolveAll(space,climateAt(space));
+}
+export function setEarthStorm(space,cell){
+    const physics=space.physics??={},site=earthWater(space);
+    const t=Math.round((space.days??0)*86400),{lon,lat}=site??groundSite(space);
+    const next=(physics.storms??[]).filter(e=>e.t<t);
+    next.push({t,lon,lat,basin:site?basinOf(site):null,cell});
+    physics.storms=next;
+    space.storm=cell;
+    weatherChanged(space,t);
+    const forcing=climateAt(space);
+    if(cell&&site&&!localRun(space,site))setWater(space,site,forcing,{});
+    evolveAll(space,forcing);
+}
+function climateAt(space){
+    const forcing=(site,t,projection=space.physics?.projection,duration=0,weather=null)=>{
+        const at={days:t/86400,weather,storm:weatherCell(space,t,site),physics:{projection,observations:space.physics?.observations}};
+        return earthWeather(at,geoFrame(earthBody,at,site.lon,site.lat)[1],site.level,duration);
+    };
+    forcing.events=space.physics?.storms;
+    return forcing;
+}
+export function advanceHistory(space,seconds,budget=10){
+    return precomputeWater(space,seconds,climateAt(space),performance.now()+budget);
+}
+export function earthSea(space){
+    const site=earthWater(space),up=unit(space.delta);
+    const {air,lat,lunar,sunTide,tide:equilibrium}=earthWeather(space,up,site?.level??0);
+    const height=site?.kind==='ocean'?seaLevel(site.lon,site.lat,space.days??0,
+        space.physics?.projection,equilibrium,site.levelSource):0;
+    const run=localRun(space,site),active=run?.time===Math.round((space.days??0)*86400)?run.now:null;
+    const box=active?.boxes.sea??(site?.hylak?active?.boxes.lake:null);
+    const boundary=box?.skin;
+    const vertical=site?.normal?depthColumn(site.lon,site.lat):null;
+    const reference=site?.thermal?surfacePrior(site,air)-zeroC:site?.normal?.actual??air.skin??air.temperature-zeroC;
+    const T=space.water?.[0]??Math.max(0,Math.min(35,boundary==null?reference:boundary/4181));
+    const S=space.water?.[1]??(box?.v?Math.min(40,box.salt/box.v):site?.salinity??35);
+    const flow=ocean({T,S,air,wind:air.wind,solar:air.daily,lat,humidity:air.humidity,
+        depth:site?.depth,column:vertical?d=>atDepth(vertical,d):null,
+        deltaT:.24*air.deltaT,deltaS:Math.min(.2,S*.01),bottomHeat:.09});
+    const offshore=site?.kind==='ocean';
+    const reach=hydraulicState(space,site,air,{...flow,height});
+    const [west,east]=flow.atmosphere;
+    const mixed={temperature:(west.temperature+east.temperature)*.5,pressure:air.pressure,H:air.H,
+        vapour:(west.vapour+east.vapour)*.5};
+    let evaporation=(west.freshwater+east.freshwater)*.5;
+    if(reach){
+        flow.liquid=reach.liquid;
+        flow.velocity[0]=reach.east;flow.cross[0]=reach.north;
+        const liquid=reach.material.liquid;
+        evaporation*=liquid;
+        if(!liquid){mixed.vapour*=.85;evaporation=0;}
+        if(reach.rain)mixed.vapour+=Math.min(.007,reach.rain*.00045);
+    }
+    return {...flow,lunar,sunTide,height:offshore?height:0,air,offshore,reach,
+        clouds:cloudColumn(reach?mixed:air,air.humidity),evaporation};
+}
+export function forecastRequest(space,variable){
+    if(!space||current(space)!==earthBody||epochOf(space))return null;
+    const site=earthWater(space),{lon,lat}=groundSite(space);
+    const basin=site?gaugeFor(site,variable==='vattentemperatur'?'water':variable==='nivå'?'level':null):null;
+    return {op:'forecast',basin:typeof basin==='string'?basin:null,lon,lat,from:space.days??0};
+}
+export function climateLabel(space){
+    if(!space||current(space)!==earthBody)return 'Välj en plats på jorden med @jorden eller @vatten.';
+    const site=earthWater(space);
+    const {air}=earthWeather(space,unit(space.delta),site?.level??0);
+    return timeLabel(space)+'\n'+historyLabel(air,site&&localGauge(gaugeFor(site),space.days??0,space.physics?.projection))+
+        '\n'+solarSource(air.solar)+(space.physics?.projection?.from<=space.days?' · låst vid prognosstart':'');
+}
+export function oceanLabel(space,arg){
+    if(!space||current(space)!==earthBody)return 'Öppna @yta jorden före @hav.';
+    const site=earthWater(space);
+    if(arg==='auto'){
+        delete space.water;
+        if(site)setWater(space,site,climateAt(space),{auto:true});
+    }
+    else if(arg){
+        const values=arg.replaceAll(',','.').trim().split(/\s+/).map(Number);
+        const [T,S]=values;
+        if(values.length!==2||!(T>=0&&T<=35&&S>=0&&S<=40))
+            return '@hav 15 35 · vattentemperatur 0–35 °C och salthalt 0–40 g/kg · @hav auto';
+        space.water=values;
+        if(site&&localRun(space,site))setWater(space,site,climateAt(space),{T:zeroC+T,S});
+    }
+    if(site&&site.kind!=='ocean')return waterLabel(space);
+    const {liquid,velocity,air,lunar,sunTide,wind,evaporation,clouds,offshore,section}=earthSea(space);
+    const base=clouds.findIndex(cell=>cell.liquid>0);
+    return [(offshore?'Havsmodell':'Havsmodell · referens över land')+' · '+liquid.T.toFixed(1)+' °C · '+liquid.S.toFixed(1)+' g/kg · '+liquid.density.toFixed(1)+' kg/m³',
+        'Luftens temperaturskillnad '+air.deltaT.toFixed(2)+' K · vind längs snittet '+wind.toFixed(2)+' m/s',
+        'Nettoavdunstning '+evaporation.toFixed(4)+' kg/m² på 2 h · lokal molnbas '+(base<0?'saknas under 4,8 km':'≈ '+base*200+' m'),
+        'Ström i tre skikt (0–'+section[0].map((_,i)=>section[0].slice(0,i+1).reduce((s,l)=>s+l.h,0).toFixed(1)).join('–')+' m) '+velocity.map(u=>u.toFixed(3)).join(' / ')+' m/s',
+        'Jämviktstidvatten · månen '+lunar.toFixed(3)+' m · solen '+sunTide.toFixed(3)+' m',
+        'Ytspänning '+(liquid.tension*1000).toFixed(2)+' mN/m · viskositet '+(liquid.viscosity*1000).toFixed(3)+' mPa·s',
+        ...(offshore?[seaSource(site.normal),'@vattentryck 30 · @djupkurva']:[])].join('\n');
+}
+const degC=T=>(T-zeroC).toFixed(2)+' °C';
+export function phaseLabel(st){
+    const d=st.diagram;
+    const transition=d.lowPressure?(d.sublimation===null?'Vakuum · ingen stabil vätskefas':
+        'Sublimation vid '+degC(d.sublimation)):
+        ('Fryspunkt '+degC(d.freeze)+(d.boil!==null?' · kokpunkt '+degC(d.boil):
+            ' · ingen kokgräns över kritiskt tryck'));
+    return [thermalLabel(st.T)+' · '+st.state+' · '+(d.p/100).toFixed(2)+' hPa · '+d.S.toFixed(2)+' g/kg',
+        transition+(d.S>0?' · saltkorrigering uppskattad':''),
+        'Massandelar · is '+(st.ice*100).toFixed(2)+' % · vätska '+(st.liquid*100).toFixed(2)+
+        ' % · ånga '+(st.vapour*100).toFixed(2)+' %'].join('\n');
+}
+export function readTemperature(arg,p,S){
+    const parts=/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(k|°?c)?(?:\s+(\d+\.?\d*))?(?:\s+(\d+\.?\d*))?$/i.exec(
+        arg.trim().replaceAll(',','.'));
+    if(!parts)return null;
+    const T=Number(parts[1])+(parts[2]?.toLowerCase()==='k'?0:zeroC);
+    const pressure=parts[3]===undefined?p:100*Number(parts[3]);
+    const salt=parts[4]===undefined?S:Number(parts[4]);
+    return T>=0&&T<=1000&&pressure>=0&&pressure<=208566000&&salt>=0&&salt<=40?
+        {T,p:pressure,S:salt}:null;
+}
+// A thermometer in space measures a material sample. The microwave sky
+// and direct starlight are boundary conditions, not a local gas temperature.
+export function temperatureAt(space){
+    const epoch=epochOf(space);
+    if(epoch?.edge)return {edge:true};
+    if(epoch)return {sky:epoch.T,cosmic:true,incident:0,equilibrium:epoch.T};
+    const site=earthWater(space);
+    const here=current(space),star=starFor(here),sun=relative(star,space);
+    const range=length(sun),flux=starlight(star,range,space),incident=flux*sunAtOneAU;
+    const equilibrium=radiantEquilibrium(incident*.25);
+    const reading={sky:background,incident,equilibrium};
+    if(site)reading.water=earthSea(space).reach.material;
+    else if(space.skimming&&here===earthBody){
+        const {lon,lat}=groundSite(space);
+        reading.air=earthWeather(space,unit(space.delta),elevation(here.name,lon,lat)).air;
+    }else if(space.skimming){
+        const pole=bodyFrame(here,space)?.[1];
+        if(pole)reading.air=climate(here.name,dot(unit(space.delta),pole),dot(unit(sun),pole),
+            flux,0,dot(unit(sun),unit(space.delta)));
+    }
+    if(here.type===1&&range<1000*here.radius)reading.star=stellarLayer(here).T;
+    const sample=space.physics?.thermometer;
+    const t=Math.round((space.days??0)*86400);
+    if(sample&&t>=sample.start)reading.sample={...sample,elapsed:t-sample.start,
+        temperature:radiantSample(sample.T,t-sample.start,sample.incident,sample.sky)};
+    return reading;
+}
+export function temperatureLabel(space,arg=''){
+    if(!space)return 'Välj en plats med @vatten Vänern, @månen eller @nätet hela.';
+    if(epochOf(space))return epochLabel(space);
+    if(earthWater(space))return waterLabel(space,'temperatur',arg);
+    const reading=temperatureAt(space);
+    if(arg==='auto'){
+        if(space.physics)delete space.physics.thermometer;
+        delete reading.sample;
+    }else if(arg){
+        const value=readTemperature(arg,0,0);
+        if(!value||value.p||value.S)return '@temperatur 0 K · strålningsprov 0–1 000 K · @temperatur auto';
+        const start=Math.round((space.days??0)*86400);
+        const sample={start,T:value.T,incident:reading.incident,sky:reading.sky,name:space.cosmicMap?'nätet':current(space).name};
+        (space.physics??={}).thermometer=sample;
+        reading.sample={...sample,temperature:sample.T,elapsed:0};
+    }
+    const {sky,sample,air,star,incident,equilibrium}=reading;
+    const lines=[];
+    if(sample){
+        const wave=radiation(sample.temperature);
+        lines.push('Prov vid @'+sample.name+' · '+thermalLabel(sample.temperature)+' · '+sample.elapsed+' s',
+            'Egen strålning '+wave.flux.toPrecision(4)+' W/m²'+(wave.peak?' · topp '+wave.peak.toPrecision(4)+' m':''),
+            'Svart kula · 10 kJ/(m² K) · konstant belysning från start · jämvikt '+
+                thermalLabel(radiantEquilibrium(sample.incident*.25,1,1,sample.sky)));
+    }
+    if(star)lines.push('Fotosfär · modell '+thermalLabel(star));
+    if(air)lines.push('Lokal luftmodell '+thermalLabel(air.temperature)+' · '+air.pressure.toPrecision(5)+' Pa');
+    lines.push('Mikrovågsbakgrund '+sky+' K · lokalt stjärnljus '+incident.toPrecision(4)+' W/m²',
+        'Strålningsjämvikt här för en svart kula i vakuum '+thermalLabel(equilibrium),
+        '@temperatur 0 K · @tid +1 h · @temperatur · @temperatur auto');
+    return lines.join('\n');
+}
+export function coastTemperature(view,arg=''){
+    if(!view)return 'Öppna @strand eller @vatten Vänern.';
+    const physics=view.physics??={};
+    if(arg==='auto')delete physics.coast;
+    else if(arg){
+        const value=readTemperature(arg,physics.coast?.p??101325,physics.coast?.S??34);
+        if(!value)return '@temperatur 0 K · @temperatur 100 C 1013,25 0 · tryck i hPa och salt i g/kg';
+        physics.coast=value;
+    }
+    const {T,p,S}=physics.coast??{T:zeroC+18,p:101325,S:34};
+    return 'Strand · lokalt ytprov med fast temperatur\n'+phaseLabel(waterAt(T,p,S))+'\n@temperatur auto';
+}
+import {inlandLabel} from './RelationCloudHydroAtlas.js';
+export function waterLabel(space,action='',arg='',profile){
+    const help='@vatten Vänern · @vatten Göta älv · @å Emån · @bäck · @vatten hav';
+    const site=earthWater(space);
+    if(!site)return 'Välj vatten på jorden. '+help;
+    const now=climateAt(space);
+    if(action==='temperatur'&&arg&&arg!=='auto'){
+        const {material}=earthSea(space).reach;
+        const val=readTemperature(arg,material.diagram.p,material.diagram.S);
+        if(!val)return '@temperatur 0 K · @temperatur 100 C 1013,25 0 · 0–1 000 K, tryck i hPa och salt i g/kg';
+        setWater(space,site,now,val);
+    }else if(arg==='auto')setWater(space,site,now,{auto:true});
+    else if(action==='våg'){
+        const {reach:r,air}=earthSea(space);
+        const amp=arg?Number(arg.replace(',','.')):Math.min(.25,.08*r.depth);
+        return startWave(space,r,profile,amp,air);
+    }else if(action==='vattentryck'){
+        const depth=Number(arg.replace(',','.'));
+        const r=earthSea(space).reach;
+        if(!arg||!(depth>=0&&depth<=r.depth))return 'Djup i meter · 0–'+r.depth.toFixed(2);
+        const st=r.material,d=st.diagram;
+        if(r.ocean&&site.normal){
+            const q=oceanPressure(depthColumn(site.lon,site.lat),depth,{p:d.p,T:st.T-zeroC,S:d.S});
+            const note='Vid '+depth+' m · '+(q.pressure/1000).toFixed(2)+' kPa absolut'+
+                (q.limit?' · extrapolerad densitet':'')+'\n';
+            if(!q.sample)return note+'WOA23 saknar profil här. Trycket uppskattas med sista giltiga skiktet från '+
+                q.covered+' m.';
+            return note+(depth?'WOA23 årsprofil med aktuell yta · modell\n':'')+
+                phaseLabel(waterAt(q.sample.T+zeroC,q.pressure,q.sample.S));
+        }
+        const pressure=d.p+r.liquid.density*9.81*depth;
+        if(pressure>208566000)return 'Trycket ligger utanför ismodellens område.';
+        return 'Vid '+depth+' m med hydrostatiskt tryck och samma temperatur\n'+phaseLabel(waterAt(st.T,pressure,d.S));
+    }else if(arg&&['regn','tillrinning','värme'].includes(action)){
+        const value=Number(arg.replace(',','.'));
+        const [field,min,max,unit]=action==='regn'?['rain',0,150,'mm/h']:
+            action==='värme'?['heat',-10000,10000,'W/m²']:['input',0,500000,'m³/s'];
+        if(!(value>=min&&value<=max))return '@'+action+' · '+min+' till '+max+' '+unit;
+        if(field==='input'&&site.kind==='ocean')return 'Välj en insjö eller ett vattendrag för tillrinning.';
+        setWater(space,site,now,{[field]:value});
+    }else evolveWater(space,site,now);
+    const {reach:r,air}=earthSea(space);
+    const kind=r.ocean?'hav':r.lake?'sjö':site.kind==='canal'?'kanal':site.kind==='seasonal'?
+        'periodiskt vattendrag':site.width<15?'bäck':site.width<50?'å':'flod / älv';
+    const lines=[site.name+' · '+kind+' · '+site.lat.toFixed(4)+'°, '+site.lon.toFixed(4)+'° · modell',
+        phaseLabel(r.material),'Nivå '+(site.level+r.stage).toFixed(3)+' m · djup ≈ '+r.depth.toFixed(2)+
+        ' m · is ≈ '+(r.ice/0.917).toFixed(3)+' m · bottentryck ≈ '+(r.bottomPressure/1000).toFixed(1)+' kPa',
+        'Ytström öst '+r.east.toFixed(3)+' · nord '+r.north.toFixed(3)+' m/s'+
+        (r.ocean?'':' · '+(r.lake?'utlopp':'vattenföring')+' '+r.flow.toFixed(2)+' m³/s'),
+        'Regn/snö '+r.rain.toFixed(2)+' mm/h · extra värme '+r.heat+' W/m² · '+(r.time/3600).toFixed(2)+' h'];
+    if(r.mixed!=null)lines.push('Beräknat omblandat ytskikt '+r.mixed.toFixed(2)+' m');
+    if(r.thermal)lines.push(lakeTemperatureLabel(r.thermal,!!localRun(space,site)?.now));
+    else if(r.lake&&site.hylak)lines.push('Ingen GLAST-serie används · starttemperatur från luftmodell');
+    if(site.countryCode||site.source==='RiverATLAS')lines.push(inlandLabel(site));
+    if(site.snap>0)lines.push('Från namnposition till modellerad mittlinje ≈ '+Math.round(site.snap)+' m');
+    if(r.share)lines.push('Vid förgreningen ≈ '+r.feed.toFixed(2)+' m³/s · antagen andel '+(r.share*100)+' % · lokal lagring och tidvatten kan ändra utflödet');
+    if(r.ocean)lines.push(seaSource(site.normal)+(r.vertical&&r.vertical.covered<r.depth?
+        ' · trycket uppskattat under '+r.vertical.covered+' m':''));
+    if(site.msl)lines.push('EMODnet 2024 · djupmodell mot medelvattenytan · ej för navigation');
+    else if(r.ocean&&site.regional)lines.push('Lokal djupmätning saknas · uppskattad botten från kustlinje och ETOPO · ej för navigation');
+    if(site.levelSource)lines.push(sourceText(site.levelSource)+' · RH 2000 '+site.levelSource.value.toFixed(3)+' m');
+    if(r.plume)lines.push(mouthText(r.plume));
+    if(r.ocean&&site.regional)lines.push('@kurva havsnivå · @kurva salthalt · @kurva havstemperatur');
+    lines.push(historyLabel(air,r.observation));
+    if(localRun(space,site)?.now)lines.push('Försök · mätningarna är jämförelser efter ingreppet');
+    if(r.residual)lines.push('Vattenbalans · mark '+(r.ground+r.soil).toPrecision(4)+' m³ · snö '+
+        r.snow.toPrecision(4)+' m³ · avdunstat '+r.evaporated.toPrecision(4)+' m³ · rest '+
+        r.residual.volume.toExponential(2)+' m³');
+    if(r.eddy.U)lines.push('Lokal cirkulation · '+r.eddy.period.toFixed(2)+' s · upp/ned ±'+
+        r.eddy.flux.toPrecision(3)+' kg/s · tryckminimum '+r.eddy.minimum.toPrecision(3)+' Pa');
+    const config=space.physics?.wave;
+    if(config&&Math.hypot(config.lon-site.lon,config.lat-site.lat)<1e-5){
+        const patch=wavePatch(config,Math.round((space.days??0)*86400));
+        if(patch)lines.push('Långvåg vid mitten · '+(patch.centre.level-patch.depth).toFixed(4)+' m · '+
+            patch.centre.u.toFixed(3)+' m/s');
+    }
+    lines.push('@temperatur 5 C · @regn 2 · @värme 50 · @tid +6 h · @flöde · @våg · @vatten auto');
+    return lines.join('\n');
+}
+export function stellarTemperature(star){
+    return star===solar?5772:star.value||(Number.isFinite(star.bv)?colourTemperature(star.bv):5772);
+}
+export function starProperties(star){
+    const T=stellarTemperature(star);
+    return {...stellarMass(star,T),T,r:star.radius/solar.radius,bolometric:star.bolometric};
+}
+export function stellarLayer(star){
+    const {mass,T}=starProperties(star);
+    return photosphere(T,sunGM*mass/star.radius**2);
 }
 export function physicsLabel(space){
     const {gravity,dominant,distance,star,range,power,hydrogen,modelGravity,flux,clock,lag}=localPhysics(space);
     const out=[timeLabel(space)];
+    const here=current(space);
+    if(here.type===1){
+        const {T,flux,fields,electronDensity,optical}=stellarLayer(here);
+        out.push('Fotosfärmodell '+Math.round(T)+' K · strålningsflöde '+flux.toPrecision(3)+' W/m²',
+            'B '+fields.join(' / ')+' T · Saha, enbart väte vid 0,3 g/m³ gas · elektrontäthet '+electronDensity.toExponential(2)+' m⁻³',
+            'plasmafrekvens '+(optical.fp/1e9).toFixed(1)+' GHz · εᵣ vid 550 nm '+optical.epsilon.toFixed(8));
+    }
+    if(here===solar){
+        const a=solarInterior(0);
+        out.push('B23 '+a.code+' · kärntemperatur '+(a.T/1e6).toFixed(2)+' MK · @solkärna · @neutriner');
+    }
+    if(star===solar&&range<pc)out.push(solarSource(sunlight(space.days??0,space.physics?.projection)));
+    if(here===hh30)out.push('HH 30 · modell · 0,45 solmassor · jet 150 km/s · CO-vind 9,3 km/s');
+    if(here.motion)out.push('HYG · rätlinjig stjärnrörelse och årlig parallax');
+    if(here.elements||here===moon||here.name==='pluto')out.push('JPL DE440 · '+(here===earthBody||here===moon?'kroppscentrum':'systemets masscentrum'));
+    if(here.comet)out.push(here.info);
+    if(solarMember(here))out.push('Vintergatan · solsystemets modellrörelse 250 km/s · '+measure(length(drift(space)))+' från J2000');
+    if(here===earthBody){
+        const stream=earthWater(space)&&earthSea(space).reach;
+        if(stream)out.push(stream.site.name+' · '+thermalLabel(stream.material.T)+' · '+stream.material.state+
+            ' · ytström '+Math.hypot(stream.east,stream.north).toFixed(3)+' m/s · @flöde');
+        const pole=bodyFrame(here,space)[1],sun=unit(add(positionAt(solar,space),positionAt(here,space),-1));
+        const declination=Math.asin(dot(sun,pole))/rad;
+        out.push('Jorden · kväve och syre · solens deklination '+declination.toFixed(2)+'°');
+    }
+    const axis=bodyFrame(here,space)?.[1];
+    if(axis&&here.type>=2&&here.type<=5){
+        const air=climate(here.name,dot(unit(space.delta),axis),dot(unit(relative(star,space)),axis),
+            flux,length(space.delta)-groundRadius(here,space.delta,space),dot(unit(space.delta),unit(relative(star,space))));
+        if(air){
+            out.push('Atmosfärmodell '+air.gas+' · referenstemperatur '+Math.round(air.temperature)+' K',
+                'lokal densitet '+air.density.toPrecision(3)+' kg/m³ · tryck '+air.pressure.toPrecision(3)+' Pa',
+                'vindmodell '+air.wind.toFixed(1)+' m/s · dygnsmedel '+Math.round(air.daily)+' W/m² · direkt vid marken '+Math.round(air.direct)+' W/m²');
+        }
+    }
+    if(space.site==='Meteor'){
+        const initial=meteorTrack().path[0];
+        out.push('Modellmeteor · '+initial.mass+' kg vid '+initial.speed/1000+' km/s · rörelseenergi '+(initial.energy/1e9).toFixed(2)+' GJ');
+    }
+    if(space.whiteHole&&current(space).name==='sgr')out.push('Hypotetisk bild av omvänt flöde · samma massa som Sgr A*');
     if(range<pc)out.push('@'+star.name+' · '+(range/au).toPrecision(5)+' AU',
         'ljusgång ≈ '+(range/lightSpeed).toPrecision(5)+' s',
         'flöde ≈ '+flux.toPrecision(4)+' × sol vid 1 AU');
     if(range<pc)out.push('uppskattad effekt '+power.toPrecision(4)+' W',
         'motsvarar H → He med '+hydrogen.toPrecision(4)+' kg väte/s');
-    if(modelGravity!==null)out.push('g enligt huvudseriemodell ≈ '+modelGravity.toPrecision(4)+' m/s²');
+    if(modelGravity!==null){
+        const {estimate,mass,ambiguous,supported}=starProperties(star);
+        const source=!estimate?'angiven':supported?'skattad via DEBCat':'extrapolerad via ljusstyrka';
+        out.push('g från värdstjärnan ≈ '+modelGravity.toPrecision(4)+' m/s²',
+            'massa '+mass.toPrecision(3)+' M☉ · '+source+(ambiguous?' · osäker klass':'')+' · @stjärnliv');
+    }
     if(distance<pc)out.push('solsystemets g ≈ '+length(gravity).toPrecision(4)+' m/s²');
     if(dominant&&(distance<pc||dominant.index===current(space).index))
         out.push('modell för stillastående klocka vid @'+dominant.name+' · '+(clock===null?'innanför horisonten':
@@ -956,15 +1781,37 @@ export function flightScale(space,lock=space.guide??space.course){
     const floor=o.radius*.085*(1-Math.max(0,Math.min(1,(r-2)/2)));
     return Math.max(cruise,floor);
 }
+export const compactBody=o=>o&&(o.type===8||o.type===9||o.type===24);
+// Segment/sphere entry in units of Schwarzschild radii. Project onto
+// the unit velocity to avoid subtracting two astronomical squared lengths.
+function horizonEntry(space,o,vector){
+    const speed=length(vector);
+    if(!speed)return false;
+    const ray=scale(vector,1/speed),offset=scale(relative(o,space),1/o.radius);
+    const along=dot(ray,offset);
+    if(along<=0||along>speed/o.radius+1.01)return false;
+    const closest=add(offset,ray,-along),b2=dot(closest,closest);
+    const white=space.whiteHole&&o.name==='sgr',radius=white?1.005:1;
+    if(b2>radius*radius)return false;
+    const chord=Math.sqrt(radius*radius-b2);
+    if(along-chord>speed/o.radius)return false;
+    space.delta=scale(unit(add(closest,ray,chord)),-radius*o.radius);
+    space.anchor=o.index;
+    if(o.index<0)space.deep=o;else delete space.deep;
+    for(const key of ['guide','course','remainder','tracking','preview'])delete space[key];
+    // End the external view at the horizon. Reset is a game checkpoint.
+    if(!white)space.captured=true;
+    return true;
+}
 export function fly(space,vector){
+    if(space.captured)return false;
     if(space.field&&length(vector)>0)delete space.field;
     if(length(vector)){
         const target=space.guide??space.course;
         if(target){
             const aim=relative(target,space),r=length(aim);
             if(r&&dot(aim,vector)>(space.guide?holdCosine(space):.99999999)*r*length(vector)){
-                const limit=target.type<6?surfaceRadius(target,aim,space)+1:
-                    space.guide&&[8,9,24].includes(target.type)?6*target.radius:
+                const limit=target.type<6?groundRadius(target,scale(aim,-1),space)+1:
                     space.guide&&[15,16].includes(target.type)?2*target.radius:0;
                 vector=scale(aim,Math.min(length(vector),Math.max(0,r-limit))/r);
             }
@@ -972,10 +1819,13 @@ export function fly(space,vector){
         }
     }
     const anchor=current(space);
+    const destination=space.guide??space.course;
+    if(compactBody(anchor)&&horizonEntry(space,anchor,vector))return false;
+    if(compactBody(destination)&&destination!==anchor&&horizonEntry(space,destination,vector))return false;
     // Use the entry side even for a long step through the centre. All
     // arithmetic stays relative to the body, also in remote galaxies.
     if(anchor.type>=1&&anchor.type<=5){
-        const r=length(space.delta),limit=surfaceRadius(anchor,space.delta,space)+1;
+        const r=length(space.delta),limit=groundRadius(anchor,space.delta,space)+1;
         if(r<limit)space.delta=scale(unit(r?space.delta:length(vector)?vector:[0,0,1]),limit);
         const speed2=dot(vector,vector),inward=-dot(space.delta,vector);
         if(inward>0&&inward<speed2){
@@ -992,29 +1842,41 @@ export function fly(space,vector){
         v-(delta[i]-space.delta[i]):space.delta[i]-(delta[i]-v));
     const initial=positionAt(anchor,space);
     let position=add(initial,delta);
-    const clipped=length(position)>mapRange;
+    const rangeLimit=space.whole?wholeRange:mapRange;
+    const clipped=length(position)>rangeLimit;
     if(clipped){
-        position=scale(unit(position),mapRange);
+        position=scale(unit(position),rangeLimit);
         delta=add(position,initial,-1);
     }
     let next=anchor,best=.8*length(delta);
+    const off=drift(space);
+    const worldEye=solarMember(anchor)?add(position,off):position;
+    const localEye=solarMember(anchor)?position:add(position,off,-1);
+    if(length(localEye)<7*au&&anchor.index>=0){
+        for(const o of asteroids){
+            const d=length(add(localEye,positionAt(o,space),-1));
+            if(d<best){best=d;next=o;}
+        }
+    }
     for(const o of landmarks){
-        const d=length(add(position,positionAt(o,space),-1));
+        const d=length(add(solarMember(o)?localEye:worldEye,positionAt(o,space),-1));
         if(d<best){best=d;next=o;}
     }
     // Search only on movement, never per draw. Use squared metres and
     // flat storage so the catalogue adds no per-star allocations.
     if(length(position)<2000*pc||best>length(position)-2000*pc){
         let best2=best*best;
+        const t=space.days??0;
         for(let i=0;i<starXYZ.length;i+=3){
-            const x=position[0]-starXYZ[i],y=position[1]-starXYZ[i+1],z=position[2]-starXYZ[i+2];
+            const x=localEye[0]-starXYZ[i]-t*starRates[i],y=localEye[1]-starXYZ[i+1]-t*starRates[i+1],
+                z=localEye[2]-starXYZ[i+2]-t*starRates[i+2];
             const d2=x*x+y*y+z*z;
             if(d2<best2){next=sources[i/3];best2=d2;best=Math.sqrt(d2);}
         }
     }
     if(survey){
         const {hit}=survey.query(surveyEye({...space,delta}),best/ly);
-        if(hit>=0&&-hit-1!==anchor.index){next=observed(hit);best=length(add(position,next.p,-1));}
+        if(hit>=0&&-hit-1!==anchor.index){next=observed(hit);best=length(add(worldEye,next.p,-1));}
         for(const planet of satellites(next)){
             const d=length(relative(planet,{...space,delta}));
             if(d<best&&planet.index!==anchor.index){next=planet;best=d;}
@@ -1024,11 +1886,11 @@ export function fly(space,vector){
     if(nearby&&nearby.index!==anchor.index)next=nearby;
     // A small moon may be closer to the eye than its planet's centre
     // while still far above us. Give the closest solid surface priority.
-    if(anchor.index>=0&&length(position)<80*au){
+    if(anchor.index>=0&&length(localEye)<80*au){
         let clearance=Infinity;
         for(const o of landmarks){
             if(o.type>=6)continue;
-            const off=add(position,positionAt(o,space),-1),r=length(off);
+            const off=add(solarMember(o)?localEye:worldEye,positionAt(o,space),-1),r=length(off);
             if(r>4*o.radius)continue;
             const gap=r-surfaceRadius(o,off,space);
             if(gap<clearance){next=o;clearance=gap;}
@@ -1037,8 +1899,8 @@ export function fly(space,vector){
     // Hand the last part of a guided flight to the exact target frame,
     // including unresolved pairs that share an apparent sky position.
     const locked=space.guide??space.course;
-    if(locked&&locked.index!==anchor.index&&length(relative(locked,{...space,delta}))<locked.radius*(locked.type===1?5000:8))
-        next=locked;
+    if(locked&&length(relative(locked,{...space,delta}))<locked.radius*(locked.type===1?5000:8))
+        next=locked.index===anchor.index?anchor:locked;
     if(next!==anchor){
         delta=scale(relative(next,{...space,delta}),-1);
         if(next.index<0)space.deep=next;
@@ -1047,7 +1909,7 @@ export function fly(space,vector){
     }
     if(next.type<6){
         const normal=unit(length(delta)?delta:[0,0,1]);
-        const floor=surfaceRadius(next,normal,space)+1;
+        const floor=groundRadius(next,normal,space)+1;
         if(length(delta)<floor)delta=scale(normal,floor);
     }
     if(next===anchor&&!clipped&&remainder.some(x=>x))space.remainder=remainder;

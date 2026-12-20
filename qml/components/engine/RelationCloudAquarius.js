@@ -1,4 +1,4 @@
-// Optional local release, built by packaging/build_aquarius.mjs from aquariuslab/computer.
+// Optional local release, built by packaging/build_aquarius.mjs from aquariuslab/plato.
 // Only the context worker loads these modules. No network, generated-code execution,
 // mutable upstream files or external inference. Terminating it releases the WASM heaps.
 import {unpackIdentityCrystal,auditIdentitySeals,resealMonadPathway,queryMonadPathways} from '../../../.runtime/aquarius-v5/monadPathways.js';
@@ -15,18 +15,8 @@ const encode=s=>new TextEncoder().encode(s);
 const check=ok=>{if(!ok)throw Error('AQUARIUS_INVALID');};
 const width=320,height=180,frameBytes=width*height*4;
 const fireStepMs=44; // Two original 22 ms intervals, within World’s 45 ms limit.
-async function unpack(name){
-    const {default:base64}=await import('../../../.runtime/aquarius-v5/'+name+'.js');
-    const bytes=typeof Uint8Array.fromBase64==='function'?Uint8Array.fromBase64(base64):
-        Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
-    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-async function wasm(name){
-    const mod=await WebAssembly.compile(await unpack(name));
-    check(!WebAssembly.Module.imports(mod).length);
-    return (await WebAssembly.instantiate(mod)).exports;
-}
+import {unpack,wasm} from './RelationCloudKernels.js';
+export {unpack,wasm};
 const sizes=[320,256,192,160,128];
 function render(ex,program,{width:w=320,view,seconds=0,light,cameraOnly=false}={}){
     check(program.length===96&&program.every(Number.isFinite)&&sizes.includes(w)&&Number.isFinite(seconds));
@@ -167,6 +157,26 @@ function programMatch(program,index,query){
     }
     return false;
 }
+// The conservative wave experiment starts with twelve equal-area strips.
+// Their relative heights come from the upstream lattice, with the common
+// displacement subtracted. Only dimensionless numbers leave this worker.
+export async function waveProfile(){
+    const w=await wasm('vessel12');
+    w.ss_v12_init();
+    const sample=t=>{
+        w.ss_v12_set_sim_units(t,t/412.5);
+        const q=Array.from(new Float64Array(w.memory.buffer,w.ss_v12_q_ptr(),12));
+        const f=new Float64Array(w.memory.buffer,w.ss_v12_flux_ptr(),12);
+        check(Math.abs(f.reduce((a,b)=>a+b,0))<1e-8);
+        return q;
+    };
+    const q=sample(937),mean=q.reduce((a,b)=>a+b)/12;
+    const amplitude=Math.max(...q.map(x=>Math.abs(x-mean)));
+    check(amplitude>0);
+    const round=sample(937+22500);
+    check(q.every((x,i)=>x===round[i]));
+    return q.map(x=>(x-mean)/amplitude);
+}
 export async function openAquarius(){
     const core=loadSoftspaceCoreWasmSync({wasmBytes:await unpack('core')});
     check(core?.backend==='wasm'&&core.importCount===0);
@@ -180,7 +190,7 @@ export async function openAquarius(){
     // Keep the authenticated identity intact. Only individually validated
     // pathway descriptors enter GG. The operator graph reads the crystal.
     const identity=ensurePersonalCrystalState(raw),index=buildCrystalGraphIndex(identity);
-    check(release===5&&index.nodes.length===operators&&operators===419&&files.length===1298);
+    check(release===5&&index.nodes.length===operators&&operators===419&&files.length===1304);
     const rows=index.nodes.map(({op})=>op.name+' ['+op.domain+'] '+op.lawSummary);
     for(const p of valid)rows.push(p.name+' · '+p.dynamicsLaw+' · '+p.concepts.join(', '));
     rows.push(...components);
@@ -188,7 +198,7 @@ export async function openAquarius(){
     let optics,world,layout,history=0,fieldProgram;
     const memory=()=>core.memory.buffer.byteLength+lawHeapBytes()+
         (optics?.memory.buffer.byteLength??0)+(world?.memory.buffer.byteLength??0);
-    const info={operators,release,fireStepMs,files:files.length,verified:index.execVerifiedCount,rows:[...new Set(rows)],
+    const info={operators,release,fireStepMs,wave:await waveProfile(),files:files.length,verified:index.execVerifiedCount,rows:[...new Set(rows)],
         valid:valid.length,paths:audit.pathways,wasmBytes:memory()};
     function fireTick(tick){
         check(world&&tick);

@@ -663,7 +663,7 @@ for(const loseStart of [true,false]){
             capture_output=True,text=True,encoding='utf-8',timeout=15)
         self.assertEqual(result.returncode,0,result.stderr[-7000:])
 
-    def run_qt_check(self, scenario, *, hd=False):
+    def run_qt_check(self, scenario, *, hd=False, pilot=False):
         summary = None
         def diagnostics(value):
             value=value.decode('utf-8','replace') if isinstance(value,bytes) else value
@@ -710,6 +710,7 @@ for(const loseStart of [true,false]){
             if hd:
                 # Use the same WebEngine flags as the desktop default.
                 env.update(GG_TEST_AQUARIUS_HD='1',GG_TEST_AQUARIUS='1',
+                           GG_TEST_PILOT_SCALE='1' if pilot else '0',
                            QTWEBENGINE_CHROMIUM_FLAGS='--disable-extensions --disable-background-networking --disable-sync '
                            '--ignore-gpu-blocklist --enable-webgl --enable-webgl2 --enable-unsafe-swiftshader --renderer-process-limit=4')
             command = [sys.executable, '-B', '-m', 'tests.test_game_engine_cloud_ui', '--qt-check', scenario]
@@ -998,6 +999,13 @@ for(const loseStart of [true,false]){
         self.assertEqual(summary['status'],'PASS')
         self.assertTrue(summary['outerScratchCleaned'])
         print('Live HD',summary)
+
+    @unittest.skipUnless(os.environ.get('GG_TEST_AQUARIUS_HD')=='1','Optional Windows GPU and Aquarius')
+    def test_pilot_projection_and_world_scale(self):
+        summary=self.run_qt_check('geometric-context',hd=True,pilot=True)
+        self.assertEqual(summary['status'],'PASS')
+        self.assertTrue(summary['outerScratchCleaned'])
+        print('Pilot HD',summary)
 
     def test_geometric_inspector_keeps_fixed_rows_and_scroll_during_real_causal_work(self):
         summary=self.run_qt_check('geometric-facts')
@@ -2912,9 +2920,14 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 # normal training continues. Never enable readbacks in production.
                 assert browser_json('''(()=>{
                     window.hd=[];window.errors=[];
+                    window.displayStarts=0;
+                    window.popupBoot={};
                     const monitor=new BroadcastChannel('gg-aquarius-display-v1');
                     monitor.onmessage=({data})=>{
                         if(data.stats?.visitId!=null)window.__shown=data.stats.visitId;
+                        if(data.stats?.modulesReady)popupBoot.modules=true;
+                        if(data.stats?.coastReady)popupBoot.coast=true;
+                        if(data.instrument?.world)window.pilotFrame=data.instrument.world;
                     };
                     const send=BroadcastChannel.prototype.postMessage;
                     BroadcastChannel.prototype.postMessage=function(msg){
@@ -2934,7 +2947,8 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                     window.Worker=class extends Original{
                         constructor(url,...args){
                             super(url,...args);
-                            if(!String(url).endsWith('RelationCloudDisplayWorker.js'))return;
+                            if(!String(url).split(/[?#]/)[0].endsWith('RelationCloudDisplayWorker.js'))return;
+                            window.displayStarts++;
                             const post=this.postMessage.bind(this);
                             this.postMessage=(msg,...args)=>{
                                 if(msg.state?.island||msg.view)window.__view=structuredClone(msg.view??msg.state.view);
@@ -2942,8 +2956,10 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                             };
                             const opened=performance.now();
                             this.addEventListener('message',({data})=>{
+                                if(data.coastReady)window.coastMs=Math.round(performance.now()-opened);
+                                if(data.modulesReady)window.moduleMs=Math.round(performance.now()-opened);
                                 if(data.ready)data.firstFrameMs=performance.now()-opened;
-                                if(!data.accepted&&!data.still)hd.push(data);
+                                if(!data.accepted&&!data.still&&!data.world&&!data.modulesReady)hd.push(data);
                             });
                             this.addEventListener('error',e=>errors.push([e.message,e.lineno]));
                         }
@@ -2994,22 +3010,34 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                             errors.extend(abs(c-d) for c,d in zip(a.getRgb()[:3],b.getRgb()[:3]))
                     assert sum(errors)/len(errors)<20,('Wrong inline scene',sum(errors)/len(errors),top,w,h)
                 result={}
-                for query in ('@landskap','@strand','@eld'):
+                pilot=os.environ.get('GG_TEST_PILOT_SCALE')=='1'
+                for query in (('@strand',) if pilot else ('@landskap','@strand','@eld')):
                     before=status()['geometric']['service']['languageTrials']
                     assert browser_json('''(()=>{
-                        hd.length=0;__composer.value='''+json.dumps(query)+''';
+                        hd.length=0;displayStarts=0;window.moduleMs=null;__composer.value='''+json.dumps(query)+''';
                         __composer.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
                         return true;
                     })()''')
+                    if pilot:
+                        # Follow the production deadlines for module import,
+                        # coast solution and the first completed GPU fence.
+                        wait_for(lambda:browser_json('displayStarts>0'),'Missing display worker',20)
+                        wait_for(lambda:browser_json('moduleMs!=null'),'Missing module load',22)
+                        wait_for(lambda:browser_json('!!window.coastMs'),'Missing coast solution',22)
                     if query=='@strand':
                         # Measure cold shader startup independently, then
                         # observe a full seven seconds at display cadence.
                         # Use the renderer's 22-second cold watchdog here.
                         # firstFrameMs reports the cold cost separately.
-                        wait_for(lambda:browser_json('hd.length>0'),'Missing island GPU frame',22)
+                        try:
+                            wait_for(lambda:browser_json('hd.length>0'),'Missing island GPU frame',22)
+                        except AssertionError as error:
+                            raise AssertionError((field('time'),field('status'),
+                                browser_json('[displayStarts,errors,!!window.__view,document.hidden]'))) from error
                     observe(7000 if query=='@strand' else 17000)
                     rows=browser_json('hd')
-                    assert rows and rows[0].get('size')==[1280,720],(query,field('time'),field('status'),browser_json('errors'),rows)
+                    assert rows and rows[0].get('size')==[1280,720],(query,field('time'),field('status'),
+                        browser_json('[displayStarts,moduleMs,errors,!!window.OffscreenCanvas,!!window.BroadcastChannel]'),rows)
                     assert len(rows)>=3 and rows[-1]['frames']>rows[1]['frames'],rows
                     assert '1280 × 720' in field('time'),(query,field('time'),field('status'),field('live'),
                         status()['computer']['error'],browser_json('[errors,document.hidden]'),len(rows),rows[-1])
@@ -3020,6 +3048,9 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                         # cold shader watchdog as the inline owner above.
                         # Use one deadline for page creation and its first frame.
                         # A navigation can drop callbacks issued before load.
+                        if pilot:
+                            wait_for(lambda:browser_json('!!popupBoot.modules'),'Popup modules',22)
+                            wait_for(lambda:browser_json('!!popupBoot.coast'),'Popup coast',22)
                         deadline=time.monotonic()+22
                         def first_popup_frame():
                             projection=item('cloudImageProjection')
@@ -3034,6 +3065,59 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                     assert 'Fönster' in field('time'),field('time')
                     assert not browser_json('document.querySelector("#geom-context-image canvas[data-display]")!==null')
                     inset_count=browser_json('hd.length')
+                    if pilot:
+                        tools=item('adventureTools')
+                        def pose():
+                            return browser_json('[__view.x,__view.y,__view.z,__view.yaw,__view.pitch]')
+                        home=pose()
+                        # Exercise the pilot bridge and the normal display
+                        # worker together. The atlas has its own zoom goal.
+                        pilot_rail=item('pilotScale')
+                        ordinary=projection_pixels()
+                        tools.pilot.emit('chart',.19,0,'world:scale')
+                        wait_for(lambda:item('worldReturn').isVisible() and
+                                 abs(pilot_rail.property('value')-.19)<.0001,'No primary scale',12)
+                        observe(250)
+                        assert projection_pixels()!=ordinary,'Unchanged primary frame'
+                        tools.pilot.emit('chart',2,0,'zoom')
+                        observe(480)
+                        assert abs(pilot_rail.property('value')-.19)<.0001,'Map moved the primary scale'
+                        def ask_scale(command):
+                            assert browser_json('''(()=>{
+                                __composer.value='''+json.dumps(command)+''';
+                                __composer.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+                                return true;
+                            })()''')
+                        ask_scale('@zoom universum')
+                        try:
+                            wait_for(lambda:browser_json("window.pilotFrame?.note?.includes('4096')===true"),
+                                     'Missing stars in pilot',15)
+                        except AssertionError as error:
+                            raise AssertionError((field('status'),field('time'),browser_json(
+                                '[window.pilotFrame?.range,window.pilotFrame?.note,window.pilotFrame?.error]'))) from error
+                        assert projection_pixels()!=ordinary
+                        for mode in ('curve','universe','both'):
+                            key=item('skyMode_'+mode)
+                            assert key.isVisible()
+                            pos=key.mapToScene(QPointF(key.width()/2,key.height()/2))
+                            QTest.mouseClick(view,Qt.LeftButton,Qt.NoModifier,pos.toPoint())
+                            wait_for(lambda:browser_json("window.pilotFrame?.skyMode")==mode,
+                                     'Missing sky layer '+mode,5)
+                            assert key.property('picked')
+                        assert browser_json("window.pilotFrame?.field==='0'")
+                        ask_scale('@stjärnfält 37')
+                        wait_for(lambda:browser_json("window.pilotFrame?.field==='37'"),'Field change',5)
+                        QTest.keyClick(view,Qt.Key_B)
+                        wait_for(lambda:browser_json("window.pilotFrame?.field==='0'"),'Field undo',5)
+                        QTest.keyClick(view,Qt.Key_N)
+                        wait_for(lambda:browser_json("window.pilotFrame?.field==='37'"),'Field redo',5)
+                        tools.pilot.emit('chart',0,0,'world:reset')
+                        wait_for(lambda:not item('worldReturn').isVisible(),'No return from scale',3)
+                        assert pose()==home,'Scale moved the traveller'
+                        assert not warnings,warnings
+                        print('GG_CLOUD_GEOMETRIC:'+json.dumps(dict(status='PASS',firstFrameMs=round(rows[0]['firstFrameMs']))),flush=True)
+                        print('PASS geometric-context',flush=True)
+                        return
                     if query=='@strand':
                         # Opening the panel must work without a manual scroll.
                         check_composited_inset()
@@ -3485,7 +3569,8 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                     const counter=document.getElementById('geom-context-rounds').getBoundingClientRect();
                     const box=boxes[2].getBoundingClientRect();
                     return !document.getElementById('geom-context-options').open &&
-                        boxes.map(x=>x.id).join(',')==='geom-qwen4,geom-chatgpt,geom-context-coach' &&
+                        boxes.map(x=>x.id).join(',')==='geom-qwen4,geom-chatgpt,geom-context-coach,geom-lab-mix' &&
+                        boxes[3].checked && boxes[3].getBoundingClientRect().top>box.bottom &&
                         document.querySelectorAll('#geom-context-coach').length===1 &&
                         !boxes[2].disabled && !boxes[2].checked && box.width>0 &&
                         box.top>boxes[1].getBoundingClientRect().bottom && counter.left>box.right &&

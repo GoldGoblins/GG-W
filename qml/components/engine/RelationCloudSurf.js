@@ -1,3 +1,4 @@
+import {phaseSeed,swellHeight,spectrumShader} from './RelationCloudSeaSpectrum.js';
 // GG island wave response. Linear shallow water over a fixed bed. Heights
 // live at cell centres, transports at faces. The coastal outline is fixed
 // during the solve. The optical pass resolves the moving edge on the sand.
@@ -10,13 +11,19 @@ export function shallowBasin(n,depth,drag=1){
     if(n<3||!Number.isInteger(n)||depth.length!==n*n)throw RangeError('SURF_GRID');
     const array=()=>new Float32Array(depth.length);
     const level=array(),east=array(),south=array(),gx=array(),gz=array(),friction=array();
-    for(let i=0;i<depth.length;i++){
-        const h=depth[i];
-        if(!(h>=0&&h<=3))throw RangeError('SURF_DEPTH');
-        if(i%n!==n-1)gx[i]=gravity*dtDx*Math.min(h,depth[i+1]);
-        if(i<depth.length-n)gz[i]=gravity*dtDx*Math.min(h,depth[i+n]);
-        friction[i]=drag*(.995-.0025/(.07+h));
+    function rebed(){
+        for(let i=0;i<depth.length;i++){
+            const h=depth[i];
+            if(!(h>=0&&h<=3))throw RangeError('SURF_DEPTH');
+            if(i%n!==n-1)gx[i]=gravity*dtDx*Math.min(h,depth[i+1]);
+            if(i<depth.length-n)gz[i]=gravity*dtDx*Math.min(h,depth[i+n]);
+            if(!gx[i])east[i]=0;
+            if(!gz[i])south[i]=0;
+            if(!h)level[i]=0;
+            friction[i]=drag*(.995-.0025/(.07+h));
+        }
     }
+    rebed();
     function advance(){
         // Impermeable dry faces carry zero flux. Each interior exchange
         // enters one cell and leaves its neighbour in the same time step.
@@ -37,7 +44,7 @@ export function shallowBasin(n,depth,drag=1){
         if(gz[i]){level[i]-=z+dz;level[i+n]+=z+dz;}
         if(gz[i-n]){level[i]-=z-dz;level[i-n]+=z-dz;}
     }
-    return {level,east,south,advance,push,reset(){level.fill(0);east.fill(0);south.fill(0);}};
+    return {level,east,south,advance,push,rebed,reset(){level.fill(0);east.fill(0);south.fill(0);}};
 }
 
 // Local perturbations ride on the two incoming swells. Scaling both cell
@@ -60,7 +67,7 @@ export function wakeField(depth,modes,amplitude,bed=null){
         return outerWave(x,z,t,h)+runup(x,z,t,h)+
             amplitude*(tap(0)*Math.cos(2*angle)+tap(1)*Math.sin(2*angle)+
             tap(2)*Math.cos(3*angle)+tap(3)*Math.sin(3*angle)+
-            .23*Math.sin(1.5*x+.87*z-3.86*t)+.15*Math.sin(-.76*x+2.4*z-4.82*t));
+            windHeight(x,z,t));
     }
     // Every moving shape contributes one or more sample volumes. y is
     // relative to mean water. Velocity is relative to the moving interface.
@@ -149,7 +156,7 @@ export function wakeField(depth,modes,amplitude,bed=null){
         while(tick<end)step(++tick/rate,emit,end-tick<2);
         return true;
     }
-    return {update,level,packed,hits,jets,foam,column};
+    return {update,level,packed,hits,jets,foam,column,rebed(){basin.rebed();column?.prepare();}};
 }
 
 // The central 32 m share the 1/3 m faces of the wake solver. Resolve
@@ -199,7 +206,7 @@ export function waterColumn(basin,depth,modes,amplitude,foam,bed){
             if(Math.abs(shelf[i])<.25){
                 const x=(i%n+.5-n/2)*dx,z=(Math.floor(i/n)+.5-n/2)*dx;
                 const wave=high+runup(x,z,t,shelf[i])+outerWave(x,z,t,shelf[i])
-                    +amplitude*(.23*Math.sin(1.5*x+.87*z-3.86*t)+.15*Math.sin(-.76*x+2.4*z-4.82*t));
+                    +amplitude*windHeight(x,z,t);
                 wet[i]=shelf[i]+wave>0?1:wet[i]*.976;
             }else wet[i]=shelf[i]>0?1:0;
         }
@@ -243,7 +250,7 @@ export function waterColumn(basin,depth,modes,amplitude,foam,bed){
         }
         [air,nextAir]=[nextAir,air];[silt,nextSilt]=[nextSilt,silt];
     }
-    return {packed,advance,get revision(){return revision;},reset(){air.fill(0);silt.fill(0);wet.fill(0);packed.fill(0);}};
+    return {packed,advance,prepare,get revision(){return revision;},reset(){air.fill(0);silt.fill(0);wet.fill(0);packed.fill(0);}};
 }
 
 // Packed amplitudes are centred on texels, not grid intersections.
@@ -321,7 +328,19 @@ export function coastalModes(depth){
 // Directional, dispersive waves over the existing basin and wake field.
 // Derive GPU coefficients from the CPU probes. The zero-mean second
 // harmonic sharpens crests without raising the still water level.
-const bands=[[.58,-.26,.196],[-.44,-.91,.094],[1.36,.71,.048]];
+const bands=[[.58,-.26,.151],[.61,-.81,.095],[1.36,.17,.047]];
+const offsets=bands.map((_,i)=>phaseSeed(332+i)*2*Math.PI);
+export const chop=Array.from({length:6},(_,i)=>{
+    const angle=-.44+1.23*(phaseSeed(17+i)-.5);
+    const k=1.36+.33*i+.21*phaseSeed(23+i);
+    return {kx:k*Math.cos(angle),kz:k*Math.sin(angle),rate:Math.sqrt(9.81*k),
+        phase:2*Math.PI*phaseSeed(180+i),strength:.14-.012*i};
+});
+export function windHeight(x,z,t){
+    let value=0;
+    for(const m of chop)value+=m.strength*Math.sin(x*m.kx+z*m.kz-t*m.rate+m.phase);
+    return value;
+}
 const omega=bands.map(([x,z])=>Math.sqrt(9.81*Math.hypot(x,z)));
 const vector=k=>'vec3('+bands.map(b=>b[k]).join(',')+')';
 function ramp(a,b,x){
@@ -339,10 +358,10 @@ export function outerWave(x,z,t,depth){
     const gain=ramp(9,24,Math.hypot(x,z))*ramp(.035,1.28,depth);
     let wave=0;
     for(let i=0;i<bands.length;i++){
-        const [u,v,a]=bands[i],s=Math.sin(u*x+v*z-omega[i]*t);
+        const [u,v,a]=bands[i],s=Math.sin(u*x+v*z-omega[i]*t+offsets[i]);
         wave+=a*(s+.39*(s*s-.5));
     }
-    return gain*wave;
+    return gain*(wave+.49*swellHeight(x,z,t));
 }
 
 // A moored hull always probes the same five positions. Interpolate the
@@ -366,7 +385,7 @@ export function mooredHull(modes,amplitude,x,z,heading,length=1,bottom=null){
         function at(t){
             const angle=Math.PI*.25*(t%8);
             return outerWave(px,pz,t,depth)+(bottom?runup(px,pz,t,depth):0)+p*Math.cos(angle*2)+q*Math.sin(angle*2)+r*Math.cos(angle*3)+w*Math.sin(angle*3)
-                +amplitude*(.23*Math.sin(1.5*px+.87*pz-3.86*t)+.15*Math.sin(-.76*px+2.4*pz-4.82*t));
+                +amplitude*windHeight(px,pz,t);
         }
         return t=>.56*at(t-.06)+.31*at(t-.19)+.13*at(t-.38);
     }
@@ -407,18 +426,20 @@ export const waterField=`
         return amplitude*mix(response,offshore,rim);
     }
     float windWave(vec2 x,float t){
-        return amplitude*(.23*sin(dot(x,vec2(1.5,.87))-t*3.86)+
-            .15*sin(dot(x,vec2(-.76,2.4))-t*4.82));
+        return amplitude*(${chop.map(m=>'('+m.strength+'*sin(dot(x,vec2('+m.kx+','+m.kz+'))-t*'+m.rate+'+'+m.phase+'))').join('+')});
     }
     uniform sampler2D heights;
+    ${spectrumShader(false)}
     vec4 oceanBands(vec2 x,float t,float depth){
         if(depth<.035||dot(x,x)<81.)return vec4(0.);
         const vec3 kx=${vector(0)},kz=${vector(1)},a=${vector(2)};
-        vec3 phase3=kx*x.x+kz*x.y-vec3(${omega.join(',')})*t;
+        vec3 phase3=kx*x.x+kz*x.y-vec3(${omega.join(',')})*t+vec3(${offsets.join(',')});
         float gain=smoothstep(9.,24.,length(x))*smoothstep(.035,1.28,depth);
         vec3 s=sin(phase3),slope=a*cos(phase3)*(1.+.78*s);
         float crest=smoothstep(.72,1.16,dot(s,vec3(.76,.38,.19)));
-        return gain*vec4(dot(a,s+.39*(s*s-.5)),dot(kx,slope),dot(kz,slope),crest);
+        vec4 sea=swellSpectrum(x,t,.19);
+        vec3 base=vec3(dot(a,s+.39*(s*s-.5)),dot(kx,slope),dot(kz,slope));
+        return gain*vec4(base+.49*sea.xyz,clamp(crest+sea.w,0.,1.));
     }
     float swash(vec2 x,float t,float h){
         float edge=smoothstep(-.2,0.,h)*(1.-smoothstep(.1,.45,h));

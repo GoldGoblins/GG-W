@@ -3,7 +3,10 @@
 // (aquariuslab/computer, softspace_optics_wasm.c, CC BY 4.0, adapted to JS).
 import {localSite,localXZ,nearLagoon,planetFrame,travel,remoteGround,pace,radius,seaFloor,visit as destination} from './RelationCloudPlanet.js';
 
-import {current,transfer,flightScale,fly,faceSun,aim,guide,distantFlight,onBearing,resolveApproach,pickLight,relative,surfaceRadius,lightSpeed} from './RelationCloudCosmos.js';
+import {sand} from './RelationCloudGeology.js';
+import {beachStep,makeBed,scoop,distribute,advanceBed,addStone,sampleBed,impactDiameter,crater} from './RelationCloudSediment.js';
+import {scaleMode,zoomScale} from './RelationCloudScale.js';
+import {bodyFrame,groundSite,current,transfer,flightScale,fly,faceSun,aim,guide,distantFlight,onBearing,resolveApproach,pickLight,relative,surfaceRadius,groundRadius,ridingRadius,setTimeSeconds,lightSpeed} from './RelationCloudCosmos.js';
 const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
 const radians=Math.PI/180;
 function noise(x,z){
@@ -172,13 +175,14 @@ export function walkHeight(scene,x,z){
     const dx=Math.max(0,pier.start-x,x-pier.end);
     const dz=Math.max(0,Math.abs(z-pier.z)-pier.half);
     const deck=clamp(1-Math.hypot(dx,dz)*2.5,0,1);
-    let surface=islandHeight(g,x,z);
+    let surface=islandHeight(g,x,z)+(scene.soil?sampleBed(scene.soil,x,z):0);
     for(const [cx,cz,r] of cottages){
         if(Math.abs(x-cx)>1.5*r||Math.abs(z-cz)>1.5*r)continue;
         const ramp=clamp((1.45-Math.hypot(x-cx,z-cz)/r)*5,0,1);
         surface+=.16*ramp*ramp*(3-2*ramp);
     }
-    return Math.max(surface,g[17]+pier.height*deck);
+    const disturbed=scene.soil&&sampleBed(scene.soil,x,z);
+    return disturbed&&deck===0?surface:Math.max(surface,g[17]+pier.height*deck);
 }
 
 // Project out only the component through a wall, preserving the tangent.
@@ -265,24 +269,46 @@ function support(scene,frame){
 export function chase(a){
     return a.distance*(a.ride==='boat'?2.36:a.ride?1.34+.16*Math.min(1,Math.abs(a.velocity)/100):a.lens?.54:.86);
 }
-export function followView(view,ground){
+export function followView(view,ground,blocked){
     const a=view.actor;
     if(!a||view.space||view.diving)return view;
     const ride=a.ride,boat=ride==='boat';
-    const pitch=clamp(view.pitch-(boat?.33:ride?.215:.16)+(a.trim||0)*.62,-1.47,1.19),back=Math.cos(pitch);
+    const pitch=clamp(view.pitch-(boat?.33:ride?.215:.16)+(a.trim||0)*.62,-1.47,1.19);
     const distance=chase(a);
     const shoulder=ride||a.flight?0:Math.min(.62,distance*.25);
-    const dx=-Math.sin(view.yaw)*back,dz=Math.cos(view.yaw)*back;
     const altitude=view.y-ground[17],scene={island:true,ground};
-    let frame=view.frame,y=view.y-.48;
-    for(let i=1;i<=10;i++){
-        const d=distance*i/10,offset=shoulder*i/10;
-        const next=travel(view.frame,d*dx+offset*Math.cos(view.yaw),d*dz+offset*Math.sin(view.yaw),altitude);
-        const h=view.y-.48-d*Math.sin(pitch),floor=support(scene,next)+.21;
-        if(h<floor&&i>1)break;
-        frame=next;y=Math.max(h,floor);
+    const lagoon=blocked&&view.frame[1][1]>0&&Math.hypot(view.frame[1][0],view.frame[1][2])*radius<79;
+    const steps=lagoon?Math.max(10,Math.ceil(distance/.15)):10;
+    const sx=Math.sin(view.yaw),cx=Math.cos(view.yaw);
+    function boom(angle,side){
+        const back=Math.cos(angle),s=Math.sin(angle);
+        let frame=view.frame,y=view.y-.48,limit=0;
+        for(let i=1;i<=steps;i++){
+            const d=distance*i/steps,offset=side*i/steps;
+            const next=travel(view.frame,-d*sx*back+offset*cx,d*cx*back+offset*sx,altitude);
+            // Maintain headroom when a wall stops the rear arm short.
+            const h=view.y-.48-d*s+.32*clamp((2.3-d)/1.2,0,1);
+            const floor=support(scene,next)+.21;
+            if(h<floor&&i>1)break;
+            if(lagoon&&d>.84&&blocked(next[1][0]*radius,h,next[1][2]*radius))break;
+            frame=next;y=Math.max(h,floor);limit=d;
+        }
+        return {frame,y,pitch:angle,limit};
     }
-    return {...view,frame,x:frame[1][0]*radius,z:frame[1][2]*radius,y,pitch,roll:-(a.bank||0)*.13};
+    let best=boom(pitch,shoulder);
+    if(lagoon&&!ride&&!a.flight&&best.limit<Math.min(2.45,.82*distance)){
+        // Prefer a small change of shoulder to putting the eye inside a
+        // tree. No geometry is removed and the actor's pose is unchanged.
+        let score=best.limit;
+        for(const [rise,shift] of [[0,0],[0,-1],[.21,1],[.21,0],[.4,0],[.52,-1]]){
+            const candidate=boom(Math.max(-1.47,pitch-rise),shoulder*shift);
+            const quality=candidate.limit-.21*(1-shift)-.72*rise;
+            if(quality>score){best=candidate;score=quality;}
+            if(score>Math.min(2.8,.93*distance))break;
+        }
+    }
+    const {frame,y}=best;
+    return {...view,frame,x:frame[1][0]*radius,z:frame[1][2]*radius,y,pitch:best.pitch,roll:-(a.bank||0)*.13};
 }
 
 // Limit the distance-based drive in metres per second. A linear blend with
@@ -323,6 +349,42 @@ function accelerateRacer(a,dt){
     return path;
 }
 
+// Camera controls belong to the view, including paused and detached views.
+// Distances use axial metres in the middle of the frame. Positive shift
+// looks up without pitching the camera. Positive tilt tips the lens down.
+const photoSettings={
+    zoom:['zoom',1,6,'×'],tilt:['tilt',-8,8,'°'],shift:['shift',-35,35,'%'],
+    bländare:['stop',1.4,22,''],fokus:['focus',.06,10000,'m']
+};
+export function photoControl(name,view){
+    const match=/^(objektiv|zoom|bländare|fokus|tilt|shift)(?:\s+(.*))?$/.exec(name.trim());
+    if(!match)return null;
+    const [,kind,input='']=match;
+    if(!view||view.space&&kind!=='zoom')return 'Öppna @strand eller en annan vy på marken för att använda objektivet.';
+    if(view.space?.span)return 'Avsluta längdskalan med @skala av före optisk zoom.';
+    if(kind==='objektiv'){
+        if(/^(auto|återställ|normal)$/.test(input))delete view.photo;
+        else if(input)return 'Använd @objektiv eller @objektiv återställ.';
+    }else if(input){
+        const [key,min,max,unit]=photoSettings[kind],next={...view.photo};
+        if(input==='auto')delete next[key];
+        else{
+            const value=kind==='bländare'?input.replace(/^f\/?/,''):input.replace(
+                kind==='zoom'?/[×x]$/:new RegExp(unit+'$'),'').trim();
+            const n=Number(value.replace(',','.'));
+            if(!/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(value)||!(min<=n&&n<=max))
+                return 'Välj @'+kind+' '+min+' till '+max+' '+unit+' eller @'+kind+' auto.';
+            next[key]=n;
+        }
+        view.photo=next;
+    }
+    const p=view.photo??{};
+    if(view.space)return 'Rymdvy · '+(p.zoom??1)+'× · @zoom 1–6 · @zoom nätet för 3D-kartan';
+    return 'Objektiv · '+(p.zoom??1)+'× · f/'+(p.stop??2.4)+' · fokus '+(p.focus?p.focus+' m':'auto')+
+        ' · tilt '+(p.tilt==null?'auto':p.tilt+'°')+' · shift '+(p.shift??0)+' %\n'+
+        '@zoom 2 · @bländare 4 · @fokus 0,6 m · @tilt -2° · @shift 10 % · @objektiv återställ';
+}
+
 export function sceneNavigation(button,environment,changed,action){
     let scene=null,view=null,drag=null,suppressClick=false,raf=0,last=0,eye=0;
     let visitId=0,acquireAfter=0,thrustTime=0,lastLook=0;
@@ -339,7 +401,122 @@ export function sceneNavigation(button,environment,changed,action){
             trim:view.space?view.actor.trim||0:0,climb:0,boost:false});}
         keys.clear();cancelAnimationFrame(raf);raf=0;drag=null;steering=false;freeLook=null;
     }
+    let sedimentFrame=0,sedimentTime=0;
+    function animateSediment(){
+        if(sedimentFrame)return;
+        sedimentTime=performance.now();
+        function stepBed(now){
+            sedimentFrame=0;
+            const b=(view?.space??view)?.soil;
+            if(!b)return;
+            const dt=clamp((now-sedimentTime)/1000,0,.1);
+            sedimentTime=now;
+            if(advanceBed(b,dt)){
+                changed();
+                if(b.remaining)sedimentFrame=requestAnimationFrame(stepBed);
+            }
+        }
+        sedimentFrame=requestAnimationFrame(stepBed);
+    }
+    function earthwork(tool,arg,mouse){
+        if(!scene?.island||!view)return 'Öppna @strand eller @yta månen först.';
+        const s=view.space,owner=s??view;
+        if(tool==='återställ mark'){
+            delete owner.soil;
+            if(!s)delete scene.soil;
+            changed();return 'Marken vid arbetsplatsen är återställd.';
+        }
+        if(s&&(!s.skimming||scaleMode({...s,span:1})!=='land'))
+            return 'Välj fast mark, till exempel @yta månen eller @jorden london.';
+        if(!s&&(!nearLagoon(view.frame[1])||view.actor?.ride))return 'Gå till sanden vid @strand.';
+        const site=s?groundSite(s):{gravity:9.81,material:sand};
+        const {material,gravity:g}=site;
+        let b=owner.soil;
+        const comet=tool==='komet';
+        let size=0,speed=0;
+        if(comet){
+            if(!s)return 'Öppna exempelvis @yta månen för ett lokalt nedslag.';
+            const values=(arg||'20 20').trim().replaceAll(',','.').split(/\s+/).map(Number);
+            if(values.length!==2||!(values[0]>=1&&values[0]<=500&&values[1]>=1&&values[1]<=70))
+                return '@komet 20 20 · diameter 1–500 m och nedslagshastighet 1–70 km/s';
+            size=values[0];speed=values[1]*1000;
+            const diameter=impactDiameter(material,g,size,speed);
+            if(diameter*2>current(s).radius*.2)return 'Nedslaget överskrider den lokala kratermodellens skala.';
+            if(b)return 'Använd @återställ mark för att frigöra den lokala ytan före nedslaget.';
+            s.span=2*diameter;
+        }
+        if(s&&b&&b.step*56>20)return 'Kraterprov · använd @återställ mark för att byta till handverktyg.';
+        const ahead=2.2,sin=Math.sin(view.yaw),cos=Math.cos(view.yaw);
+        let x=s?0:view.x+ahead*sin,z=s?0:view.z-ahead*cos;
+        if(!s&&(Math.abs(x)>62||Math.abs(z)>62||Math.abs(islandHeight(scene.ground,x,z)-scene.ground[17])>.55))
+            return 'Rikta dig mot strandkanten från ungefär två meters håll.';
+        if(!b){
+            if(s){
+                const o=current(s),axes=bodyFrame(o,s),up=view.frame[1],R=o.radius;
+                const axis=Math.abs(up[1])>.97?[0,0,1]:[0,1,0];
+                const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+                const right=cross(axis,up),length=Math.hypot(...right);
+                const east=right.map(q=>q/length),north=cross(up,east);
+                const body=v=>axes?axes.map(a=>a.reduce((t,q,i)=>t+q*v[i],0)):v.slice();
+                if(!comet&&!(s.span>=.25&&s.span<=20))s.span=8;
+                b=makeBed(0,0,s.span/56,material,g,(x,z)=>{
+                    const ray=up.map((q,i)=>q+(east[i]*x+north[i]*z)/R);
+                    return groundRadius(o,ray,s)-R;
+                });
+                Object.assign(b,{normal:body(up),east:body(east),north:body(north),radius:R,body:o.name});
+            }else{
+                const snap=a=>(Math.floor(a/beachStep)+.5)*beachStep;
+                b=makeBed(snap(x),snap(z),beachStep,material,g,(x,z)=>islandHeight(scene.ground,x,z));
+                scene.soil=b;
+            }
+            owner.soil=b;
+        }
+        const h=b.step;
+        if(s){
+            const axes=bodyFrame(current(s),s),vertical=view.frame[1];
+            const up=axes?axes.map(a=>a.reduce((d,q,i)=>d+q*vertical[i],0)):vertical;
+            const delta=up.map((v,i)=>(v-b.normal[i])*b.radius);
+            if(current(s).name!==b.body||Math.hypot(...delta)>h*32)
+                return 'Utanför arbetsytan. Gå tillbaka eller använd @återställ mark för en ny yta.';
+            if(!s.span)s.span=h*56;
+            if(mouse){x=mouse[0]*s.span/2;z=mouse[1]*s.span*9/32;}
+            else if(tool==='släpp')x=6*h;
+            x+=delta.reduce((d,q,i)=>d+q*b.east[i],0);
+            z+=delta.reduce((d,q,i)=>d+q*b.north[i],0);
+        }else view.pitch=-.56;
+        if(Math.max(Math.abs(x-b.x),Math.abs(z-b.z))>28*h)
+            return 'Utanför arbetsytan. Gå tillbaka eller använd @återställ mark för en ny yta.';
+        let msg;
+        if(comet){
+            const result=crater(b,size,speed);
+            msg='Modell · vertikalt nedslag · '+result.energy.toExponential(3)+' J · initial krater ≈ '+
+                Math.round(2*result.radius)+' m · utkast på kanten · utan atmosfär';
+        }else if(tool==='gräv'||tool==='släpp'){
+            const drop=tool==='släpp';
+            if(!scoop(b,x,z,drop))return drop?'Ingen sand i handen. Prova @gräv.':'Full hand · @släpp för att lägga ner materialet.';
+            msg=drop?'Materialet är nedlagt.':(b.held*b.material.density).toPrecision(3)+' kg uppgrävt · @släpp lägger ner materialet';
+        }else if(tool==='lavin'||tool==='lera'){
+            b.wet=tool==='lera';
+            const amount=230*h**3;
+            distribute(b,x,z,amount,3.8*h);
+            b.added+=amount*b.material.density;b.remaining=5;
+            msg='Modell · tillförd volym '+amount.toPrecision(3)+' m³ · '+(b.wet?'våt massa med lägre rasvinkel':'torrt ras');
+        }else{
+            const r=tool==='sten'?.42*h:1.04*h;
+            const lift=tool==='sten'?0:Math.min(2,8*h);
+            const flight=Math.sqrt(2*lift/g);
+            const v=flight?Math.min(12,9*h/flight):0;
+            const dx=s?1:sin,dz=s?0:-cos;
+            if(!addStone(b,x-dx*v*flight,z-dz*v*flight,r,v*dx,v*dz,lift))
+                return '32 stenar på arbetsytan. @återställ mark tömmer den.';
+            msg='Sten · '+b.stones.at(-1).mass.toPrecision(3)+' kg · '+v.toPrecision(3)+' m/s · g ≈ '+g.toPrecision(3)+' m/s²';
+        }
+        changed();animateSediment();
+        return b.material.name+' · '+msg;
+    }
     function reset(){
+        if(scene)delete scene.soil;
+        if(sedimentFrame){cancelAnimationFrame(sedimentFrame);sedimentFrame=0;}
         eye=scene?.eyeHeight??0;
         view=scene?{...scene.home,moved:false}:null;
         if(scene?.island){
@@ -383,22 +560,23 @@ export function sceneNavigation(button,environment,changed,action){
         const back=unit(cross(right,up));
         view.frame=[cross(up,back),up,back];
         view.pitch=Math.asin(clamp(forward.reduce((n,x,i)=>n+x*up[i],0),-1,1));
-        view.yaw=actor.yaw=actor.trim=0;
+        view.yaw=0;
+        if(actor)actor.yaw=actor.trim=0;
         if(orbit){
             view.pitch=-.44;
             leaveSurface();
         }else{
-            const r=surfaceRadius(o,up,space)*1.003;
+            const r=ridingRadius(o,up,space);
             space.delta=up.map(x=>x*r);
             delete space.remainder;
             space.skimming=true;
             space.level=true;
         }
         freeLook=null;acquireAfter=0;
-        delete space.guide;delete space.course;delete space.tracking;
+        delete space.guide;delete space.course;delete space.tracking;delete space.preview;
     }
     function leaveSurface(){
-        if(view?.space){delete view.space.skimming;delete view.space.level;}
+        if(view?.space){delete view.space.span;delete view.space.skimming;delete view.space.level;delete view.space.clearance;delete view.space.site;delete view.space.lowFlight;}
     }
     function move(dx,dz,dy=0,dt=0){
         if(!scene)return;
@@ -408,22 +586,28 @@ export function sceneNavigation(button,environment,changed,action){
         }else{
             const pilot=view.space&&view.actor;
             if(view.space?.skimming){
-                if(!pilot||dz<0||dy>0){
+                if(dz<0||dy>0){
                     // Reverse flies away from the limb even after looking up.
                     if(dz<0)view.pitch=Math.min(view.pitch,-.32);
                     leaveSurface();
                 }else{
                     const o=current(view.space),r=Math.hypot(...view.space.delta);
-                    const yaw=freeLook===null?view.yaw:pilot.yaw,s=Math.sin(yaw),c=Math.cos(yaw);
+                    const yaw=freeLook===null||!pilot?view.yaw:pilot.yaw,s=Math.sin(yaw),c=Math.cos(yaw);
                     view.frame=travel(view.frame,dx*c+dz*s,dx*s-dz*c,0,r);
-                    const next=surfaceRadius(o,view.frame[1],view.space)*1.003;
+                    if(dy<0){
+                        view.space.lowFlight=true;
+                        if(view.space.clearance)view.space.clearance=Math.max(0,view.space.clearance+dy*15);
+                    }
+                    const next=ridingRadius(o,view.frame[1],view.space);
                     view.space.delta=view.frame[1].map(x=>next*x);
                     if(view.space.level){
                         view.pitch+=(-.22-view.pitch)*(1-Math.exp(-dt*5));
                         if(Math.abs(view.pitch+.22)<.001)delete view.space.level;
                     }
-                    if(freeLook===null)pilot.yaw=yaw;
-                    pilot.trim=0;
+                    if(pilot){
+                        if(freeLook===null)pilot.yaw=yaw;
+                        pilot.trim=0;
+                    }
                     return;
                 }
             }
@@ -462,10 +646,11 @@ export function sceneNavigation(button,environment,changed,action){
                     prevX=view.x=x;prevZ=view.z=z;
                     view.y=scene.ground[17]+r-radius;eye=r-radius;
                     if(view.space.days!==undefined)view.orbitDays=view.space.days;
+                    if(view.space.physics)view.physics=view.space.physics;
                     delete view.space;
-                }else if(pilot&&(dx||dz||dy)&&dz>=0&&dy<=0){
+                }else if((dx||dz||dy)&&dz>=0&&dy<=0){
                     const o=current(view.space);
-                    if(o.type>=1&&o.type<=5&&Math.hypot(...view.space.delta)<=surfaceRadius(o,view.space.delta,view.space)*1.003)
+                    if(o.type>=1&&o.type<=5&&Math.hypot(...view.space.delta)<=ridingRadius(o,view.space.delta,view.space))
                         enterSurface(o,yaw,pitch);
                 }
                 return;
@@ -495,7 +680,8 @@ export function sceneNavigation(button,environment,changed,action){
             }
             if(scene.island){
                 const sea=scene.ground[17];
-                const floor=local?islandHeight(scene.ground,view.x,view.z):sea+seaFloor(view.frame[1]);
+                const floor=local?islandHeight(scene.ground,view.x,view.z)+
+                    (scene.soil?sampleBed(scene.soil,view.x,view.z):0):sea+seaFloor(view.frame[1]);
                 // A deck remains walkable. Once immersed the seabed, not a
                 // deck above the swimmer, defines the lower bound.
                 if(view.diving||surface<=sea+.001&&floor<sea-.18&&view.y+dy<sea+.18){
@@ -530,7 +716,7 @@ export function sceneNavigation(button,environment,changed,action){
                 const r=radius+view.y-scene.ground[17];
                 if(view.actor)Object.assign(view.actor,{flight:true,jumps:0,hold:null,tap:null,
                     trim:view.actor.ride?view.actor.trim:view.pitch,bank:0});
-                view.space={anchor:0,delta:view.frame[1].map(x=>r*x),band:0,days:view.orbitDays};
+                view.space={anchor:0,delta:view.frame[1].map(x=>r*x),band:0,days:view.orbitDays,physics:view.physics};
                 // A right drag may have started on the ground. Keep a
                 // straight outbound climb free until the next turn or W.
                 if(steering)view.space.steering=true;
@@ -562,6 +748,15 @@ export function sceneNavigation(button,environment,changed,action){
             if(keys.size||a.velocity||a.vy||a.bank||a.climb||a.trim)raf=requestAnimationFrame(tick);
             return;
         }
+        if(s?.captured){
+            if(dz<0){
+                s.delta=s.delta.map(x=>x*8);
+                delete s.captured;thrustTime=0;
+                update();
+            }
+            if(keys.size)raf=requestAnimationFrame(tick);
+            return;
+        }
         const lift=down('space')-down('control');
         const fine=keys.has('alt')&&!!(s||a?.flight);
         // A right drag can line up a point at rest. Sample once per frame,
@@ -571,7 +766,7 @@ export function sceneNavigation(button,environment,changed,action){
             acquireAfter=now+90;
             if(!a)update();
         }
-        const forward=s&&!s.skimming&&!s.band&&freeLook===null&&dz===1&&!dx&&!lift;
+        const forward=s&&!s.skimming&&!s.captured&&!s.band&&freeLook===null&&dz===1&&!dx&&!lift;
         if(forward&&s.preview){
             s.guide=s.preview;
             delete s.preview;
@@ -631,7 +826,8 @@ export function sceneNavigation(button,environment,changed,action){
         const flight=view.space||a?.flight;
         // Bound free flight on every axis before splitting off lift. A slow
         // frame must not carry a vertical descent past the entire planet.
-        const stride=dt*boost*normalSpeed*(a?.boots&&!a.flight?1.25:1);
+        const throttle=view.pace??1;
+        const stride=dt*boost*normalSpeed*(a?.boots&&!a.flight?1.25:1)*throttle;
         const speed=(s&&!lock&&!s.skimming?Math.min(stride,cruise*normalSpeed):stride)/
             Math.max(1,Math.hypot(dx,dz,flight?lift:0));
         let vertical=lift*(flight?speed:dt*3.4*boost);
@@ -649,7 +845,7 @@ export function sceneNavigation(button,environment,changed,action){
                 }
             }
         }
-        if(dx||dz||vertical||a){
+        if(dx||dz||vertical||a||s?.level){
             // Leave time to see the stellar disc grow at high boost.
             // A free approach also gets a fresh bearing before crossing
             // the nearest light, even after a long uninterrupted burn.
@@ -714,10 +910,11 @@ export function sceneNavigation(button,environment,changed,action){
         // W is a throttle. Shift adds thrust. Coasting, braking and reverse
         // have different response times, including on slow frames.
         a.boost=boost&&throttle>0;
-        const target=throttle>0?(boat?(boost?9:4.7):59):throttle*(boat?2.4:16);
+        const motor=Math.min(1,view.pace??1);
+        const target=motor*(throttle>0?(boat?(boost?9:4.7):59):throttle*(boat?2.4:16));
         const braking=throttle&&a.velocity*throttle<0;
         let displacement;
-        if(!boat&&a.boost&&!braking){
+        if(!boat&&a.boost&&!braking&&motor===1){
             displacement=accelerateRacer(a,dt);
         }else{
             const acceleration=boat?(braking?7:boost?4.8:2.9):braking?76:!throttle?24:accelerationMps2;
@@ -738,7 +935,7 @@ export function sceneNavigation(button,environment,changed,action){
             const path=displacement;
             view.frame=travel(view.frame,path*Math.sin(yaw),-path*Math.cos(yaw),0,r);
             const surface=surfaceRadius(o,view.frame[1],s);
-            const next=surface+Math.max(1,clearance+dt*a.climb);
+            const next=Math.max(groundRadius(o,view.frame[1],s)+2.4,surface+clearance+dt*a.climb);
             s.delta=view.frame[1].map(x=>next*x);
             a.yaw=yaw;view.yaw+=spin;
             a.bank+=(turn*clamp(speed/24,0,1)-a.bank)*(1-Math.exp(-5*dt));
@@ -792,7 +989,7 @@ export function sceneNavigation(button,environment,changed,action){
             }
         }
         if(!boat&&radius+view.y-scene.ground[17]>=transfer){
-            view.space={anchor:0,delta:view.frame[1].map(x=>(radius+view.y-scene.ground[17])*x),band:0,days:view.orbitDays};
+            view.space={anchor:0,delta:view.frame[1].map(x=>(radius+view.y-scene.ground[17])*x),band:0,days:view.orbitDays,physics:view.physics};
             Object.assign(a,{flight:false,climb:0,bank:0,trim:0});
         }
         a.bank+=((boat?0:turn*clamp(speed/24,0,1))-a.bank)*(1-Math.exp(-5*dt));
@@ -832,6 +1029,22 @@ export function sceneNavigation(button,environment,changed,action){
     function input(kind,x=0,y=0,key=''){
         if(kind==='stop'){stop();return;}
         if(!scene||![x,y].every(Number.isFinite))return;
+        if(kind==='pace'&&view){
+            view.pace=clamp(x,.0625,view.actor?.ride?1:16);update();return;
+        }
+        if(kind==='lens'&&view&&!view.space?.span){
+            view.photo={...view.photo,zoom:clamp(x,1,6)};update();return;
+        }
+        if(view?.space?.span){
+            if(kind==='wheel'){zoomScale(view.space,clamp(y,-3,3));update();return;}
+            if(kind==='pick'&&scaleMode(view.space)==='land'){
+                earthwork(view.space.soil?.held?'släpp':'gräv',null,[x,y]);
+                return;
+            }
+            if(kind==='look'||kind==='pick'||kind==='steer')return;
+            if(kind==='key'&&x&&/^(w|a|s|d|p|g|space|control|arrow(left|right|up|down))$/i.test(key))
+                delete view.space.span;
+        }
         if(kind==='gear'&&Object.hasOwn(gear,key)){
             if(key==='outfit'||key==='shield'||key==='tool'){
                 gear.merlin=false;
@@ -976,6 +1189,7 @@ export function sceneNavigation(button,environment,changed,action){
     button.addEventListener('lostpointercapture',()=>{drag=null;input('steer',0);});
     button.addEventListener('contextmenu',e=>{if(scene)e.preventDefault();});
     button.addEventListener('click',e=>{
+        if(button.dataset.atlas){e.preventDefault();e.stopImmediatePropagation();return;}
         if(suppressClick&&e.detail){e.preventDefault();e.stopImmediatePropagation();}
         else if(e.detail&&view?.space&&!view.space.band){
             const r=button.getBoundingClientRect(),width=Math.min(r.width,r.height*16/9);
@@ -1002,7 +1216,7 @@ export function sceneNavigation(button,environment,changed,action){
         if(!e.repeat)input('key',Number(name==='keydown'),0,key);
     });
     button.addEventListener('blur',stop);window.addEventListener('blur',stop);
-    const api={get view(){return view;},input,stop,aim(name,keepThrust=false){
+    const api={earthwork,get view(){return view;},input,stop,aim(name,keepThrust=false){
         if(!view?.space)return false;
         if(view.actor?.ride)board('racer');
         delete view.space.preview;
@@ -1015,23 +1229,55 @@ export function sceneNavigation(button,environment,changed,action){
         leaveSurface();view.frame=frame;view.pitch=view.yaw=0;
         if(view.actor)view.actor.trim=view.actor.yaw=0;
         update();return true;
+    },timeView(){
+        return view&&scene?.island?{scene,view,eye,soil:scene.soil}:null;
+    },restoreTimeView(saved,physics,days){
+        if(!saved||!scene?.island||saved.scene!==scene)return false;
+        stop();reset();view=saved.view;eye=saved.eye;
+        if(saved.soil)scene.soil=saved.soil;
+        if(view.space)view.space.physics=physics;
+        else{view.physics=physics;view.orbitDays=days;}
+        view.visitId=++visitId;
+        if(view.space&&days!==(view.space.days??0))setTimeSeconds(view.space,Math.round(days*86400),view);
+        prevX=view.x;prevZ=view.z;
+        update();return true;
     },visit(name){
         const target=scene?.island&&destination(name);
         if(!target)return false;
         if(target.space&&view?.space?.splats)target.space.splats=true;
+        if(target.space&&view?.space?.ultra)target.space.ultra=true;
+        if(target.space&&view?.space?.gaiaMode){
+            target.space.gaiaMode=view.space.gaiaMode;
+            target.space.gaiaWeights=view.space.gaiaWeights;
+        }
         if(target.space&&!target.space.deep?.address&&view?.space?.model===false)target.space.model=false;
+        const weather=target.shoot&&view?{storm:view.storm,showers:view.showers}:null;
         const days=view?.space?.days??view?.orbitDays;
-        if(target.space&&days!==undefined)target.space.days=days;
+        const physics=view?.space?.physics??view?.physics;
+        if(target.space&&physics)target.space.physics=physics;
+        if(target.space?.cosmicMap&&view?.space?.timeline)target.space.timeline=true;
+        if(!target.space?.cosmicMap&&physics?.epoch)delete physics.epoch;
+        if(target.space&&days!==undefined)setTimeSeconds(target.space,Math.round(days*86400),target);
         stop();reset();
         const {frame,pitch,lift}=target,up=frame[1];
         eye=lift;
         if(target.space)view.space=target.space;
+        else{
+            if(physics)view.physics=physics;
+            if(days!==undefined)view.orbitDays=days;
+        }
         if(target.inside)view.inside=true;
         if(target.nara)view.nara=true;
-        if(name==='stim')view.diving=true;
-        view.frame=frame;view.pitch=pitch;view.yaw=name==='båt'?-2.38:0;
+        if(name==='stim'||target.diving)view.diving=true;
+        view.frame=frame;view.pitch=pitch;view.yaw=target.yaw??(name==='båt'?-2.38:0);
         prevX=view.x=up[0]*radius;prevZ=view.z=up[2]*radius;
         view.y=(target.ashore?islandHeight(scene.ground,view.x,view.z):scene.ground[17]+remoteGround(up))+lift;
+        if(target.shoot){
+            view.shoot=target.shoot;
+            Object.assign(view,weather);
+            if(target.diving)view.y=islandHeight(scene.ground,target.shoot.x,target.shoot.z)+lift;
+            view.photo={focus:target.shoot.distance,stop:5.6};
+        }
         if(name==='båt'){toggleWalker();view.actor.distance=5.1;view.pitch=.13;}
         update();
         return true;

@@ -6,7 +6,9 @@ Windows repo: [github.com/GoldGoblins/GG-W](https://github.com/GoldGoblins/GG-W)
 
 ## Explore the islands in Logiklabb
 
-In Desktop 183, start at `@nätet` in Logiklabb. Press **G** to fly with Merlin. Hold the right mouse button to aim at a light and fly with **W**. Hold **Shift** for up to 3.5 seconds to build speed. Release Shift while moving to keep your throttle, hold **Alt** to fine-tune your approach, and press **S** to back away from a star.
+In Desktop 194, enter `@zoom universum` in Logiklabb. Choose **Båda** to see the universe and the curve together, **Kurvan** for the curve alone or **Universum** for the sky alone. Select a star to read its coordinates. [Explore the scale controls](GAME.md#skala-i-bildfönstret) · [Optional world data](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194)
+
+Start at `@nätet` to explore the cosmic web. Press **G** to fly with Merlin. Hold the right mouse button to aim at a light and fly with **W**. Hold **Shift** for up to 3.5 seconds to build speed. Release Shift while moving to keep your throttle, hold **Alt** to fine-tune your approach, and press **S** to back away from a star.
 
 [See the flight from the cosmic web to a star](docs/LOGIKLABB-180-flygning.jpg) · [Flight guide](GAME.md) · [Atlas and data sources](docs/LOGIKLABB-176.md)
 
@@ -345,6 +347,56 @@ zoom and navigation use no model calls. A raster is not a physical simulation;
 alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
+
+## Patch notes · 2026-12-21 · Desktop 194
+
+Switch between **Båda**, **Kurvan** and **Universum** without moving the camera or losing the selected point. Undo and redo include layer changes. The ring is a visual projection. Its overview shows 4,096 sampled points, with more available in numbered fields.
+
+### Optional world data
+
+The default installation uses the bundled survey atlas, regional roads, plant geometry and model data. Detailed observation archives and map tiles are separate downloads. Without those files, some areas have less detail and some measurements are unavailable. The [game guide](GAME.md) includes examples recorded with the full local data.
+
+Choose a layer in the **[data guide and build commands](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194)**. The source databases include [HydroLAKES](https://www.hydrosheds.org/products/hydrolakes) and [HydroATLAS](https://www.hydrosheds.org/hydroatlas) for inland water, [NOAA GHCNh](https://registry.opendata.aws/noaa-ghcnh/) and [GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/) for weather, [Overture Maps](https://docs.overturemaps.org/examples/overture-tiles/) for local geometry, [Copernicus land cover](https://zenodo.org/records/3939050) for vegetation and [Edenhofer et al.](https://zenodo.org/records/10658339) for interstellar dust. Run only the builders you need from the repository root. They convert source data into local files in `qml/components/engine/`. Restart Desktop to use them.
+
+## Patch notes · 2026-12-21 · Desktop 193
+
+[Change scale in the 3D view](GAME.md#skala-i-bildfönstret) and zoom the minimap independently. Try lifting a grain or a scoop of sand on the beach, inspect a plant and its leaf structure, or explore the curve as a field of selectable stars. The controls and atlas use the compass palette.
+
+## Patch notes · 2026-12-20 · Desktop 192
+
+[Explore Hyperspace](GAME.md) with `@zoom nätet`, follow Gaia and weather across scales and compare six learning domains with `@hyperspace överlapp`.
+
+## Patch notes · 2026-12-20 · Desktop 191
+
+[Try the beach experiments](GAME.md) with `@brasa` and `@tryck`. Fuel, moisture and oxygen drive the fire. Follow clouds from the shore into orbit, dig in sediment, compare waves at different scales and explore geological maps. The atlas now includes 456 moons. Use `@månar` to choose one or `@solstorm` to watch a modelled solar eruption.
+
+## Patch notes · 2026-12-19 · Desktop 190
+
+[Follow heat from seawater into clouds](GAME.md) with `@yta jorden` and `@hav`. Compare currents, tides and light through water, inspect field energy with `@plasma` and try molecular dynamics with `@bindningar`. Orion A now computes gas pressure from local heating and prepares its volume in the background.
+
+## Patch notes · 2026-12-19 · Desktop 189
+
+[Explore planetary surfaces and stellar plasma](GAME.md) in Logiklabb. Try `@jorden tokyo`, `@yta månen`, `@solfläck`, `@plasma`, `@hh30` and `@sgr` for modelled cities, terrain, convection, outflows and gravitational lensing.
+
+## Patch notes · 2026-12-19 · Desktop 188
+
+[Fly around Orion A](GAME.md) with `@orion a`, `@orionsida` and `@orionbak`. The filament and OMC-2 share one volume with a local gravity and gas pressure model. Use `@gasdata` to see which positions are estimated.
+
+## Patch notes · 2026-12-19 · Desktop 187
+
+[Fly around a coastal cloud in Logiklabb](GAME.md) with `@moln` and `@molnkant`. Switch from `@dag` to `@skymning` to see shafts of sunlight. Distance-aware sampling reduces banding in clouds, smoke and cosmic dust. Try `@orion a` for a view through the gas.
+
+## Patch notes · 2026-12-19 · Desktop 186
+
+[Fly through Orion A in Logiklabb](GAME.md) and explore 33,545 young model stars, circumstellar dust, stellar coronae and light bending near black holes. Try `@orionfilament`, `@gasdata` and `@sgr`.
+
+## Patch notes · 2026-12-19 · Desktop 185
+
+[Fly through Orion A in Logiklabb](GAME.md) with volumetric dust, directional scattering and optional 4K rendering. Try `@orion a`, then `@4k` or `@720p`.
+
+## Patch notes · 2026-12-19 · Desktop 184
+
+[Explore DESI DR1 in Logiklabb](GAME.md) with 173,224 individual DESI links and 20,241,899 positions modelled within observed cells. Try `@sök DR1`.
 
 ## Patch notes · 2026-12-18 · Desktop 183
 

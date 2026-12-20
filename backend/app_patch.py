@@ -13,11 +13,11 @@ class AppPatch:
 # One number per completed, coherent update. Keep the README patch ledger in
 # sync before refreshing FILE-CATALOG.json. Existing processes keep their copy.
 LOADED_PATCH = AppPatch(
-    number=183,
+    number=194,
     changes=(
-        'På kvasten i rymden ger W + Shift full gas på 3,5 sekunder. Släpp Shift med W kvar för att behålla gasnivån.',
-        'Håll Alt för låg fart och finstyrning. Släpp Alt för att återgå till sparad gas. Släpp rörelseknapparna för att stanna.',
-        'Stjärnkatalogen läses med mindre minne och bildmotorn återanvänder buffertar mellan stjärnfält.',
+        'I Logiklabb, öppna bildfönstret och skriv @zoom universum.',
+        'Välj Båda, Kurvan eller Universum uppe till höger. Kameran och punktvalet ligger kvar.',
+        'Använd B för att ångra ett lagerbyte och N för att göra om det.',
     ),
 )
 

@@ -3,6 +3,7 @@
 // height. For the single-view atlas use an explicitly estimated thickness.
 // Rows are anchored at the feet in metres. No camera-space backgrounds.
 import * as T from '../../knowledge-cell/vendor/three.module.js';
+import {plume,transport} from './RelationCloudVolume.js';
 import {projectGaussian,packedVolume} from './RelationCloudSplats.js';
 
 const sizes=[
@@ -165,26 +166,37 @@ function chimneys(group,uniforms){
     const material=new T.ShaderMaterial({uniforms,transparent:true,depthWrite:false,
         vertexShader:projectGaussian+`
             uniform float clockS;
-            uniform vec4 windTrack;
+            uniform highp sampler3D strata;
+            ${transport}
+            ${plume}
             uniform vec3 solarVector;
             attribute vec4 sourcePoint;
             attribute vec3 vertical;
             void main(){
                 float seed=float(gl_InstanceID);
-                float age=fract(seed/24.+clockS*.115+.012*sourcePoint.x);
-                float rad=.112+age*(1.15+.37*cos(seed*23.4));
+                // Use the hearth's buoyant rise and extinction law. One
+                // moving parcel per flight-time interval up the plume.
+                float life=smokeAge(5.);
+                float age=life*fract(seed/24.+clockS/life+.012*sourcePoint.x);
+                float h=5.*age/life;
+                for(int i=0;i<3;i++)h=clamp(h+(age-smokeAge(h))*smokeSpeed(h),0.,5.);
+                float rad=.109+.182*h;
                 vec3 right=normalize(cross(vertical,abs(vertical.z)<.87?vec3(0.,0.,1.):vec3(1.,0.,0.)));
                 vec3 back=cross(right,vertical);
                 vec3 breeze=right*windTrack.z+back*windTrack.w;
-                vec3 v=vertical*(age*5.2)+breeze*age*age*1.72+
-                    rad*.49*(sin(seed*18.7+age*7.)*right+cos(seed*12.3)*back);
+                vec3 v=vertical*h+breeze*(.32*age);
+                vec3 q=vec3(dot(right,v),h,dot(back,v));
+                float ds=smokeSpeed(h)*life/24.;
+                float tau=ds*soot(strata,q,clockS,ds);
                 vec4 eye=modelViewMatrix*vec4(sourcePoint.xyz+v,1.);
                 gl_Position=projectionMatrix*eye;
                 if(eye.z>=-.05){gl_Position=vec4(3.,3.,3.,1.);return;}
                 float opacity=projectSplat(eye,mat3(rad));
                 float light=smoothstep(-.17,.29,dot(vertical,solarVector));
-                vec3 lit=mix(vec3(.092,.115,.16),vec3(.62,.56,.47),light);
-                pigment=vec4(lit+vec3(.62,.21,.03)*exp(-9.*age),opacity*sourcePoint.w*(1.-age)*(1.-age));
+                vec3 sun=vec3(dot(right,solarVector),dot(vertical,solarVector),dot(back,solarVector));
+                float cover=rad*soot(strata,q+.64*rad*sun,clockS,ds);
+                vec3 lit=mix(vec3(.092,.115,.16),vec3(.62,.56,.47)*exp(-cover),light);
+                pigment=vec4(lit+vec3(.62,.21,.03)*exp(-1.7*h),opacity*sourcePoint.w*tau);
             }`,
         fragmentShader:`
             varying vec2 offset;

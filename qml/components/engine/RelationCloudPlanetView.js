@@ -8,19 +8,22 @@ import {collections,forestLitter} from './RelationCloudSplats.js';
 import {plantShader} from './RelationCloudFoliage.js';
 import {precipitationField,seaIntersection} from './RelationCloudWeather.js';
 import {solidNoise} from './RelationCloudVolume.js';
-import {integrateClouds} from './RelationCloudIslandClouds.js';
+import {cloudLayerBase,integrateClouds} from './RelationCloudIslandClouds.js';
 import {planetSurface} from './RelationCloudPlanetTerrain.js';
 import {biosphere,vegetationShadow,groundContact} from './RelationCloudBiosphere.js';
 
 export const curvature=`
     const float globeR=${radius}.;
-    uniform vec3 chartOrigin;
+    uniform vec3 chartOrigin,coastOffset;
     vec3 bendPoint(vec3 point,float sea){
         float r2=dot(point.xz,point.xz);
         float scale=1.+(point.y-sea)/globeR;
         point.y-=scale*r2/(globeR+sqrt(max(0.,globeR*globeR-r2)));
         point.xz*=scale;
-        return point;
+        // Subtract the two planetary origins once in double precision on
+        // the CPU. Some GLSL backends reassociate (p + R) - origin and
+        // round all local heights to half-metre steps before subtraction.
+        return point+coastOffset;
     }
 `;
 
@@ -47,6 +50,7 @@ export const planetaryAir=curvature+seaIntersection+swells+solidNoise+precipitat
     uniform sampler2D cloudPass;
     // Authored material colours use the original square-root palette.
     vec3 paintLight(vec3 c){c=max(vec3(0.),c);return c*c;}
+    uniform vec3 reflect_bulk;
     uniform vec3 solarVector;
     vec3 solar(){return solarVector;}
     // Stable near root at the beach, even 18 cm above the water.
@@ -61,16 +65,41 @@ export const planetaryAir=curvature+seaIntersection+swells+solidNoise+precipitat
         float mie=.4224/pow(max(.058,1.5776-1.52*mu),1.5);
         vec3 air=mix(horizon()*vec3(.76,.87,.96),vec3(1.,.89,.72)*tint(),glare*.52);
         air+=day*(.008*mie*vec3(1.,.876,.69)+.019*(1.+mu*mu)*vec3(.36,.63,1.));
-        return mix(air,vec3(.19,.42,.76)*(.1+.9*day),smoothstep(80.,700.,heightM));
+        float down=clamp(-dot(observer.xyz,d),0.,1.);
+        return mix(air,vec3(.29,.50,.77)*(.1+.9*day),
+            smoothstep(600.,13500.,heightM)*smoothstep(.01,.46,down));
     }
-    // A single aerial perspective for canopy, buildings and the land
-    // directly beneath them. Different fog curves drew a blue disc
-    // around the camera wherever the last tree impostors were streamed.
+    // Optical mass in metres at sea-level density. Invert spherical
+    // altitude at eight scale heights first, so that quadrature stays
+    // on the air even from an interplanetary camera.
+    uniform float visibilityM;
+    vec2 airMass(float range,float mu){
+        vec2 H=vec2(8000.,1200.);
+        float b=globeR*max(0.,mu);
+        vec2 c=8.*H*(2.*globeR+8.*H);
+        vec2 span=min(vec2(range),c/(sqrt(b*b+c)+b));
+        vec2 mass=vec2(0.);
+        const vec4 t=vec4(.0694318442,.3300094782,.6699905218,.9305681558);
+        const vec4 weights=vec4(.1739274226,.3260725774,.3260725774,.1739274226);
+        for(int i=0;i<4;i++){
+            vec2 s=t[i]*span;
+            vec2 sq=s*(s+2.*b);
+            vec2 altitude=sq/(sqrt(globeR*globeR+sq)+globeR);
+            mass+=weights[i]*exp(-altitude/H);
+        }
+        return mass*span;
+    }
     vec3 aerialGround(vec3 colour,vec3 up,vec3 ray,float range,float day){
-        float grazing=pow(1.-clamp(-dot(up,ray),0.,1.),4.);
-        float fog=(1.-exp(-range*.00027))*mix(.64,.13,smoothstep(100.,1400.,observer.w));
-        float low=.46*grazing*smoothstep(70.,790.,range);
-        return mix(colour,paintLight(skyScatter(ray,observer.w,day)),low+fog*(1.-low));
+        // WMO meteorological optical range has 5% beam transmission.
+        // Set aerosol extinction after subtracting the molecular part.
+        float mu=clamp(-dot(up,ray),0.,1.);
+        vec2 mass=airMass(range,mu);
+        vec3 molecular=vec3(5.802,13.558,33.100)*1.e-6;
+        float aerosol=max(0.,2.99573227/max(10.,visibilityM)-molecular.g);
+        vec3 through=exp(-mass.x*molecular-mass.y*aerosol);
+        vec3 ambient=skyScatter(ray,max(0.,observer.w),day);
+        vec3 fill=paintLight(ambient)*mix(.08,1.,day);
+        return mix(fill,colour,through);
     }
     float planetShadow(vec3 point);
     vec3 openOcean(vec3 point,vec3 d,float range){
@@ -135,14 +164,13 @@ export const planetaryAir=curvature+seaIntersection+swells+solidNoise+precipitat
         reflected+=vec3(.24,.23,.22)*smoothstep(.05,.29,bank.x+.35*tide.g);
         float light=.48+.59*max(0.,dot(N,L));
         vec3 sky=mix(reflected,skyScatter(R,observer.w,day),.32);
-        sea=mix(paintLight(sea)*light*(.57+.43*beam),paintLight(sky),fresnel);
+        sea=mix(mix(paintLight(sea),reflect_bulk,.42-.27*shoal)*light*(.57+.43*beam),paintLight(sky),fresnel);
         float spec=clamp(dot(R,L),0.,1.);
         sea+=vec3(1.,.89,.71)*beam*(.17*pow(spec,48.)+.37*pow(spec,335.)
             +2.6*pow(spec,1720.)*detail);
         sea=mix(sea,vec3(.72,.83,.88)*beam,.79*whitewater);
         sea*=mix(vec3(.007,.026,.084),vec3(1.),day);
-        float airPath=1.-exp(-range/(740.+max(observer.w,0.)*4.));
-        return mix(sea,paintLight(skyScatter(d,observer.w,day)),airPath*(.19+.23*fresnel));
+        return aerialGround(sea,normal,d,range,day);
     }
     vec3 coverClouds(vec3 c,vec2 uv){
         vec4 field=texture2D(cloudPass,uv);
@@ -152,7 +180,9 @@ export const planetaryAir=curvature+seaIntersection+swells+solidNoise+precipitat
             vec4 around=texture2D(cloudPass,uv+px)+texture2D(cloudPass,uv-px)
                        +texture2D(cloudPass,uv+axis)+texture2D(cloudPass,uv-axis);
             float strength=smoothstep(570.,930.,observer.w)*(1.-smoothstep(2540.,3300.,observer.w));
-            field=mix(field,.25*around,.72*strength);
+            // Preserve narrow shafts and the illuminated edge of a bank.
+            float contrast=abs(field.a-.25*around.a);
+            field=mix(field,.25*around,.19*strength*(1.-smoothstep(.016,.09,contrast)));
         }
         return c*field.a+field.rgb*2.;
     }
@@ -216,19 +246,8 @@ export const planetSky=`
             vec3 air=mix(horizon(),blue,1.-exp(-up*8.6));
             air+=dusk()*vec3(.43,.177,.045)*exp(-up*5.)*(.46+.76*halo)*(1.-night());
             vec3 sun=mix(vec3(1.,.94,.83),vec3(1.,.52,.23),dusk());
-            // Intersect a thin, spherical ice cloud deck. There is no flat
-            // projection of the lower hemisphere onto the horizon.
-            const float iceHeight=8100.;
-            float b=r*elevation;
-            float chord=sqrt(max(0.,b*b+(iceHeight-h)*(2.*globeR+iceHeight+h)));
-            vec3 ice=observer.xyz*r+d*max(0.,chord-b);
-            vec3 wisps=(ice-vec3(0.,globeR,0.))*vec3(.000054,.00016,.00013)+clockS*vec3(.00028,0.,-.00083);
-            float cirrus=textureLod(strata,twist3*wisps,0.).x;
-            cirrus+=.21*(textureLod(strata,twist3*(wisps.zxy*3.13),0.).g-.5);
-            float mist=smoothstep(.02,.23,up)*(1.-smoothstep(80.,iceHeight,h));
             air=mix(air,vec3(.088,.286,.578)*(.08+.92*day),altitude*(.45+.53*smoothstep(.04,.44,up)));
             air+=sun*(.14*halo+.64*glare+1.85*pow(a,860.));
-            air+=vec3(.093,.087,.081)*smoothstep(.40,.79,cirrus)*mist*(1.-night());
             float tangentHeight=(globeR+h)*sqrt(max(0.,1.-min(0.,elevation)*min(0.,elevation)))-globeR;
             float rim=exp(-max(0.,tangentHeight)/6200.);
             vec3 closest=normalize(observer.xyz-min(elevation,0.)*d);
@@ -375,6 +394,7 @@ function rockField(scene,uniforms,sea,optics){
 }
 
 export function planetMaterial(uniforms,optics){
+    uniforms.filmSamples={value:6};
     uniforms.cityCentre={value:new T.Vector4()};
     uniforms.streetEast={value:new T.Vector3()};
     uniforms.streets={value:null};
@@ -388,7 +408,7 @@ export function planetMaterial(uniforms,optics){
     uniforms.groveActive={value:0};
     uniforms.herdFootprint={value:new Float32Array(20*4)};
     uniforms.herdCount={value:0};
-    return new T.ShaderMaterial({uniforms,defines:{ISLAND:1},
+    const make=high=>new T.ShaderMaterial({uniforms,defines:{ISLAND:1,IN_CLOUD:high?1:0},
         vertexShader:curvature+swells+`
             uniform float clockS;
             uniform float seaLevel;
@@ -409,7 +429,8 @@ export function planetMaterial(uniforms,optics){
                 }
                 gl_Position=projectionMatrix*viewMatrix*vec4(groundPoint+vec3(0.,seaLevel,0.),1.);
             }`,
-        fragmentShader:optics+vegetationShadow+plantShader+integrateClouds+`
+        fragmentShader:optics+vegetationShadow+plantShader+(high?integrateClouds:'')+`
+            uniform int filmSamples;
             uniform vec4 polarGate;
             uniform sampler2D streets;
             ${groundContact}
@@ -487,7 +508,7 @@ export function planetMaterial(uniforms,optics){
                     water*=vec3(.048,.086,.14)+day*(.61+.45*max(0.,dot(normal,solar()))*planetShadow(groundPoint+chartOrigin)*canopyShade(groundPoint));
                     water=mix(water,deep,smoothstep(1.41,10.8,depth+.89*shoals.r));
                     float cloud=smoothstep(0.,42.,min(dist,observer.w-cloudBase));
-                    gl_FragColor=vec4(mix(water,coverClouds(water,gl_FragCoord.xy/sceneSize),cloud),1.);
+                    gl_FragColor=vec4(mix(water,coverClouds(water,gl_FragCoord.xy/sceneSize),cloud),105./255.);
                     return;
                 }
                 float detail=1.-smoothstep(74.,500.,dist);
@@ -639,17 +660,20 @@ export function planetMaterial(uniforms,optics){
                 vec3 lamps=cityCentre.w>0.?marketLight(groundPoint-cityCentre.xyz,normal,n,day):vec3(0.);
                 surface=paintLight(surface*dapple)*(vec3(.009,.014,.028)+lamps+day*(skyFill+directSun)
                     +climate.w*vec3(.26,.34,.49)*(1.-night()));
-                float wetFilm=.73*weatherFX.x;
+                float wetFilm=.73*wetLayer.z;
                 if(height<.68){
                     // Evaluate this coast's own wave field at the previous
                     // high-water marks rather than reusing the lagoon.
-                    for(int i=1;i<=6;i++){
+                    for(int i=1;i<=filmSamples;i++){
                         float age=.47*float(i);
                         float past=waves3(groundPoint,clockS-age).w;
                         float penetration=smoothstep(-.05,.03,past-height);
                         wetFilm=max(wetFilm,penetration*exp(-age*(.46+.33*fibres3.x)));
                     }
                 }
+                float powder=wetLayer.w*smoothstep(.04,.31,height)*smoothstep(.21,.79,dot(n,normal));
+                surface=mix(surface,vec3(.85,.91,.97)*(skyFill+directSun),powder);
+                wetFilm*=1.-powder;
                 surface*=1.-.33*wetFilm;
                 surface+=wetFilm*day*vec3(.69,.78,.85)*(.048*pow(1.-clamp(-dot(d,n),0.,1.),3.)+
                     .71*pow(max(0.,dot(reflect(d,n),solar())),111.));
@@ -660,14 +684,39 @@ export function planetMaterial(uniforms,optics){
                 // integrate only the visible segment, never the bank behind it.
                 if(interior){
                     surface=mix(surface,vec3(.115,.187,.21),smoothstep(600.,5800.,dist));
+                #if IN_CLOUD
                 }else if(height>=cloudBase && !(height>cloudBase+cloudDepth && observer.w>cloudBase+cloudDepth && dot(observer.xyz,d)>=0.)){
-                    vec4 bank=cloudRay(cameraPosition,d,pow(clamp(dot(d,solar()),0.,1.),85.),dist);
+                    vec4 bank=cloudRay(cameraPosition,d,dist);
                     surface=surface*bank.a+2.*bank.rgb;
+                #endif
                 }else if(height<cloudBase&&observer.w>cloudBase){
                     surface=coverClouds(surface,gl_FragCoord.xy/sceneSize);
                 }
-                gl_FragColor=vec4(surface,1.);
+                gl_FragColor=vec4(surface,125./255.);
             }`});
+    // Interpolated height cannot exceed the largest vertex. Below the
+    // layer the existing cloud buffer is exact for this branch. Only a
+    // tile that can intersect the layer needs a second ray integral.
+    const low=make(false);
+    let high;
+    low.forPeak=peak=>peak>=cloudLayerBase?(high??=make(true)):low;
+    return low;
+}
+
+// Tangents from the two ends of a sightline meet at the last visible
+// point on a spherical sea. Use double precision here, also for the
+// difference of the camera position and the coast's floating origins.
+export function horizonDistance(h,r=radius){
+    h=Math.max(0,h);
+    return Math.sqrt(h*(2*r+h));
+}
+export function visibleExtent(camera,eyeHeight,range,diameter,top,resolution){
+    if(range-diameter>horizonDistance(eyeHeight)+horizonDistance(top))return false;
+    // At a corner of a displaced frame more pixels subtend the same arc.
+    // Conservative bound including the edge of a shifted photographic lens.
+    const m=camera.projectionMatrix.elements;
+    const corner=1+((1+Math.abs(m[8]))/m[0])**2+((1+Math.abs(m[9]))/m[5])**2;
+    return .5*resolution*m[5]*corner*diameter>.125*(range-diameter);
 }
 
 export function planetaryView(scene,uniforms,optics,material=planetMaterial(uniforms,optics)){
@@ -682,7 +731,11 @@ export function planetaryView(scene,uniforms,optics,material=planetMaterial(unif
     const basis=new T.Matrix4(),rotation=new T.Matrix4(),angles=new T.Euler();
     const east=new T.Vector3(),up=new T.Vector3(),south=new T.Vector3();
     const frustum=new T.Frustum(),clip=new T.Matrix4();
-    const lagoon=new T.Box3(new T.Vector3(-157,sea-9,-157),new T.Vector3(157,sea+46,157));
+    const limits=new T.Box3(new T.Vector3(-157,sea-9,-157),new T.Vector3(157,sea+46,157));
+    const lagoon=new T.Box3(),prior=new T.Vector3();
+    const offset=(uniforms.coastOffset??={value:new T.Vector3()}).value;
+    const bounds=coast.filter(m=>m.frustumCulled&&m.boundingSphere)
+        .map(m=>[m.boundingSphere,m.boundingSphere.center.clone()]);
     let nearCoast=true,cover;
     return (camera,view,orbit=null,exterior=false)=>{
         if(exterior){
@@ -751,19 +804,27 @@ export function planetaryView(scene,uniforms,optics,material=planetMaterial(unif
         if(uniforms.life?.player&&!scene.userData.drawPilot)camera.near=Math.min(camera.near,.14);
         camera.far=h+2*radius+1024;
         camera.updateProjectionMatrix();
-        // Keep the lagoon for every sightline above the geometric horizon.
-        // On the far side the slow passes can sleep until the return flight.
-        let inRange=!view.inside&&up.y>oceanCap&&h<12000&&Math.hypot(camera.position.x,camera.position.z)<2450;
+        // The reef and the quadtree share an origin, including the CPU
+        // bounding volumes used by Three before its vertex shaders run.
+        offset.set(-origin.x,radius-origin.y,-origin.z);
+        lagoon.copy(limits).translate(offset);
+        const range=Math.hypot(camera.position.x-offset.x,camera.position.y-sea-offset.y,camera.position.z-offset.z);
+        const pixels=uniforms.sceneSize?.value.y??720;
+        let inRange=!view.inside&&visibleExtent(camera,h,range,314,46,pixels);
         if(inRange&&!lagoon.containsPoint(camera.position)){
             camera.updateMatrixWorld();
             clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
             inRange=frustum.setFromProjectionMatrix(clip).intersectsBox(lagoon);
         }
+        if(inRange&&!prior.equals(offset)){
+            for(const [box,centre] of bounds)box.center.copy(centre).add(offset);
+            prior.copy(offset);
+        }
         if(inRange!==nearCoast){
             nearCoast=inRange;
             for(const mesh of coast)mesh.visible=nearCoast;
         }
-        scene.userData.placeBoat?.(camera);
+        scene.userData.placeBoat?.(camera,(distance)=>!view.inside&&visibleExtent(camera,h,distance,14,12,pixels));
         return nearCoast;
     };
 }

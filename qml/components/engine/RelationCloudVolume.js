@@ -1,5 +1,91 @@
 import * as T from '../../knowledge-cell/vendor/three.module.js';
 
+// Henyey–Greenstein phase, relative to isotropic scattering. Incoming
+// and outgoing directions are both reversed (eye to sample, sample to lamp).
+export const phaseFunction=`
+    float scatteringPhase(float cosine,float g){
+        float s=1.+g*g-2.*g*clamp(cosine,-1.,1.);
+        return (1.-g*g)*inversesqrt(s*s*s);
+    }`;
+
+// Optical depth is dimensionless. Callers integrate in metres or in
+// object radii with extinction per radius. The series also works in thin gas.
+export const transport=`
+    // The solid noise texture has 64 texels per repeat. Filter by physical
+    // support in texture coordinates, whether a segment is in metres,
+    // parsecs, or fractions of the object's radius.
+    float volumeLod(float footprint){
+        return max(0.,log2(max(.001,64.*footprint)));
+    }
+    void transfer(inout vec3 light,inout float trans,vec3 emitted,float tau){
+        float through=exp(-tau);
+        float integrated=tau<.002?1.-.5*tau:(1.-through)/tau;
+        light+=trans*emitted*integrated;
+        trans*=through;
+    }`;
+
+// A layer maps incident radiance I to source + transmission * I.
+// Ordered composition groups adjacent layers without commuting them. The
+// three bands can have very different optical depths in absorbing tissue.
+export const bandTransport=`
+    struct BandLayer { vec3 source; vec3 through; };
+    BandLayer bandLayer(vec3 sourceFn, vec3 depth){
+        vec3 t=exp(-depth);
+        vec3 absorb=mix(1.-t,depth*(1.-depth*(.5-depth/6.)),lessThan(depth,vec3(.008)));
+        return BandLayer(sourceFn*absorb,t);
+    }
+    BandLayer ordered(BandLayer front, BandLayer rear){
+        return BandLayer(front.source+front.through*rear.source, front.through*rear.through);
+    }
+    vec3 incoming(BandLayer layer, vec3 background){
+        return layer.source+layer.through*background;
+    }`;
+
+// Back-trace a parcel through three transverse shear flows. Each displacement
+// is independent of its own axis (unit Jacobian), so even thin filaments
+// keep their volume. The signed clock is sampled directly, without drift.
+export const advection=`
+    vec3 advect(vec3 p,float time,float stretch){
+        p.x-=stretch*(sin(p.y+time)-sin(p.y));
+        p.z-=stretch*(sin(p.x-.71*time)-sin(p.x));
+        p.y-=stretch*(cos(p.z+time*.83)-cos(p.z));
+        return p;
+    }`;
+
+export const plume=advection+`
+    uniform vec4 windTrack;
+    // Excess temperature decays with entrainment over 2.6 m.
+    // Integrate v dv/dh = g ΔT/(T+ΔT), ambient air at 293 K.
+    // Stokes settling relative to the carrier for 1 µm radius soot.
+    float smokeSpeed(float h){
+        const float settle=2.*1.e-12*1799.*9.81/(9.*1.81e-5);
+        float temp=293.+38.*exp(-h/2.6);
+        return sqrt(.64+2.*9.81*2.6*log(331./temp))-settle;
+    }
+    float smokeAge(float h){
+        return (h/6.)*(1./smokeSpeed(0.)+4./smokeSpeed(.5*h)+1./smokeSpeed(h));
+    }
+    // Backtrace the emission time from height and conserve scalar flux
+    // through the widening cross section. Temperatures are model inputs.
+    float soot(highp sampler3D field,vec3 q,float time,float ds){
+        float h=q.y;
+        if(h<=.12||h>=5.)return 0.;
+        float v=smokeSpeed(h);
+        float age=smokeAge(h);
+        float width=.109+.182*h;
+        vec2 drift=.32*windTrack.zw*age;
+        vec3 parcel=vec3((q.xz-drift)/width,2.4*(age-time));
+        float sigma=.289*ds/width;
+        vec3 curl=textureLod(field,parcel*.081,volumeLod(.081*sigma)).xyz-.5;
+        vec3 rolled=advect(parcel+.94*curl,.83*age,.54);
+        float r2=dot(rolled.xy,rolled.xy);
+        if(r2>5.)return 0.;
+        float mixing=textureLod(field,rolled*.27+.15*curl,volumeLod(.27*sigma)).g;
+        float core=exp(-.93*r2)*(.19+1.62*smoothstep(.15,.83,mixing+.38*curl.z));
+        return .25*core*smoothstep(.12,.48,h)*(1.-smoothstep(3.,5.,h))/(v*width*width);
+    }
+`;
+
 // A seamless solid texture. Each octave samples the same torus at a new
 // frequency. Four independent channels for distortion, density and pores.
 export function materialVolume(){

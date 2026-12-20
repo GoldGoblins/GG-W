@@ -1016,7 +1016,11 @@ export async function generateAsync(input,weights,prompt,options={}){
     const result=status=>({status,text:decode(Uint16Array.from(generated)),tokens:Uint16Array.from(generated),generatedTokens:generated.length});
     try{
         for(let n=0;n<maxTokens;n++){
-            const sequence=Uint16Array.from(ids.slice(-c.context)),out=await control.run(evaluate(c,map,w,sequence,false,bridge)),at=(sequence.length-1)*VOCABULARY;
+            // Generation consumes only the last row. Custom bridges may inspect
+            // or modify earlier rows, so preserve their complete forward tape.
+            const sequence=Uint16Array.from(ids.slice(-c.context)),
+                selection=!bridge||bridge.coordinateBridge?{start:sequence.length-1,count:1}:null,
+                out=await control.run(evaluate(c,map,w,sequence,false,bridge,selection)),at=(out.positions-1)*VOCABULARY;
             let selected=0,max=-Infinity;
             for(let id=0;id<VOCABULARY;id++)if(id!==BOS&&out.logits[at+id]>max){max=out.logits[at+id];selected=id;}
             if(temperature>0){const probabilities=new Float64Array(VOCABULARY);let sum=0;

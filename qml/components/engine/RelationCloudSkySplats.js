@@ -10,7 +10,7 @@ const vertexShader=`
     uniform mat3 toField;
     uniform vec3 centre;
     uniform vec2 pixel;
-    uniform float strength,spread;
+    uniform float strength,spread,limit;
     varying vec2 gaussian;
     varying vec3 radiance;
     void main(){
@@ -35,10 +35,13 @@ const vertexShader=`
         mat2 ellipse=mat2(v,w,0.,sqrt(max(0.,c-w*w)));
         // A near-eye kernel crossing the camera plane has no finite linear
         // projection. Let the volume integral handle that diffuse component.
-        ellipse*=min(1.,.049/max(sqrt(a),sqrt(c)));
+        float sigma=max(sqrt(a),sqrt(c));
+        float coverage=limit<.049?1.-smoothstep(limit,1.8*limit,sigma):1.;
+        if(coverage<=0.){gl_Position=vec4(2.,2.,2.,1.);return;}
+        ellipse*=min(1.,limit/sigma);
         gaussian=position.xy*3.;
         gl_Position=vec4(screen+ellipse*gaussian,0.,1.);
-        radiance=light*strength*recovery(normalize(p*cam))*sqrt(det/max(1.e-24,a*c-b*b));
+        radiance=light*strength*coverage*recovery(normalize(p*cam))*sqrt(det/max(1.e-24,a*c-b*b));
     }`;
 const fragmentShader=`
     varying vec2 gaussian;
@@ -49,7 +52,7 @@ const fragmentShader=`
         gl_FragColor=vec4(radiance*exp(-.5*q),0.);
     }`;
 
-// Invert the alternate-filter transforms used by the volume sampler.
+// Registration for the CPU analysis of the reference plates.
 // GLSL matrices are column-major. Keep the same sky axes for every filter.
 const filters={
     5:[.5,.5,.1087,.99407,-.99407,.1087],
@@ -75,7 +78,7 @@ export function projection(field,plate){
     };
 }
 
-function measured(data,field,plate,galaxy,put){
+function measured(data,field,plate,galaxy,put,cloud){
     const project=projection(field,plate),[ox,,sx,sy]=plate;
     const width=384,height=320,stride=3072*4;
     const base=4*((field%8)*width+Math.floor(field/8)*height*3072);
@@ -94,6 +97,13 @@ function measured(data,field,plate,galaxy,put){
         if([8,15,49,50].includes(field)){
             const far=(1-smooth(x-.23*y,-.4,-.23))*smooth(y,-.16,.19);
             z=.15+.22*smooth(y,-.44,.55)-.67*far+.038*t;
+        }else if(cloud&&![10,11,14,34,35,46,47,55,56].includes(field)){
+            // Sample depth, instead of folding a single luminous sheet.
+            // A stable pixel seed keeps the distribution fixed on revisits.
+            let h=Math.imul(1+i+j*width,0x9e3779b1);
+            h=Math.imul(h^(h>>>16),0x7feb352d);
+            const depth=((h^(h>>>15))>>>0)/4294967296-.5;
+            z=depth*1.32+.11*t+.13*y;
         }else if(field===5){
             const depth=4.33148*(.788011*x+.615661*y);
             z=(depth+.036*t)/(1+project.k*depth);
@@ -106,11 +116,18 @@ function measured(data,field,plate,galaxy,put){
         const X=x*(1-project.k*z),Y=y*(1-project.k*z);
         const length=Math.hypot(X,Y,z);
         let mask=(1-smooth(length,.80,1))*smooth(Math.min(u,1-u,v,1-v),0,.085);
+        if(cloud&&field!==14&&field!==56){
+            // Only high-frequency emission needs a Gaussian supplement.
+            // A second copy of the diffuse RGB would reveal the detector.
+            const contrast=Math.abs(intensity(at)*4-intensity(at-4)-intensity(at+4)-
+                intensity(at+stride)-intensity(at-stride))/255;
+            mask*=Math.min(1,.035+contrast*2)*smooth(Math.min(u,1-u,v,1-v),.04,.24);
+        }
         if(field===0||field===1){
             const dx=field===0?.246:.19,dy=field===0?.286:.012;
             mask*=1-smooth(((u-ox)*dx+(v-plate[1])*dy)*(ox>.5?-1:1)/(dx*dx+dy*dy),.15,.83);
         }
-        if(field===14||field===54||field===43||field>=61)
+        if(field===14)
             mask*=1-smooth(Math.hypot(u-.5,v-.5)+.028*t,.31,.55);
         if(mask<.001)continue;
         // Longer axis follows the isophote. Narrower at sharp edges.
@@ -165,9 +182,144 @@ function model(o,put){
 export function fieldSamples(o,data,field,plate){
     const values=[];
     const put=(x,y,z,a,b,angle,r,g,blue)=>values.push(x,y,z,a,b,Math.cos(angle),Math.sin(angle),r,g,blue);
-    if(field>=0)measured(data,field,plate,o.type===6,put);
+    if(field>=0)measured(data,field,plate,o.type===6,put,[7,10,11,23].includes(o.type));
     else model(o,put);
     return new Float32Array(values);
+}
+
+// Reduce the primary plate to spatial moments, once per visible field.
+// Centroids and covariances constrain the two measured dimensions only.
+// A nearby cloud core supplies a model depth, otherwise use a stratified
+// depth prior. Alternate bands cannot change the cloud's geometry.
+export function complexes(data,plate,cores){
+    const [tile,cx=.5,cy=.5,sx=.49,sy=-.49]=plate;
+    const project=projection(tile,[cx,cy,sx,sy]);
+    const samples=[],cells=[];
+    for(let y=0;y<320;y+=5)for(let x=0;x<384;x+=5){
+        const [u,v]=project.local((x+2.5)/384,(y+2.5)/320);
+        if(u*u+v*v>1.16)continue;
+        let r=0,g=0,b=0;
+        for(let j=0;j<5;j++){
+            let k=4*((Math.floor(tile/8)*320+y+j)*3072+(tile%8)*384+x);
+            for(let i=0;i<5&&x+i<384;i++,k+=4){
+                r+=data[k]**2;g+=data[k+1]**2;b+=data[k+2]**2;
+            }
+        }
+        const w=(r+g+b)/(3*25*255**2);
+        if(w>.0008)samples.push({u,v,w,r:r/(25*255**2),g:g/(25*255**2),b:b/(25*255**2)});
+    }
+    // Weighted farthest-point initialisation, then Lloyd relaxation.
+    for(let i=0;i<32&&samples.length;i++){
+        let best=0,pick=null;
+        const prev=cells[i-1];
+        for(const s of samples){
+            if(prev)s.dist=Math.min(s.dist,(s.u-prev.x)**2+(s.v-prev.y)**2);
+            else s.dist=1;
+            const score=s.dist*Math.sqrt(s.w);
+            if(score>best){best=score;pick=s;}
+        }
+        if(!pick)break;
+        cells.push({x:pick.u,y:pick.v});
+    }
+    for(let pass=0;pass<4;pass++){
+        for(const c of cells)c.u=c.v=c.w=c.uu=c.uv=c.vv=c.r=c.g=c.b=0;
+        for(const s of samples){
+            let hit,best=Infinity;
+            for(const c of cells){
+                const d=(s.u-c.x)**2+(s.v-c.y)**2;
+                if(d<best){best=d;hit=c;}
+            }
+            const m=s.w;
+            hit.u+=m*s.u;hit.v+=m*s.v;hit.w+=m;
+            hit.uu+=m*s.u*s.u;hit.vv+=m*s.v*s.v;hit.uv+=m*s.u*s.v;
+            hit.r+=m*s.r;hit.g+=m*s.g;hit.b+=m*s.b;
+        }
+        for(const c of cells)if(c.w){c.x=c.u/c.w;c.y=c.v/c.w;}
+    }
+    return cells.filter(c=>c.w).map((c,i)=>{
+        const {x,y,w}=c;
+        const xx=c.uu/w-x*x,yy=c.vv/w-y*y,xy=c.uv/w-x*y;
+        const theta=.5*Math.atan2(2*xy,xx-yy);
+        const split=Math.hypot(xx-yy,2*xy);
+        let z=.57*Math.sin((i+tile)*2.399963),best=.26;
+        for(const core of cores){
+            const d=(core.x-x)**2+(core.y-y)**2;
+            if(d<best){z+=(1-d/best)*(core.z-z);best=d;}
+        }
+        const a=Math.sqrt(Math.max(.003,(xx+yy+split)*.91));
+        const b=Math.sqrt(Math.max(.0016,(xx+yy-split)*.86));
+        const scale=1-project.k*z;
+        return {x:x*scale,y:y*scale,z,a,b,h:.10+.85*a,cs:Math.cos(theta),sn:Math.sin(theta),
+            shear:.76*Math.sin(theta*3+i),rgb:[c.r/w,c.g/w,c.b/w]};
+    });
+}
+
+// One trilinear volume per active layer. No image texture, projected UVs or
+// screen-facing slices. Accumulate emissivity in RGB, material support in A.
+export const resolution=48;
+export function mediumVolume(cells,stars,matrix,out){
+    const n=resolution,k=n/2.5,mid=(n-1)/2;
+    out.fill(0);
+    for(const c of cells){
+        const w=3*c.a,depth=3*c.h+w*Math.abs(c.shear);
+        const base=c.rgb,peak=Math.max(...base);
+        const gain=1.6/(.12+peak);
+        const lo=t=>Math.max(0,Math.floor(mid+t*k)),hi=t=>Math.min(n-1,Math.ceil(mid+t*k));
+        const x0=lo(c.x-w),x1=hi(c.x+w),y0=lo(c.y-w),y1=hi(c.y+w);
+        const z0=lo(c.z-depth),z1=hi(c.z+depth);
+        for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+            const u=(x-mid)/k-c.x,v=(y-mid)/k-c.y;
+            const along=c.cs*u+c.sn*v;
+            const d=(along/c.a)**2+((c.cs*v-c.sn*u)/c.b)**2;
+            if(d>10)continue;
+            for(let z=z0;z<=z1;z++){
+                const r2=d+(((z-mid)/k-c.z-along*c.shear)/c.h)**2;
+                if(r2>11)continue;
+                const f=161*Math.exp(-.5*r2)*Math.sqrt(peak);
+                const j=4*(x+n*(y+n*z));
+                for(let l=0;l<3;l++)out[j+l]=Math.min(255,out[j+l]+f*base[l]*gain);
+                out[j+3]=Math.min(255,out[j+3]+f);
+            }
+        }
+    }
+    if(!stars)return;
+    // Cloud-in-cell deposition of the very same objects used by the picker.
+    // Log compression is for rendering. No synthetic source is catalogued.
+    const {pos,light,count}=stars,e=matrix.elements;
+    const stride=Math.max(1,Math.ceil(count/32768));
+    for(let i=0;i<count;i+=stride){
+        const j=3*i,x=pos[j],y=pos[j+1],z=pos[j+2];
+        const u=mid+k*(e[0]*x+e[3]*y+e[6]*z),v=mid+k*(e[1]*x+e[4]*y+e[7]*z);
+        const w=mid+k*(e[2]*x+e[5]*y+e[8]*z);
+        if(Math.min(u,v,w)<0||Math.max(u,v,w)>=n-1)continue;
+        const heat=smooth(light[j],.61,1.56);
+        const gain=Math.min(170,Math.log1p(light[j+1]**2)*94);
+        for(let a=0;a<8;a++){
+            const X=(u|0)+(a&1),Y=(v|0)+((a>>1)&1),Z=(w|0)+(a>>2);
+            const l=4*(X+n*(Y+n*Z));
+            const power=gain*(1-Math.abs(X-u))*(1-Math.abs(Y-v))*(1-Math.abs(Z-w));
+            out[l]=Math.min(255,out[l]+power*(1-.59*heat));
+            out[l+1]=Math.min(255,out[l+1]+power*(.48+.23*heat));
+            out[l+2]=Math.min(255,out[l+2]+power*(.26+.74*heat));
+            out[l+3]=Math.min(255,out[l+3]+.8*power);
+        }
+    }
+}
+
+// Deterministically sample 3D ellipsoids for the thin scattering component.
+// The diagnostic @splat view uses the same parcels as normal flight.
+function parcels(cells){
+    const out=new Float32Array(10*16384);
+    let s=771;
+    const rnd=()=>((s=Math.imul(s,1664525)+1013904223>>>0)+.5)/4294967296;
+    const gaussian=()=>Math.sqrt(-2*Math.log(rnd()))*Math.cos(6.283185*rnd());
+    for(let i=0;i<16384;i++){
+        const c=cells[i%cells.length],a=gaussian()*c.a,b=gaussian()*c.b;
+        const l=.007+.012*rnd();
+        out.set([c.x+c.cs*a-c.sn*b,c.y+c.sn*a+c.cs*b,c.z+c.shear*a+c.h*gaussian(),
+            l,l*.61,c.cs,c.sn,c.rgb[0]*.39,c.rgb[1]*.39,c.rgb[2]*.39],10*i);
+    }
+    return out;
 }
 
 export function splatRenderer(scene,format,lens='float recovery(vec3 direction){return 1.;}',optics={}){
@@ -178,7 +330,7 @@ export function splatRenderer(scene,format,lens='float recovery(vec3 direction){
     function allocate(){
         const geom=new T.InstancedBufferGeometry();
         geom.setIndex(base.index);geom.setAttribute('position',base.attributes.position);
-        const uniforms={...optics,pixel:{value:pixel},strength:{value:0},spread:{value:1},centre:{value:new T.Vector3()},toField:{value:new T.Matrix3()}};
+        const uniforms={...optics,pixel:{value:pixel},strength:{value:0},spread:{value:1},limit:{value:.049},centre:{value:new T.Vector3()},toField:{value:new T.Matrix3()}};
         const mesh=new T.Mesh(geom,new T.ShaderMaterial({vertexShader:lens+vertexShader,fragmentShader,uniforms,
             depthTest:false,depthWrite:false,transparent:true,blending:T.AdditiveBlending,premultipliedAlpha:true}));
         mesh.frustumCulled=false;scene.add(mesh);
@@ -187,22 +339,25 @@ export function splatRenderer(scene,format,lens='float recovery(vec3 direction){
     function begin(){for(const slot of slots)slot.mesh.visible=false;}
     function show(o,data,u,layer,only){
         const field=u.field.value,d=u.centre.value.length();
+        const cells=u.resolvedMatter?.value?u.medium?.value?.userData.cells:null;
+        if(!only&&!cells?.length)return;
         // Within our own disc the broad light is already integrated in
         // gasProjection. Use measured sources for the resolved points here.
         if(o.name==='vintergatan'&&d<=.56&&!only)return;
         // At sub-galaxy ranges a single large gas kernel can cover an
         // entire star field. Leave diffuse emission to the integral.
         const galaxy=o.type===6||o.type===22||o.type===14;
-        const detail=!only&&galaxy&&o.name!=='vintergatan'?smooth(d,1.68,2.44):1;
+        const detail=only||o.name==='vintergatan'?1:galaxy?smooth(d,1.68,2.44):
+            field>=0?smooth(d,.35,1.25):smooth(d,1.,2.2);
         if(!detail)return;
-        if(!data||d>40||d<.00001||o.type>=17&&o.type<=21||o.type===25)return;
+        if(!data||d>40||o.type>=17&&o.type<=21||o.type===25)return;
         const key=o.name+'|'+field;
         let slot=slots.find(item=>item.key===key);
         if(!slot){
             if(slots.length<4){slot=allocate();slots.push(slot);}
             else slot=slots.filter(item=>!item.mesh.visible).sort((a,b)=>a.age-b.age)[0];
             if(!slot)return;
-            const values=fieldSamples(o,data,field,u.plate.value.toArray());
+            const values=cells?.length?parcels(cells):fieldSamples(o,data,-1,[]);
             if(!values.length)return;
             const geom=slot.geom;
             if(!slot.buffer||slot.buffer.array.length<values.length){
@@ -224,15 +379,21 @@ export function splatRenderer(scene,format,lens='float recovery(vec3 direction){
         const count=field>=0?slot.count:Math.min(slot.count,Math.max(1200,Math.ceil(30000/(d*d))));
         slot.geom.instanceCount=count;
         uniforms.spread.value=Math.sqrt(slot.count/count);
+        // The large, nearby kernels already contribute through the gas
+        // integral. Bound only this extra diffuse pass, never star points.
+        slot.only=only;
         const fade=1-smooth(d,16,40);
         const floor=field>=0&&(o.type===6||o.type===22)?.036:.22;
         const close=o.name==='vintergatan'?(only?.022+.978*smooth(d,.56,1.3):smooth(d,.56,1.3)):floor+(1-floor)*smooth(d,.02,1.3);
         uniforms.centre.value.copy(u.centre.value);
         uniforms.toField.value.copy(u.toField.value);
-        uniforms.strength.value=u.gain.value*detail*fade*close*(only?1:field>=0?.23:.32);
+        uniforms.strength.value=u.gain.value*detail*fade*close*(only?1:.036);
         mesh.renderOrder=layer.renderOrder+.0001;
         mesh.visible=true;
         if(only&&d<=16)layer.visible=false;
     }
-    return {begin,show};
+    return {begin,show,resize(w,h){
+        pixel.set(.72/w,.72/h);
+        for(const slot of slots)slot.uniforms.limit.value=slot.only?.049:Math.min(.032,22*pixel.y);
+    }};
 }

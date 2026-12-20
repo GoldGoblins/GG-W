@@ -4,10 +4,15 @@ export {spaceView} from './RelationCloudSpaceView.js';
 import * as T from '../../knowledge-cell/vendor/three.module.js';
 import {radius,planetFrame} from './RelationCloudPlanet.js';
 import {beacon,eaves,sloop,berth,islandHeight,pier,cottages,reefPoint,beaconPoint,reefs,outerIslands} from './RelationCloudSceneCamera.js';
+import {stoneView} from './RelationCloudStoneView.js';
+import {beachStep,side} from './RelationCloudSediment.js';
 import {surfSize,coastalModes,deckFrame,mooredHull,wakeField,wakeSize,seaSpan,columnSize,columnLayers} from './RelationCloudSurf.js';
 import {beachFire,lagoonLife} from './RelationCloudLagoon.js';
 import {reefArrival} from './RelationCloudCoast.js';
 import {islandMaterials} from './RelationCloudIslandMaterials.js';
+import {community,fieldNoise,herbarium} from './RelationCloudFlora.js';
+import {plantView} from './RelationCloudPlantView.js';
+import {exposedSurface,rainShelter} from './RelationCloudInterception.js';
 import {canopyField} from './RelationCloudIslandCanopy.js';
 import {graniteMass} from './RelationCloudIslandGranite.js';
 
@@ -130,6 +135,15 @@ function shelter(points,colors,count,kinds,sea){
         colors[4*i+1]*=exposure;
         colors[4*i+2]*=.21+.79*exposure;
     }
+    // Reuse the same 20 × 20 × 25 cm bins for the chase-camera boom.
+    // Probe a narrow capsule so the near plane stays clear of palm fronds.
+    return function blocked(x,y,z){
+        const i=Math.floor(x*5)+side/2,j=Math.floor(z*5)+side/2,h=Math.floor((y-sea)*4);
+        if(h<0||h>=32||i<1||j<1||i>=side-1||j>=side-1)return false;
+        const k=i+j*side;
+        const near=columns[k]|columns[k-1]|columns[k+1]|columns[k+side]|columns[k-side];
+        return !!((near>>>Math.max(0,h-1))&(h?7:3));
+    };
 }
 
 const reliefSize=768;
@@ -264,6 +278,9 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     const {cast,shader}=islandShaders(uniforms,kinds,optics);
     const g=coast??program.subarray(16,48),sea=g[17];
     uniforms.shoreHeight=(x,z)=>islandHeight(g,x,z)-sea;
+    // The survey view takes the actual scatter and tilt from these placements.
+    // Floats per record: kind, XYZ at mean sea level, XYZ of crown or radii, size.
+    const scenery=[];
     // These passes share the uniform objects. Queue their programs while
     // building the coast. The fish query the bed only at simulation time.
     beachFire(scene,mirror,uniforms);
@@ -274,8 +291,10 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     const reuse=fields?.ground?.length===g.length&&g.every((x,i)=>x===fields.ground[i])
         &&fields.bed instanceof Uint8Array&&fields.bed.length===2*reliefSize*reliefSize
         &&fields.modes instanceof Uint8ClampedArray&&fields.modes.length===4*surfSize*surfSize;
-    const bed=reuse?fields.bed:relief(g);
+    const original=reuse?fields.bed:relief(g);
+    let bed=original;
     uniforms.heights={value:reliefMap(bed)};
+    uniforms.worksite={value:0};
     const signedDepth=(x,z)=>reliefDepth(bed,sea,x,z);
     function bottom(x,z){
         return Math.max(0,Math.min(3,signedDepth(x,z)));
@@ -427,6 +446,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     }
     function boulder(p,r,ry,color){
         const twist=random()*tau,stretch=.65+.4*random();
+        if(r>.28)scenery.push(2,p.x,p.y-sea,p.z,r,ry,r*stretch,twist);
         // Granite domes split along steep joints. Pinch the entire profile
         // of a joint so it changes the silhouette as well as the shading.
         // Tiny pebbles need a continuous outline but no deep fluting.
@@ -459,6 +479,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
         lean*=.82+.8*(1-vigour);
         const trunk=t=>at(p,angle+.16*Math.sin(3*t+x),lean*t*(1.78-.78*t),h*t-.09);
         const crown=trunk(1);
+        scenery.push(1,x,p.y-sea,z,crown.x,crown.y-sea,crown.z,size);
         shadow(p,.48);
         material=kinds.BARK;
         surface(reef===2?12:26,reef===2?26:64,(s,t)=>{
@@ -849,6 +870,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     }
     function parasol(x,z,r){
         const p=land(x,z),top=at(p,0,0,1.93*r);
+        scenery.push(3,x,p.y-sea,z,r,top.y-p.y,r,0);
         material=kinds.WOOD;
         log(p,top,.033,0xdfc08e);
         oval(top,.061,.084,.061,wood);
@@ -1240,7 +1262,11 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
         }
     }
     const response=reuse?fields.modes:solveCoast(depth);
-    shelter(points,colors,size,kinds,sea);
+    scene.userData.boomBlocked=shelter(points,colors,size,kinds,sea);
+    const catchMap=new T.DataTexture(rainShelter(points,colors,indices,elements,kinds,sea,
+        (x,z)=>Math.abs(x)<71.8&&Math.abs(z)<71.8?floorAt(x,z):sea),768,768);
+    catchMap.needsUpdate=true;
+    uniforms.rainLid={value:catchMap};
     const modes=response instanceof Promise?new Uint8ClampedArray(4*depth.length):response;
     const waves=new T.DataTexture(modes,surfSize,surfSize,T.RGBAFormat);
     waves.magFilter=waves.minFilter=T.LinearFilter;
@@ -1254,12 +1280,12 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     const tangent=new T.Matrix3(),anchor=new T.Vector3(),homeFrame=planetFrame(boat.x,boat.z);
     uniforms.hullBasis={value:tangent};
     uniforms.hullAnchor={value:anchor};
-    scene.userData.placeBoat=camera=>{
+    scene.userData.placeBoat=(camera,withinSight=()=>true)=>{
         const b=uniforms.life?.boat??berth,[e,n,s]=b.frame??homeFrame;
         tangent.fromArray([...e,...n,...s]);
         anchor.fromArray(n).multiplyScalar(radius+sloop.waterline).sub(uniforms.chartOrigin.value);
         anchor.y+=sea;
-        const visible=anchor.distanceToSquared(camera.position)<650**2;
+        const visible=withinSight(anchor.distanceTo(camera.position));
         scene.userData.sloop.visible=visible;
         if(visible){
             sail();
@@ -1289,6 +1315,58 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
         heave=markers.map((p,i)=>mooredHull(modes,uniforms.amplitude.value,p.x,p.z,0,i===4?.23:.18,bottom));
     }
     const wake=wakeField(liveDepth,modes,uniforms.amplitude.value,signedDepth);
+    // Keep the baked island immutable. Allocate a working copy only after
+    // the first scoop, and retain the depth restrictions from solid props.
+    scene.userData.mapScenery=new Float32Array(scenery);
+    let stones,initialDepth,changedHeight,revision='';
+    scene.userData.worksite=(b,visitId)=>{
+        if(stones||b?.stones.length){
+            stones??=stoneView(scene);
+            stones(b);
+        }
+        const key=b?[visitId,b.x,b.z,b.revision].join(','):'';
+        if(revision===key)return;
+        revision=key;
+        if(!initialDepth){
+            initialDepth=liveDepth.slice();
+            bed=original.slice();
+            const rgba=new Uint8Array(2*bed.length);
+            changedHeight=new T.DataTexture(rgba,reliefSize,reliefSize,T.RGBAFormat);
+            changedHeight.minFilter=changedHeight.magFilter=T.LinearFilter;
+            uniforms.heights.value.dispose();
+            uniforms.heights.value=changedHeight;
+        }else bed.set(original);
+        if(b){
+            const left=Math.floor((b.x+72)/beachStep)-(side-1)/2;
+            const top=Math.floor((b.z+72)/beachStep)-(side-1)/2;
+            for(let i=0;i<side*side;i++){
+                const k=2*(left+i%side+(top+Math.floor(i/side))*reliefSize);
+                const q=Math.min(65535,Math.max(0,bed[k]*256+bed[k+1]+Math.round(b.change[i]*4096)));
+                bed[k]=q>>8;bed[k+1]=q&255;
+            }
+        }
+        // BA retain the pre-excavation height for material selection.
+        const rgba=changedHeight.image.data;
+        for(let i=0;i<bed.length;i+=2){
+            rgba[i*2]=bed[i];rgba[i*2+1]=bed[i+1];
+            rgba[i*2+2]=original[i];rgba[i*2+3]=original[i+1];
+        }
+        uniforms.worksite.value=b?(b.wet?2:1):0;
+        changedHeight.needsUpdate=true;
+        liveDepth.set(initialDepth);
+        if(b){
+            const scale=wakeSize/seaSpan;
+            for(let i=0;i<liveDepth.length;i++){
+                const z=(Math.floor(i/wakeSize)+.5)/scale-seaSpan/2;
+                if(Math.abs(z-b.z)>7)continue;
+                const x=(i%wakeSize+.5)/scale-seaSpan/2;
+                if(Math.abs(x-b.x)>7)continue;
+                const prior=reliefDepth(original,sea,x,z);
+                if(initialDepth[i]+.0001>=prior)liveDepth[i]=bottom(x,z);
+            }
+        }
+        wake.rebed();
+    };
     const volume=new T.Data3DTexture(wake.column.packed,columnSize,columnSize,columnLayers);
     volume.magFilter=volume.minFilter=T.LinearFilter;
     volume.needsUpdate=true;
@@ -1298,7 +1376,8 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     uniforms.wakes={value:texture};
     uniforms.impacts={value:wake.hits};
     uniforms.jets={value:wake.jets};
-    const mask=new T.DataTexture(contact,edgeSize,edgeSize,T.RedFormat);
+    const mask=new T.DataTexture(exposedSurface(contact,metres,bed,catchMap.image.data,sea),
+        edgeSize,edgeSize,T.RGFormat);
     contact=null;
     mask.magFilter=T.LinearFilter;mask.minFilter=T.LinearMipmapLinearFilter;
     mask.generateMipmaps=true;mask.needsUpdate=true;
@@ -1319,7 +1398,67 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
     geo.boundingSphere=new T.Sphere(v(0,0,0),64);
     caster.frustumCulled=false;
     const fixedCount=coastalTiles(geo,shader,scene,mirror,sea,kinds);
-    const projectShade=shadowPass(caster,fixedCount,uniforms,target);
+    // Independent seeds keep all the existing placements fixed. A shoot
+    // starts on the same pair of triangles as a foot or a shell. Shoal
+    // silhouettes go through the submerged depth/refraction pass as well.
+    const renewal=()=>{scene.userData.refreshExhibits=true;};
+    const shadows=new T.Group();
+    const herbs=plantView(scene,uniforms,'BEACH',renewal,mirror,shadows);
+    const grass=plantView(shoal.shoal,uniforms,'REEF',renewal);
+    let planted=null,chosen=null,landRoots=0,wetRoots=0;
+    function populate(specimen){
+        herbs.clear();grass.clear();
+        const shelter=catchMap.image.data;
+        for(let i=-47;i<=47;i++)for(let j=-47;j<=47;j++){
+            const rand=tag=>fieldNoise(i,j,tag);
+            const x=.71*(i+rand(1)-.5),z=.71*(j+rand(2)-.5);
+            const y=floorAt(x,z),h=y-sea;
+            if(h>-.49&&h<.29||h< -2.57)continue;
+            const size=.71+.53*rand(4);
+            const patch=.44+.28*Math.sin(.63*x+.57*z)+.2*Math.cos(.92*x-.33*z)+.14*Math.sin(x*1.52-z*1.28);
+            const uv=4*(Math.floor((x+72)*16/3)+768*Math.floor((z+72)*16/3));
+            const top=shelter[uv]*256+shelter[uv+1],cover=shelter[uv+2]*256+shelter[uv+3];
+            if(top>Math.max(0,1000*h)+150)continue;
+            if(h>0&&(patch<.29||nearHut({x,z})||rand(3)>Math.min(.62,(h-.22)*.81)*patch))continue;
+            if(h<0&&(patch<.53||rand(3)>.56*patch))continue;
+            const coarse=Math.abs(floorAt(x-.19,z)-floorAt(x+.19,z))+
+                Math.abs(floorAt(x,z-.19)-floorAt(x,z+.19));
+            if(coarse>.39)continue;
+            const key=h<0?(h< -1.05&&(coarse>.18||rand(5)<.2)?'reef':'lagoon'):
+                cover>1000*h+400&&h>.74&&rand(5)<.28?'grove':'shore';
+            const id=community(key,rand(6));
+            const copies=key==='lagoon'?3:key==='shore'?2:1;
+            for(let c=0;c<copies;c++){
+                const u=x+c*(rand(7+c)-.5)*.24,v=z+c*(rand(11+c)-.5)*.24;
+                const ht=floorAt(u,v);
+                const r=Math.min(size*(.62+.26*rand(15+c)),h<0?(sea-ht-.11)/herbarium[id].height:1.35);
+                if(r<.44||Math.abs(ht-y)>.14)continue;
+                (h<0?grass:herbs).add(id,u,ht-.009,v,r,6.283*rand(20+c),rand(24+c));
+            }
+        }
+        landRoots=herbs.count;wetRoots=grass.count;
+        if(specimen?.id&&herbarium[specimen.id]&&specimen.site==='lagun'){
+            const {id,x,z}=specimen,wet=herbarium[id].group==='lagoon';
+            if(Math.abs(x)<67&&Math.abs(z)<67)
+                (wet?grass:herbs).add(id,x,floorAt(x,z)-.002,z,1,specimen.yaw,.42,null,true);
+        }
+    }
+    scene.userData.coastPlants=(camera,detail,view)=>{
+        const local=uniforms.coastOffset.value;
+        const x=camera.position.x-local.x,z=camera.position.z-local.z;
+        const r2=x*x+z*z+(camera.position.y-local.y-sea)**2;
+        const near=(detail||view.diving)&&r2<Math.pow(75+42*camera.zoom,2);
+        if(near){
+            const name=view.shoot?.site==='lagun'?view.shoot.id:'';
+            if(chosen!==name||planted!==revision){
+                populate(view.shoot);chosen=name;planted=revision;
+                scene.userData.vegetation={land:landRoots,lagoon:wetRoots};
+            }
+        }
+        herbs.update(near&&!view.diving?camera:null,local);
+        grass.update(near?camera:null,local);
+    };
+    const projectShade=shadowPass(caster,fixedCount,uniforms,target,shadows);
     // Store first sunlit surfaces on the static coast independently of the
     // main view. Only the lighting, never the moving hull, enters this cache.
     const atlas=new T.WebGLRenderTarget(512,512,{depthTexture:new T.DepthTexture(512,512)});
@@ -1333,7 +1472,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
                 colour=pigment.rgb/255.;
                 sunView=(viewMatrix*vec4(bendPoint(position/500.,seaLevel),1.)).xyz;
                 gl_Position=projectionMatrix*vec4(sunView,1.);
-            }`,uniforms:{seaLevel:uniforms.seaLevel},
+            }`,uniforms:{seaLevel:uniforms.seaLevel,coastOffset:{value:new T.Vector3()}},
         fragmentShader:`varying vec3 colour,sunView;
             void main(){
                 vec3 n=cross(dFdx(sunView),dFdy(sunView));
@@ -1342,12 +1481,14 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
             }`}));
     receiver.frustumCulled=false;
     const indirect={projection:new T.Matrix4(),depth:atlas.depthTexture,flux:atlas.texture,span:lamp.far-lamp.near,energy:0};
-    let priorSun=NaN;
+    const priorSun=new T.Vector3();
     function sunlight(renderer){
         const sun=uniforms.solarVector?.value;
         const y=sun?.y??0;
         if(y<.01)return;
-        if(!(Math.abs(y-priorSun)<.009)){
+        // Equal solar heights at dawn and dusk have different azimuths.
+        // Rewinding time can change one without changing the other.
+        if(priorSun.distanceToSquared(sun)>=.009**2){
             lamp.position.copy(sun).multiplyScalar(61);
             lamp.lookAt(0,0,0);lamp.updateMatrixWorld();
             indirect.projection.multiplyMatrices(lamp.projectionMatrix,lamp.matrixWorldInverse);
@@ -1355,7 +1496,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
             geo.setDrawRange(0,fixedCount);
             renderer.setRenderTarget(atlas);
             try{renderer.render(receiver,lamp);}finally{geo.setDrawRange(start,count);}
-            priorSun=y;
+            priorSun.copy(sun);
         }
         indirect.energy=1.35*T.MathUtils.smoothstep(y,0,.4);
         scene.userData.incident=indirect;
@@ -1399,7 +1540,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
         const light=.18+Math.max(phase.x,phase.y);
         for(let i=0;i<flames.length;i++){
             const t=clock+i;
-            power[i]=light*flames[i].w*(.89+.079*Math.sin(13*t)+.056*Math.sin(21*t+Math.sin(7*t)));
+            power[i]=(i===0?uniforms.burn.value.x:uniforms.burn.value.w)*light*flames[i].w*(.89+.079*Math.sin(13*t)+.056*Math.sin(21*t+Math.sin(7*t)));
         }
         for(let i=0;i<2;i++){
             const a=clock*.78+i;
@@ -1436,7 +1577,7 @@ export function createIsland(scene,program,uniforms,optics,mirror,coast,prepare,
         castFrame.ready=response.then(field=>{modes.set(field);rig();});
         castFrame.bake=bake;
     }else rig();
-    castFrame.fields={ground:g.slice(),bed,modes};
+    castFrame.fields={ground:g.slice(),bed:original,modes};
     return castFrame;
 }
 
@@ -1469,7 +1610,7 @@ function islandShaders(uniforms,kinds,optics){
                 if(m==LEAF||m==PETAL||m==GRASS){
                     vec2 flowDir=normalize(windTrack.zw+vec2(.001));
                     float front=dot(local.xz,flowDir);
-                    float gust=(.62+.38*sin(.78*clockS-front*.57))*(.6+.24*length(windTrack.zw)+rainCloud*.74);
+                    float gust=(.62+.38*sin(.78*clockS-front*.57))*min(2.4,.6+.24*length(windTrack.zw)+rainCloud*.74);
                     float wind=(.031*sin(1.64*clockS-front*1.77)+.012*sin(3.83*clockS-local.z*4.1))*gust;
                     wind*=m==GRASS?st.y:smoothstep(.04,.79,st.y);
                     world.xz+=wind*flowDir;
@@ -1524,6 +1665,7 @@ function islandShaders(uniforms,kinds,optics){
             void main(){gl_FragColor=vec4((world.y+2.)/16.,0.,0.,1.);}`});
     const shader=new T.ShaderMaterial({uniforms,defines:{...kinds,ISLAND:1},side:T.DoubleSide,vertexShader,
         fragmentShader:optics+islandLight+`
+            uniform vec4 burn;
             centroid varying vec3 paint,world,local,axis;
             centroid varying vec2 st;
             varying float kind;
@@ -1550,6 +1692,7 @@ function islandShaders(uniforms,kinds,optics){
                 }
                 if(reflected)toEye.y=2.*p[33]-cameraPosition.y-world.y;
                 float dist=length(toEye);
+                if(!reflected&&behindSea(dist,world.y-p[33]))discard;
                 vec3 eye=normalize(toEye),sun=sunDir();
                 vec3 face=cross(dFdx(world),dFdy(world));
                 vec3 n=normalize(dot(axis,axis)>.05?axis:face);
@@ -1767,7 +1910,9 @@ function islandShaders(uniforms,kinds,optics){
                     emission=vec3(1.,.51,.13)*(.22+1.24*max(night(),dusk()))*(1.-.82*frame);
                 }else if(m==COAL){
                     float heat=grain(q*33.+clockS*.12);
-                    emission=vec3(1.,.26,.025)*(.24+.87*smoothstep(.22,.74,heat));
+                    float power=distance(world,flames[0].xyz)<.9?burn.x:burn.w;
+                    albedo=mix(vec3(.048,.038,.03),albedo,min(1.,power));
+                    emission=power*vec3(1.,.26,.025)*(.24+.87*smoothstep(.22,.74,heat));
                 }else if(m==BRASS){
                     gloss=.5;
                 }else{
@@ -1849,6 +1994,10 @@ function islandShaders(uniforms,kinds,optics){
                 float lit=dot(n,sun);
                 float sky=visibility(world,.068+.054*(1.-abs(lit)));
                 float openSky=sky*cloudLight(world);
+                float film=(m==LEAF||m==PETAL||m==GRASS?wetLayer.x:wetLayer.y)*sky;
+                float rime=wetLayer.w*sky*smoothstep(.22,.85,n.y)*smoothstep(.0,.08,world.y-p[33]);
+                albedo=mix(albedo*(1.-film*.23),vec3(.86,.91,.96),rime);
+                gloss=mix(gloss+.32*film*(1.-gloss),.07,rime);
                 vec3 bounce=mix(vec3(.85,.54,.27),vec3(.22,.62,.75),1.-smoothstep(-.24,.23,terrain-p[33]));
                 vec3 ambient=mix(bounce*.28,vec3(.33,.415,.56),.5+.5*n.y);
                 vec3 direct=vec3(1.48,1.31,1.04)*max(0.,lit);
@@ -1893,12 +2042,12 @@ function islandShaders(uniforms,kinds,optics){
                 }else radiance+=reflectedSun*(.16+gloss);
                 vec3 c=radiance*paintLight(tint())*occlusion+2.25*paintLight(emission);
                 c+=paintLight(albedo)*lamplight(world);
-                gl_FragColor=vec4(aerial(c,-eye,dist),1.);
+                gl_FragColor=vec4(aerial(c,-eye,dist),reflected?1.:float(min(m+1,20))*(5./255.));
             }`});
     return {cast,shader};
 }
 
-function shadowPass(caster,fixedCount,uniforms,target){
+function shadowPass(caster,fixedCount,uniforms,target,shadows){
     const geo=caster.geometry;
     // The full coast occupies the first span of the shared index. Refresh
     // its slow leaf sway at sub-texel intervals, but cast the moving hull,
@@ -1913,7 +2062,7 @@ function shadowPass(caster,fixedCount,uniforms,target){
     }));
     restore.frustumCulled=false;
     restore.renderOrder=-1;
-    occluders.add(restore,caster);
+    occluders.add(restore,caster,shadows);
     let lastShade=-Infinity,lastSun=NaN;
     return (renderer,camera)=>{
         const t=uniforms.clockS.value,sun=uniforms.shadowSlope.value.y;

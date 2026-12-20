@@ -47,9 +47,10 @@ Rectangle {
     }
     LabFloatingPanel {
         id: imagePanel
+        compass: bridge.islandScene ? overlay : null
         objectName: "cloudImagePanel"
         parent: root.panelLayer
-        title: bridge.fireAvailable ? (bridge.fireScene ? "GG · ELD · WASD · DRA · R" : "GG · WASD · SPACE ↑ CTRL ↓" + (bridge.islandScene ? " · G SPELARE · P RACER · SHIFT · E UTFORSKA · B/N TID · @1561" : "") + " · HÖGERDRA") : "AQUARIUS"
+        title: bridge.fireAvailable ? (bridge.fireScene ? "GG · ELD · WASD · DRA · R" : "GG · WASD · SPACE ↑ CTRL ↓" + (bridge.islandScene ? " · G SPELARE · P RACER · SHIFT · E UTFORSKA · B/N " + (overlay.starFieldActive ? "ÅNGRA/GÖR OM" : "TID") + " · @1561" : "") + " · HÖGERDRA") : "AQUARIUS"
         actionLabel: bridge.fireAvailable && !root.failed ? (bridge.firePlaying ? "Ⅱ PAUSA" : "▶ SPELA") : ""
         actionEnabled: bridge.fireEnabled
         onActionRequested: bridge.fireRequested(!bridge.firePlaying)
@@ -66,8 +67,8 @@ Rectangle {
             anchors.bottomMargin: overlay.pose.walking ? 63 : 18
             width: Math.min(780, parent.width * .91)
             height: inscription.implicitHeight + 22
-            color: "#e0191714"
-            border.color: "#886949"
+            color: "#e0222222"
+            border.color: "#a48a61"
             radius: 5
             z: 2
             visible: imagePanel.opened && bridge.islandScene && overlay.panel === '' && hideText.running
@@ -75,7 +76,8 @@ Rectangle {
                 id: inscription
                 anchors.centerIn: parent
                 width: parent.width - 30
-                color: "#ffeed0"
+                color: overlay.cream
+                font.family: "Georgia"
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
@@ -97,6 +99,7 @@ Rectangle {
             z: 3
             visible: imagePanel.opened && bridge.islandScene && projection.active
             onVisibleChanged: if (!visible) panel = ""
+            onPilot: function(kind,x,y,key) { bridge.cameraInput(kind,x,y,key) }
             onCommand: function(kind,amount,key) {
                 preview.forceActiveFocus()
                 bridge.cameraInput(kind,amount,0,key)
@@ -121,6 +124,12 @@ Rectangle {
                 return
             }
             if (overlay.visible && overlay.panel !== "") return
+            if (overlay.visible && overlay.starFieldActive && (name === "b" || name === "n")
+                    && !(event.modifiers & Qt.ControlModifier)) {
+                if (down && !event.isAutoRepeat) overlay.pilot("chart",name === "b" ? -1 : 1,0,"world:history")
+                event.accepted = true
+                return
+            }
             if (!/^([wasdrfebnvgp]|space|control|shift|alt)$/.test(name)) return
             if (/^[ebnvgp]$/.test(name) && (!bridge.islandScene || (event.modifiers & Qt.ControlModifier))) return
             if (name === "f" && (!bridge.islandScene || (event.modifiers & Qt.ControlModifier))) return

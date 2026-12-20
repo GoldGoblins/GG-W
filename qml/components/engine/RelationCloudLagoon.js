@@ -46,6 +46,7 @@ export function beachFire(scene,mirror,uniforms){
         fragmentShader:passing+`
             varying vec3 origin,edge;
             varying float seed;
+            uniform vec4 burn;
             uniform sampler2D fibres;
             float vapour(vec3 p){
                 vec3 k=floor(p),u=fract(p);
@@ -55,6 +56,9 @@ export function beachFire(scene,mirror,uniforms){
                 return mix(texture2D(fibres,at).r,texture2D(fibres,at+stepZ/512.).r,u.z);
             }
             void main(){
+                float power=seed==0.?burn.x:burn.w;
+                if(power<=0.)discard;
+                float plume=seed==0.?max(.02,burn.y):max(.02,pow(burn.w,.4));
                 vec3 dir=normalize(edge-origin);
                 vec3 a=(vec3(-.72,-.09,-.72)-origin)/dir,b=(vec3(.72,1.31,.72)-origin)/dir;
                 vec3 lo=min(a,b);
@@ -67,7 +71,7 @@ export function beachFire(scene,mirror,uniforms){
                 vec3 col=vec3(0.);
                 float transmission=1.;
                 for(int i=0;i<22;i++){
-                    float y=max(0.,p.y);
+                    float y=max(0.,p.y)/plume;
                     vec3 w=p;
                     w.x-=y*(.11+.12*sin(6.7*y-age*4.4));
                     w.z+=y*.11*sin(8.7*y-age*5.6);
@@ -81,13 +85,13 @@ export function beachFire(scene,mirror,uniforms){
                     float intensity=clamp(.97-2.51*d-1.42*tongue+1.35*(noise-.82),0.,1.);
                     intensity*=smoothstep(-.09,.04,p.y)*(1.-smoothstep(.72,1.27,y));
                     vec3 flame=mix(vec3(.94,.21,.023),vec3(1.,.94,.69),smoothstep(.03,.72,intensity));
-                    float opacity=1.-exp(-intensity*stride*8.6);
+                    float opacity=1.-exp(-intensity*stride*8.6*sqrt(power));
                     col+=transmission*opacity*flame*flame*(1.38+3.1*intensity);
                     col+=vec3(.76,.19,.012)*exp(-6.*d)*stride*.49;
                     transmission*=1.-opacity;
                     p+=stride*dir;
                 }
-                gl_FragColor=vec4(col,1.-transmission);
+                gl_FragColor=vec4(col*power,1.-transmission);
             }`});
     const fire=new T.InstancedMesh(new T.BoxGeometry(1.44,1.40,1.44),material,5);
     share(scene,mirror,fire);
@@ -98,6 +102,7 @@ export function beachFire(scene,mirror,uniforms){
         vertexShader:passing+`
             uniform vec4 flames[5];
             varying float heat;
+            uniform vec4 burn;
             void main(){
                 vec4 f=flames[gl_VertexID/36];
                 float n=float(gl_VertexID),a=n*2.39996;
@@ -106,7 +111,7 @@ export function beachFire(scene,mirror,uniforms){
                 p.x+=.16*age+.073*sin(11.*age+n);
                 p.y=.12+age*(1.73+.54*sin(n))-.25*age*age;
                 gl_Position=projectionMatrix*viewMatrix*vec4(bendPoint(inView(f.xyz+p*f.w),seaLevel),1.);
-                heat=(1.-age)*smoothstep(.02,.18,age);
+                heat=(gl_VertexID<36?burn.x:burn.w)*(1.-age)*smoothstep(.02,.18,age);
                 gl_PointSize=clamp(f.w*7./max(.1,gl_Position.w),1.,5.);
             }`,
         fragmentShader:`varying float heat;
@@ -638,5 +643,5 @@ export function lagoonLife(scene,mirror,uniforms,bottom){
         renderer.setClearAlpha(alpha);
         uniforms.submergedPass.value=false;
     }
-    return {move,flight,draw};
+    return {move,flight,draw,shoal};
 }

@@ -13,7 +13,7 @@
   "rasterABI": "gg.geometric-raster.v1",
   "imageBytes": 573352,
   "memoryImageEnd": 1135372,
-  "sha256": "2fc78b8b1066c2ed9390683fbdad2704eda8c7247a3d5bb44530037d7c407dd1",
+  "sha256": "4ad97b35e68805b2788af89e9b27a3de99d5b21cc6eb9a61b5dbd2b42e9f2683",
   "assetName": "doom1.wad",
   "assetBytes": 4196020,
   "assetSha256": "1d7d43be501e67d927e415e0b8f3e29c3bf33075e859721816f652a526cac771",
@@ -44,5 +44,5 @@
   },
   "kernelFile": "geometry_cpu.wasm",
   "kernelBytes": 98990,
-  "kernelSha256": "ab78dcad5b85282d1d6d7e0a4146d3db7d49b2284079dfe51d8d43f188097c76"
+  "kernelSha256": "cc072d4086e045067e6bc5a6d65b507c2f40116b55efc8e109b0d6ad6d1568dc"
 }

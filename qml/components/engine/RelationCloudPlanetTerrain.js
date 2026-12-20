@@ -99,7 +99,7 @@ function patch(tile,material){
     geo.setAttribute('biome',new T.BufferAttribute(biome,4));
     geo.setAttribute('moisture',new T.BufferAttribute(soil,1));
     geo.setIndex(indices(s,0));geo.computeVertexNormals();
-    const mesh=new T.Mesh(geo,material);
+    const mesh=new T.Mesh(geo,material.forPeak?.(peak)??material);
     mesh.userData.origin=origin.clone();mesh.renderOrder=.8;
     mesh.name=tile.key;
     return mesh;

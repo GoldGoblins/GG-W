@@ -7,7 +7,9 @@ import {legends} from './RelationCloudLegends.js';
 import {harbours} from './RelationCloudFleet.js';
 import {fieldGuide} from './RelationCloudFieldGuide.js';
 import {equipment} from './RelationCloudEquipment.js';
-import {current,surfaceRadius,lightSpeed,relative,measure,ly,screenRay,sightRadius} from './RelationCloudCosmos.js';
+import {surfaceLabel} from './RelationCloudSurface.js';
+import {scaleText} from './RelationCloudScale.js';
+import {current,groundRadius,lightSpeed,relative,measure,ly,screenRay,sightRadius} from './RelationCloudCosmos.js';
 import {surveyStatus} from './RelationCloudSurvey.js';
 
 const pole=places.find(s=>s.name==='nordpolen').up;
@@ -16,7 +18,7 @@ const eastAtZero=[pole[2],0,-pole[0]];
 export function coordinates(u){
     return [.5+Math.atan2(dot(u,eastAtZero),u[1])/(2*Math.PI),.5-Math.asin(Math.max(-1,Math.min(1,dot(u,pole))))/Math.PI];
 }
-const pins=[];
+export const pins=[];
 for(const [id,title] of [
     ['nürnberg','Tryckeriet'],['barnen','Bönlyktorna'],['rödräv','Rävens jaktmark'],['lodjur','Lodjurets ravin'],['fennek','Ökenrävens sand'],['jaguar','Jaguarens stig'],
     ['savann','Savannen'],['djungel','Djungeln'],['stup','Stupet'],['ravin','Ravinen'],
@@ -76,7 +78,7 @@ export async function atlasPixels(width=480){
     }
     return out;
 }
-export function instruments(send,getView,getScene,story){
+export function instruments(send,getView,getScene,story,spatial=false){
     const destinations=pins.map(({id,title,point})=>({id,title,point,city:settlements.some(s=>s.name===id)}));
     for(const id of ['agartha','zeta1','zeta2','nara','lyshamn'])destinations.push({id,title:id[0].toUpperCase()+id.slice(1)});
     let tile,loading=false,timer,selected='',sent=0,serial;
@@ -93,7 +95,7 @@ export function instruments(send,getView,getScene,story){
         const site=localSite(up);
         const area=v.space?current(v.space).name:v.nara?'Lyshamn':v.inside?'Agartha':
             site?.city?.title??(site?.kind==='roman'?'Forum':site?.name)??(nearLagoon(up)?'Lagun':'Vildmark');
-        const packet={area,walking:!!v.actor,space:!!v.space,mode:v.actor?.ride==='racer'?'Svävare':
+        const packet={area,walking:!!v.actor,space:!!v.space,inspecting:!!v.space?.span,mode:v.actor?.ride==='racer'?'Svävare':
             v.actor?.ride==='boat'?'Segling':v.actor?.flight?(v.actor.merlin?'Flygkvast':'Flyger'):v.actor?'Till fots':'Fri kamera'};
         if(v.space&&!v.space.band){
             const target=v.space.guide??v.space.course??v.space.preview;
@@ -101,21 +103,32 @@ export function instruments(send,getView,getScene,story){
             const drive=v.space.fine?'Alt · finfart · sparat '+throttle+' %':
                 throttle?'Gas '+throttle+' % · Alt finstyr':'Shift ökar · Alt finstyr';
             packet.sight=!!(v.space.steering||v.space.tracking||v.space.preview)&&!v.space.skimming&&!v.actor?.ride;
-            if(packet.sight)packet.aperture=sightRadius(v.space);
-            if(target){
-                packet.area=target.name;
+            if(packet.sight)packet.aperture=sightRadius(v.space)*(v.photo?.zoom??1);
+            if(v.space.span){
+                packet.sight=false;
+                packet.route=scaleText(v.space)+' · Hjul zoomar · @skala av';
+            }else if(v.space.captured){
+                packet.sight=false;
+                packet.route='Händelsehorisont · S återställer vyn utanför';
+            }else if(v.space.whiteHole&&current(v.space).name==='sgr'){
+                packet.route='Hypotetiskt vitt hål · omvänt flöde · S backar';
+            }else if(target){
+                const host=current(v.space);
+                const inOrion=(host.root??host).name==='OMC-2'&&Math.hypot(...v.space.delta)<50*ly;
+                packet.area=inOrion&&target.name!=='OMC-2'?'Orion A · '+target.name:target.name;
                 const offset=relative(target,v.space),d=Math.hypot(...offset);
                 if(packet.sight){
                     const f=screenRay(v),depth=dot(f,offset);
                     if(depth>0){
                         const u=screenRay(v,1,0),w=screenRay(v,0,1);
-                        packet.aimX=(dot(u,offset)*Math.hypot(1,.55*16/9)/depth-1)/(.55*16/9)**2;
-                        packet.aimY=(dot(w,offset)*Math.hypot(1,.55)/depth-1)/(.55**2);
+                        const y=.55/(v.photo?.zoom??1),x=y*16/9;
+                        packet.aimX=(dot(u,offset)*Math.hypot(1,x)/depth-1)/(x*x);
+                        packet.aimY=(dot(w,offset)*Math.hypot(1,y)/depth-1)/(y*y);
                     }
                 }
                 const label=target.lggs?'LGGS · modelldjup':target.root?'Modell':'Mål';
                 packet.route=label+' · '+(target.type===1?measure(Math.max(0,d-target.radius))+' till ytan':measure(d))+' · '+drive;
-            }else if(v.space.skimming)packet.route='Vid ytan · S backar · '+drive;
+            }else if(v.space.skimming)packet.route=surfaceLabel(current(v.space))+' · S backar · '+drive;
             else if(!v.actor?.ride){
                 if(Math.hypot(...v.space.delta)>1e8*ly)packet.area='Kosmiska nätet';
                 const action=packet.sight?'Söker ljuspunkt':'Högerdra mot en ljuspunkt';
@@ -123,6 +136,7 @@ export function instruments(send,getView,getScene,story){
                     surveyStatus==='loading'?'Läser stjärnkatalogen…':action+' · '+drive;
             }
         }
+        if(v.space?.whiteHole&&current(v.space).name==='sgr')packet.area='Vitt hål · hypotes';
         packet.kmh=Math.round(3.6*Math.hypot(v.actor?.velocity||0,v.actor?.climb||0));
         packet.boost=!!v.actor?.boost;
         packet.flying=!!v.actor?.flight;
@@ -132,7 +146,7 @@ export function instruments(send,getView,getScene,story){
             packet.speedText=speed>=.01*lightSpeed?(speed/lightSpeed).toFixed(3)+' c':
                 speed>=1e5?Math.round(speed/1000)+' km/s':packet.kmh+' km/h';
             if(v.space){
-                const s=v.space,alt=Math.hypot(...s.delta)-surfaceRadius(current(s),s.delta,s);
+                const s=v.space,alt=Math.hypot(...s.delta)-groundRadius(current(s),s.delta,s);
                 packet.altitude=alt>=1000?(alt/1000).toFixed(1)+' km':Math.round(alt)+' m';
             }
         }
@@ -146,7 +160,7 @@ export function instruments(send,getView,getScene,story){
             const altitude=Math.max(0,(v.y||0)-scene.ground[17]);
             const base=nearLagoon(up)?40:site?.kind==='roman'?58:site?.city?154:up[1]>.99999999?190:100;
             const r=Math.max(base,2**Math.ceil(Math.log2(altitude*1.6||1)),packet.kmh>190?400:0);
-            if(!tile||tile.r!==r||Math.hypot(...up.map((x,i)=>x-tile.up[i]))*radius>r*.14){
+            if(!spatial&&(!tile||tile.r!==r||Math.hypot(...up.map((x,i)=>x-tile.up[i]))*radius>r*.14)){
                 tile={up,r};
                 let pixels='';
                 const centre={up,east:e,south:n};
@@ -155,7 +169,7 @@ export function instruments(send,getView,getScene,story){
                     pixels+=ink(siteOffset(centre,x*r/26,-y*r/26),scene.ground);
                 packet.pixels=pixels;
             }
-            packet.dx=dot(tile.up,e)*radius/r;packet.dy=-dot(tile.up,n)*radius/r;
+            if(!spatial){packet.dx=dot(tile.up,e)*radius/r;packet.dy=-dot(tile.up,n)*radius/r;}
             packet.range=r;
             if(up[1]>.99999999&&scene.ground.length===42){
                 for(let id=0;id<2;id++){
@@ -187,7 +201,7 @@ export function instruments(send,getView,getScene,story){
             if(kind!=='panel')return;
             paint(true);
             send(JSON.stringify({society:id==='h'?story.society.info():undefined,fieldGuide:id==='l'?fieldGuide:undefined,entries:story.journal(),tokens:story.items(),destinations,gear:equipment.map(row=>row.slice(0,4))}));
-            if(id==='m'&&!loading){
+            if(!spatial&&id==='m'&&!loading){
                 loading=true;
                 atlasPixels().then(world=>send(JSON.stringify({world})));
             }

@@ -1,6 +1,7 @@
 // The original lagoon occupies the +Y cap. Positions in its charts are
 // projected metres at sea level. The moving tangent frame has no longitude
 // seam or privileged pole. Store it with the pose for preview handoffs.
+import {plantNamed} from './RelationCloudFlora.js';
 import {legends,relic} from './RelationCloudLegends.js';
 import {harbour,approach as berthDistance} from './RelationCloudFleet.js';
 import {cities} from './RelationCloudCities.js';
@@ -108,10 +109,43 @@ export const exhibits={
     'byst':['grekland',6,19,1.11,1.25,2.25,1.79,-.024,'demosthenes'],
     'växt':['rom',6.8,20,.18,1.6,2.42,1.28,-.11,'plant']
 };
-export const atlasText='@'+places.map(p=>p.name).join(' · @')+' · @1561 · @nördlingen · @grottan · @zeta · @städer · @stjärntecken · @porten · @agartha · @sommaräng · @passet · @barnen · @rödräv · @lodjur · @fennek · @jaguar · @stup · @glaciär · @savann · @djungel · @ravin · @krater · @vulkan · @öar · @camelot · @dee · @janus · @flotta · @morgan · @pirater · @skattkammarön · @båt · @spelare · @racer · @varg · @torget · @druvor · @delfin · @stim · @snäcka · @byst · @växt · @rymd · @regn · @dimma · @klart · R hem';
+export const atlasText='@'+places.map(p=>p.name).join(' · @')+' · @1561 · @nördlingen · @grottan · @zeta · @städer · @stjärntecken · @porten · @agartha · @sommaräng · @passet · @barnen · @rödräv · @lodjur · @fennek · @jaguar · @stup · @glaciär · @savann · @djungel · @ravin · @krater · @vulkan · @öar · @camelot · @dee · @janus · @flotta · @morgan · @pirater · @skattkammarön · @båt · @spelare · @racer · @varg · @torget · @druvor · @delfin · @stim · @snäcka · @byst · @växt · @växter · @rymd · @moln · @molnkant · @åska · @tryck 1020 995 85 293 · @brasa · @gräv · @släpp · @regn · @dimma · @klart · R hem';
 // One watchful animal by the forest trail. Other wolves follow the hunt.
 export const lookout={x:0,z:25,yaw:.33};
 export function visit(name){
+    if(name.startsWith('växt ')){
+        const form=plantNamed(name.slice(5));
+        if(!form)return null;
+        const wet=['pond','floating','water','bank','shallows'].includes(form.group);
+        const floating=wet&&['pond','floating'].includes(form.group);
+        const h=Math.max(.08,form.height),sea=form.group==='lagoon';
+        const s=places.find(p=>p.name===(wet?'aggraba':'äng'));
+        // The stock trail is centred 9 m south of the meadow. Use
+        // the open verge beyond its grazing area for close inspection.
+        const x=sea?-7.15:wet?-39:-.54,z=sea?-4.32:wet?25:21.5;
+        const down=floating?1.12:h<.2?.75:.22;
+        const distance=floating?Math.max(.15,h*1.65):Math.max(.115,1.52*h);
+        const frame=sea?planetFrame(x,z+distance):travel([s.east,s.up,s.south],x,z+distance,0);
+        const root=sea?0:remoteGround(siteOffset(s,x,z))-remoteGround(frame[1]);
+        const lift=.51*h+distance*Math.tan(down)+root;
+        return {frame,pitch:-down,lift,diving:sea,
+            shoot:{id:form.id,site:sea?'lagun':s.name,x,z,yaw:1.55,distance:distance/Math.cos(down)}};
+    }
+    // A pin in the local chart travels to the same body-fixed normal.
+    const locationMatch=/^yta hem ([+-]?[0-9.]+) ([+-]?[0-9.]+)$/.exec(name);
+    if(locationMatch){
+        const lat=+locationMatch[1],lon=+locationMatch[2];
+        if(!(Math.abs(lat)<=90&&Math.abs(lon)<=180))return null;
+        const a=lon*Math.PI/180,b=lat*Math.PI/180;
+        const up=[-Math.cos(b)*Math.cos(a),Math.sin(b),Math.cos(b)*Math.sin(a)];
+        const east=[Math.sin(a),0,Math.cos(a)];
+        const south=[-Math.cos(a)*Math.sin(b),-Math.cos(b),Math.sin(a)*Math.sin(b)];
+        const ashore=up[1]>0&&Math.hypot(up[0],up[2])*radius<93;
+        return {frame:[east,up,south],ashore,lift:ashore?7:53,yaw:0,pitch:-1.22};
+    }
+    // Two bearings on the same coastal updraft, not a separate demo scene.
+    if(name==='moln')return {frame:planetFrame(0,0),lift:1120,yaw:-1.08,pitch:.055};
+    if(name==='molnkant')return {frame:planetFrame(-3630,324),lift:1340,yaw:-.514,pitch:.146};
     if(name==='porten'){
         const s=places.find(p=>p.name==='nordpolen');
         return {frame:travel([s.east,s.up,s.south],0,46,0),lift:8.45,pitch:-.43};
@@ -358,6 +392,14 @@ export function terrain(up,weights){
         if(cold&&v< -64){
             const split=Math.abs(u+gorgeAxis(v)+23+6*rock);
             rise-=ramp(69,140,-v)*(1-ramp(.39,3.8,split))*(20+9*hill);
+        }
+        // A small sheltered shelf on the existing oasis, in the same
+        // elevation field used for collision, rendering and plant roots.
+        if(k==='oasis'){
+            const q=Math.hypot((u+39)*.84,v-26.5);
+            const flat=1-ramp(3.43,6.17,q);
+            rise+=flat*(-.061+.005*Math.cos(u*1.7+v*.63)-rise);
+            moisture+=flat*(1-moisture);
         }
         h+=t*(rise-h);
     }

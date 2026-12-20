@@ -117,6 +117,11 @@ self.onmessage=async({data})=>{
             aquarius.bytes=null;
             postMessage({value:{...aquarius.info,stats,length:source.length}});return;
         }
+        if(data.op==='forecast'){
+            const {forecast}=await import('./RelationCloudForecast.js');
+            postMessage({value:forecast(data.lon,data.lat,data.basin,data.from)});
+            return;
+        }
         if(data.op==='field'){
             const {image}=aquarius.fieldTick(data);
             postMessage({value:{image}},[image.pixels.buffer]);return;

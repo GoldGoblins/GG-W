@@ -11,6 +11,7 @@ Item {
     property bool checkable: false
     property bool checked: false
     property bool textOnly: false
+    property var compass: null
     signal clicked()
     activeFocusOnTab: enabled && visible
     Accessible.role: checkable ? Accessible.CheckBox : Accessible.Button
@@ -35,14 +36,14 @@ Item {
     Rectangle {
         anchors.fill: parent
         visible: !root.textOnly
-        color: pressArea.pressed
+        color: root.compass ? (pressArea.pressed ? "#756044" : pressArea.containsMouse ? "#443e33" : root.compass.oak) : pressArea.pressed
             ? RuntimeTheme.GGTheme.raised
             : (root.checked ? RuntimeTheme.GGTheme.raised : RuntimeTheme.GGTheme.panel)
         border.width: 1
-        border.color: (
+        border.color: root.compass ? (root.activeFocus || pressArea.containsMouse ? root.compass.cream : "#9a8056") : (
             root.activeFocus || pressArea.containsMouse || root.checked
         ) ? RuntimeTheme.GGTheme.dim : RuntimeTheme.GGTheme.edge
-        radius: 2
+        radius: root.compass ? 4 : 2
         antialiasing: false
     }
 
@@ -54,10 +55,10 @@ Item {
         width: root.wrapText ? Math.max(0, root.width - 16) : implicitWidth
         wrapMode: root.wrapText ? Text.Wrap : Text.NoWrap
         horizontalAlignment: root.wrapText ? Text.AlignHCenter : Text.AlignLeft
-        color: (
+        color: root.compass ? (pressArea.containsMouse ? root.compass.cream : root.compass.gilt) : (
             root.checked || pressArea.containsMouse
         ) ? RuntimeTheme.GGTheme.bright : RuntimeTheme.GGTheme.text
-        font.family: "monospace"
+        font.family: root.compass ? "Georgia" : "monospace"
         font.pixelSize: 12
         font.bold: root.checked
         font.underline: root.textOnly && (root.activeFocus || pressArea.containsMouse)

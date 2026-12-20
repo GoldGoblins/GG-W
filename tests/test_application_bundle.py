@@ -19,6 +19,28 @@ spec.loader.exec_module(catalog)
 
 
 class BundleTests(unittest.TestCase):
+    def test_world_layers_retain_order_full_scan_and_original_digest(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import hashlib
+        from backend.test_artifact_budget import ArtifactBudget
+
+        with ArtifactBudget(Path(tempfile.gettempdir()).resolve()) as scratch:
+            root = scratch.path
+            names = ['a.bin', 'b.py', 'c.bin']
+            for name in names:
+                (root / name).write_bytes(name.encode() * (80 if name.endswith('.bin') else 1))
+            with patch.object(catalog, 'selected_paths', return_value=names), ThreadPoolExecutor(2) as pool:
+                reference = catalog.make_catalog(root)
+                with patch.object(catalog, 'LARGE_LAYER', 128):
+                    parallel = catalog._collect(root, pool)
+                    self.assertEqual(parallel, reference)
+                    self.assertEqual(parallel['files'][0]['sha256'], hashlib.sha256((root / names[0]).read_bytes()).hexdigest())
+                    with (root / names[-1]).open('ab') as stream:
+                        stream.write(b' ghp_' + b'X' * 36)
+                    with self.assertRaisesRegex(ValueError, 'CREDENTIAL_PATTERN_IN_SOURCE: c.bin'):
+                        catalog._collect(root, pool)
+            scratch.check_budget()
+
     def test_native_causal_runtime_and_its_relative_imports_are_distributed(self):
         import re
         selected = set(catalog.selected_paths())

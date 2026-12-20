@@ -2,6 +2,7 @@
  * belong to a bounded core call; only the seven scene arrays are retained and
  * checkpointed with the bounded rehearsal session. */
 import * as G from './RelationCloudGeometricComputer.js';
+import {createLabStudio} from './RelationCloudLabStudio.js';
 import {createContextWorkbench} from './RelationCloudContextWorkbench.js';
 import * as FactorizedTensor from './RelationCloudFactorizedGeometry.js';
 import {factorComponentCount} from './RelationCloudCausalLanguage.js';
@@ -79,7 +80,12 @@ export function createGeometricWorkbench(hooks){
     let visible=false,running=false,generation=0,model=null,session=O.initSession(),resumed=false,preparing=null;
     let uncertain=false,lastFile=null,receipt=null,service=null,pending=[],storageAbort=null,storageWrite=false;
     let coastPending=null,motionPending=null;
+    const labSwitch=()=>$('geom-lab-mix');
+    const ready=()=>visible&&resumed&&!uncertain&&hooks.isActive();
+    const studio=createLabStudio({head:()=>model,enabled:labSwitch,fileSize:()=>lastFile?.bytes??0,active:ready,
+        live:text=>put('geom-lab-live',text),progress:text=>put('geom-lab-status',text)});
     const textMemory=createContextWorkbench({
+        labCommand:studio.command,labStop:studio.stop,labObserve:studio.observe,
         motionPolicy:()=>motionPending??session.motion,
         retainMotion:policy=>{
             if(!resumed||uncertain||liveControl?.stopRequested||!O.withMotion(session,policy))return false;
@@ -92,7 +98,7 @@ export function createGeometricWorkbench(hooks){
             coastPending=policy;
             return true;
         },
-        ready:()=>visible&&resumed&&!uncertain&&hooks.isActive(),
+        ready,
         corpus:split=>O.languageCorpus(session,{split}),
         learn:value=>addMaterial(value,true),
         readSource:slot=>hooks.storage('aquarius-source',slot),
@@ -158,6 +164,8 @@ export function createGeometricWorkbench(hooks){
     const causalDelays=new Set();let causalCandidateBytes=0,causalGradientBytes=0,causalGradientOwner=null,causalPipelineUnavailable=false;
     let causalBaseline=null,causalDatasetPrefetch=null;
     let causalSchedule=null;
+    // Keep only small timing summaries, never models, gradients or inputs.
+    const routeHistory=new Map();
     let recoveryHead=null,recoveryRevision=-1,recoveryState=P.initialCausalRecovery();
     const causalLimit=()=>hooks.causalWorkerFactory?(hooks.causalWorkerLimit??2):!hooks.now&&(typeof globalThis.Worker==='function'||hooks.nativeTransport)
         ?Math.max(1,Math.min(MAX_CAUSAL_LANES,(globalThis.navigator?.hardwareConcurrency??3)-2)):0;
@@ -470,6 +478,7 @@ export function createGeometricWorkbench(hooks){
             vocabulary:model?.vocab.length??O.OMNI_VOCAB.length,steps:info.steps,transitions:info.transitions,
             modelBytes:info.geometryBytes,geometryBytes:info.geometryBytes,encodedBytes:info.encodedBytes,parameterCount:info.parameterCount,
             textMemoryBytes:textMemory?.retainedBytes??0,
+            labBytes:studio.bytes(),
             factorLearning:!!model?.tensorBinding,
             ...(model?.sharedFeatures?{sharedFeatures:{...model.sharedFeatures},sharedNetwork:info.sharedNetwork?{...info.sharedNetwork}:null}:{}),
             ...(info.language?{language:{...info.language,...(info.language.knowledgeAnchors?{knowledgeAnchors:{...info.language.knowledgeAnchors}}:{})}}:{}),
@@ -2060,6 +2069,7 @@ export function createGeometricWorkbench(hooks){
     }
     function drainCurrent(){if(service?.running){service.pauseRequested=true;computeJob?.cancel('GEOMETRIC_CANCELLED');stopCausal();}return status();}
     function pause(){
+        studio.stop();
         textMemory?.pause();
         stopDoomAI('PAUSED');
         if(liveControl){liveControl.stopRequested=true;liveControl.query=null;if(liveControl.desiredGuest!==false)liveControl.desiredGuest=null;}
@@ -2071,6 +2081,7 @@ export function createGeometricWorkbench(hooks){
         message='Avslutar pågående arbetssteg och sparar köat material före paus.';show();return status();
     }
     function cancel(reason='CANCELLED'){
+        studio.stop();
         textMemory?.close();
         stopDoomAI(reason);
         if(liveControl){liveControl.stopRequested=true;liveControl.cancelled=true;liveControl.desiredGuest=null;liveControl.query=null;}
@@ -2318,8 +2329,9 @@ export function createGeometricWorkbench(hooks){
         const teach=$('geom-qwen4')?.checked===true&&source.language.context>=O.QWEN4_CONTEXT,
             chatgpt=$('geom-chatgpt')?.checked===true&&source.language.context>=O.CHATGPT_CONTEXT,
             aqua=textMemory?.teaching===true,
+            lab=labSwitch()?.checked===true&&source.language.context>=16&&studio.fits(),
             parameterCount=description().language.parameterCount,domainCount=O.CAUSAL_KNOWLEDGE_DOMAINS.length+Number(teach||aqua||session.materials.length>0),
-            balanceKey=[parameterCount,source.language.context,source.language.layers,source.language.ffn,session.revision,teach,chatgpt,aqua].join('/'),
+            balanceKey=[parameterCount,source.language.context,source.language.layers,source.language.ffn,session.revision,teach,chatgpt,aqua,lab].join('/'),
             // After a lost worker receipt, keep the full validation panels
             // but skip speculative growth, rate retries and extra TRAIN rows
             // on the next pass. A completed pass restores the normal plan.
@@ -2335,7 +2347,7 @@ export function createGeometricWorkbench(hooks){
                 &&requestPlan.phase%2===1&&requestPlan.trialSteps===1&&(!due||!planGrowth().plan),
             factorMask=factorTrial?'factor-'+(factorSweep.tested%components):null,
             qwen4=teach?(factorTrial?'all':'one'):undefined,
-            ordinaryExamples=balanced?(aqua&&teach&&session.materials.length?3:4):1,
+            ordinaryExamples=balanced?(Number(aqua)+Number(teach)+Number(session.materials.length>0)+Number(lab)>2?3:4):1,
             examplesPerDomain=qwen4==='all'?2:ordinaryExamples,
             normRecovery=!recovering&&!factorTrial&&requestPlan.gradientMask==='norm',
             gradientOptions=balanced?{gradientStrategy:'domain-minnorm',...(factorTrial?{gradientMask:factorMask}:normRecovery?{gradientMask:'norm'}:{})}:{},
@@ -2376,6 +2388,7 @@ export function createGeometricWorkbench(hooks){
         // new crystal samples only on ordinary passes, after consuming prefetch.
         const aquaSample=aqua&&!factorTrial&&data.train.length<32&&
             O.includeAquariusExample(data,source.language.context,textMemory.nextExample());
+        const lesson=lab&&!factorTrial&&!recovering?studio.include(data,source.language.context):null;
         const computeBegan=clock();timings.preparationMs=Math.max(0,computeBegan-began);timings.phase='COMPUTE';
         // Learning-rate and request-plan cursors are independent of TRAIN
         // phase; neither an odd round nor a rejected growth consumes a mode.
@@ -2456,13 +2469,18 @@ export function createGeometricWorkbench(hooks){
                     &&causalGradientTransportFits(source,data.train,data.validation,{learningRate,...gradientOptions,budgetMs:budget(),geometryHz:hooks.targetHz?.()??60});
             // More lanes can lose to their transport/register setup cost. Learn
             // the faster route from real, equally guarded training trials.
-            // Shape changes reset the choice; occasional trials recheck it.
+            // Different shapes retain separate timings. Occasional trials recheck them.
             const key=[count,source.language.width,source.language.layers,source.language.heads,source.language.ffn,source.language.context,
                 source.language.factorRank??0,source.scene.geometry.count,source.files?.pages.length??0,source.tensor?.memory.pages.length??0,
-                data.train.length,laneLimit,trialSteps,gradientOptions.gradientStrategy??'mean',
+                data.train.length,data.validation.length,laneLimit,trialSteps,gradientOptions.gradientStrategy??'mean',
+                gradientOptions.gradientMask??'all',
                 causalLanes[0].backendFor('causal-train',source,gradientOptions,{examples:data.train,validationExamples:data.validation})].join('/');
-            if(!causalSchedule||causalSchedule.key!==key)causalSchedule={key,mode:'direct',directSamples:0,pipelineSamples:0,
-                directUnitMs:null,pipelineUnitMs:null,sinceProbe:0};
+            if(causalSchedule?.key!==key){
+                causalSchedule=routeHistory.get(key)??{key,mode:'direct',directSamples:0,pipelineSamples:0,
+                    directUnitMs:null,pipelineUnitMs:null,sinceProbe:0,interval:12};
+                routeHistory.delete(key);routeHistory.set(key,causalSchedule);
+                if(routeHistory.size>8)routeHistory.delete(routeHistory.keys().next().value);
+            }
             const schedule=causalSchedule,unit=row=>{const n=utf8.encode(row.input+row.target).length;return n*n+n;},
                 workUnits=Math.max(1,2*data.train.reduce((sum,row)=>sum+unit(row),0)+data.validation.reduce((sum,row)=>sum+unit(row),0));
             schedule.copyBytes=copyBytes;schedule.pipelineEligible=eligible;
@@ -2477,8 +2495,8 @@ export function createGeometricWorkbench(hooks){
                     }else sharded=true;
                 }
                 else{const preferred=schedule.pipelineUnitMs<schedule.directUnitMs*.98;
-                    sharded=++schedule.sinceProbe>=12?!preferred:preferred;
-                    if(schedule.sinceProbe>=12)schedule.sinceProbe=0;}
+                    sharded=++schedule.sinceProbe>=schedule.interval?!preferred:preferred;
+                    if(schedule.sinceProbe>=schedule.interval)schedule.sinceProbe=0;}
             }else if(eligible&&schedule.directSamples>=2&&schedule.pipelineSamples>=2)
                 sharded=schedule.pipelineUnitMs<schedule.directUnitMs*.98;
             schedule.mode=sharded?'pipeline':'direct';
@@ -2486,12 +2504,19 @@ export function createGeometricWorkbench(hooks){
                 if(!eligible||due||result?.status!=='PASS'||shouldCancel()||model!==source||causalSchedule!==schedule)return;
                 const name=sharded?'pipeline':'direct',time=elapsed/workUnits,old=schedule[name+'UnitMs'];
                 schedule[name+'UnitMs']=old===null?time:old*.65+time*.35;schedule[name+'Samples']++;
+                // Back off repeated losing probes. A competitive pipeline,
+                // or a slower direct route, restores the normal probe period.
+                if(schedule.pipelineUnitMs<=schedule.directUnitMs*1.1)schedule.interval=12;
+                else if(sharded&&schedule.pipelineSamples>=2)schedule.interval=Math.min(96,schedule.interval*2);
             }
             if(!sharded){const started=clock();let result;
                 try{return result=await timedWork('control',0,'causal-train',{examples:data.train,validationExamples:data.validation},
                     {learningRate,...gradientOptions,trialSteps,budgetMs:budget(),shouldCancel,...geometryOptions('control')});}
                 finally{measured(result,Math.max(0,clock()-started));}}
             const started=clock(),shards=new Array(data.train.length),jobs=[];
+            // Dispatch long sequences first to shorten the tail. Reduction
+            // always uses the original indices, including for tied lengths.
+            const dispatch=data.train.map((row,index)=>({index,cost:unit(row)})).sort((a,b)=>b.cost-a.cost);
             let cursor=0,budgetExpired=false,pipelineAborted=false,sawInline=false,leafTransitions=0;
             const leafCancelled=()=>pipelineAborted||shouldCancel();
             timings.controlStartedMs=Math.max(0,started-began);timings.controlExecutionLane='worker-pipeline';
@@ -2500,7 +2525,7 @@ export function createGeometricWorkbench(hooks){
             async function work(lane,ordinal){
                 let first=true;
                 while(cursor<data.train.length&&!budgetExpired){
-                    need(!leafCancelled(),'GEOMETRIC_CANCELLED');const index=cursor++;
+                    need(!leafCancelled(),'GEOMETRIC_CANCELLED');const {index}=dispatch[cursor++];
                     // Offset only the initial fill. Ready lanes replenish at
                     // once; completed results are never delayed for display.
                     if(first&&ordinal)await causalDelay(ordinal*CAUSAL_STAGGER_MS,token,()=>!leafCancelled());
@@ -2784,6 +2809,7 @@ export function createGeometricWorkbench(hooks){
             // on; no rejected candidate state is promoted or accumulated.
             else if(!balanced||++languageSearch.rateRetries>=P.AUTOMATIC_RATES.length){
                 languageSearch.rateRetries=0;languageSearch.rateIndex=(languageSearch.rateIndex+1)%P.AUTOMATIC_RATES.length;}
+            lesson?.(trained.before,false);
             advanceCurriculum(beforeDiscovery);return {status:'RETAINED',trialKind,beforeLoss:before.loss,afterLoss:before.loss};}
         selected.model.language.knowledgeAnchors=Object.fromEntries(O.CAUSAL_KNOWLEDGE_DOMAINS.map(name=>
             [name,Math.min(anchors[name],beforeAnchor.groups[name].loss,selectedAnchorScore.groups[name].loss)]));
@@ -2800,6 +2826,7 @@ export function createGeometricWorkbench(hooks){
             rememberCausalBaseline(model,data.validation,selectedScore,data.anchorValidation,selectedAnchorScore,discoveryExamples,selectedDiscoveryScore,retentionExamples,selectedRetentionScore);advanceCurriculum(selectedDiscoveryScore);languageSearch.rejected=0;languageSearch.stalled=0;languageSearch.rateRetries=0;if(retainGrowth){growth.accepted=true;growth.reason='STÖRRE MODELL BEHÅLLEN';
             if(service)service.languageGrowths=(service.languageGrowths??0)+1;}}
         else if(retainGrowth)growth.reason='EJ SPARAD';
+        lesson?.(trained.before,saved);
         return {status:saved?'PASS':'CANCELLED',trialKind,beforeLoss:before.loss,afterLoss:selectedScore.loss};
         }catch(error){
             const failure=requiredFailure??error;
@@ -2906,6 +2933,7 @@ export function createGeometricWorkbench(hooks){
     }
     function setVisible(value){visible=!!value;if(!visible){cancel('HIDDEN');return;}ensureModel();if(resumed&&hooks.canObserveModel?.()!==false)observeModel();publish(model);show();}
     const safe=fn=>()=>{Promise.resolve().then(fn).catch(error=>{message=String(error.message||error);hooks.notice?.(message);show();});};
+    labSwitch()?.addEventListener('change',()=>{if(!labSwitch().checked)studio.stop();});
     $('geom-add')?.addEventListener('click',safe(()=>addMaterial()));
     $('geom-predict')?.addEventListener('click',safe(()=>predict()));
     $('geom-point-read')?.addEventListener('click',safe(()=>readPoint()));

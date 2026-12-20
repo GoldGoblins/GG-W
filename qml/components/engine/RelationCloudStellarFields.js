@@ -1,6 +1,7 @@
 // Resolved light in a catalogue object's own frame. Units are fractions
 // of its radius. LGGS fields use measured sky rays and estimated depth.
 // The command and graphics workers rebuild the same small working set.
+import {forming,cloudCores} from './RelationCloudNebula.js';
 const tau=2*Math.PI;
 function sequence(seed){
     let state=(Math.imul(seed,2654435761)+8191)>>>0;
@@ -11,7 +12,9 @@ function sequence(seed){
 // contains a catalogue root, a possible cluster member, then a point.
 // Never cast a complete path to a WebGL int or send its field in a pose.
 function id(root,member,slot){
-    const row=root.index<0?-root.index:524288+root.index;
+    // Reserve the original [2^19, 2^20) range for fixed landmarks.
+    // Extended survey rows must never alias the Milky Way's local stars.
+    const row=root.dr1?30000000+root.dr1:root.index<=-524288?524288-root.index:root.index<0?-root.index:524288+root.index;
     return -(1048576+(row*256+member)*65536+slot);
 }
 function galaxy(root,member,local,radius,random){
@@ -129,7 +132,12 @@ export function stellarField(o,frame,data){
         return field;
     }
     const group=o.type===14,cluster=o.type===12||o.type===13;
-    const count=group?128:o.type===12?1536:cluster?8192:24576;
+    const nursery=forming(o);
+    // Sample young associations only in gravitationally unstable model
+    // cores. The small stellar multiplicity is an illustrative prescription.
+    const birthSites=nursery?cloudCores(o,profiles).flatMap(c=>
+        c.ratio>1?Array(Math.min(12,Math.ceil(2*c.ratio))).fill(c):[]):null;
+    const count=nursery?birthSites.length:group?128:o.type===12?1536:cluster?8192:24576;
     const pos=new Float32Array(count*3),light=new Float32Array(count*3);
     const root=o.root??o,member=o.member??0;
     const random=sequence(root.index+member*1597334677);
@@ -140,8 +148,8 @@ export function stellarField(o,frame,data){
         if(group)return galaxies[i];
         const k=i*3,temperature=Math.round(light[k]*5772);
         const local=posOffset(k);
-        return {name:o.name+' / S'+(i+1),info:'modellstjärna · cirka '+temperature+' K',
-            root,local,fieldIndex:key,slot:i,method:3,type:1,index:id(root,member,i+1),
+        return {name:o.name+' / S'+(i+1),info:(nursery?'ung modellstjärna':'modellstjärna')+' · cirka '+temperature+' K',
+            root,local,fieldIndex:key,slot:i,method:3,type:1,young:nursery,index:id(root,member,i+1),
             p:root.p.map((x,j)=>x+local[j]),angle:light[k+1]*4.71,
             value:temperature,radius:light[k+2]*695700000,colour:temperature>9000?0xadcfff:temperature>6600?0xd9eaff:
                 temperature>5100?0xffeed3:temperature>3850?0xffc692:0xff8552};
@@ -186,7 +194,11 @@ export function stellarField(o,frame,data){
             continue;
         }
         let young=false;
-        if(plate&&!cluster&&random()<.86){
+        if(nursery){
+            const core=birthSites[i];
+            x=core.x+.108*scatter();y=core.y+.108*scatter();z=core.z+.134*scatter();
+            young=true;
+        }else if(plate&&!cluster&&random()<.86){
             const sample=samplePlate();
             if(sample)[x,y,z]=sample;
             young=spiral;
@@ -203,11 +215,12 @@ export function stellarField(o,frame,data){
         }else if(!cluster)y*=.68;
         for(let j=0;j<3;j++)pos[k+j]=x*frame[0][j]+y*frame[1][j]+z*frame[2][j];
         const hot=(young||o.type===12)&&random()<.14;
-        const giant=!hot&&random()<.025;
+        const giant=!nursery&&!hot&&random()<.025;
         const mass=random();
         light[k]=hot?1.3+random()*2.2:giant?.65+.24*random():.51+.65*mass;
         light[k+1]=(.24+random()**5*2.7)*(hot?1.9:giant?2.45:.84);
         light[k+2]=hot?1.8+random()*6:giant?6+random()*32:.18+1.26*mass;
+        if(nursery)light[k+1]=Math.min(13,light[k+2]*light[k]**2)*1.8;
     }
     field={body:o,data,pos,light,point,count,galaxies,group};
     if(cache.size>=12)cache.delete(cache.keys().next().value);

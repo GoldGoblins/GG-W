@@ -50,6 +50,8 @@ export function canopyField(){
                 uniform bool reflected;
                 uniform sampler2D canopy;
                 uniform vec2 phase;
+                uniform vec4 windTrack,wetLayer;
+                uniform float rainCloud;
                 varying vec2 offset;
                 varying vec3 leaf;
                 varying vec2 seed;
@@ -57,8 +59,11 @@ export function canopyField(){
                 void main(){
                     vec3 p=center3;
                     seed=fract(p.xz*vec2(.71,.64)+p.y*.337);
-                    float sway=.019*sin(1.64*clockS-1.77*dot(p.xz,vec2(.86,.51)));
-                    p+=vec3(.86,.42,.51)*sway;
+                    vec2 flow=normalize(windTrack.zw+vec2(.001));
+                    float front=dot(p.xz,flow);
+                    float pulse=(.62+.38*sin(.78*clockS-front*.57))*min(2.4,.6+.24*length(windTrack.zw)+rainCloud*.74);
+                    float sway=pulse*(.031*sin(1.64*clockS-front*1.77)+.012*sin(3.83*clockS-p.z*4.1));
+                    p+=vec3(flow.x,.42,flow.y)*sway;
                     float h=texture2D(canopy,projectLight(p)).r*16.-2.;
                     float light=1.-.56*smoothstep(.04,.38,h-p.y);
                     vec3 axis=normalize(vec3(cos(ellipse.z),ellipse.w,sin(ellipse.z)));
@@ -66,7 +71,7 @@ export function canopyField(){
                     vec3 up=cross(side,axis);
                     vec3 sun=normalize(vec3(shadowSlope.x,1.,shadowSlope.y));
                     float facing=dot(up,sun);
-                    vec3 toEye=cameraPosition-p;
+                    vec3 toEye=cameraPosition-bendPoint(p,seaLevel);
                     if(reflected)toEye.y=2.*seaLevel-cameraPosition.y-p.y;
                     float dist=length(toEye);
                     vec3 halfDir=normalize(toEye/max(dist,.001)+sun);
@@ -74,6 +79,8 @@ export function canopyField(){
                     // angles. Keep the specular lobe wide on distant leaves.
                     sheen=vec3(dot(halfDir,up),dot(halfDir,side),light*(1.-phase.x));
                     leaf=foliage*vec3(.98,1.,.9)*(.60+.62*abs(facing))*light;
+                    leaf=mix(leaf*(1.-.24*wetLayer.x),vec3(.7,.82,.91)*light,wetLayer.w*smoothstep(.22,.85,up.y));
+                    sheen.z*=1.+wetLayer.x*1.8;
                     leaf*=mix(mix(vec3(1.),vec3(1.,.68,.46),phase.y),vec3(.12,.225,.36),phase.x);
                     leaf=mix(leaf,vec3(.46,.69,.88)*(1.-.92*phase.x),smoothstep(18.,255.,dist)*.47);
                     vec3 flip=vec3(1.,reflected?-1.:1.,1.);

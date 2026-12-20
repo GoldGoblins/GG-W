@@ -309,7 +309,7 @@
             // Held observations remain visible, but do not impersonate work.
             guestPointMesh.material.opacity=geometricPreviewHold===null?.86:.18;
         }
-        function geometricMemorySample(event){
+        function geometricMemorySample(event,drawPositions){
             const registers=event.source==='geometric-registers'||Object.hasOwn(event,'registerSample'),sample=registers?event.registerSample:event.pagedSample;
             if(!sample){if(registers)throw new Error('GEOMETRIC_REGISTER_SAMPLE_INVALID');return null;}
             const positions=sample.positions,count=positions instanceof Float32Array?positions.length/3:-1,
@@ -324,9 +324,14 @@
                     ||!sample.clouds.every(value=>value<9))throw new Error('GEOMETRIC_REGISTER_SAMPLE_INVALID');
                 for(const name of ['virtualTransitions','registerBytes','registerCacheBytes','observedScalars','aiSteps'])if(Object.hasOwn(event,name)
                     &&(!Number.isSafeInteger(event[name])||event[name]<0))throw new Error('GEOMETRIC_REGISTER_EVENT_INVALID');
-                return {source:event.source,positions,addresses:sample.addresses.slice(),clouds:sample.clouds.slice()};
             }
-            return {source:'geometric-paged-memory',positions};
+            // Validate first, then take one owned copy. Reuse the draw buffer
+            // only when it is independent of the caller's packet.
+            const owned=drawPositions?.length===positions.length&&drawPositions.buffer!==positions.buffer
+                ?drawPositions:new Float32Array(positions.length);
+            owned.set(positions);
+            return registers?{source:event.source,positions:owned,addresses:sample.addresses.slice(),clouds:sample.clouds.slice()}
+                :{source:'geometric-paged-memory',positions:owned};
         }
         function installGeometricScene(value,{preserveWorkingPreview=false}={}){
             // The learner's coordinate cells are the actual shared point store.
@@ -352,18 +357,15 @@
             if(event.verified!==true||!event.scene){showGeometricPhase(null);throw new Error('GEOMETRIC_PREVIEW_UNVERIFIED');}
             const g=event.scene.geometry;
             if(g.count!==model.count||g.clouds!==model.clouds||g.pointsPerCloud!==model.pointsPerCloud){showGeometricPhase(null);return;}
+            const current=guestPointGeometry.attributes.position;
             let sample;
-            try{sample=geometricMemorySample(event);}catch(error){showGeometricPhase(null);throw error;}
+            try{sample=geometricMemorySample(event,current?.array);}catch(error){showGeometricPhase(null);throw error;}
             if(geometricPreview?.scoringLabel!==event.scoringLabel||event.updates<(geometricPreview?.updates??0))geometricTrail=[];
             geometricPreview=sample?.source==='geometric-registers'?{...event,registerSample:sample}:event;
             geometricPreviewHold=null;geometricPreviewFrames++;
             if(sample){
-                // One owned copy for both the live preview and its draw buffer.
-                // The caller can immediately reuse its packet.
-                const current=guestPointGeometry.attributes.position;
-                if(current?.array.length===sample.positions.length){current.array.set(sample.positions);current.needsUpdate=true;}
-                else guestPointGeometry.setAttribute('position',new THREE.BufferAttribute(sample.positions.slice(),3));
-                sample.positions=guestPointGeometry.attributes.position.array;
+                if(current?.array===sample.positions)current.needsUpdate=true;
+                else guestPointGeometry.setAttribute('position',new THREE.BufferAttribute(sample.positions,3));
                 guestPointGeometry.setDrawRange(0,sample.positions.length/3);guestPointGeometry.computeBoundingSphere();
                 styleGeometricMemorySample(sample);guestPointMesh.visible=sample.positions.length>0;
             }else clearGeometricMemorySample();
@@ -733,7 +735,7 @@
                 const previewBytes=(geometricPreview?geometryArrayBytes(geometricPreview.scene.geometry):0)+observationBytes+registerSampleBytes+registerWorkBytes;
                 const workerInputBytes=(state.service?.workerInputArrayBytes??0)+(state.service?.causalWorkerArrayBytes??0);
                 const retainedBytes=b.typedArrayBytes+stored+(state.modelBytes||0)+(state.guest?.assetBytes??0)+(state.guest?.kernelBytes??0)+(state.guest?.nativeMemoryBytes??0),
-                    workingBytes=previewBytes+workerInputBytes+(state.textMemoryBytes??0);
+                    workingBytes=previewBytes+workerInputBytes+(state.textMemoryBytes??0)+(state.labBytes??0);
                 residentBytes=retainedBytes+workingBytes;
                 metricText['state-scope']='Behållet '+formatBytes(retainedBytes)+' · arbetskopior '+formatBytes(workingBytes);
                 titles['state-scope']='Räknade scen-, modell- och programarrayer, laddat textminne med index, aktuell provvy, geometriska arbetsregister/cache, parent-underlag och senast rapporterade worker-källor/kandidater. Worker-register räknas en gång. Dolda Core-kopior, byggbuffertar, numeriska operander, checkpointens tillfälliga kopior, JS/runtime och GC-retinerat minne tillkommer.';

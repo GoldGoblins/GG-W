@@ -1,121 +1,283 @@
-"""Larger geography must match rendering, collision, quests and bounded pools."""
-from __future__ import annotations
-import json
-import math
-import mmap
-import struct
-import sys
+"""Separate pilot/map events and actual scaled geometry in isolated Qt processes."""
 from pathlib import Path
-PROJECT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(PROJECT))
-from backend import game_engine_planet as planet, game_engine_world as world
-from backend import game_engine_terrain as terrain
-from backend import game_engine_assets as assets
-from backend.game_engine_host import GameEngineRuntime,FIXED_DT,MAX_ENTITIES,MAX_RENDER_CHUNKS
-ASSETS=PROJECT/"qml/assets/authored/world"
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+PROJECT = Path(__file__).resolve().parents[1]
 
 
-def glb_doc(path):
-    with path.open("rb") as f:
-        header=f.read(20);magic,version,total,n,kind=struct.unpack("<IIIII",header)
-        assert magic==0x46546C67 and version==2 and total==path.stat().st_size
-        return json.loads(f.read(n)),28+n
+class PilotViewTests(unittest.TestCase):
+    def isolated(self, case):
+        from backend.test_artifact_budget import ArtifactBudget
+        with ArtifactBudget(Path(tempfile.gettempdir()).resolve()) as budget:
+            root = str(budget.path)
+            env = dict(os.environ, TEMP=root, TMP=root, QT_QPA_PLATFORM="offscreen",
+                       QML_DISABLE_DISK_CACHE="1",
+                       QTWEBENGINE_CHROMIUM_FLAGS="--use-angle=swiftshader --enable-unsafe-swiftshader "
+                       "--enable-webgl --ignore-gpu-blocklist --disable-background-networking "
+                       "--disable-gpu-shader-disk-cache")
+            if case == "controls":
+                env["QT_QUICK_BACKEND"] = "software"
+            else:
+                env.pop("QT_QUICK_BACKEND", None)
+            run = subprocess.run([sys.executable, "-B", "-X", "utf8", __file__, case, root],
+                                 cwd=PROJECT, env=env, text=True, encoding="utf-8",
+                                 capture_output=True, timeout=115)
+            budget.check_budget()
+        self.assertFalse(budget.path.exists())
+        self.assertEqual(run.returncode, 0, (run.stdout + run.stderr)[-2300:])
+
+    def test_scale_and_map_input(self):
+        self.isolated("controls")
+
+    def test_scale_webgl(self):
+        self.isolated("render")
 
 
-def triangles(doc):
-    return sum(doc["accessors"][p["indices"]]["count"]//3
-        for mesh in doc["meshes"] for p in mesh["primitives"])
-
-
-def mesh_top(doc,node):
-    mesh=doc["meshes"][node["mesh"]]
-    return max(doc["accessors"][p["attributes"]["POSITION"]]["max"][1]
-               for p in mesh["primitives"])*node.get("scale",[1,1,1])[1]+node["translation"][1]
-
-
-def check_coastal_architecture():
-    before,_=glb_doc(ASSETS/"gg-sandover-island-environment-large.glb")
-    after,_=glb_doc(ASSETS/"gg-sandover-island-environment-coastal-v3.glb")
-    old={n["name"]:n for n in before["nodes"] if "mesh" in n}
-    new={n["name"]:n for n in after["nodes"] if "mesh" in n}
-    assert len(old)==len(new)==23 and old.keys()==new.keys()
-    houses=0
-    for name,node in old.items():
-        replacement=new[name]
-        assert max(abs(a-b) for a,b in zip(node["translation"],replacement["translation"]))<2e-5
-        assert abs(mesh_top(before,node)-mesh_top(after,replacement))<2e-5
-        if name.startswith("Preview_Hut_"):
-            houses+=1
-            assert "Coastal_" in after["meshes"][replacement["mesh"]]["name"]
-            # +Z-up Blender front becomes -Z in GLTF; rotate it toward the village.
-            q=replacement.get("rotation",[0,0,0,1]);yaw=2*math.atan2(q[1],q[3])
-            x,z=replacement["translation"][0],replacement["translation"][2]
-            assert (-math.sin(yaw))*(-x)+(-math.cos(yaw))*(-z)>0
+def controls():
+    from PySide6.QtGui import QGuiApplication,QWheelEvent
+    from PySide6.QtCore import QUrl,QPointF,QPoint,Qt
+    from PySide6.QtQml import QQmlEngine,QQmlComponent
+    from PySide6.QtQuick import QQuickWindow,QQuickItem
+    from PySide6.QtTest import QTest
+    app=QGuiApplication([]); eng=QQmlEngine()
+    comp=QQmlComponent(eng,QUrl.fromLocalFile(str(Path('qml/components/engine/RelationCloudHud.qml').resolve())))
+    assert comp.isReady(),comp.errorString()
+    window=QQuickWindow();window.resize(1280,720)
+    hud=comp.create();hud.setParentItem(window.contentItem());hud.setSize(window.size())
+    events=[]
+    hud.pilot.connect(lambda kind,x,y,key:events.append((kind,round(x,3),key)))
+    hud.receive(json.dumps(dict(walking=True)))
+    hud.receive(json.dumps({'instrument':dict(homeScale=.6,scale=.35,range='map',suggested=0)}))
+    window.show();QTest.qWait(120)
+    def obj(name):
+        child=hud.findChild(QQuickItem,name)
+        assert child and child.isVisible(),name
+        return child
+    def where(name):
+        it=obj(name)
+        return it.mapToScene(QPointF(it.width()/2,it.height()/2))
+    def wheel(pt,expected):
+        events.clear()
+        e=QWheelEvent(pt,pt,QPoint(),QPoint(0,120),Qt.NoButton,Qt.NoModifier,Qt.ScrollUpdate,False)
+        app.sendEvent(window,e)
+        QTest.qWait(30)
+        assert e.isAccepted() and len(events)==1 and events[-1][-1]==expected,(expected,events)
+    wheel(where('pilotChart'),'zoom')
+    wheel(where('pilotScale'),'world:zoom')
+    hud.receive(json.dumps({'instrument':{'world':{'active':True,'suggested':6,'scale':.225,'range':'1 mm'}}}))
+    QTest.qWait(50)
+    wheel(where('pilotChart'),'zoom')
+    assert abs(obj('pilotScale').property('value')-.225)<.001
+    wheel(QPointF(690,340),'world:zoom')
+    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,QPoint(690,340))
+    assert events[-1][-1]=='world:pick',events
+    QTest.mouseClick(window,Qt.RightButton,Qt.NoModifier,QPoint(690,340))
+    assert events[-1][-1]=='world:scoop',events
+    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('pilotScale').toPoint())
+    assert events[-1][-1]=='world:scale',events
+    def hidden(name):
+        it=hud.findChild(QQuickItem,name)
+        assert it and not it.isVisible(),name
+    hidden('skyMode_both')
+    obj('pilotProbe')
+    def sky(mode,**extra):
+        world=dict(active=True,scale=.99,skyMode=mode,canUndo=True,canRedo=True,**extra)
+        hud.receive(json.dumps({'instrument':{'world':world}}))
+        QTest.qWait(35)
+        assert hud.property('starFieldActive')
+        hidden('pilotProbe')
+        for key in ('both','curve','universe'):
+            assert obj('skyMode_'+key).property('picked')==(key==mode)
+    sky('both',field='0')
+    for mode in ('curve','universe','both'):
+        QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('skyMode_'+mode).toPoint())
+        assert events[-1][-1]=='world:'+mode,events
+        if mode=='universe':
+            sky(mode)
+            hidden('nextStarField')
+            hidden('curveCoordinates')
+            obj('undoStars')
         else:
-            assert max(abs(a-b) for a,b in zip(node.get("scale",[1,1,1]),replacement.get("scale",[1,1,1])))<1e-6
-    assert houses==7
-    for spec in assets.AUTHORED_WORLD_VARIANTS["HOUSE"]:
-        assert spec["source"].name.startswith("gg-coastal-")
-        doc,_=glb_doc(spec["source"])
-        assert 1000<triangles(doc)<2000
-        assert abs(mesh_top(doc,{**doc["nodes"][0],"translation":[0,0,0]})-3.68)<1e-5
+            sky(mode,field='0')
+    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('nextStarField').toPoint())
+    assert events[-1][-1]=='world:field' and events[-1][1]==1,events
+    for key,step in [('undoStars',-1),('redoStars',1)]:
+        QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where(key).toPoint())
+        assert events[-1][-1]=='world:history' and events[-1][1]==step,events
+    pair='x = '+'8'*78+'\ny = '+'7'*78
+    sky('curve',field='0',coordinates=pair)
+    coordinates=obj('curveCoordinates')
+    assert coordinates.property('text')==pair
+    assert coordinates.property('contentWidth')<=coordinates.width()
+    assert coordinates.property('contentHeight')<=coordinates.height()
+    hud.setProperty('panel','m');QTest.qWait(35)
+    hidden('skyMode_curve')
+    wheel(where('pilotChart'),'zoom')
+    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('applyChartWorld').toPoint())
+    assert any(e[-1]=='world:focus' for e in events),events
+    window.hide();hud.setParentItem(None);hud.deleteLater();window.deleteLater();app.processEvents()
 
 
-def main():
-    check_coastal_architecture()
-    atlas=planet.map_contract()
-    assert atlas["bounds_m"]["max_x"]-atlas["bounds_m"]["min_x"]==26500
-    assert world.island_half_extent_m()*2==499.5
-    original,_=glb_doc(ASSETS/"gg-sandover-planet-surface.glb")
-    expanded,base=glb_doc(ASSETS/"gg-sandover-planet-surface-landscape.glb")
-    assert triangles(original)==triangles(expanded)==2158648
-    path=ASSETS/"gg-sandover-planet-surface-landscape.glb"
-    samples=0;max_error=0
-    with path.open("rb") as f,mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as data:
-        for mesh in expanded["meshes"]:
-            primitive=mesh["primitives"][0]
-            a=expanded["accessors"][primitive["attributes"]["POSITION"]]
-            view=expanded["bufferViews"][a["bufferView"]]
-            offset=base+view.get("byteOffset",0)+a.get("byteOffset",0)
-            stride=view.get("byteStride",12)
-            for i in range(0,a["count"],max(1,a["count"]//20)):
-                x,y,z=struct.unpack_from("<fff",data,offset+i*stride)
-                radius=world.DEFAULT_PLANET_RADIUS_METERS
-                height=math.sqrt((radius+y)**2+x*x+z*z)-radius
-                if height<3:continue
-                error=abs(height-terrain.height_at(x,z));max_error=max(error,max_error);samples+=1
-                assert error<.001,(mesh.get("name"),x,z,error)
-    assert samples>100
-    old_env,_=glb_doc(ASSETS/"gg-sandover-island-environment.glb")
-    new_env,_=glb_doc(ASSETS/"gg-sandover-island-environment-large.glb")
-    assert triangles(old_env)==triangles(new_env)
-    for old,new in zip(old_env["nodes"],new_env["nodes"]):
-        for axis in (0,2):
-            assert abs(new["translation"][axis]*world.WORLD_PROP_SCALE
-                -old["translation"][axis]*world.ISLAND_LAYOUT_SCALE)<1e-8
-    runtime=GameEngineRuntime()
-    try:
-        for region in atlas["landmasses"]:
-            runtime.explore_region(region["id"])
-            x,z=runtime._x[0],runtime._z[0]
-            with runtime._lock:
-                runtime._running=True;runtime._tick_locked(FIXED_DT);runtime._running=False
-            assert abs(runtime._x[0]-x)<.01 and abs(runtime._z[0]-z)<.01,"Old 2 km boundary remains"
-            assert runtime._y[0]>terrain.height_at(x,z)
-        runtime.reset()
-        assert not any(runtime._kind[i]=="RAMP" for i in range(MAX_ENTITIES) if runtime._alive[i])
-        assert runtime._sy[0]==1 and runtime._sx[0]==1 and runtime._sz[0]==1
-        for quest in runtime._quest_catalog.values():
-            objective=quest.get("objective",{})
-            if objective.get("kind")!="VISIT":continue
-            target=objective.get("target_id","")
-            if target=="landmark.cove-waterwheel":
-                assert objective["location"]=={"x":83.25,"z":-120.25}
-        snapshot=runtime.snapshot()
-        assert len(snapshot["render"]["entities"])<=96
-        assert len(snapshot["terrain"]["cells"])<=MAX_RENDER_CHUNKS
-        assert len(runtime._alive)==MAX_ENTITIES
-    finally:runtime.shutdown()
-    print(f"GAME_ENGINE_WORLD_SCALE_TEST=PASS ({samples} mesh/terrain points, max error {max_error:.6f} m, triangle count preserved)")
+script = r"""const root=ENGINE;
+const get=name=>import(root+'RelationCloud'+name+'.js');
+(async()=>{
+  const T=await import(root+'../../knowledge-cell/vendor/three.module.js');
+  const {worldScale}=await get('WorldScale'),{horizon}=await get('Cosmos');
+  const canvas=new OffscreenCanvas(480,270);
+  const r=new T.WebGLRenderer({canvas,antialias:false,preserveDrawingBuffer:true});
+  r.debug.onShaderError=(gl,p,vs,fs)=>{throw Error('shader '+gl.getProgramInfoLog(p)+gl.getShaderInfoLog(vs)+gl.getShaderInfoLog(fs));};
+  const gl=r.getContext();
+  const view={visitId:1,frame:[[1,0,0],[0,1,0],[0,0,1]],x:0,y:1,z:0,pitch:-.5,yaw:0};
+  const state={view,epoch:performance.timeOrigin,frozen:true,cursor:0,coast:Array(48).fill(.25)};
+  const mark={index:0,up:[0,1,0],h:0,extract:{kind:'quartz',source:'Sand'}};
+  let info;
+  const w=worldScale(r,state,[],()=>null,d=>{info=d;});
+  let now=performance.now(),previous=null;
+  function draw(){
+      now+=201;
+      if(!w.draw(now)||!info.active)throw Error('draw failed '+JSON.stringify(info));
+  }
+  function inspect(title){
+    const rgba=new Uint8Array(480*270*4);gl.readPixels(0,0,480,270,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+    const err=gl.getError();if(err)throw Error('gl '+err);
+    let coverage=0;
+    for(let i=0;i<rgba.length;i+=4)if(rgba[i]+rgba[i+1]+rgba[i+2]>65)coverage++;
+    postMessage({title,coverage,range:info.range,info:info.info,note:info.note.slice(0,68)});
+    if(title==='pick'&&!info.note.startsWith('1 korn lyft'))throw Error('pick');
+    if(title==='scoop'&&!(parseInt(info.note)>3&&info.note.includes('korn lyfta')))throw Error('scoop');
+    if(title==='plant'&&!info.info.includes('växtmodell'))throw Error('plant material');
+    if(title==='sand')previous=rgba;
+    if(title==='pick'&&!rgba.some((v,i)=>v!==previous[i]))throw Error('unchanged sand');
+    if(coverage<8)throw Error('empty '+title);
+  }
+  function move(x,focus=mark){
+    w.input({key:'world:focus',x,mark:focus});
+    for(let i=0;i<5;i++)draw();
+  }
+  move(-2);inspect('sand');
+  w.input({key:'world:pick',x:.5,y:.5});draw();inspect('pick');
+  w.input({key:'world:pick',x:.58,y:.48});draw();
+  w.input({key:'world:scoop',x:.5,y:.5});draw();inspect('scoop');
+  w.input({key:'world:pick',x:.48,y:.51});draw();
+  for(const x of [-9,-10,-14,-17,-23.06,1.3,7.3,12,Math.log10(2.36*horizon)]){move(x);inspect('log '+x);}
+  let j=0;
+  while(w.needsFrame(now+201)&&j++<135)draw();
+  inspect('sample');
+  if(!info.note.includes('4096'))throw Error('incomplete sample');
+  const {curveSample}=await get('Curve');
+  const sample=curveSample(1);sample.extend(64);
+  w.input({key:'world:level',x:6,point:sample.points[0]});draw();
+  if(!info.note.includes('Punkt 1')||info.coordinates!=='x = '+sample.points[0].x+'\ny = '+sample.points[0].y)
+      throw Error('point selection');
+  const pair=info.coordinates;
+  w.input({key:'world:turn',x:.17,y:.02});draw();
+  if(info.coordinates!==pair)throw Error('point moved on rotation');
+  function starPixels(){
+      for(let j=0;j<20&&w.needsFrame(now+201);j++)draw();
+      const rgba=new Uint8Array(480*270*4);
+      gl.readPixels(0,0,480,270,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+      return rgba;
+  }
+  const turned=starPixels();
+  w.input({key:'world:field',x:1});draw();
+  if(info.field!=='1'||info.coordinates)throw Error('next field');
+  w.input({key:'world:history',x:-1});draw();
+  if(info.field!=='0'||info.coordinates!==pair||!info.canRedo)throw Error('undo field');
+  if(starPixels().some((v,i)=>v!==turned[i]))throw Error('undo did not reproduce the star image');
+  w.input({key:'world:history',x:-1});draw();
+  if(!starPixels().some((v,i)=>v!==turned[i]))throw Error('undo rotation');
+  w.input({key:'world:history',x:1});draw();
+  if(starPixels().some((v,i)=>v!==turned[i]))throw Error('redo rotation');
+  w.input({key:'world:history',x:1});draw();
+  if(info.field!=='1'||info.coordinates||!info.canUndo)throw Error('redo field');
+  w.input({key:'world:history',x:-1});draw();
+  w.input({key:'world:level',x:6,field:12345678901234567890n});draw();
+  if(info.field!=='12345678901234567890'||info.canRedo)throw Error('field precision or branch');
+  w.input({key:'world:level',x:6});draw();
+  if(info.field!=='0'||info.coordinates)throw Error('field overview');
+  // Face-on, the projected ring lies outside the central web. Check
+  // both regions of the framebuffer independently of the HUD labels.
+  const both=starPixels(),zoom=info.scale;
+  if(info.skyMode!=='both')throw Error('initial layers');
+  function verifyLayers(mode,key='world:'+mode,x=0){
+      w.input({key,x});draw();
+      const pixels=starPixels();
+      if(info.skyMode!==mode||info.scale!==zoom)throw Error('mode or zoom '+mode);
+      if((info.field==null)!==(mode==='universe'))throw Error('hidden field '+mode);
+      let centre=0,ring=0;
+      for(let y=0;y<270;y++)for(let x=0;x<480;x++){
+          const i=4*(y*480+x);
+          if(pixels[i]+pixels[i+1]+pixels[i+2]<70)continue;
+          const radius=Math.hypot(x-239.5,y-134.5);
+          if(radius<60)centre++;
+          if(radius>97&&radius<110)ring++;
+      }
+      if((mode==='curve'?centre!==0:centre<500)||(mode==='universe'?ring!==0:ring<100))
+          throw Error('layers '+mode+' '+centre+' '+ring);
+      return pixels;
+  }
+  verifyLayers('curve');
+  verifyLayers('universe');
+  verifyLayers('curve','world:history',-1);
+  verifyLayers('universe','world:history',1);
+  if(verifyLayers('both').some((v,i)=>v!==both[i]))throw Error('changed view on restoring both');
+  w.input({key:'world:level',x:6,point:sample.points[0]});draw();
+  w.input({key:'world:universe'});draw();
+  if(info.coordinates||info.field!=null)throw Error('hidden point selection');
+  w.input({key:'world:curve'});draw();
+  if(info.coordinates!==pair)throw Error('lost point selection');
+  const leaf={...mark,extract:{kind:'leaf',source:'leaf'}};
+  for(const x of [-3,-4.32,-5.06,-7.77]){move(x,leaf);inspect('leaf '+x);}
+  if(info.skyMode!=null)throw Error('sky controls at leaf scale');
+  w.input({key:'world:reset'});if(w.active)throw Error('reset');
+  const {visit}=await get('Planet');
+  const v=visit('växt gräs');
+  if(!v?.shoot)throw Error('plant');
+  Object.assign(state.view,v,{visitId:2});
+  w.input({key:'world:metres',x:Math.log10(v.shoot.distance)});
+  for(let i=0;i<80;i++){draw();if(info.info.includes('växtmodell'))break;await new Promise(r=>setTimeout(r,50));}inspect('plant');
+  postMessage('PASS');
+})().catch(e=>postMessage('FAIL '+String(e.stack||e)));"""
 
-if __name__=="__main__":main()
+
+def render(scratch):
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QUrl,QTimer
+    from PySide6.QtWebEngineCore import QWebEnginePage,QWebEngineProfile,QWebEngineSettings
+    app=QApplication([])
+    profile=QWebEngineProfile()
+    profile.setHttpCacheType(QWebEngineProfile.NoCache)
+    class Page(QWebEnginePage):
+        def javaScriptConsoleMessage(self,l,t,line,src):
+            print(t[:540],flush=True)
+            if t.startswith('PASS'):app.exit(0)
+            if t.startswith('FAIL'):app.exit(1)
+    page=Page(profile)
+    page.settings().setAttribute(QWebEngineSettings.LocalContentCanAccessFileUrls,True)
+    page.settings().setAttribute(QWebEngineSettings.LocalContentCanAccessRemoteUrls,False)
+    page.settings().setAttribute(QWebEngineSettings.WebGLEnabled,True)
+    root=Path('qml/components/engine').resolve().as_uri()+'/'
+    (scratch/'scene.js').write_text(script.replace('ENGINE',json.dumps(root)),encoding='utf-8')
+    path=scratch/'view.html'
+    path.write_text("""<script>let worker=new Worker('./scene.js',{type:'module'});worker.onmessage=e=>console.log(typeof e.data==='string'?e.data:JSON.stringify(e.data));worker.onerror=e=>console.error('FAIL '+e.message+' '+e.lineno);</script>""",encoding='utf-8')
+    page.load(QUrl.fromLocalFile(str(path)))
+    QTimer.singleShot(100000,lambda:app.exit(2))
+
+    code=app.exec()
+    page.deleteLater();app.processEvents()
+
+    return code
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "controls":
+        controls()
+    elif len(sys.argv) == 3 and sys.argv[1] == "render":
+        sys.exit(render(Path(sys.argv[2])))
+    else:
+        unittest.main()

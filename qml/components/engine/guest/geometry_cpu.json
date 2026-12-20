@@ -3,7 +3,7 @@
   "sourceFile": "geometry_cpu.c",
   "sourceSha256": "981888745cab3cdb0b0d58d01ea8d1fa74ba66933dac929593dbd648fceb3492",
   "file": "geometry_cpu.wasm",
-  "sha256": "ab78dcad5b85282d1d6d7e0a4146d3db7d49b2284079dfe51d8d43f188097c76",
+  "sha256": "cc072d4086e045067e6bc5a6d65b507c2f40116b55efc8e109b0d6ad6d1568dc",
   "bytes": 98990,
   "compiler": "Zig 0.13.0",
   "initialMemoryBytes": 4194304,

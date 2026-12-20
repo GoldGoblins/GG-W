@@ -190,6 +190,21 @@ function makeField(parent,level,atlas,ly,world,frameFor){
             light[k+2]=light[k+1]/light[k]**2;
         }
     }
+    // Tie the gas to the very same visible objects used for navigation.
+    // One illuminating association per angular sector. The next level
+    // uses sqrt(L) from the stellar fit instead of the association size.
+    const knots=[];
+    if(level===3||level===4&&parent.birthCloud){
+        const strongest=new Float64Array(6);
+        for(let i=0,k=0;i<count;i++,k+=3){
+            const cell=Math.floor(6*(Math.atan2(pos[k+1],pos[k])/tau+1))%6;
+            const score=light[k+1]*(level===3?light[k+2]:1);
+            if(score>strongest[cell]){
+                strongest[cell]=score;
+                knots[cell]=i;
+            }
+        }
+    }
     function point(slot){
         if(!Number.isInteger(slot)||slot<0||slot>=count)return null;
         const k=3*slot,num=level?slot:slot*step+ordinal;
@@ -203,12 +218,16 @@ function makeField(parent,level,atlas,ly,world,frameFor){
         const value=star?Math.round(light[k]*5772):520;
         const type=[14,light[k]<1?22:6,12,13,1][level];
         const colour=value>9000?0xadcfff:value>6600?0xd9eaff:value>5100?0xffeed3:value>3850?0xffc692:0xff8552;
-        return {address,index,path,p,root,richness,fieldIndex:key,slot,method:3,radius,type,value,
+        // A small, deterministic young fraction for the simulated fields.
+        // Preserve the address, stellar fit and every existing position.
+        const birthCloud=level===3&&(knots.includes(slot)||slot%97<1+Math.floor(3*richness));
+        const young=star&&!!parent.birthCloud&&value<12000&&slot%17<2+Math.floor(4*richness);
+        return {address,index,path,p,root,richness,fieldIndex:key,slot,method:3,radius,type,value,young,birthCloud,
             name:labels[level]+' '+(BigInt(address)+1n),angle:(slot*2.39996+tilt)%tau,
             colour:star?colour:light[k]<1?0xffcd94:0xb6ceff,
-            info:(star?'modellstjärna · cirka '+value+' K':'simulerad struktur')+' · kring @'+root.name};
+            info:(star?(young?'ung modellstjärna':'modellstjärna')+' · cirka '+value+' K':'simulerad struktur')+' · kring @'+root.name};
     }
-    field={body,atlas,count,pos,light,point,group:level<4,galaxies:[],model:true};
+    field={body,atlas,count,pos,light,point,group:level<4,galaxies:[],model:true,knots};
     if(cache.size>=14)cache.delete(cache.keys().next().value);
     cache.set(key,field);
     return field;
@@ -276,3 +295,131 @@ export function modelFields(space,atlas,read,ly,eye,relative,focus,world,sources
     return items;
 }
 
+
+// DR1 shares this model's local fields, light buffers and picking. Public
+// ordinals are release-local ranks, never made-up DESI TARGETIDs. The first
+// ranks point back to direct observations. Others reconstruct positions
+// inside occupied bins, preserving the observed multiplicity in each bin.
+const tiles=new Map();
+const shellWidth=s=>s<64?2.5e8:s<112?32e9/48:1040;
+function shellRange(s){
+    if(s===128)return [5e6,75e6]; // insufficient redshift for a depth
+    if(s===129)return [3000,17000]; // no usable stellar parallax
+    const width=shellWidth(s),lo=(s<64?s:s<112?s-64:s-112)*width;
+    const min=s<112?1.4e7:100;
+    return [Math.max(lo,min),lo+width-Math.max(lo,min)];
+}
+function skyRay(a,b,r){
+    const c=r*Math.cos(b);
+    return [c*Math.cos(a),c*Math.sin(a),r*Math.sin(b)];
+}
+function tileGeometry(dr,tile){
+    const s=Math.floor(tile/dr.stride),square=tile%dr.stride;
+    const [near,span]=shellRange(s);
+    const step=Math.PI/dr.lat,a=step*4*(square%(dr.lat/2));
+    const b=step*4*Math.floor(square/(dr.lat/2))-tau/4;
+    const r=near+span*.5;
+    return {s,near,span,step,a,b,r,centre:skyRay(a+2*step,b+2*step,r),
+        radius:Math.hypot(.5*span,3*step*(near+span))};
+}
+function tileField(atlas,tile,ly,world,sources){
+    const dr=atlas.dr1;
+    let field=tiles.get(tile);
+    if(field?.atlas===atlas){
+        tiles.delete(tile);tiles.set(tile,field);
+        return field;
+    }
+    const {s,near,span,step,a,b,centre,radius}=tileGeometry(dr,tile);
+    const first=dr.prefix[tile],count=dr.prefix[tile+1]-first;
+    const star=s>=112&&s!==128,qso=s>=64&&s<112;
+    const key='dr1-'+tile,size=ly*radius;
+    const body={p:world(centre).map(x=>x*ly),radius:size,index:key,drTile:true};
+    const pos=new Float32Array(count*3),light=new Float32Array(count*3);
+    const random=stream(BigInt(tile)+0x44523100000000n);
+    const fit=star?fitLight(atlas,sources).local:null;
+    let k=0;
+    for(let i=0;i<16;i++){
+        const n=dr.count(tile*16+i);
+        const lon=a+(i%4)*step,lat=b+Math.floor(i/4)*step;
+        const low=Math.sin(lat),width=Math.sin(lat+step)-low;
+        for(let j=0;j<n;j++,k+=3){
+            const xyz=skyRay(lon+random()*step,Math.asin(low+width*random()),near+span*random());
+            const local=world(xyz.map((v,l)=>(v-centre[l])/radius));
+            pos.set(local,k);
+            if(star){
+                const [l,t]=fit.rows[Math.floor(random()*fit.n)];
+                light[k]=10**t/5772;
+                light[k+1]=10**(.5*l);
+                light[k+2]=light[k+1]/light[k]**2;
+            }else{
+                light[k]=qso?1.6:.74+random()*.46;
+                light[k+1]=.12+.46*random()**3;
+                light[k+2]=(qso?45000:14000+52000*random())/radius;
+            }
+        }
+    }
+    function point(slot){
+        if(!Number.isInteger(slot)||slot<0||slot>=count)return null;
+        const i=slot*3,number=first+slot+1;
+        const value=star?Math.round(light[i]*5772):520;
+        const p=body.p.map((x,j)=>x+pos[i+j]*size);
+        const colour=star?(value>7000?0xc0ddff:value>4800?0xffeed3:0xffae72):qso?0xb6e5ff:0xffdba8;
+        const depth=s>=128?'djup saknas · antaget avstånd':star?'avståndsintervall från parallax':'avståndsintervall från rödförskjutning';
+        return {name:'DR1 '+number+' (trolig)',index:-(2**48+number),dr1:number,tile,fieldIndex:key,slot,p,
+            type:star?1:qso?9:6,value,method:3,colour,angle:number*2.39996%tau,
+            drHost:qso?light[i+2]*radius:0,radius:star?light[i+2]*695700000:qso?2953.34e8:light[i+2]*size,
+            info:'DESI DR1 · modellerad position inom mätcell · '+(180/dr.lat).toFixed(2)+'° per led · '+depth+
+                (s>=128?'':' '+Math.round(near).toLocaleString('sv-SE')+'–'+Math.round(near+span).toLocaleString('sv-SE')+' ljusår')};
+    }
+    field={body,atlas,count,pos,light,point,group:!star,galaxies:[],dr1:true};
+    if(tiles.size>=10)tiles.delete(tiles.keys().next().value);
+    tiles.set(tile,field);
+    return field;
+}
+
+export function dr1Object(number,atlas,read,ly,world,sources){
+    const dr=atlas?.dr1;
+    if(!dr||!Number.isInteger(number)||number<1||number>dr.total)return null;
+    if(number<=dr.direct.length)return read(atlas.baseCount+dr.direct[number-1]);
+    const tile=dr.tileOf(number);
+    return tileField(atlas,tile,ly,world,sources).point(number-dr.prefix[tile]-1);
+}
+
+export function dr1Fields(atlas,eye,lock,focus,ly,world,sources){
+    const dr=atlas?.dr1;
+    if(!dr)return [];
+    const r=Math.hypot(...eye);
+    const aimed=lock?.root??lock,here=focus.root??focus;
+    const active=aimed?.tile??here.tile;
+    if((r<100||r>34e9)&&active===undefined)return [];
+    const result=[];
+    function include(tile,forced=false,inside=false){
+        if(dr.prefix[tile+1]===dr.prefix[tile]||result.some(x=>x.tile===tile))return;
+        const {centre,radius}=tileGeometry(dr,tile);
+        const offset=centre.map((v,i)=>(v-eye[i])/radius);
+        const d=Math.hypot(...offset);
+        if(d>=2.2&&!forced)return;
+        const t=forced?1:Math.min(1,2.2-d);
+        result.push({tile,d,centre:world(offset),weight:t*t*(3-2*t),rank:forced?-2:inside?-1:d});
+    }
+    if(aimed?.tile!==undefined)include(aimed.tile,true);
+    const cols=dr.lat/2,rows=dr.lat/4;
+    const longitude=Math.floor((Math.atan2(eye[1],eye[0])/tau+1)%1*cols);
+    const latitude=Math.min(rows-1,Math.floor((Math.atan2(eye[2],Math.hypot(eye[0],eye[1]))/Math.PI+.5)*rows));
+    function around(s){
+        const [start,width]=shellRange(s);
+        const inside=r>=start&&r<start+width;
+        for(let y=Math.max(0,latitude-1);y<=Math.min(rows-1,latitude+1);y++)
+            for(let x=-1;x<=1;x++)include(s*dr.stride+y*cols+(cols+longitude+x)%cols,false,inside&&x===0&&y===latitude);
+    }
+    const shells=(base,n)=>{
+        const i=Math.floor(r/shellWidth(base));
+        for(let j=Math.max(0,i-1);j<=Math.min(n-1,i+1);j++)around(base+j);
+    };
+    if(r>1e7&&r<34e9){shells(0,64);shells(64,48);if(r<9e7)around(128);}
+    if(r>100&&r<22000){shells(112,16);if(r>2000)around(129);}
+    return result.sort((a,b)=>a.rank-b.rank).slice(0,3).map(item=>{
+        const field=tileField(atlas,item.tile,ly,world,sources);
+        return {...item,o:field.body,field};
+    });
+}

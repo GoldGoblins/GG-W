@@ -256,8 +256,10 @@ export const leafWind=`
     uniform vec4 windTrack;
     uniform float rainCloud;
     void swayLeaf(inout vec3 p,float time,float seed,float sway){
-        sway*=.55+.28*length(windTrack.zw)+.75*rainCloud;
-        p.xz+=windTrack.zw*(.005+.012*rainCloud)*max(p.y,0.)*sway;
+        float speed=length(windTrack.zw);
+        float drive=12.*atan(speed/12.);
+        sway*=.55+.28*drive+.75*rainCloud;
+        p.xz+=windTrack.zw*(drive/max(speed,.001))*(.005+.012*rainCloud)*max(p.y,0.)*sway;
         p.x+=.018*p.y*sin(1.7*time+seed+p.y*.47)*sway;
         p.z+=.011*p.y*sin(2.2*time+seed+p.x)*sway;
     }

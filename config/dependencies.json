@@ -1,14 +1,29 @@
 {
   "schema": "gg.ai-desktop.dependencies.v1",
+  "pbit": {
+    "source": "https://git.colony.technology/pbit",
+    "revision": "dce549a0acf5e06e90e45323e061ec2475b1f81a",
+    "files": 13,
+    "license": "Apache-2.0. Include PBIT-CORE-LICENSE and the accompanying Aquarius PBIT-NOTICE.",
+    "scope": "Local sparse state for material samples in the chart. The C core matches the water snapshot. No installer or vendor CLI.",
+    "install": "node packaging/build_aquarius.mjs --fetch"
+  },
+  "aquarius_demos": {
+    "source": "https://github.com/aquariuslab/demos.git",
+    "revision": "8ce49bd95fd40254310aff1fff07449f410882bb",
+    "scope": "Shared water, beach and fluid sources, 19 Dec 2026. Water and shoreline kernels are separate from the Plato release. No website runtime.",
+    "license": "Apache-2.0 per repository LICENSE. Retain the accompanying pbit LICENSE and NOTICE.",
+    "files": 444
+  },
   "aquarius_computer": {
-    "source": "https://github.com/aquariuslab/computer.git",
-    "revision": "51f27bfc7b54120299b654bf82c97b37ea8039d6",
-    "files": 1298,
-    "sourceIndexSha256": "a9b681e1e13c035cddd1a0c760216032a4b3a419da7f42d269ee9c79493ad8ce",
+    "source": "https://github.com/aquariuslab/plato.git",
+    "revision": "3a0f01d063eda3adc94c593dfb8177f06917e496",
+    "files": 1304,
+    "sourceIndexSha256": "86702f53546772e245cd01be1590d3991c8bc5b7ad347c476bee2739f8526517",
     "crystalRelease": 5,
     "install": "node packaging/build_aquarius.mjs --fetch",
     "license": "See LICENSE.md in the pinned source. MIT for TypeScript/Python, CC BY 4.0 for mathematical data, paper, scenes and figures. Component terms also apply.",
-    "scope": "Optional full local source snapshot. Offline worker uses the crystal, browser engine modules and freestanding WebAssembly on request."
+    "scope": "Pinned source snapshot from plato/sovereign-monad-impartation (16 Dec 2026). Release 5 plus the optional 12-sector WASM module. Offline use only after installation."
   },
   "platform": "Windows 10/11 or Linux with X11 or Wayland/XWayland",
   "python": {
@@ -333,6 +348,15 @@
   "local_models": {
     "delivery": "user-installed weights outside source",
     "configuration": "model paths and container checks remain local; the desktop can start with a cloud TUI without weights"
+  },
+  "logiklabb_plants": {
+    "provider": "WeedsJS",
+    "version": "0.24.1",
+    "source": "https://github.com/maxliebscher/WeedsJS/tree/61e8996336a2bcd4471cc1c79b4be88d381d1bb6",
+    "license": "MIT",
+    "license_file": "qml/components/engine/LICENSE-WeedsJS.txt",
+    "bundled": false,
+    "required_for": "offline geometry extraction in tools/world/build_herbarium.py. Only the attributed, quantized mesh data and inventory are shipped."
   },
   "knowledge_living_view": {
     "provider": "Three.js",

@@ -1,3 +1,5 @@
+import {plantView} from './RelationCloudPlantView.js';
+import {community,fieldNoise,herbarium} from './RelationCloudFlora.js';
 import {castSprites} from './RelationCloudSprite.js';
 import * as T from '../../knowledge-cell/vendor/three.module.js';
 import {eyeM,chase} from './RelationCloudSceneCamera.js';
@@ -6,7 +8,7 @@ import {resident,guide,lanterns} from './RelationCloudEncounters.js';
 import {townPlan,urban,cityBlocks,neighbourhood} from './RelationCloudCities.js';
 import {legends} from './RelationCloudLegends.js';
 import {fleets,crew} from './RelationCloudFleet.js';
-import {planetFrame,radius,passes,gorgeAxis,localSite,localXZ,lookout,terrain,siteOffset,remoteGround} from './RelationCloudPlanet.js';
+import {planetFrame,radius,passes,gorgeAxis,localSite,localXZ,lookout,terrain,siteOffset,seaFloor,remoteGround} from './RelationCloudPlanet.js';
 import {localRadiance,reflectionLight} from './RelationCloudRadiance.js';
 import {plantShader,leafWind,leafFibres} from './RelationCloudFoliage.js';
 import {imageWorld} from './RelationCloudRelief.js';
@@ -487,7 +489,7 @@ export function biosphere(scene,uniforms,sea,optics){
                     float sky=mix(.52,1.,skyVisibility);
                     float sun=canopyShade(location-vec3(0.,seaLevel,0.))*planetShadow(p);
                     float day=smoothstep(-.16,.33,dot(up,L));
-                    float wet=weatherFX.x*sky;
+                    float wet=wetLayer.x*sky;
                     float a=dot(n,L);
                     float thin=(tissue.w+.30*vein)*(.61+.82*pow(max(0.,-dot(V,L)),4.));
                     float back=max(0.,-a);
@@ -813,7 +815,8 @@ export function biosphere(scene,uniforms,sea,optics){
                 if(cluster.z==52.)c=base*3.1;
                 if(cluster.z==47.)c=base*(3.3+.33*sin(31.*clockS));
                 if(metal)c*=.04;
-                float exposed=weatherFX.x*skyVisibility;
+                float exposed=(leaf>.5?wetLayer.x:wetLayer.y)*skyVisibility;
+                c=mix(c,(ambient+sun*NL)*vec3(.86,.91,.96),wetLayer.w*skyVisibility*smoothstep(.18,.84,dot(n,observer.xyz)));
                 float specEnergy=leaf>.5?.34:1.;
                 c*=1.-.32*exposed;
                 c+=exposed*sun*.62*pow(clamp(dot(R,L),0.,1.),83.);
@@ -1036,6 +1039,14 @@ export function biosphere(scene,uniforms,sea,optics){
     }
     // Sample a fixed shell in metres. Only two coordinates are iterated.
     // Neighbouring patches share moisture and exposure, not a repeated tile.
+    const castHerbs=new T.Scene();
+    const herbs=plantView(scene,uniforms,'GROVE',()=>{scene.userData.refreshExhibits=true;},null,castHerbs);
+    const stemUp=new T.Vector3(),root=new T.Vector3();
+    function sprout(id,dir,h,size,angle,seed,preferred=false){
+        stemUp.fromArray(dir);
+        root.copy(stemUp).multiplyScalar(radius+h).sub(chart);
+        herbs.add(id,root.x,root.y+sea,root.z,size,angle,seed,stemUp,preferred);
+    }
     function undergrowth(up,site,clearance){
         if(clearance>85||site?.city)return;
         const step=1.05,extent=56;
@@ -1103,12 +1114,47 @@ export function biosphere(scene,uniforms,sea,optics){
                 const size=k==='meadow'?.34:id===4?.72:.60;
                 detail(id,dir,reference,h-.038,Math.max(.24,scale)*size,angle);
             }
+            // The broad ground cover stays in the cheap canopy batches.
+            // In its openings put botanically distinct clumps. Key the
+            // choice to this surface cell, independent of the walking path.
+            if(!trail&&ice<.16&&h<2200&&species!=='scree'&&species!=='pebbles'&&
+                fieldNoise(i,j,7)<(.06+.31*Math.max(0,patch))){
+                const key=sand>.45?'arid':k==='steppe'||wet<.24?'savanna':
+                    rain>.48?'grove':pine>.45?(k==='forest'?'wood':'boreal'):
+                    k==='oats'?'field':h<1.7?'damp':k==='meadow'?'meadow':'pasture';
+                const id=community(key,fieldNoise(i,j,11));
+                const amount=T.MathUtils.clamp(size*(.88+.24*patch),.63,1.51);
+                const lift=Math.min(.012,.065*herbarium[id].height);
+                sprout(id,dir,h-lift,amount,angle,fieldNoise(i,j,12));
+            }
             stamp(species,dir,reference,h-.011,Math.max(.15,scale),angle);
         }
     }
     function plant(up,site,clearance){
         volumes.clear();
+        herbs.clear();
+        const shoot=uniforms.life?.shoot;
+        if(shoot&&shoot.site===site?.name&&herbarium[shoot.id]){
+            const dir=siteOffset(site,shoot.x,shoot.z);
+            const g=herbarium[shoot.id].group;
+            const y=g==='pond'||g==='floating'?.012:g==='water'||g==='bank'||g==='shallows'?
+                seaFloor(dir)-.008:remoteGround(dir)-.002;
+            sprout(shoot.id,dir,y,1,shoot.yaw,.42,true);
+        }
         for(const m of staticWorld.children)m.count=0;
+        if(site?.kind==='oasis'&&clearance<80){
+            for(let i=0;i<78;i++){
+                const angle=fieldNoise(i,102)*2*Math.PI;
+                const r=1.1+2.32*fieldNoise(i,103);
+                const x=-39+Math.cos(angle)*r/.84,z=26.5+Math.sin(angle)*r;
+                if(Math.abs(x+39)<.85&&z>24.4)continue;
+                const dir=siteOffset(site,x,z),bottom=seaFloor(dir);
+                if(bottom>=0)continue;
+                const floating=r<2.69;
+                const id=floating?community('pool',fieldNoise(i,104)):community('marsh',fieldNoise(i,105));
+                sprout(id,dir,floating?.011:bottom-.008,.75+.33*fieldNoise(i,106),angle,fieldNoise(i,107));
+            }
+        }
         if(site)for(const r of legends){
             if(r.site!==site.name)continue;
             const dir=siteOffset(site,r.x,r.z);
@@ -1285,6 +1331,10 @@ export function biosphere(scene,uniforms,sea,optics){
         const clear=renderer.autoClear;
         try{
             renderer.render(group,sun);
+            if(herbs.count){
+                renderer.autoClear=false;
+                renderer.render(castHerbs,sun);
+            }
             if(figures.root.visible){
                 renderer.autoClear=false;
                 figures.castShadows(renderer,sun);
@@ -1528,7 +1578,7 @@ export function biosphere(scene,uniforms,sea,optics){
     }
     const canopy=scene.userData.canopy={sun:light,shadow:shadow.depthTexture,pv:uniforms.grovePV.value,
         offset:-sea,chart,volume:uniforms.strata,clock:uniforms.clockS,mist:0,haze:0};
-    let lastHeight=-1e5;
+    let lastHeight=-1e5,lastShoot=null;
     const lastChart=new T.Vector3();
     const fibres=leafFibres(scene,uniforms);
     const coats=closeCoats(scene,uniforms),showWolves=wolves(scene,uniforms,light);
@@ -1603,7 +1653,7 @@ export function biosphere(scene,uniforms,sea,optics){
         }
         group.visible=active||!!player&&!airborne||harbourView;
         staticWorld.visible=active;
-        if(!active){cull(null);fibres(null,null);volumes.update(null);}
+        if(!active){cull(null);fibres(null,null);volumes.update(null);herbs.update(null);}
         uniforms.groveActive.value=active?1:0;
         if(!active){
             if(player||harbourView){
@@ -1634,9 +1684,14 @@ export function biosphere(scene,uniforms,sea,optics){
         }
         centre.copy(up).multiplyScalar(radius);
         const step=clearance<90?10:29;
-        const changed=rebased||centre.distanceToSquared(last)>step**2||site!==previous||Math.abs(lastHeight-clearance)>step;
+        const shoot=uniforms.life?.shoot?.id;
+        const changed=rebased||lastShoot!==shoot||centre.distanceToSquared(last)>step**2||site!==previous||Math.abs(lastHeight-clearance)>step;
         if(changed){
-            lastHeight=clearance;
+            lastHeight=clearance;lastShoot=shoot;
+            const east=herbs.uniforms.eastward.value;
+            if(site)east.fromArray(site.east);
+            else east.set(-.868243142,0,.496138938).cross(up).normalize();
+            herbs.uniforms.southward.value.crossVectors(east,up);
             last.copy(centre);plant(up,site,clearance);
             if(!habitat||site!==previous||!site&&siteCentre.distanceToSquared(centre)>56**2)populate(site,up);
             else mapObstacles();
@@ -1644,6 +1699,7 @@ export function biosphere(scene,uniforms,sea,optics){
             focus.copy(centre).addScaledVector(up,remoteGround(up.toArray()));
             focus.sub(chart).y+=sea;
         }
+        herbs.update(clearance<98?camera:null);
         volumes.update(clearance<140?camera:null,changed);
         fibres(staticWorld,clearance<4?camera:null,changed);
         animals.visible=clearance<155||!!player;

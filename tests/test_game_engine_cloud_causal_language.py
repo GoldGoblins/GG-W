@@ -1454,6 +1454,13 @@ sky.project(renderer,camera,true);
 assert.deepEqual(buffer,[[384,216],[192,108],null]);
 uniforms.rainCloud.value=0;buffer.length=0;sky.project(renderer,camera,true);
 assert.deepEqual(buffer,[[576,324],[288,162],null]);
+uniforms.observer={value:new T.Vector4(0,1,0,1120)};
+camera.position.y=1120;buffer.length=0;sky.project(renderer,camera,true);
+assert.deepEqual(buffer,[[960,540],[288,162],null]);
+uniforms.phase.value.y=1;buffer.length=0;sky.project(renderer,camera,false);
+assert.deepEqual(buffer,[[960,540],null]);
+buffer.length=0;sky.project(renderer,camera,false);
+assert.deepEqual(buffer,[]);
 const light=lightPass(321,181,0),weather=new T.Vector2(1,0);
 scene.userData.weatherFX=weather;
 scene.userData.atmosphere={field:{value:{}},volume:{value:{}},clock:uniforms.clockS,phase:uniforms.phase,offset:4096};
@@ -1707,7 +1714,81 @@ const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.
 const {gunzipSync}=await import('node:zlib');
 const bytes=gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
 const data=installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
-assert.equal(data.n,401979);
+assert.equal(data.baseCount,401979);
+assert.equal(data.n,660038);
+assert.equal(data.redshifts.measurements,321315);
+assert.deepEqual([...data.redshifts.counts],[0,47864,142913,45283,14999,7000]);
+assert.equal(data.nuclei.length,167510);
+assert.ok((await readFile('./qml/components/engine/RelationCloudSurvey.bin')).length<=32*2**20);
+const dual=cosmos.lookup('DESI 39628096101421346');
+assert.equal(dual.index,cosmos.lookup('SDSS DR17 832119513150416896').index);
+assert.match(cosmos.describe(dual),/katalogmatchning.*0\.1327148.*0\.1327273/);
+const triple=cosmos.lookup('CF4 PGC 2060513');
+assert.equal(triple.index,cosmos.lookup('DESI 39632986429194364').index);
+assert.equal(triple.index,cosmos.lookup('SDSS DR17 1558408526030727168').index);
+assert.ok(!cosmos.lookup('DESI 39628096101421347'));
+const eu=cosmos.lookup('Euclid -677035577532834546');
+assert.match(eu.name,/\(trolig\)/);
+assert.equal(cosmos.lookup(eu.name).index,eu.index);
+assert.ok(!cosmos.lookup('Euclid 17769708496176717070'));
+for(const [obj,ra,dec,z] of [[dual,338.9709871720597,12.677321184206422,.1327147658026742],
+        [eu,67.70355773792649,-53.28345467686916,1.4255306720733643]]){
+    const [x,y,t]=obj.xyz;
+    assert.ok(Math.abs((Math.atan2(y,x)*180/Math.PI+360)%360-ra)<.00001);
+    assert.ok(Math.abs(Math.atan2(t,Math.hypot(x,y))*180/Math.PI-dec)<.00001);
+    let distance=0;
+    for(let i=0;i<4096;i++)distance+=1/Math.sqrt(.315*(1+z*(i+.5)/4096)**3+.685);
+    distance*=299792.458/67.4*3261563.777*z/4096;
+    assert.ok(Math.abs(Math.hypot(x,y,t)/distance-1)<1e-7);
+    assert.equal(data.query(obj.xyz,100).hit,-obj.index-1);
+}
+assert.equal(cosmos.lookup('CF4 PGC 17223').index,cosmos.lookup('LMC').index);
+assert.equal(cosmos.lookup('CF4 PGC 3085').index,cosmos.lookup('SMC').index);
+assert.equal(cosmos.lookup('CF4 PGC 2557').index,cosmos.lookup('M31').index);
+assert.equal(cosmos.lookup('CF4 PGC 5818').index,cosmos.lookup('M33').index);
+assert.equal(cosmos.lookup('CF4 PGC 46957').index,cosmos.lookup('NGC5128').index);
+const dr=data.dr1;
+assert.equal(dr.total,20415123);
+assert.equal(dr.direct.length,173224);
+assert.equal(new Set(dr.direct).size,dr.direct.length);
+assert.deepEqual([0,64,112,128,129,130].map(i=>dr.prefix[i*dr.stride]),[173224,14136154,15762446,19070265,19140532,20415123]);
+for(let t=0;t+1<dr.prefix.length;t++){
+    if(dr.prefix[t]===dr.prefix[t+1])continue;
+    assert.equal(dr.tileOf(dr.prefix[t]+1),t);
+    assert.equal(dr.tileOf(dr.prefix[t+1]),t);
+}
+assert.ok(!cosmos.lookup('DR1 0')&&!cosmos.lookup('DR1 20415124'));
+assert.equal(cosmos.lookup('DR1 1').index,-1-data.baseCount-dr.direct[0]);
+const star=cosmos.lookup('DESI 39627077367893298');
+assert.match(star.info,/parallax/);
+assert.ok(Math.abs(Math.hypot(...star.xyz)-3261.563777/1.1785277128219604)<.001);
+assert.equal(star.type,1);
+for(const [rank,type] of [[173225,6],[3000000,6],[15000000,9],[18000000,1],[19070266,6],[20415123,1]]){
+    const o=cosmos.lookup('DR1 '+rank);
+    assert.equal(o.type,type);
+    assert.match(o.name,/trolig/);
+    assert.ok(o.p.every(Number.isFinite)&&o.radius>0);
+    assert.deepEqual(cosmos.lookup(o.name),o);
+    if(rank>19070265)assert.match(o.info,/djup saknas/);
+}
+const {densityGrid}=await import('./qml/components/engine/RelationCloudSpaceView.js');
+const drGas=densityGrid(data,5e9,32);
+assert.ok(drGas.some(v=>v>0));
+assert.notDeepEqual(drGas,densityGrid({...data,dr1:null},5e9,32));
+for(const name of ['desi','sdss','euclid','cf4']){
+    const lines=cosmos.catalogue(name).split('\n');
+    assert.equal(lines.length,10);
+    for(const line of lines)assert.ok(cosmos.lookup(line.slice(1).split(' · ')[0]));
+}
+let matched=0,companions=0;
+for(let i=data.baseCount;i<data.n;i++){
+    const row=data.read(i),extra=row.names.split('|').slice(1);
+    if(row.name.endsWith(' (trolig)'))assert.equal(row.name,extra[0]+' (trolig)');
+    else{matched++;companions+=extra.length;}
+    for(const alias of extra)assert.equal(cosmos.lookup(alias).index,row.index);
+}
+assert.equal(matched,53356);
+assert.equal(companions,63256);
 assert.ok(data.profile.buffer===data.f.buffer,'the owned loader retained a second atlas image');
 assert.equal(Object.keys(data.systems).length,4149);
 assert.equal(data.planets.size,5595);
@@ -1731,7 +1812,7 @@ for(let i=0,k=0;i<data.n;i++,k+=7){
     const dist=Math.hypot(f[k]-eye[0],f[k+1]-eye[1],f[k+2]-eye[2]);
     if(dist<nearest){nearest=dist;hit=i;}
 }
-assert.equal(stars,206739);assert.equal(gaia,100817);
+assert.equal(stars,213739);assert.equal(gaia,100817);
 const result=data.query(eye,Infinity);
 assert.equal(result.hit,hit);assert.ok(Math.abs(result.distance-nearest)<1e-8);
 for(const n of cosmos.calendar)assert.ok(cosmos.approach(n)?.space,n);
@@ -1799,10 +1880,24 @@ const nav=sceneNavigation({addEventListener(){}},()=>null,()=>{});
 nav.set(camera);
 const key=(name,v=1)=>nav.input('key',v,0,name);
 const tick=()=>{now+=32;const f=frame;frame=null;f?.(now);};
-function clickFlight(start,o,skim=false){
+function clickFlight(start,o,skim=false,free=false){
     assert.ok(nav.visit(start),start);
     key('g');key('g',0);
     const v=nav.view,s=v.space;
+    const positionEye=v=>{
+        if(!free)return;
+        const s=v.space;
+        // Move the eye only, without selecting the destination or
+        // retaining an anchor in its cell. Acquire it from the sky.
+        v.frame=C.approach(o.name).frame;v.yaw=0;v.pitch=0;
+        s.anchor=1;delete s.deep;
+        s.delta=o.p.map((p,j)=>p+v.frame[2][j]*(o.type===1?10:1e7)*C.ly);
+        assert.ok(!s.course&&!s.guide);
+        const tile=C.localFields(s).find(f=>f.tile===o.tile);
+        assert.ok(tile&&tile.weight>0);
+        assert.deepEqual(tile.field.point(o.slot),o);
+    };
+    positionEye(v);
     const [x,y]=screen(v,o);
     assert.ok(Math.max(Math.abs(x),Math.abs(y))<1);
     nav.input('pick',x,y);
@@ -1820,6 +1915,7 @@ function clickFlight(start,o,skim=false){
         assert.ok(!s.skimming&&range(o,s)>landed);
     }
     assert.ok(nav.visit(start));
+    positionEye(nav.view);
     assert.equal(C.pickLight(nav.view,x,y).index,o.index);
 }
 // All catalogue centres fit from all six bearings. Choose the most
@@ -1836,6 +1932,27 @@ for(const orientation of ['0 0','90 0','180 0','270 0','0 90','0 -90']){
     }
     assert.ok(r>.1);
     clickFlight(start,C.observed(edge));
+}
+// The same catalogue ray is pickable from outside and resolves into
+// a local stellar population. Fly to a photosphere and back away.
+for(const name of ['DESI 39628096101421346','Euclid -677035577532834546','CF4 PGC 2060513']){
+    const o=C.lookup(name);
+    clickFlight('nätet 55 0',o);
+    const star=C.lookup(name+' / S10');
+    assert.equal(star.type,1);
+    assert.equal(star.root.index,o.index);
+    assert.equal(C.lookup(star.name).index,star.index);
+    clickFlight(name,star,true);
+}
+// DR1 cells use the existing light picker, renderer and steering.
+for(const rank of [3000000,15000000,18000000,20415123]){
+    const target=C.lookup('DR1 '+rank);
+    clickFlight('nätet',target,target.type===1,true);
+}
+for(const name of ['DR1 3000000','DR1 15000000 / värd']){
+    const star=C.lookup(name+' / S10');
+    assert.equal(star.type,1);
+    clickFlight(name,star,true);
 }
 for(const [name,count] of [['andromeda',368765],['triangeln',145704]]){
     const f=C.localFields(C.approach(name).space).find(x=>x.o.name===name).field;
@@ -2156,8 +2273,21 @@ for(const release of [false,true]){
 // Brake in the sparse red/blue field, aim by eye at a different light,
 // release the button before applying thrust. Do not retain the old root.
 nav.visit('nätet');tap('g');
-const sector=nav.view.space;
+// The old screen coordinate now resolves a closer angular match in DR1.
+// Fly it through the host first, then test the original SDSS sector too.
+const direct=nav.view.space;
 nav.input('steer',1);nav.input('look',100,0);nav.input('steer',0);
+key('w');key('shift');
+const fresh=reachStar(direct,null,()=>{});
+assert.match(fresh[0].name,/^DESI /);
+assert.equal(fresh.at(-1).root.index,fresh[0].index);
+key('w',0);key('shift',0);tick();
+nav.visit('nätet');tap('g');
+const sector=nav.view.space,quasar=C.lookup('SDSS J17234+2620');
+nav.input('steer',1);
+const [sx,sy,sz]=nav.view.frame.map(axis=>axis.reduce((sum,a,i)=>sum+C.relative(quasar,sector)[i]*a,0));
+nav.input('look',Math.atan2(sx,-sz)*180/Math.PI/.225,-Math.atan2(sy,Math.hypot(sx,sz))*180/Math.PI/.15);
+nav.input('steer',0);
 key('w');key('shift');
 for(let i=0;i<200;i++){
     tick();
@@ -2325,10 +2455,50 @@ for(let pass=0;pass<3;pass++){
 }
 """)
 
+    def test_planet_participating_matter(self):
+        self.run_js(r"""
+{
+const {liftCondensate}=await import('./qml/components/engine/RelationCloudIslandClouds.js');
+const {visit}=await import('./qml/components/engine/RelationCloudPlanet.js');
+const side=visit('moln'),rim=visit('molnkant');
+assert.ok(side.lift>900&&rim.lift>900&&side.yaw!==rim.yaw);
+assert.notDeepEqual(side.frame[1],rim.frame[1]);
+const {mediumVolume,resolution:n}=await import('./qml/components/engine/RelationCloudSkySplats.js');
+const {collapse}=await import('./qml/components/engine/RelationCloudNebula.js');
+const plane=128*128,water=new Float32Array(24*plane);
+liftCondensate(water);
+assert.ok(!water.some(Boolean));
+water[5*plane]=1;
+liftCondensate(water);
+let mass=0,height=0;
+water.forEach((v,i)=>{mass+=v;height+=v*Math.floor(i/plane);});
+assert.ok(Math.abs(mass-1)<1e-6&&height>5&&water.every(v=>v>=0&&v<=1));
+assert.ok(water[5*plane+127]>0&&water[5*plane+127*128]>0);
+assert.equal(collapse(15,1e4,.2).dispersion,2*collapse(15,1e4,.1).dispersion);
+const volume=new Uint8Array(4*n**3);
+const cell={x:0,y:0,z:0,a:.31,b:.17,h:.28,cs:1,sn:0,shear:.3,rgb:[1,.8,.6]};
+mediumVolume([cell],null,null,volume);
+const saved=volume.slice(),mid=n/2;
+for(const step of [1,n,n*n]){
+    const center=mid*(1+n+n*n);
+    for(const dir of [-1,1])assert.ok(volume[4*(center+dir*step*4)+3]>0);
+}
+const matrix={elements:[1,0,0,0,1,0,0,0,1]};
+for(const dir of [-1,1]){
+    mediumVolume([],{pos:[dir*.45,0,0],light:[1,.8,1],count:1},matrix,volume);
+    const at=volume.findIndex(v=>v>0);
+    assert.ok(at>=0&&dir*((at>>2)%n-mid)>0);
+}
+mediumVolume([cell],null,null,volume);
+assert.deepEqual(saved,volume);
+}
+""")
+
     def test_planet_gaussian_field_registration(self):
         self.run_js(r"""
 {
 const {projection,fieldSamples}=await import('./qml/components/engine/RelationCloudSkySplats.js');
+const {complexes}=await import('./qml/components/engine/RelationCloudSkySplats.js');
 const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
 const {gunzipSync}=await import('node:zlib');
 const cosmos=await import('./qml/components/engine/RelationCloudCosmos.js');
@@ -2340,6 +2510,8 @@ assert.ok(reference.profile.buffer!==raw&&data.profile.buffer===raw);
 assert.ok(Buffer.from(reference.profile.buffer).equals(Buffer.from(raw,data.profile.byteOffset,data.profile.byteLength)));
 for(let f=0;f<64;f++){
     const plate=[.5,.5,.49,-.49],project=projection(f,plate);
+    const cells=complexes(data.profile,[f,...plate],[]);
+    assert.ok(cells.length>0&&cells.length<=32&&cells.every(c=>c.a>0&&c.b>0&&c.h>0&&Number.isFinite(c.z)));
     const points=fieldSamples({type:7},data.profile,f,plate);
     assert.ok(points.length>=100&&points.every(Number.isFinite),'field '+f);
     let lo=Infinity,hi=-Infinity;
@@ -2364,10 +2536,45 @@ const sky=spaceView({value:null},()=>{},{width:1280,height:720,type:T.HalfFloatT
 const view={...cosmos.approach('nätet'),yaw:0};
 sky.update(view,0);
 const points=sky.scene.children.find(m=>m.isPoints&&m.geometry.attributes.info).geometry;
+// In matter mode the reconstructed field replaces distant survey tracers.
+// The catalogue mode is the view that must submit every row exactly once.
+assert.ok(points.drawRange.count>0&&points.drawRange.count<data.n);
+view.space.physics={web:1};sky.update(view,0);
 assert.equal(points.drawRange.count,data.n);
 assert.equal(new Set(points.index.array).size,data.n);
-sky.update({...cosmos.approach('sol'),yaw:0},1);
+const solar={...cosmos.approach('sol'),yaw:0};
+sky.update(solar,1);
 assert.ok(points.drawRange.count<data.n&&points.drawRange.count>0);
+const {info,position}=points.attributes;
+assert.equal(info.itemSize,3);
+const initial=points.drawRange.count;
+for(let i=0,k=0;i<data.n;i++,k+=7){
+ const code=data.words[k+5],type=code&255;
+ assert.equal(info.getX(i),type===1?-(1+(code>>>16)):data.hosts[i]);
+ assert.equal(Math.abs(info.getY(i)),Math.fround(data.f[k+3]/cosmos.ly));
+ assert.equal(info.getY(i)<0,type===18);
+ for(let c=0;c<3;c++)assert.equal(position.array[i*3+c],data.f[k+c]);
+}
+solar.space.labOrder=0;
+for(let i=0;i<60;i++)sky.update(solar,2+i/60);
+const saved=sky.reduction(),eye=cosmos.surveyEye(solar.space);
+assert.ok(saved>0&&points.drawRange.count===initial-saved);
+const order=points.index.array;
+let cursor=data.n;
+for(let j=0;j<initial;j++){
+ const i=order[j];
+ if(order[cursor]===i){cursor++;continue;}
+ const k=i*7,code=data.words[k+5],type=code&255;
+ const r=Math.hypot(data.f[k]-eye[0],data.f[k+1]-eye[1],data.f[k+2]-eye[2])-1;
+ const amplitude=1.4e8*data.f[k+3]/cosmos.ly/r*((code>>>16)/5772)**2;
+ const power=type===1?1.035*Math.min(6,amplitude)/(1+.003*r):
+     Math.min(.62,66*data.f[k+3]/cosmos.ly/r)+.24/(1+.007*r)+Math.min(.96,65*data.hosts[i]/r);
+ assert.ok(r>0&&power<.001&&(type!==18||r>1e6),'visible marker '+i);
+}
+assert.equal(cursor,data.n+points.drawRange.count);
+solar.space.delta[0]+=2*cosmos.ly;sky.update(solar,4);
+assert.equal(sky.reduction(),0);assert.equal(points.drawRange.count,initial);
+console.log('catalogue',initial,saved,info.count*4);
 const pillars={...cosmos.approach('pelarna'),yaw:0};
 sky.update(pillars,2);
 assert.ok(sky.scene.children.some(m=>m.visible&&m.geometry.isInstancedBufferGeometry&&m.geometry.instanceCount>10000));
@@ -2503,10 +2710,22 @@ function hold(name,n){
 }
 
 const norm=v=>Math.hypot(...v);
-const height=()=>{const s=nav.view.space;return norm(s.delta)-C.surfaceRadius(C.current(s),s.delta,s);};
+const height=()=>{const s=nav.view.space,o=C.current(s);return norm(s.delta)-
+    (nav.view.actor?.ride?C.surfaceRadius:C.groundRadius)(o,s.delta,s);};
 const tap=k=>{key(k);key(k,0);};
-assert.equal(C.moons.length,66);
-assert.equal(new Set(C.moons.map(m=>m.naif)).size,66);
+assert.equal(C.moons.length,456);
+assert.equal(new Set(C.moons.map(m=>m.name)).size,456);
+assert.equal(new Set(C.moons.map(m=>m.naif).filter(Boolean)).size,455);
+for(const [planet,count] of [['jupiter',115],['saturnus',293],['uranus',29],['neptunus',16]]){
+    const members=C.moons.filter(o=>o.parentIndex===C.lookup(planet).index);
+    assert.equal(members.length,count);
+    assert.ok(members.some(o=>o.inclination>90));
+    assert.ok(members.some(o=>o.eccentricity>.1));
+}
+assert.equal(C.lookup('S/2009 S1').naif,null);
+assert.match(C.lookup('S/2009 S 1').info,/modellbana/);
+assert.equal(C.lookup('S2025_U_1').naif,75052);
+assert.equal(C.lookup('S/2023 S 63').naif,65303);
 assert.match(C.moonList('jupiter'),/@europa/);
 assert.equal(C.lookup('atlas').type,1);
 assert.equal(C.lookup('saturnus atlas').naif,615);
@@ -2529,12 +2748,14 @@ for(const n of ['sol','sirius','trappist-1','cartwheel / s10','jupiter','saturnu
     tap('g');key('shift');hold('w',130);
     const s=nav.view.space;
     assert.equal(C.current(s).index,target.index,n);
-    assert.ok(s.skimming&&height()>0,n);
+    assert.ok(s.skimming&&norm(s.delta)>C.groundRadius(target,s.delta,s),n);
     const initial=s.delta.slice();
     // A fresh Shift run now ramps up from walking speed.
     hold('w',75);
     assert.ok(norm(s.delta.map((x,i)=>x-initial[i]))>.01*target.radius);
-    assert.ok(Math.abs(height()/norm(s.delta)-.003/1.003)<1e-8);
+    if(n==='phobos'){
+        assert.ok(Math.abs(norm(s.delta)-C.groundRadius(target,s.delta,s)-2.4)<1e-6);
+    }else assert.ok(Math.abs(height()/norm(s.delta)-.003/1.003)<1e-8);
     const departure=s.delta.slice();
     key('shift',0);hold('arrowdown',35);
     const retreat=norm(s.delta.map((x,i)=>x-departure[i]));
@@ -2546,6 +2767,21 @@ for(const n of ['sol','sirius','trappist-1','cartwheel / s10','jupiter','saturnu
     assert.ok(height()>=.99,n);
     hold('s',30);assert.ok(height()>.04*target.radius,n);
 }
+for(const n of ['jorden','månen','mars','ceres','vesta','trappist-1 e']){
+    assert.ok(nav.visit(n),n);
+    const target=C.current(nav.view.space);
+    tap('g');key('shift');hold('w',130);
+    key('shift',0);
+    const s=nav.view.space;
+    assert.equal(C.current(s).index,target.index,n);
+    assert.ok(s.skimming&&Math.abs(height()-2.4)<.001,n+' altitude '+height());
+    hold('space',30);
+    assert.ok(!s.skimming&&height()>4,n);
+}
+assert.ok(nav.visit('sgr'));tap('g');key('shift');hold('w',130);
+assert.ok(nav.view.space.captured);
+key('shift',0);hold('s',5);
+assert.ok(!nav.view.space.captured&&range()>=8);
 function inputDistance(pressed){
     nav.visit('sol');tap('g');nav.input('look',0,-70);
     const v=nav.view,xyz=v.space.delta.slice(),pitch=v.pitch;
@@ -2594,6 +2830,1984 @@ assert.ok(norm(nav.view.space.delta.map((x,i)=>x-end[i]))<.01);
 key('shift',0);key('arrowup',0);tap('p');
 }
 """, timeout=110)
+
+    def test_planet_fuel_and_cloud_water(self):
+        self.run_js(r"""
+{
+const {combustion}=await import('./qml/components/engine/RelationCloudMatter.js');
+const {weatherVolume,cloudVolume,fairAir}=await import('./qml/components/engine/RelationCloudIslandClouds.js');
+const fire=combustion(),damp=combustion({moisture:54}),half=combustion({},fire.duration/2);
+assert.ok(fire.watts>damp.watts&&damp.watts>0);
+assert.ok(fire.oxygenUsed>0&&fire.smoke>0&&fire.watts>half.watts);
+assert.ok(Math.abs(half.energy-fire.net*.875)<1e-6);
+assert.equal(combustion({},fire.duration).watts,0);
+assert.equal(combustion({oxygen:0}).energy,0);
+assert.equal(combustion({oxygen:0}).watts,0);
+assert.equal(combustion({moisture:100}).watts,0);
+assert.ok(combustion({oxygen:6}).watts<fire.watts);
+assert.notEqual(combustion({fuel:'kol'}).smoke,fire.smoke);
+assert.throws(()=>combustion({fuel:'x'}));
+const u={},update=weatherVolume(u),first=u.cloudField.value;
+const sum=m=>m.image.data.reduce((s,x,i)=>i%4===0?s+x:s,0);
+const amount=sum(first);
+assert.ok(amount>0&&first.generateMipmaps);
+update('klart');assert.equal(u.cloudField.value,first);
+update('regn',{...fairAir,rh:0});assert.equal(sum(u.cloudField.value),0);
+update('regn');assert.ok(sum(u.cloudField.value)>amount);
+update('klart');assert.deepEqual(u.cloudField.value.image.data,first.image.data);
+assert.notEqual(sum(cloudVolume({...fairAir,T:304})),amount);
+assert.notEqual(sum(cloudVolume({...fairAir,low:930})),amount);
+}
+""", timeout=45)
+
+    def test_planet_electric_weather_and_corona(self):
+        self.run_js(r"""
+{
+const {stormColumn,discharge,fieldEnergy,coronaState,mu0,e}=await import('./qml/components/engine/RelationCloudFields.js');
+const {approach}=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {chop,windHeight}=await import('./qml/components/engine/RelationCloudSurf.js');
+const {modes}=await import('./qml/components/engine/RelationCloudSeaSpectrum.js');
+const dry=stormColumn(1020,995,0),calm=stormColumn(1020,1020,95),cell=stormColumn();
+assert.equal(dry.period,0);assert.equal(calm.period,0);
+assert.equal(discharge(dry,11).pulse,0);
+assert.equal(dry.wind,cell.wind);
+assert.ok(cell.mixed>0&&cell.updraft>0&&cell.period>1);
+assert.ok(cell.extinction.length===25&&cell.extinction.some(x=>x>0));
+assert.ok(dry.extinction.every(x=>x===0));
+assert.equal(discharge(cell,0).pulse,0);
+assert.equal(discharge({...cell,start:24},24+cell.period*.5).pulse,0);
+assert.throws(()=>stormColumn(995,1020,50));
+const before=discharge(cell,cell.period-1e-5),strike=discharge(cell,cell.period);
+assert.equal(strike.lower+strike.upper,0);
+assert.ok(before.field>5*strike.field&&strike.energy>0&&strike.pulse>.1);
+assert.deepEqual(discharge(cell,cell.period),strike);
+const sun=coronaState();
+assert.ok(Math.abs(sun.current-sun.ne*e*sun.drift)<1e-15);
+assert.ok(Math.abs(.5*sun.rho*sun.outflow**2-sun.release)<1e-12);
+assert.ok(Math.abs(fieldEnergy(0,sun.B)-.5*sun.B**2/mu0)<1e-12);
+assert.ok(sun.outflow<sun.alfven&&sun.alfven>1e6);
+assert.ok(Math.abs(sun.current*mu0*sun.length/sun.B-sun.shear)<1e-12);
+assert.throws(()=>coronaState(1,1,1,1));
+assert.ok(approach('solstorm').space.solarStorm);
+assert.equal(new Set(modes.map(m=>m.phase)).size,modes.length);
+assert.equal(new Set(chop.map(m=>m.kz/m.kx)).size,6);
+assert.equal(windHeight(4,8,-2),windHeight(4,8,-2));
+assert.notEqual(windHeight(4,8,2),windHeight(4,8,10));
+}
+""")
+
+    def test_planet_geology_lens_and_moving_sediment(self):
+        self.run_js(r"""
+{
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {scaleLabel,scaleMode,planckLength}=await import('./qml/components/engine/RelationCloudScale.js');
+const {sand,sweref,substrate}=await import('./qml/components/engine/RelationCloudGeology.js');
+const {makeBed,scoop,sampleBed,distribute,advanceBed,impactDiameter,crater}=await import('./qml/components/engine/RelationCloudSediment.js');
+const {microRelief}=await import('./qml/components/engine/RelationCloudSurface.js');
+const {waterSample}=await import('./qml/components/engine/RelationCloudBonds.js');
+const {points,world,cover,bed}=await import('./qml/components/engine/RelationCloudGeologyData.js');
+assert.equal(atob(points).length/8,24262);
+assert.deepEqual(sweref(15,0),[500000,0]);
+const [e,n]=sweref(18.06,59.33);
+assert.ok(e>673000&&e<676000&&n>6578000&&n<6582000);
+for(const [rows,want] of [[world,720],[cover,800],[bed,800]])for(const row of rows){
+    if(row){
+        const encoded=atob(row);
+        let x=0;
+        for(let i=0;i<encoded.length;i+=2)x+=encoded.charCodeAt(i);
+        assert.equal(x,want);
+    }
+}
+const kiruna=C.approach('jorden 67.84 20.22');
+assert.match(C.geologyLabel(kiruna.space),/SGU.*Ryolit.*Morän.*\n.*\n.*apatite/);
+assert.match(C.geologyLabel(null,'57,63 18,3'),/Kalksten/);
+assert.match(C.geologyLabel(null,'65.1 -17.5'),/Basisk vulkanit/);
+assert.equal(substrate('jorden',0,.5),substrate('jorden',1,.5));
+assert.notEqual(microRelief(1,2,3,111),microRelief(1.00001,2,3,111));
+assert.equal(microRelief(1,2,3,111,.3),0);
+const {space:sea}=C.approach('yta jorden');
+for(const [w,mode] of [['1 m','sea'],['1,0 µm','sea'],['1e-9 m','pair'],['100 pm','orbital'],['planck','ruler']]){
+    scaleLabel(sea,w);assert.equal(scaleMode(sea),mode);
+}
+for(const bad of ['-2','0 km','nan','1e320 km','1 cubic m']){
+    scaleLabel(sea,bad);assert.equal(sea.span,planckLength);
+}
+assert.equal(waterSample(277,false).stride,18);
+const sample=waterSample(277,true);
+assert.equal(sample.stride,24);
+assert.equal(sample.duration,30);
+assert.ok(sample.positions.every(Number.isFinite));
+assert.notDeepEqual(sample.positions,waterSample(301,true).positions);
+const sum=b=>b.change.reduce((a,x)=>a+x,0)*b.step*b.step;
+const pile=()=>makeBed(0,0,.125,sand,9.81,(x,z)=>.03*x);
+const dry=pile(),mud=pile();
+assert.ok(scoop(dry,0,0)&&Math.abs(sum(dry)+dry.held)<1e-12);
+assert.ok(scoop(dry,1,1,true)&&Math.abs(sum(dry))<1e-12);
+const grit=pile();
+mud.wet=true;
+for(const b of [grit,mud]){
+    distribute(b,0,0,1,.42);b.remaining=2;
+    advanceBed(b,2);
+    assert.ok(Math.abs(sum(b)-1)<1e-10);
+}
+assert.ok(Math.max(...mud.change)<Math.max(...grit.change));
+assert.ok(impactDiameter(sand,1.62,20,20000)>impactDiameter(sand,9.81,20,20000));
+const site=makeBed(0,0,20,sand,9.81,()=>0);
+const hit=crater(site,20,20000);
+assert.ok(hit.energy>5e14&&sampleBed(site,0,0)<0&&Math.abs(sum(site))<1e-7);
+const {openAquarius}=await import('./qml/components/engine/RelationCloudAquarius.js');
+const {sceneNavigation,islandHeight,walkHeight}=await import('./qml/components/engine/RelationCloudSceneCamera.js');
+const {camera}=await(await openAquarius()).resolve('@strand',xs=>xs[0]);
+globalThis.window={addEventListener(){}};
+let frame;
+globalThis.requestAnimationFrame=callback=>{frame=callback;return 1;};
+globalThis.cancelAnimationFrame=()=>{frame=null;};
+const nav=sceneNavigation({addEventListener(){}},()=>null,()=>{});
+const scene={...camera,island:true};
+nav.set(scene);
+function play(){
+    let now=performance.now();
+    for(let i=0;i<140&&frame;i++){const f=frame;frame=null;f(now+=50);}
+}
+assert.ok(nav.earthwork('gräv').includes('kg'));
+const b=nav.view.soil;
+assert.ok(sampleBed(b,b.x,b.z)<0);
+assert.ok(walkHeight(scene,b.x,b.z)<islandHeight(scene.ground,b.x,b.z));
+nav.earthwork('släpp');play();
+assert.ok(Math.abs(sum(b))<1e-10);
+nav.earthwork('sten');play();
+nav.earthwork('kasta');play();
+assert.equal(b.fractures,1);
+assert.ok(Math.abs(sum(b)*sand.density+b.stones.reduce((a,p)=>a+p.mass,0)-b.added)<1e-6);
+assert.ok(nav.visit('yta månen'));
+const s=nav.view.space,o=C.current(s),start=s.delta.slice();
+const height=()=>C.groundRadius(o,s.delta,s);
+const h=height();
+scaleLabel(s,'1 mm');
+nav.input('wheel',0,1);assert.equal(s.span,.0005);
+nav.input('wheel',0,-1);assert.equal(s.span,.001);
+s.ultra=true;assert.equal(s.span,.001);
+scaleLabel(s,'8 m');
+nav.input('pick',0,0);assert.ok(height()<h);
+nav.input('pick',.3,.3);assert.ok(Math.abs(sum(s.soil))<1e-10);
+nav.earthwork('återställ mark');
+assert.equal(height(),h);
+assert.match(nav.earthwork('komet','20 20'),/initial krater/);
+assert.ok(height()<h-100);
+assert.match(nav.earthwork('sten'),/Kraterprov/);
+scaleLabel(s,'av');assert.equal(s.span,undefined);assert.deepEqual(s.delta,start);
+}
+""", timeout=60)
+
+    def test_planet_matter_exchange_and_energy(self):
+        self.run_js(r"""
+{
+const M=await import('./qml/components/engine/RelationCloudMatter.js');
+const {simulateBonds,bondLabel}=await import('./qml/components/engine/RelationCloudBonds.js');
+const {ppChain,fieldMode}=await import('./qml/components/engine/RelationCloudPlasma.js');
+const {climate}=await import('./qml/components/engine/RelationCloudClimate.js');
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {settleGas}=await import('./qml/components/engine/RelationCloudGravity.js');
+const near=(x,y,tol)=>assert.ok(Math.abs(x-y)<tol,[x,y,tol].join(' '));
+const fresh=M.water(20,0),salt=M.water(20,35);
+near(salt.density,1024.763,.002);
+near(fresh.tension,.07274,.0001);
+near(fresh.viscosity,.001002,.000002);
+assert.ok(salt.index>fresh.index&&salt.tension>fresh.tension);
+assert.throws(()=>M.water(-1,34),RangeError);
+assert.ok(M.wave(200,20,M.water(3,35)).decay>M.wave(200,20,salt).decay);
+near(M.wave(2,20,salt,.5).omega-M.wave(2,20,salt,-.5).omega,2,1e-12);
+assert.ok(M.wave(180,4,salt).omega>Math.sqrt(9.81*180));
+assert.ok(M.wave(.2,1,salt).omega<M.wave(.2,100,salt).omega);
+const moon=c=>M.tide(4.9049e12,6371e3,384400e3,c);
+near(moon(-1),moon(1),1e-14);
+near(moon(0),-.5*moon(1),1e-14);
+near(moon(1),.357,.002);
+assert.equal(M.thermalWind(290,0,.7).along,0);
+assert.ok(M.thermalWind(290,-2,.7).along<0);
+const air=climate('jorden',.4,.15,1,0,.8);
+assert.ok(air.wind>0&&climate('jorden',.4,.15,1,0,-.8).wind<0);
+assert.ok(air.direct>0&&air.direct<.8*M.sunAtOneAU);
+assert.equal(M.ocean().velocity[0],0);
+const current=input=>M.ocean(input).velocity[0];
+assert.ok(current({deltaT:3})*current({deltaT:-3})<0);
+assert.ok(current({deltaS:.5})*current({deltaT:3})<0);
+assert.ok(Math.abs(current({bottomHeat:10}))>1e-8);
+assert.ok(current({wind:5})>0);
+for(const T of [0,5,20,30,35])for(const S of [0,35,40]){
+    const r=M.ocean({T,S,air,deltaT:2,wind:4,lat:.7,deltaS:.2,solar:400,bottomHeat:.09});
+    near(r.heatError,0,.0001);near(r.saltError,0,1e-9);
+    for(const v of [r.velocity,r.cross])near(12*v[0]+48*v[1]+140*v[2],0,1e-10);
+}
+const cloud=M.parcel(278,85000,.012);
+assert.ok(cloud.T>278&&cloud.extinction>0);
+near(cloud.condensed+cloud.vapour,.012,1e-12);
+near(1005*(cloud.T-278),2.45e6*cloud.condensed,1e-8);
+assert.equal(M.parcel(295,101325,.003).liquid,0);
+const cold=M.ocean({air,wind:4,T:5}),hot=M.ocean({air,wind:4,T:30});
+assert.ok(cold.atmosphere[0].freshwater<0&&hot.atmosphere[0].freshwater>0);
+assert.ok(hot.liquid.T<30&&hot.atmosphere[0].temperature>air.temperature);
+const v=C.approach('yta jorden').space,normal=C.earthSea(v);
+assert.ok(normal.offshore);
+assert.match(C.oceanLabel(v,'4 35'),/tre skikt/);
+const low=C.earthSea(v);
+assert.match(C.oceanLabel(v,'30 35'),/Nettoavdunstning/);
+const warm=C.earthSea(v);
+assert.ok(warm.evaporation>low.evaporation);
+assert.ok(warm.clouds.some((cell,i)=>cell.extinction!==low.clouds[i].extinction));
+assert.match(C.oceanLabel(v,'90 21'),/0–35/);assert.deepEqual(v.water,[30,35]);
+C.oceanLabel(v,'auto');assert.deepEqual(C.earthSea(v),normal);
+assert.equal(C.earthSea(C.approach('jorden london').space).offshore,false);
+
+// Uniform density, hotter central cell, no stellar source. Pressure
+// drives a conservative outward flux across the shared faces.
+const box={centre:[0,0,0],step:.04,size:[9,9,9]};
+const gas=new Float64Array(729).fill(1),cs2=new Float64Array(729).fill(.04);
+const ref=settleGas(box,gas,[],null,10000,.2);
+cs2[364]=.09;
+const hotGas=settleGas(box,gas,[],null,10000,cs2);
+assert.ok(hotGas.moved[364]<ref.moved[364]&&hotGas.moved[365]>ref.moved[365]);
+near(hotGas.stats.before,hotGas.stats.after,1e-12);
+near(M.irradiance(10,1)/M.irradiance(10,2),4,1e-12);
+near(M.irradiance(10,1,Math.log(2))/M.irradiance(10,1),.5,1e-12);
+near(M.radiation(5772).peak*1e9,502,.1);
+near(M.radiation(4000).flux/M.radiation(2000).flux,16,1e-12);
+const sun=ppChain();
+near(sun.MeV,26.731,.001);
+near((sun.heat+sun.neutrinos)/(sun.defect*299792458**2),1,1e-14);
+assert.equal(sun.weak,2*sun.helium);
+for(const hz of [1e9,100e9,5e14]){
+    const mode=fieldMode(1e19,hz);
+    near(mode.error/mode.initial,0,1e-12);
+    assert.ok(mode.heat>0&&mode.heat<mode.initial);
+    assert.equal(fieldMode(0,hz).heat,0);assert.equal(fieldMode(1e19,hz,0).heat,0);
+}
+for(const T of [250,293,350]){
+    const cases=simulateBonds(T);
+    assert.ok(cases.salt.initial.hBonds>0&&cases.cu.last.potential<0);
+    for(const r of Object.values(cases)){
+        assert.ok(r.maxError<.0001&&r.moved>0);
+        near(r.charge,0,1e-12);
+        for(const key of ['momentum','angular'])for(let i=0;i<3;i++)
+            near(r.initial[key][i],r.last[key][i],1e-11);
+    }
+}
+assert.match(bondLabel(),/Cu₄/);
+assert.match(bondLabel(900),/250–350 K/);
+}
+""", timeout=60)
+
+    def test_planet_compression_work_mass_and_replay(self):
+        self.run_js(r"""
+{
+const {pressCycle,pressureCurve}=await import('./qml/components/engine/RelationCloudCompression.js');
+const {marineDensity}=await import('./qml/components/engine/RelationCloudOceanAtlas.js');
+const close=(x,y,tol)=>assert.ok(Math.abs(x-y)<=tol,`${x} vs ${y}, tolerance ${tol}`);
+// Independent force-displacement integral. Stop at contact loss to resolve
+// the short elastic rebound of the hardened copper.
+function integrate(at,start,end){
+    let a=at(start),sum=0;
+    for(let i=1;i<=1024;i++){
+        const b=at(start+(end-start)*i/1024);
+        sum+=.5*(a.force+b.force)*(a.gap-b.gap);a=b;
+    }
+    return sum;
+}
+const V0=Math.PI*.0005**2*.001;
+for(const [type,name,pct,max,rho,mpa] of [
+    ['copper','koppar',15,35,8940,255.733],['quartz','kvarts',.05,.1,2648,51.585],
+    ['water','vatten',2,3.5,marineDensity(20,0),46.664],['sea','havsvatten',2,3.5,marineDensity(20,35),50.329]
+]){
+    const curve=pressureCurve('kurva tryckprov '+name+' '+String(pct).replace('.',',')+' %');
+    assert.equal(curve.values.length,301);assert.equal(curve.unit,'MPa');
+    assert.equal(curve.selected,150);assert.equal(curve.message,curve.at(150));
+    assert.equal(curve.values[0],0);assert.equal(curve.values[300],0);
+    close(curve.values[150],mpa,.0005);
+    assert.throws(()=>pressCycle(type,max+.0001),RangeError);
+    for(const peak of [pct,max]){
+        const {at,contactEnd}=pressCycle(type,peak);
+        const load=at(15),rest=at(30);
+        assert.ok(load.force>0&&load.work>0&&load.elastic>0);
+        close(load.h,.001*(1-peak/100),1e-18);
+        const fwd=integrate(at,0,15),rev=integrate(at,15,contactEnd);
+        close(fwd,load.work,2e-5*load.work);
+        close(rev,rest.work-load.work,1e-7*load.work);
+        assert.equal(rest.force,0);
+        const times=[0,.031,7.625,14.999,15,15.01,contactEnd,21.7,30];
+        const states=times.map(at);
+        for(let i=times.length-1;i>=0;i--){
+            const a=at(times[i]);
+            assert.deepEqual(a,states[i]);
+            close(a.mass,rho*V0,1e-19);
+            close(a.rho*Math.PI*a.r*a.r*a.h,a.mass,1e-19);
+            close(a.force,a.pressure*Math.PI*a.r*a.r,1e-11);
+            close(a.work,a.elastic+a.defects+a.heat+a.toolHeat,1e-15);
+            assert.ok(a.h<=a.gap+1e-18&&a.force>=0&&a.heat>=0&&a.toolHeat>=0);
+            if(type==='water'||type==='sea'){
+                close(a.rho,marineDensity(20,type==='sea'?35:0,a.pressure),1e-9);
+                assert.equal(a.temperature,293.15);
+            }
+        }
+        if(type==='copper'){
+            assert.ok(contactEnd>15&&contactEnd<16);
+            assert.ok(load.h<rest.h&&rest.h<.001&&rest.r>.0005);
+            close(rest.rho,rho,1e-10);
+            assert.ok(rest.temperature>rest.toolTemperature&&rest.toolTemperature>293.15);
+            close(rest.heat+rest.toolHeat,.9*rest.work,1e-15);
+            close(rest.heat,rest.mass*385*(rest.temperature-293.15),1e-15);
+            close(rest.toolHeat,4*rest.mass*385*(rest.toolTemperature-293.15),1e-15);
+            assert.equal(at(contactEnd).toolHeat,rest.toolHeat);
+        }else{
+            assert.equal(rest.work,0);assert.equal(rest.h,.001);
+        }
+    }
+}
+const elastic=pressCycle('copper',.05);
+assert.equal(elastic.at(15).plastic,0);assert.equal(elastic.at(30).work,0);
+assert.throws(()=>elastic.at(NaN),RangeError);
+assert.throws(()=>pressCycle('invalid'),RangeError);
+for(const bad of [0,-1,'15',NaN,Infinity])assert.throws(()=>pressCycle('copper',bad),RangeError);
+for(const bad of ['tryckprov kvarts 1','tryckprov guld','tryckprov koppar -1','tryckprov vatten 0']){
+    const result=pressureCurve(bad);
+    assert.ok(result.message&&!result.values);
+}
+assert.equal(pressureCurve('kurva tryck'),undefined);
+}
+""")
+
+    def test_planet_seawater_column_and_local_ice(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const o=await gg('OceanAtlas');const observed=[0,35].flatMap(s=>[0,30].flatMap(t=>[0,1e8].map(p=>o.marineDensity(t/1.00024,s,p))));
+const ref=[999.842594,1045.33710972,995.65113374,1036.03148891,1028.10633141,1070.95838408,1021.72863949,1060.55058771];
+assert.ok(Math.max(...ref.map((x,i)=>Math.abs(x-observed[i])))<5e-8);
+assert.equal(o.marineDensity(5,35,110e6),null);
+const C=await gg('Cosmos'),M=await gg('Matter'),T=await gg('Trajectories');
+const baltic=C.approach('jorden 57 20').space,atlantic=C.approach('jorden 36 -26').space;
+const a=C.earthSea(baltic),b=C.earthSea(atlantic);
+assert.ok(a.reach.site.normal&&b.reach.site.normal);
+assert.ok(a.liquid.S>5&&a.liquid.S<10&&b.liquid.S>34&&b.liquid.S<39);
+assert.ok(a.reach.material.diagram.freeze>b.reach.material.diagram.freeze+1);
+const column=o.depthColumn(-26,36);
+assert.equal(o.atDepth(column,6000),null);
+assert.equal(o.atDepth(o.depthColumn(20,57),1000),null);
+assert.deepEqual(o.seaNormal(180,0,66),o.seaNormal(-180,0,66));
+assert.equal(o.seaNormal(12,48,0),null);
+const top={T:19,S:35,p:101325};
+assert.equal(o.oceanPressure(column,0,top).pressure,top.p);
+const pressure=o.oceanPressure(column,1000,top);
+assert.ok(pressure.pressure>1e7&&pressure.pressure<1.035e7&&pressure.covered===1000);
+const missing=o.oceanPressure(o.depthColumn(20,57),1000,top);
+assert.equal(missing.sample,null);assert.ok(missing.covered<1000);
+for(const space of [baltic,atlantic]){
+    const r=T.depthCurve(space,'tryck');
+    assert.ok(r.values.filter(Number.isFinite).length>20);
+    const v=r.values.filter(Number.isFinite);
+    assert.ok(v.slice(1).every((x,i)=>x>v[i]));
+    assert.match(C.waterLabel(space,'vattentryck','30'),/WOA23/);
+    assert.match(C.waterLabel(space,'vattentryck','16000'),/Djup i meter/);
+}
+for(const depth of [.25,1.5,30,85,200,6000]){
+    const q=M.ocean({T:15,S:32,depth,column:d=>o.atDepth(column,d),wind:17,lat:.6,solar:430,deltaT:1});
+    const sum=f=>q.section[0].reduce((s,l,i)=>s+l.h*f(i),0);
+    assert.ok(Math.abs(sum(()=>1)-Math.min(depth,200))<1e-10);
+    for(const k of ['velocity','cross'])assert.ok(Math.abs(sum(i=>q[k][i]))<1e-8);
+    assert.ok(Math.abs(q.saltError)<1e-9&&Math.abs(q.heatError)<.0001);
+}
+}
+""", timeout=60)
+
+    def test_planet_glast_surface_prior_and_replay(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const {openAsBlob}=await import('node:fs');
+let fault=true,reads=0,bytes=0;
+globalThis.XMLHttpRequest=class{
+    open(method,path){this.file=new URL(path);}
+    setRequestHeader(k,v){
+        assert.equal(k,'Range');
+        this.range=v.match(/^bytes=(\d+)-(\d+)$/).slice(1).map(Number);
+    }
+    async send(){
+        try{
+            const [a,b]=this.range;
+            const source=await openAsBlob(this.file);
+            this.response=source.slice(a,b+1);this.status=200;
+            if(this.file.pathname.endsWith('RelationCloudLakeTemperature.bin')){
+                if(fault)this.response=new Blob([Uint8Array.of(0),this.response.slice(1)]);
+                else{reads++;bytes+=this.response.size;}
+            }
+            await this.onload();
+        }catch(e){this.onerror();}
+    }
+};
+const G=await gg('LakeTemperature'),C=await gg('Cosmos'),E=await gg('Ephemeris');
+const P=await gg('EarthMap'),J=await gg('Trajectories'),H=await gg('Hydrosphere');
+await assert.rejects(G.prepareLakeTemperature(105),/GLAST header/);
+fault=false;
+await P.prepareWater(null,'vatten vänern');
+const v=C.approach('vatten vänern'),s=v.space,d=E.dayOf('2019-07-14');
+const move=t=>assert.ok(C.setTimeSeconds(s,(d+t)*86400,v));
+move(0);
+const p=C.earthWater(s);
+assert.equal(p.source,'SMHI SVAR');assert.equal(p.hylak,105);
+assert.equal(p.thermal.value,15.7);
+assert.ok(Math.abs(C.earthSea(s).reach.material.T-288.85)<1e-10);
+assert.match(P.mapPoint(p,s),/GLAST/);
+assert.equal(reads,3);assert.ok(bytes<2000000); // directory, size check, one day series
+const curve=J.trajectory(s,'sjötemperatur 2019');
+assert.equal(curve.times[curve.selected],d);assert.equal(curve.values[curve.selected],15.7);
+assert.equal(J.trajectory(s,'glast 1981 2020').times.length,480);
+assert.equal(J.trajectory(s,'glast 2000').times.length,366);
+assert.ok(!J.trajectory(s,'glast 2024').times);
+const issued={from:d-1,dates:[d-1,d+1],values:[{water:20},{water:21}],lon:p.lon,lat:p.lat};
+assert.equal(H.lakeReference(p,d,issued),null);
+for(const label of ['1980-12-31','1981-01-01','2000-02-29','2019-07-14','2020-12-31','2021-01-01','2024-02-29']){
+    const t=E.dayOf(label),dt=1e-5,at=f=>G.lakeTemperature(p,t+f);
+    const rate=(at(dt).value-at(-dt).value)/(2*dt*24);
+    assert.ok(Math.abs(at(0).rate-rate)<1e-5,label);
+    const x=at(0).value,y=at(1).value;
+    for(const f of [.25,.5,.75])assert.ok((at(f).value-x)*(at(f).value-y)<=1e-10,label);
+}
+// An intervention follows the heat balance. Reading other lakes must
+// not change the stored launch on rewind, even after cache eviction.
+C.waterLabel(s,'värme','50');move(2);
+const after=C.earthSea(s).reach.material;
+assert.ok(after.T>288.85);
+move(0);
+for(let id=1;id<=38;id++)await G.prepareLakeTemperature(id);
+assert.equal(G.lakeTemperature(p,d),null);
+move(2);assert.deepEqual(C.earthSea(s).reach.material,after);
+await P.prepareWater(null,'vatten vänern');
+C.waterLabel(s,'vatten','auto');
+C.setTimeSeconds(s,E.dayOf('2024-07-14')*86400,v);
+assert.ok(Math.abs(C.earthWater(s).thermal.value-15.109)<.001);
+assert.equal(C.earthWater(s).thermal.daily,false);
+for(const [q,expected] of [['saimaa',14.05],['baikal',2.4],['kaspiska havet',20.9],['mälaren',undefined]]){
+    const target='vatten '+q;
+    await P.prepareWater(null,target);
+    const w=C.approach(target);
+    C.setTimeSeconds(w.space,d*86400,w);
+    assert.equal(C.earthWater(w.space).thermal?.value,expected,q);
+}
+}
+""", timeout=60)
+
+    def test_planet_shared_water_archive_and_reverse_flow(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const C=await gg("Cosmos"),W=await gg("Waterways"),H=await gg("History"),E=await gg("Ephemeris"),P=await gg("EarthMap");
+const root=C.approach("vatten vänern");
+const t=86400*E.dayOf("1981-07-26 12:00");
+const q=root.space;
+C.setTimeSeconds(q,t,root);C.waterLabel(q,"värme","40");
+for(const [name,temperature,flow] of [["Klarälven",18,124],["Göta älv",17,134],
+    ["Nordre älv",null,100.5],["Göteborgsgrenen",17,33.5]]){
+    const v=C.approach("vatten "+name.toLowerCase()),space=v.space;
+    space.physics=q.physics;
+    C.setTimeSeconds(space,t,v);
+    const r=C.earthSea(space).reach;
+    assert.equal(r.site.name,name);assert.equal(r.flow,flow);
+    if(temperature!=null){
+        assert.ok(Math.abs(r.material.T-273.15-temperature)<1e-8);
+        assert.equal(C.forecastRequest(space,"vattentemperatur").basin,name);
+    }
+    const p=P.profile(space,"längs "+name);
+    assert.ok(p.position[0]===0&&p.position.at(-1)===1);
+    assert.ok(p.position.slice(1).every((x,i)=>x>p.position[i]));
+    assert.ok(p.values.every((x,j)=>x<p.compare[j]));
+    assert.ok(p.compare[0]>p.compare.at(-1));
+}
+assert.ok(!H.gauge("Ringsjön",E.dayOf("2024-09-30")));
+assert.ok(H.gauge("Ringsjön",E.dayOf("2024-09-27")).level>50);
+for(const key of ["Ångermanälven","Torneälven","Dalälven","Emån","Ljungan","Lule älv",
+    "Ume älv","Ljusnan","Båven","Hjälmaren","Storsjön","Ringsjön","Siljan"]){
+    const s=W.findWater(key),r=W.waterSite(s.lon,s.lat);
+    assert.equal(r.key,s.key);assert.equal(W.gaugeFor(r),key);
+}
+const move=x=>C.setTimeSeconds(q,t+86400*x,root);
+move(2);
+const run=q.physics.water[0],end=structuredClone(run.now);
+for(const dt of [-1,.33,1.9,1,2])move(dt);
+assert.deepEqual(run.now,end);
+const b=C.earthSea(q).reach;
+assert.ok(Math.abs(b.residual.volume)<.002);
+assert.ok(Math.abs(b.residual.heat)<1e-13*Math.abs(end.start.heat));
+assert.ok(Math.abs(b.residual.salt)<1e-9*Math.max(1,end.budget.saltIn));
+const v=C.approach('vatten mälaren'),s=v.space;
+const reverse=sec=>C.setTimeSeconds(s,-32043*86400+sec,v);
+reverse(0);
+const before=C.earthSea(s).reach.flow;
+assert.ok(before<0);
+C.waterLabel(s,'värme','50');
+assert.equal(C.earthSea(s).reach.flow,before);
+reverse(1);
+assert.ok(Math.abs(C.earthSea(s).reach.flow-before)<1);
+reverse(86400);
+assert.ok(s.physics.water[0].now.budget.tide>0);
+for(const x of [0,.001,4,150])for(const a of [null,0,500])for(const b of [null,0,100]){
+    let sum=0;
+    for(let i=0;i<24;i++)sum+=H.rainRate(a,x,b,i/24,1/24)/24;
+    assert.ok(Math.abs(sum-x)<1e-10);
+}
+}
+""", timeout=60)
+
+    def test_planet_geodesy_relief_and_river_profiles(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const G=await gg("Geodesy"),F=await gg("EarthHeights"),P=await gg("EarthMap"),W=await gg("Waterways");
+const g=G.geodesic({lon:174.81,lat:-41.32},{lon:-5.5,lat:40.96});
+assert.ok(Math.abs(g.distance-19959679.267356)<.01);
+const across=G.geodesic({lon:179.99,lat:0},{lon:-179.99,lat:0});
+assert.ok(Math.abs(across.distance-2226.3898)<.001);
+const pole=G.geodesic({lon:0,lat:90},{lon:180,lat:-90});
+assert.ok(Math.abs(pole.distance-20003931.458625)<.01);
+for(const lat of [-90,-87,-45,0,45,57.5,89,90]){
+    assert.equal(F.heightAt(-180,lat),F.heightAt(180,lat));
+    if(Math.abs(lat)===90)assert.equal(F.heightAt(0,lat),F.heightAt(-154,lat));
+    assert.ok(Math.abs(F.heightAt(-180+1e-10,lat)-F.heightAt(180-1e-10,lat))<1e-5);
+}
+assert.ok(F.heightAt(-26,36)<-500);
+assert.ok(F.heightAt(87,28)>3700);
+assert.ok(F.heightAt(20,57)<0);
+assert.equal(F.heightAt(0,91),null);
+for(const lon of [4,4+1/120,4+8.5/60,32-8.5/60,32]){
+    assert.ok(Math.abs(F.heightAt(lon+1e-9,54)-F.heightAt(lon-1e-9,54))<.001);
+}
+const p=P.profile(null,"Vänern → Göteborg");
+assert.ok(p.points.length>100&&p.values.every(Number.isFinite));
+assert.ok(p.compare.some(Number.isFinite)&&p.compare.some(x=>x==null));
+const {waters}=await gg("Hydrography");
+let count=0,named=0;
+for(let k=1;k<waters.length;k++){
+    const [,name,,,,,,width]=waters[k];if(!width)continue;
+    const r=W.channelLine(k);count++;
+    assert.ok(r.length>=2&&r.every(x=>Number.isFinite(x.lon+x.lat+x.level)));
+    assert.ok(!r.some((x,i)=>i&&x.level>r[i-1].level+.01));
+    if(!name)continue;
+    // Exercise every original Natural Earth landing even under SVAR.
+    const p=W.findWater(name,false);
+    if(p?.key!==k)continue;
+    named++;
+    assert.equal(W.waterSite(p.lon,p.lat,undefined,false)?.key,k);
+    const actual=W.findWater(name);
+    assert.ok(actual);
+    assert.equal(W.waterSite(actual.lon,actual.lat)?.key,actual.key,name);
+}
+assert.ok(count>=9474&&named>=2846);
+}
+""", timeout=60)
+
+    @unittest.skipUnless(os.environ.get('GG_TEST_AQUARIUS')=='1', 'Optional pinned Aquarius installation')
+    def test_planet_aquarius_wave_through_real_bed(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const A=await gg("Aquarius"),M=await gg("Matter"),C=await gg("Cosmos"),W=await gg("Hydrosphere");
+const wasm=await A.wasm("glass"),shape=await A.waveProfile();
+assert.equal(shape.length,12);
+assert.ok(Math.abs(shape.reduce((s,x)=>x+s))<1e-12);
+for(let i=1;i<=128;i++){
+    const R=.13+i*.04,H=.04+(i%13)*.38,U=.01+(i%7)*.09;
+    const c=M.circulation(M.coastWater,R,H,U),{density,viscosity}=M.coastWater;
+    const t=.1*i,x=R*Math.cos(t),y=H*Math.sin(t);
+    const a=c.at(x,y,0);
+    assert.ok(Math.abs(a.psi)<1e-14&&Math.abs(a.velocity[0]*x/R**2+a.velocity[1]*y/H**2)<1e-12);
+    const p=wasm.ss_a4_pressure(x,y,0,R,H,U,density,viscosity);
+    assert.ok(Math.abs(p-a.pressure)<1e-7);
+    assert.ok(Math.abs(c.at(c.split,0,0).pressure-c.minimum)<1e-7);
+    assert.equal(c.flux+c.returnFlux,0);
+}
+for(const place of ["göta älv","vänern","östersjön","hav","emån"]){
+    const v=C.approach("vatten "+place),s=v.space,start=7870*86400;
+    const go=t=>C.setTimeSeconds(s,t+start,v);
+    go(0);
+    assert.match(C.waterLabel(s,"våg","0.2",shape),/Aquarius/);
+    const q=s.physics.wave;
+    assert.ok(Math.abs(q.disturbance.reduce((s,x)=>s+x))<1e-11);
+    assert.ok(q.bottom.every(Number.isFinite));
+    const at=t=>W.wavePatch(q,t+start);
+    assert.equal(at(-1),null);assert.equal(at(121),null);
+    const zero=at(0);
+    go(2);
+    assert.match(C.waterLabel(s),/Långvåg vid mitten/);
+    const p=at(2);assert.notDeepEqual(p.pixel,zero.pixel);
+    for(const t of [5,1,0,2]){
+        go(t);
+        const a=at(t);
+        assert.ok(a.pixel.every(Number.isFinite));
+        assert.ok(Math.abs(a.error.volume)<1e-6&&Math.abs(a.error.salt)<1e-5);
+        if(t===0)assert.deepEqual(a,zero);
+        if(t===2)assert.deepEqual(a,p);
+    }
+    C.waterLabel(s,"temperatur","0 K");
+    assert.doesNotMatch(C.waterLabel(s,"våg","0.1",shape),/Aquarius/);
+}
+}
+""", timeout=60)
+
+    def test_planet_sweref_lake_outlets_and_branch_profiles(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const P=await gg("EarthMap"),W=await gg("Waterways"),S=await gg("Sweref");
+const D=await gg('SwedenData');
+for(const [lon,lat,x,y] of [[12.75,55,356083.438,6097106.672],[14.25,55,452024.069,6095048.642],[12.75,57,363331.554,6319636.937],[19.5,57,773251.054,6326392.707],[11.25,59,284626.066,6546096.724],[19.5,59,758410.519,6548757.206],[12.75,61,378323.44,6764877.311],[18.75,61,702745.127,6768593.345],[12,63,348083.148,6989134.048],[19.5,63,727798.671,6993565.63],[13.5,65,429270.201,7209293.753],[21.75,65,817833.405,7225449.115],[16.5,67,565398.458,7432168.174],[24,67,891298.142,7459745.672],[21,69,739639.195,7666089.698]]){
+    const p=S.toGrid(lon,lat),r=S.fromGrid(p.x,p.y);
+    assert.ok(Math.hypot(p.x-x,p.y-y)<.001);
+    assert.ok(Math.hypot(r.lon-lon,r.lat-lat)<1e-10);
+}
+const sea=W.findWater("Vänern"),v=W.drainage(sea),n=W.drainage(sea,"Nordre älv");
+assert.ok(v.sea&&n.sea&&!v.loop&&!n.loop);
+assert.equal(W.waterSite(v.mouth.lon,v.mouth.lat).name,"Rivö fjord");
+assert.equal(W.waterSite(n.mouth.lon,n.mouth.lat).name,"Nordre Älvs fjord");
+assert.equal(n.selected,true);
+assert.equal(v.forks.filter(f=>f.choices.includes('Nordre älv')).length,1);
+assert.ok(v.points[0].lat>58.34&&v.points[0].lat<58.4);
+assert.ok(Math.abs(v.points[0].level-44.33)<.00001);
+const shared=v.forks.find(f=>f.choices.includes('Nordre älv')).index+1;
+assert.deepEqual(v.points.slice(0,shared),n.points.slice(0,shared));
+assert.ok(!P.drainageProfile(null,"Vänern via Dalälven").points);
+for(const [name,target] of [['Vänern','Göta älv'],['Vättern','Motala ström'],['Mälaren','Norrström'],
+    ['Hjälmaren','Mälaren'],['Klarälven','Vänern'],['Fyrisån','Mälaren'],['Båven','Nyköpingsån'],
+    ['Ringsjön','Rönne å'],['Storsjön','Indalsälven'],['Siljan','Dalälven']]){
+    const site=W.findWater(name),path=W.drainage(site);
+    assert.ok(path.sea&&path.names.includes(target),name);
+    assert.ok(path.points.every((p,i,a)=>Number.isFinite(p.level+p.lat+p.lon)&&(!i||p.level<=a[i-1].level+.001)));
+    const m=P.drainageMap(null,name,true);
+    assert.ok(m.centre&&P.mapPoint(m.centre,null).includes("SMHI SVAR"));
+}
+const used={};
+let sampled=0,stops=0;
+for(let i=1;i<D.features.length;i++){
+    const [kind,name,,,,size,,,,ref]=D.features[i];
+    if(!size||!ref||!['lake','river','canal'].includes(kind))continue;
+    if(kind!=='lake'){
+        const points=W.channelLine(1000000+i);
+        assert.ok(points.length&&points.every((p,j,a)=>Number.isFinite(p.level+p.lat+p.lon)&&(!j||p.level<=a[j-1].level+.001)));
+        sampled++;
+    }
+    if(i%599===0&&name){
+        const s=W.findWater(name);
+        assert.equal(W.waterSite(s.lon,s.lat)?.key,s.key);
+        const t=W.drainage(s);
+        if(t&&!t.sea)stops++;
+    }
+}
+assert.ok(sampled>=28919);
+for(const name of ["Göta älv","Nordre älv","Emån","Klarälven"]){
+    const f=W.findWater(name),q=W.waterSite(f.lon,f.lat);
+    const t=W.drainage(q);
+    assert.ok(Math.hypot(t.points[0].lon-f.lon,t.points[0].lat-f.lat)<.00002);
+    assert.ok(Math.abs(Math.hypot(q.east,q.north)-1)<1e-10);
+    W.locateWater(f.lon,f.lat,used);
+    W.locateWater(-26,36,used);
+    assert.equal(used.key,-1);assert.equal(used.streamNode,0);assert.equal(used.regional,false);
+}
+}
+""", timeout=70)
+
+    def test_planet_coastal_history_and_estuary_tracers(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const C=await gg("Cosmos"),W=await gg("Waterways"),S=await gg('Surface'),E=await gg('Ephemeris'),J=await gg('CoastalHistory'),B=await gg('Catchment'),L=await gg("Trajectories");
+const d=E.dayOf("2025-10-12 12:00"),base=C.approach("vatten vänern");C.setTimeSeconds(base.space,d*86400,base);C.waterLabel(base.space,"regn","4");
+const run=base.space.physics.water[0];
+
+const P=await gg("EarthMap"),M=await gg("EarthHeights"),A=await gg("Shark");
+const at=day=>C.setTimeSeconds(base.space,Math.round((d+day)*86400),base);
+const initial=structuredClone(run.now);
+assert.deepEqual(Object.keys(initial.mouths),["north","south"]);
+for(const [zone,m] of Object.entries(initial.mouths)){
+ const v=C.approach("jorden "+m.lat+" "+m.lon),s=v.space;s.physics=base.space.physics;
+ C.setTimeSeconds(s,d*86400,v);
+ const state=C.earthSea(s),r=state.reach,bed=S.earthLevel(m.lon,m.lat,s);
+ const info=P.seaPoint(m.lon,m.lat,s);
+ assert.ok(r.plume.weight>.999&&r.depth>0&&bed.key<0);
+ assert.ok(Math.abs(r.depth-bed.depth)<1e-8&&Math.abs(r.stage-bed.level)<1e-8);
+ assert.ok(Math.abs(info.T+273.15-r.material.T)<1e-7&&Math.abs(info.S-r.material.diagram.S)<1e-8);
+ assert.ok(Math.abs(J.tideHeight(m.lon,m.lat,d)-(state.lunar+state.sunTide))<1e-10);
+ assert.equal(r.site.levelSource.name,zone==="north"?"Marstrand":"Göteborg-Tångudden");
+ assert.ok(r.site.levelSource.hourly&&r.site.levelSource.good);
+ assert.equal(J.coastReading(m.lon,m.lat,d,6,false,{from:d,dates:[d,d+1]}),null);
+ assert.ok(m.prior.last<d&&m.prior.fit.test===15&&m.prior.fit.mae>0);
+ const salt=L.trajectory(s,"salthalt"),oc=L.trajectory(s,"nivå 2018 2025");
+ assert.equal(oc.values.length,96);assert.ok(oc.test.n>=16);
+ assert.equal(salt.values.length,84);assert.equal(salt.compare.filter(Number.isFinite).length,84);
+ assert.equal(salt.position.at(-1),1);assert.ok(salt.position.every((v,i)=>!i||v>salt.position[i-1]));
+ assert.ok(salt.message.includes(m.prior.name));
+ if(zone==="north"){
+   assert.equal(r.site.msl,960);
+   assert.ok(Math.abs(M.chartDepth(m.lon,m.lat).depth-5.9)<1e-6);
+   assert.equal(J.coastReading(m.lon,m.lat,d,4,true),null);
+ }else{
+   assert.equal(r.site.msl,0);
+   assert.equal(J.coastReading(m.lon,m.lat,d,4,false),null);
+   assert.ok(L.trajectory(s,"djupsalt").message.includes("16 m"));
+ }
+ const q=A.localSamples(m.lon,m.lat,-Infinity,d,"SP",32,true);
+ const past=A.coastalPrior(m.lon,m.lat,d-365,"Vänern",m.share);
+ assert.ok(past.last<d-365);
+ const v1=A.fitExchange(q.rows,"Vänern",m.share);
+ const later=q.rows.findLastIndex(x=>x.flags===3);
+ const rows=structuredClone(q.rows);
+ rows[later].SP=39;
+ const v2=A.fitExchange(rows,"Vänern",m.share);
+ assert.equal(v1.train,v2.train);assert.notEqual(v1.mae,v2.mae);
+}
+at(7);
+const end=structuredClone(run.now),err=B.catchmentError(end);
+assert.ok(Math.abs(err.volume)<.001);
+assert.ok(Math.abs(err.salt)<1e-12*(end.budget.saltIn+end.start.salt));
+assert.ok(Math.abs(err.heat)<1e-12*end.start.heat);
+for(const [zone,m] of Object.entries(end.mouths))assert.ok(m.salt>0&&m.salt<initial.mouths[zone].salt);
+at(-1);assert.equal(run.now,null);at(.33);at(4);at(7);assert.deepEqual(run.now,end);
+at(0);assert.deepEqual(run.now,initial);
+assert.equal(M.chartDepth(0,0),null);
+
+}
+""", timeout=60)
+
+    def test_planet_stellar_evolution_irradiance_and_replay(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const S=await gg('Solar'),L=await gg('StellarEvolution'),U=await gg('Cosmology');
+const E=await gg('Ephemeris'),C=await gg('Cosmos'),A=await gg('Matter');
+const scores=S.solarScores();
+assert.equal(scores.length,6);
+assert.equal(scores[0].code,'GS98');
+assert.ok(scores[0].check<.002&&scores[0].density<.005);
+for(const {code} of scores){
+    const c=S.solarInterior(0,code),t=S.solarInterior(1,code);
+    assert.ok(c.T>15e6&&c.T<16e6&&c.rho>138000&&c.rho<165000&&c.g===0&&c.count===0);
+    assert.ok(Math.abs((t.power+t.neutrinos)/(t.count*1.602176634e-13)-26.730968425/2)<1e-10);
+    assert.ok(t.cno>0&&t.pp>t.cno&&Math.abs(t.power/A.solarPower-1)<.01);
+    let count=0;
+    for(let i=0;i<=2000;i++){
+        const s=S.solarInterior(i/2000,code);
+        assert.ok(s.count>=count*(1-1e-12)&&s.c>0&&s.P>0&&s.T>0&&s.rho>0&&s.g>=0);
+        count=s.count;
+    }
+}
+assert.throws(()=>S.solarInterior(-.01),RangeError);
+assert.equal(S.sunlight(E.dayOf('2018-01-10')).source,'SORCE');
+assert.equal(S.sunlight(E.dayOf('2040-01-01')).source,'nominal');
+const d=E.dayOf('2020-03-07');
+assert.equal(S.sunlight(d+2,{from:d}).value,S.sunlight(d-1).value);
+assert.equal(S.sunlight(d+4,{from:d}).value,S.sunlight(d-1).value);
+const earth=C.lookup('jorden'),sun=C.lookup('sol');
+let count=0,err=0;
+for(let d=E.dayOf('2003-01-01');d<=E.dayOf('2026-11-30');d++){
+    const q=S.timDay(d,'TSIS')??S.timDay(d,'SORCE');
+    if(!q)continue;
+    // Game coordinates use the home island origin, not heliocentric zero.
+    const at={days:q.centroid},centre=C.positionAt(sun,at);
+    const offset=C.positionAt(earth,at).map((x,i)=>x-centre[i]);
+    const flux=C.starlight(sun,Math.hypot(...offset),{days:d})*A.sunAtOneAU;
+    err+=Math.abs(flux-q.earth);count++;
+}
+assert.ok(count>7900&&err/count<.01);
+assert.ok(C.luminosity(C.lookup('proxima'))>.0014);
+assert.ok(C.starProperties(C.lookup('sirius')).mass===2.063);
+assert.equal(await L.openTracks(),196);
+const {evolutionaryTracks:tracks}=await gg('StellarTracks');
+let total=0;
+for(let i=0;i<tracks.length;i++){
+    const m=tracks[i].mass;
+    for(const mass of i?[m,Math.sqrt(m*tracks[i-1].mass)]:[m]){
+        const t=L.stellarTrack(mass);
+        let last=mass;
+        for(let j=0;j<t.n;j++){
+            const q=L.evolveStar(mass,t.ages[j]);
+            assert.ok(q.stage&&q.mass<=last+1e-13&&q.lost>=0&&q.h+q.he+q.carbon+q.oxygen<=1.00001);
+            assert.ok(q.coreT>0&&q.rho>0&&q.pp>=0&&q.cno>=0&&q.triple>=0);
+            assert.ok(Math.abs(q.power/A.solarPower/(q.radius/sun.radius)**2/(q.T/5772)**4-1)<.00015);
+            last=q.mass;total++;
+        }
+    }
+}
+assert.equal(total,515184);
+assert.equal(L.stellarTrack(.09),null);
+const ref=L.identifyTrack('sol'),space={days:0,physics:{stellar:ref}};
+const start=L.starNow(space);
+assert.ok(Math.abs(start.power/A.solarPower-S.sunlight(0).value/A.sunAtOneAU)<1e-12);
+assert.ok(start.pp>start.cno&&start.stage==='huvudserien');
+assert.ok(U.setEpoch(space,1)&&L.starNow(space)===null);
+assert.ok(U.setEpoch(space,L.starEpoch(ref,5e9))&&L.starNow(space).h<start.h);
+assert.ok(U.setEpoch(space,U.today()));
+assert.deepEqual(L.starNow(space),start);
+const ages=L.stellarCurve(ref,'fusion').times;
+assert.ok(ages.every((t,i)=>t>0&&(!i||t>ages[i-1])));
+assert.match(L.stellarValidation(),/78 undanhållna/);
+}
+""", timeout=75)
+
+    def test_planet_particle_tables_time_and_sum_rules(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const A=await gg('Atoms'),Q=await gg('Quarks'),M=await gg('Micro'),S=await gg('Scale'),C=await gg('Cosmos');
+const {activityLabel,microReadout}=await gg('MicroReadout');
+const {nuclides,ionSteps}=await gg('AtomicData'),{bjorken,scales,packed}=await gg('QuarkData');
+const close=(a,b,tol=1e-12)=>assert.ok(Math.abs(a-b)<tol,[a,b]);
+let tables=0;
+for(const [z,n,s,m,dm,estimated,b,r,dr,ab,jp,stable,t,limit] of nuclides){
+    if(!z)continue;
+    const atom=A.nuclide(s+'-'+(z+n));assert.equal(atom.n,n);assert.equal(atom.z,z);
+    assert.equal(atom.mass,m==null?null:m/1e6);
+    if(stable)assert.equal(A.decayFraction(atom,1e15),1);
+    else if(t>0&&(!limit||limit==='AP'))close(A.decayFraction(atom,t),.5);
+    else assert.equal(A.decayFraction(atom,1),null);
+    if(r){
+        let sum=0,square=0;
+        for(let i=0;i<200;i++){
+            const h=r/32,x=(i+.5)*h,d=4*Math.PI*x*x*M.chargeDensity(atom,x)*h;
+            sum+=d;square+=d*x*x;
+        }
+        close(sum,z,1e-9);close(Math.sqrt(square/sum),r,1e-9);
+    }
+}
+const elements=Array.from({length:119},(_,z)=>nuclides.find(t=>t[0]===z)[2]);
+for(const [z,q,,,,E] of ionSteps)assert.equal(A.ionStep(elements[z],q).energy,E);
+for(const el of elements.slice(1)){
+    let last=-1;
+    for(const T of [0,10,2500,6000,1e4,3e4,2e5,1e6,1e8]){
+        const sample=A.ionBalance(el,T,1e18);
+        if(!sample)break;
+        tables++;
+        close(sample.fractions.reduce((a,b)=>a+b),1);assert.ok(sample.charge>=last-1e-12);
+        last=sample.charge;
+    }
+}
+assert.ok(tables>=58*9);
+assert.equal(A.nuclide('syre').id,'O-16');assert.equal(A.nuclide('uran-238').z,92);
+assert.equal(A.nuclide('Neutron').a,1);assert.equal(A.nuclide('deuterium').n,1);
+assert.equal(A.nuclide('Kväve').z,7);
+assert.equal(A.nuclide('Og294').estimated,true);assert.equal(A.nuclide('Og294').r,null);
+assert.equal(A.nuclide('C199'),null);
+close(A.hydrogenQ,26.730968425,2e-8);close(A.tripleAlphaQ,7.274748,2e-6);
+close((await gg('Plasma')).ppChain().MeV,A.hydrogenQ);
+const nH=1e22;
+for(const T of [1500,3000,4000,6000,1e4,1e5,1e8]){
+    const x=A.hydrogenIon(T,nH);
+    close(A.ionBalance('h',T,nH*x).fractions[1],x);
+}
+assert.equal(A.hydrogenIon(0,nH),0);assert.equal(A.hydrogenIon(-1,nH),null);
+assert.equal(A.ionStep('H').energy,13.598434599702);
+assert.equal(A.ionStep('H').weight,2);assert.equal(A.ionStep('Fe').weight,9);
+assert.equal(A.ionStep('Fe',12).energy,361);
+const p=new Float32Array(Uint8Array.from(atob(packed),c=>c.charCodeAt(0)).buffer);
+let count=0;
+for(let j=0;j<scales.length;j++)for(const Q2 of [scales[j],Math.sqrt(scales[j]*scales[j+1])]){
+    if(!Number.isFinite(Q2))continue;
+    const budget=Q.protonBudget(Q2);
+    close(budget.up,2,.002);close(budget.down,1,.002);close(budget.momentum,1,.009);
+    for(const [i,t] of bjorken.entries()){
+        const a=Q.proton(t,Q2);
+        assert.ok(Object.values(a).every(x=>Number.isFinite(x)&&x>=0));
+        if(Q2===scales[j]){
+            const k=11*(scales.length*i+j);
+            assert.equal(a.g,p[k+10]);assert.equal(a.d,p[k+5]);assert.equal(a.barU,p[k+3]);
+        }
+        count++;
+    }
+}
+assert.equal(count,32100);assert.equal(Q.proton(0,10),null);assert.equal(Q.proton(.1,1),null);
+close(Q.coupling(91.1876),.135,.00001);close(Q.proton(.1,10).F2,.409,.001);
+for(let i=0;i<300;i++){
+    const s=i*.019,t=i*.058,{p,tangent:d,velocity:v}=M.stringAt(s,t);
+    const dot=(x,y)=>x.reduce((sum,z,k)=>sum+z*y[k],0);
+    close(dot(v,d),0);close(dot(d,d)+dot(v,v),1);
+    for(let k=0;k<3;k++){
+        close(M.stringAt(s+2*Math.PI,t).p[k],p[k]);
+        const h=.003;
+        close(M.stringAt(s,t+h).p[k]+M.stringAt(s,t-h).p[k],
+            M.stringAt(s+h,t).p[k]+M.stringAt(s-h,t).p[k]);
+    }
+}
+const space=C.approach('sol').space;space.days=-63001.5;
+microReadout('atom syre',space);
+for(const [spec,mode] of [['kärna','nuclear'],['kvarkar','quarks'],['sträng','string'],['2p','excited'],
+    ['atom','orbital'],['planck','ruler'],['superposition','coherent']]){
+    S.scaleLabel(space,spec);assert.equal(S.scaleMode(space),mode);
+}
+M.clockStep(space,'0 as');const old=M.localPhase(space,0);
+M.clockStep(space,'+100 as');assert.ok(Math.abs(M.localPhase(space,0)-old)>1);
+M.clockStep(space,'-0,1 fs');assert.equal(M.localPhase(space,0),old);
+M.clockStep(space,'+1 ys');assert.equal(space.physics.fine,1);
+M.clockStep(space,'+0.1 ys');assert.equal(space.physics.fine,1);
+assert.match(microReadout('sönderfall H3',space).message,/100 % kvar/);
+space.days+=365;assert.match(activityLabel(space),/94,53/);
+space.days-=365;assert.match(activityLabel(space),/100 % kvar/);
+}
+""", timeout=60)
+
+    def test_planet_camera_optical_settings(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const {photoControl:photo}=await gg('SceneCamera');
+const v={x:1,y:2,z:3,pitch:-.5,yaw:.7};
+assert.equal(photo('foto',v),null);
+assert.match(photo('zoom 2',null),/@strand/);
+assert.match(photo('tilt 0',{space:{}}),/@strand/);
+for(const cmd of ['zoom 3×','tilt -3°','shift 12 %','fokus 0,6 m','bländare f/4'])assert.match(photo(cmd,v),/^Objektiv/);
+const expected={zoom:3,tilt:-3,shift:12,focus:.6,stop:4};
+assert.deepEqual(v.photo,expected);
+for(const bad of ['tilt 8.5','shift -36','zoom NaN','zoom 9','fokus 0','fokus 2 mm','bländare f/0']){
+    assert.match(photo(bad,v),/auto/);assert.deepEqual(v.photo,expected);
+}
+photo('tilt auto',v);assert.equal(v.photo.tilt,undefined);assert.equal(v.photo.zoom,3);
+photo('objektiv återställ',v);assert.deepEqual(v,{x:1,y:2,z:3,pitch:-.5,yaw:.7});
+}
+""", timeout=60)
+
+    def test_planet_wavelength_transport(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const R=await gg('Radiometry'),D=await gg('SpectralData');
+const same=(x,y,tol=1e-12)=>assert.ok(Number.isFinite(x)&&Math.abs(x-y)<tol,x+' against '+y);
+const d65=R.tristimulus('d65'),sun=R.illuminant();
+assert.deepEqual(d65.rgb,[255,255,255]);same(d65.xy[0],.3127,.0001);same(d65.xy[1],.329,.0001);
+assert.equal(R.nm.length,471);same(sun.total,740.506,.001);assert.equal(sun.uncertainty.length,471);
+assert.ok(sun.uncertainty.every(q=>q>0));
+for(const T of [0,2.725,26,38,100,1800,5772,12000,50000,1e9]){
+    const light=R.illuminant('K:'+T),rgb=R.blackbodyColour(T);
+    assert.ok([...light.values,...light.white,...rgb].every(x=>Number.isFinite(x)&&x>=0));
+    // Only zero kelvin has exactly zero radiance. At 38 K even the tiny
+    // Wien tail is representable as a double, but encodes as black.
+    if(!T)assert.deepEqual(rgb,[0,0,0]);
+    if(T===38)assert.ok(R.planckRadiance(830,T)>0);
+    if(T<100)assert.deepEqual(R.toSRGB(rgb),[0,0,0]);
+    if(T===1800)assert.ok(rgb[0]>rgb[1]*3);
+    if(T===12000)assert.ok(rgb[0]<rgb[2]);
+    for(let i=0;i<3;i++)same(light.white[i],rgb[i],.001);
+}
+const spectrum=R.illuminant('K:5772').values;
+same(R.nm[spectrum.indexOf(Math.max(...spectrum))],2.897771955e6/5772,.51);
+for(const [name,lines] of Object.entries(R.lamps)){
+    const s=R.illuminant(name);
+    same(s.total,lines.reduce((x,k)=>x+k[1],0),1e-6);
+    same(s.values.reduce((t,v,i)=>t+v*R.nm[i],0),lines.reduce((t,k)=>t+k[0]*k[1],0),1e-7);
+}
+for(const key of Object.keys(D.nk)){
+    for(const angle of [0,45,89.999,90]){
+        const a=R.transport(key,2,angle);
+        const b=R.transport(key,4,angle);
+        for(let i=0;i<471;i++){
+            const r=a.reflected[i],n=a.n[i],k=a.k[i];
+            same(r+a.passed[i]+a.absorbed[i],1);
+            if(!angle)same(r,((n-1)**2+k*k)/((n+1)**2+k*k));
+            if(angle===90)same(r,1,1e-8);
+            same(b.passed[i]*(1-r),a.passed[i]**2);
+            assert.ok(r>=0&&a.passed[i]>=0&&a.absorbed[i]>=0);
+        }
+    }
+}
+const a=R.sampleMaterial('vatten','sol',1);
+same(a.passed[90],.9567,.0001);same(a.passed[290],.7092,.0001);
+assert.ok(R.sampleMaterial('is','sol',1).passed[90]>a.passed[90]);
+assert.equal(R.sampleMaterial('järn','sol',.001).passed[190],0);
+assert.ok(R.sampleMaterial('våt sand').xyz[1]<R.sampleMaterial('sand').xyz[1]);
+assert.equal(Object.keys(D.discs).length,19);
+for(const key of Object.keys(D.discs)){
+    const value=R.discColour(key);assert.ok(value.albedo>0&&value.rgb.every(v=>Number.isFinite(v)&&v>=0));
+}
+assert.deepEqual(R.discColour('jorden'),R.discColour('earth'));
+assert.ok(!R.discColour('nibiru'));
+const world=R.shelfSpectrum();assert.ok(world[0]>world[1024]&&world[1026]>world[1024]);
+const layer=R.coastSpectrum();
+assert.equal(layer.pixels.length,layer.stations*12);
+assert.ok(layer.pixels.every(x=>Number.isFinite(x)&&x>=0));
+assert.ok(layer.pixels[0]>layer.pixels[4*(layer.stations-1)]);
+const view={};
+for(const name of ['ljus 455 nm','ljus natrium','ljus 3000 k','ljus 0 k','ljus 520,5 nm']){
+    const c=R.spectrumCommand(name,view);assert.ok(c.changed,c.message);
+}
+assert.equal(view.illumination,'nm:520.5');
+for(const name of ['ljus 890 nm','ljus -1 k','ljus constructor','spektrum vatten 1 m 95°']){
+    assert.ok(!R.spectrumCommand(name,view).changed);
+    assert.equal(view.illumination,'nm:520.5');
+}
+R.spectrumCommand('ljus auto',view);assert.equal(view.illumination,undefined);
+for(const name of ['spektrum vatten 5 m 45°','kurva spektrum sol','spektrum våt sand','spektrum is 0 m','spektrum månen']){
+    const a=R.spectrumCommand(name,view);
+    assert.equal(a.chart.values.length,471);assert.doesNotMatch(a.message,/NaN|undefined|Infinity/);
+    if(name.includes('månen'))assert.equal(a.chart.values[0],null);
+}
+}
+""", timeout=60)
+
+    def test_pilot_world_scale_material_and_curve(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const {worldGoal,sampleKind,shootFocus}=await gg('WorldScale'),{lo,hi,sceneAt,surfaceSample}=await gg('ChartSpace');
+const {visit}=await gg('Planet');
+const {horizon,bodies}=await gg('Cosmos'),{curveSample,curveEmbedding,curvePosition,curvePoint}=await gg('Curve');
+const {fieldNoise}=await gg('Flora'),{sand}=await gg('Geology');
+const {sandSample,makeBed,distribute}=await gg('Sediment');
+assert.equal(worldGoal('scale',0,1),lo);
+assert.ok(Math.abs(worldGoal('scale',1,1)-hi)<1e-12);
+assert.equal(worldGoal('zoom',1,-3),-3.165);
+assert.equal(worldGoal('level',6,1,bodies[0]),Math.log10(2.36*horizon));
+assert.equal(worldGoal('metres',-23.06,1),-23.06);
+assert.equal(sampleKind({type:'quartz',source:'Sand · kvartsprov'},.004),'sand');
+assert.equal(sampleKind({type:'quartz',source:'Klipphäll · kvartsprov'},.004),'');
+assert.equal(sampleKind({type:'leaf'},.00003),'leaf');
+const meadow=visit('växt gräs');
+assert.equal(shootFocus(meadow,new Float32Array(48)).extract.kind,'leaf');
+assert.equal(shootFocus(visit('växt cushionsponge'),new Float32Array(48)).extract.kind,'unknown');
+assert.equal(shootFocus({...meadow,frame:visit('växt andmat').frame},new Float32Array(48)),null);
+const patch=sandSample(sand,fieldNoise,43),grains=patch.grains,mid=0;
+assert.equal(grains.length,1681);
+for(let i=0;i<grains.length;i++){
+    const g=grains[i];
+    for(let j=0;j<i;j++){
+        const p=grains[j];
+        assert.ok((p.x-g.x)**2+(p.z-g.z)**2>=(p.r+g.r)**2-1e-18);
+    }
+}
+const mass=()=>grains.reduce((s,p)=>s+p.r**3,0),volume=mass(),before=grains[mid].y;
+assert.equal(patch.lift(mid,false),1);
+assert.ok(grains[mid].y>before);
+assert.equal(patch.lift(mid,true),0);
+assert.ok(patch.drop(.005,0));
+for(let i=0;i<50;i++)patch.advance(.003);
+assert.ok(!patch.moving&&grains[mid].x>.004);
+assert.ok(patch.lift(mid,true)>20);
+assert.ok(patch.drop(-.003,0));
+for(let i=0;i<50;i++)patch.advance(.003);
+assert.equal(patch.held,0);assert.equal(mass(),volume);
+assert.ok(grains.every(p=>!p.held&&!p.falling&&p.y>=p.r));
+const bed=makeBed(0,0,.2,sand,9.81,()=>0);
+const scene=sceneAt({frame:[[1,0,0],[0,1,0],[0,0,1]],y:1,soil:bed},new Float32Array(48));
+const sample=surfaceSample(scene),h=sample(scene.up,.01);
+distribute(bed,0,0,.001,.3);assert.ok(sample(scene.up,.01)>h);
+const c=curveSample(256);
+for(let j=0;j<20&&c.extend(64);j++){}
+assert.equal(c.points.length,256);
+const ids=new Set();
+for(const {x,y,p} of c.points){
+    assert.ok(curvePoint(x,y));
+    const vector=curveEmbedding(x,y);
+    assert.equal(vector.length,64);
+    assert.deepEqual(curvePosition(vector),p);
+    assert.ok(Math.hypot(...p)>1.04&&Math.hypot(...p)<1.16);
+    ids.add(x+','+y);
+}
+assert.equal(ids.size,256);
+const other=curveSample(256);
+const wanted=c.points.at(-1);
+assert.equal(other.select(wanted.x,wanted.y),0);
+assert.equal(other.select(1n,1n),null);
+other.extend(500);
+assert.deepEqual(other.points[0],wanted);
+assert.equal(other.points.length,256);
+assert.equal(other.select(wanted.x,wanted.y),0);
+assert.equal(other.points.filter(p=>p.x===wanted.x&&p.y===wanted.y).length,1);
+assert.throws(()=>curveEmbedding(1n,1n));
+const {starField,fieldCount,modulus}=await gg('Curve');
+assert.throws(()=>starField(fieldCount+1n));
+const first=starField(1n),next=starField(2n),last=starField(fieldCount);
+for(const slice of [first,next,last]){
+    let turns=0;
+    while(slice.extend(96))assert.ok(++turns<=42);
+    assert.ok(slice.points.length>0&&slice.points.length<=8192);
+    const seen=new Set(slice.points.map(p=>p.x+','+p.y));
+    assert.equal(seen.size,slice.points.length);
+    for(const {x,y} of slice.points){
+        assert.ok(curvePoint(x,y));
+        if(y)assert.ok(seen.has(x+','+(modulus-y)));
+    }
+}
+assert.deepEqual(first.points.slice(0,256),c.points);
+const earlier=new Set(first.points.map(p=>p.x));
+assert.ok([...next.points,...last.points].every(p=>!earlier.has(p.x)));
+assert.ok(last.points.length<=2*Number(modulus%4096n));
+}
+""")
+
+    def test_planet_chart_focus_and_navigation(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const C=await gg("Cosmos"),P=await gg("Planet"),A=await gg("ChartSpace"),S=await gg("ChartSample");
+const {observer,level,landmark,chartTrack,surfacePoint,sceneAt,pointOf,spanText,spacePick,coastPick,cameraBasis,earthPoint,global:out,local,norm,vadd,unit,vdot,vcross}=A;
+const wanted=[45.8765,-124.31004],days=[0,9450,18260,-73042,0];
+for(const label of ["hem","jorden","saturnus","månen","mars","titan","europa","pluto"]){
+    const t=P.visit('yta '+label+' '+wanted.join(' '));
+    assert.ok(t,label);
+    const start=t.frame.flat();
+    for (const day of days){
+        let s=t.space;
+        if(s)assert.ok(C.setTimeSeconds(s,day*86400,t));
+        else s={days:day,anchor:0,delta:t.frame[1]};
+        const up=C.groundSite(s);
+        assert.ok(Math.abs(up.lat-wanted[0])<1e-8&&Math.abs(up.lon-wanted[1])<1e-8,[label,day,up.lon,up.lat]);
+        assert.ok(Math.abs(vdot(t.frame[0],t.frame[1]))<1e-10);
+        assert.ok(Math.abs(vdot(t.frame[1],t.frame[2]))<1e-10);
+    }
+    assert.deepEqual(t.frame.flat(),start);
+}
+for (const name of ['jorden','venus','merkurius','månen','titan','ceres']) {
+    const o=landmark(name).body;
+    const t=chartTrack(o,0,false,365,72),a=chartTrack(o,0,true,1200,72);
+    assert.deepEqual(t[72],[0,0,0,0]);assert.deepEqual(a[72],t[72]);
+    assert.ok(norm(vadd(t[0],t.at(-1),-1))<.02*norm(t[0]),name);
+    assert.ok(a.every((p,i)=>p.every(Number.isFinite)&&(!i||a[i-1][3]<p[3])));
+    assert.deepEqual(t,chartTrack(o,0,false,365,72));
+}
+
+const {chartClock}=await gg("StarChart"),{galacticPixel,unpackDust}=await gg("ChartDust");
+const v=C.approach('jorden');v.yaw=0;
+const clock=chartClock({view:v,frozen:true,cursor:90,epoch:0},8000);
+assert.equal(clock.scene,1.5);assert.ok(clock.epoch>0&&clock.epoch<1);
+assert.deepEqual(clock,chartClock({view:v,frozen:true,cursor:90,epoch:0},9500));
+const a=spacePick(v,.5+.08/6,.5+.1/6);
+v.photo={zoom:6};
+const b=spacePick(v,.58,.6);
+assert.equal(b.body.name,'jorden');
+assert.ok(norm(vadd(a.up,b.up,-1))<1e-10);
+const t=P.visit(b.travel),land=C.groundSite(t.space);
+const angle=Math.PI/180;
+assert.ok(Math.abs(land.lat*angle-Math.asin(b.up[1]))<1e-10);
+assert.ok(Math.abs(land.lon*angle-Math.atan2(b.up[2],-b.up[0]))<1e-10);
+const beach={visitId:32},hit={visit:32,id:22,up:[0,1,0],h:0};
+assert.equal(coastPick(beach,hit).extract.kind,'quartz');
+assert.equal(coastPick(beach,{...hit,id:21}).extract.kind,'water');
+assert.ok(P.visit(coastPick(beach,hit).travel));
+assert.equal(coastPick(beach,{...hit,visit:33}),null);
+assert.equal(coastPick(beach,{...hit,up:[0,0,0]}),null);
+const q=S.quartzSample();
+assert.equal(q.atoms[0].s,'Si');
+let bonds=0;
+for(const [i,j] of q.edges){
+    if(i===0)bonds++;
+    assert.equal(q.atoms[i].s,'Si');
+    assert.equal(q.atoms[j].s,'O');
+    const d=norm(vadd(q.atoms[i].p,q.atoms[j].p,-1));
+    assert.ok(1.60<d&&d<1.62,d);
+}
+assert.equal(bonds,4);
+let sum=[0,0,0];
+for(let i=0;i<49152;i++){
+    const u=galacticPixel(i);
+    assert.ok(Math.abs(norm(u)-1)<1e-12);sum=vadd(sum,u);
+}
+assert.ok(norm(sum)<1e-8);
+assert.equal(unpackDust(0),0);assert.equal(unpackDust(16),.00001);
+
+}
+""", timeout=60)
+
+    def test_planet_plant_geometry_and_catalogue(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const {openAsBlob}=await import('node:fs');
+const {fileURLToPath}=await import('node:url');
+globalThis.XMLHttpRequest=class{
+    open(method,url){this.name=fileURLToPath(url);}
+    async send(){try{this.response=await openAsBlob(this.name);this.onload();}catch(e){this.onerror();}}
+};
+
+const {plantBlock,plantNamed,herbarium,plantDetail,community}=await gg('Flora');
+const {visit,localSite}=await gg('Planet');
+assert.equal(Object.keys(herbarium).length,174);
+const counts=[0,0,0];
+let forms=0;
+for(const p of Object.values(herbarium)){
+    assert.equal(p.blocks.length,3*p.variants);
+    assert.equal(plantNamed(p.id.toLowerCase()),p,p.id);
+    assert.ok(p.height>0&&p.distances[0]>=p.distances[1]);
+    const target=visit('växt '+p.id.toLowerCase());
+    assert.equal(target.shoot.id,p.id);
+    if(p.group==='lagoon')assert.ok(target.diving);
+    else assert.equal(localSite(target.frame[1]).name,target.shoot.site);
+    assert.ok(target.frame.flat().every(Number.isFinite));
+    for(let i=0;i<p.variants;i++){
+        forms++;
+        for(let l=0;l<=2;l++){
+            const b=await plantBlock(p,i,l);
+            assert.ok(b.extent>0&&b.extent<30);
+            const n=b.position.length;
+            assert.equal(b.joint.length,n);
+            assert.equal(b.tissue.length,n);
+            assert.equal(b.normal.length,n);
+            assert.equal(b.colour.length*3,n*4);
+            counts[l]+=b.indices.length/3;
+        }
+    }
+}
+assert.equal(forms,521);
+assert.deepEqual(counts,[377917,827972,1865247]);
+for(const [sv,id] of [['sjögräs','turtleGrass'],['ormbunke','woodFern'],['Helianthus annuus','sunflower'],['solros','sunflower']]){
+    assert.equal(plantNamed(sv)?.id,id,sv);
+}
+assert.equal(plantNamed('toString'),null);
+assert.equal(visit('växt').space,undefined);
+for(const label of ['lagoon','reef','grove','shore','wood','savanna','boreal','marsh','lawn','meadow','field','pasture','arid','bank','damp'])
+    for(let i=0;i<60;i++)assert.ok(herbarium[community(label,i/60)]);
+assert.equal(plantDetail(herbarium.meadow,6),2);
+assert.equal(plantDetail(herbarium.meadow,12),0);
+assert.equal(plantDetail(herbarium.meadow,12,1,2),2);
+
+}
+""", timeout=96)
+
+    def test_planet_precipitation_phase_shelter_and_rewind(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const I=await gg('Interception'),B=await gg('WeatherBoundary');
+const dry=I.precipitationPhase(275.15,.42),warm=I.precipitationPhase(275.15,1);
+assert.ok(dry.wetBulb<warm.wetBulb&&dry.snow>warm.snow);
+assert.equal(warm.wetBulb,2);assert.ok(warm.snow<.1);
+assert.ok(I.precipitationPhase(268,.9).snow>.999);
+const eq=(a,b,tol=1e-10)=>assert.ok(Math.abs(a-b)<tol,[a,b]);
+for(const T of [0,245,268,273.15,275,285,300,330]){
+    let a=null;
+    for(const rate of [3,0,.01,1,7,.35,0,45,0]){
+        const dt=.26,air={air:T,humidity:.7,localPressure:97000,east:5,rate,sun:230};
+        const b=I.wetStep(a,dt,air);
+        for(let i=0;i<3;i++){
+            assert.ok(b.runoff[i]>=0&&b.evaporated[i]>=0&&b.film[i]>=0&&b.film[i]<=1);
+            eq((a?.frozen??0)+(a?.water[i]??0)+dt*rate,b.frozen+b.water[i]+b.runoff[i]+b.evaporated[i]);
+        }
+        a=b;
+    }
+}
+const air={air:286,humidity:.73,rate:2,east:4,sun:324};
+const x=I.wetStep(null,1,air),y=I.wetStep(null,.43,air),z=I.wetStep(y,.57,air);
+for(let i=0;i<3;i++){
+    eq(z.water[i],x.water[i]);eq(y.runoff[i]+z.runoff[i],x.runoff[i]);
+}
+const v={};
+I.presetEvent(v,'snö',1);
+const first=I.presetAt(v.showers,3601);
+I.presetEvent(v,'klart',3601);
+const clear=I.presetAt(v.showers,3601);
+eq(first.driftE,clear.driftE);eq(first.driftN,clear.driftN);
+assert.ok(I.presetAt(v.showers,7201).film.frozen<first.film.frozen);
+assert.equal(I.presetAt(v.showers,0),null);
+assert.deepEqual(I.presetAt(v.showers,3051).film,I.presetAt([v.showers[0]],3051).film);
+I.presetEvent(v,'regn',3301);assert.equal(v.showers.length,2);
+assert.equal(I.presetAt(v.showers,4001).kind,'regn');
+const points=[-1,0,.25,1,3].map(h=>({hour:h,air:269,humidity:.9,east:1+h,north:2,rain:h>0?24:0}));
+I.surfaceHistory(points,0,52);
+assert.ok(points.at(-1).snowWater>2.65);
+const window=B.saveWindow(points,{focus:0});
+assert.equal(B.weatherKeys.length,32);
+assert.equal(B.coastalAir('snö',5),null);
+const r=B.coastalAir({window,start:0},1800);
+eq(r.meteo.driftE,2250,1e-6);eq(r.meteo.driftN,3600,1e-6);
+assert.ok(r.meteo.snowWater>0&&r.meteo.leafFilm>=0);
+const points3=[-1450,1000,-1400,1450,1000,-1400,0,1000,1450];
+const kinds={WOOD:0,LEAF:1};
+for(const [kind,lit] of [[0,0],[1,116]]){
+    const lids=I.rainShelter(points3,[0,0,0,kind],[0,1,2],3,kinds,0,()=>0,9,9);
+    // The same roof or canopy shelters dry land and a 3 m deep channel.
+    // Keep the shadow channel and all three uncovered samples intact.
+    for(const depth of [0,3]){
+        const bed=new Uint8Array(162);
+        for(let i=0;i<81;i++)bed[2*i]=(4-depth)*4096>>8;
+        const mask=I.exposedSurface([12,13,14,15],[-4,0],bed,lids,0,9,9);
+        assert.deepEqual([...mask],[12,255,13,255,14,255,15,lit]);
+    }
+}
+}
+""", timeout=60)
+
+    def test_planet_pbit_sample_journal_and_rewind(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const {openPbit}=await gg('Pbit'),B=await openPbit();
+const {wasm}=await gg('Kernels');
+const e=await wasm('pbit'),d=new DataView(e.memory.buffer),start=e.pbit_selftest(1000n);
+assert.equal(d.getUint32(start,true),1);
+const record=(i,element='O')=>({body:i%53,up:[Math.sin(i),0,Math.cos(i)],h:-20.413,scale:-3.82,medium:'water',element});
+assert.equal(B.find(0,[0,0,1]),null);
+for(let i=0;i<4096;i++){
+ const a=record(i);assert(B.save(a));let b=B.find(a.body,a.up);
+ assert(b);assert.deepEqual(B.identity(b.body,b.up),B.identity(a.body,a.up));
+ assert(Math.hypot(...a.up.map((v,k)=>v-b.up[k]))<5e-12);
+ assert.deepEqual({...b,up:a.up},a);
+ if([0,1023,4094,4095].includes(i)) console.log(B.usage());
+}
+assert.equal(B.save(record(4096)),false);assert.equal(B.latest().length,4096);
+const C=await openPbit(B.snapshot()); assert.deepEqual(C.latest(),B.latest());
+for(let i=4095;i>=0;i--){
+ assert(C.undo());const a=record(i);assert.equal(C.find(a.body,a.up),null);
+}
+assert(!C.undo());
+for(let i=0;i<1024;i++)assert(C.save(record(1,'O')));
+assert(C.save(record(1,'H')));assert.equal(C.latest()[0].element,'H');
+assert(C.undo());assert.equal(C.latest()[0].element,'O');assert.equal(C.latest().length,1);
+assert.deepEqual(C.identity(1,[1,0,0]),C.identity(1,[1,0,-0]));
+assert.deepEqual(C.identity(1,[0,1,1e-16]),C.identity(1,[1e-16,1,0]));
+assert.throws(()=>C.save({...record(4),up:[0,0,0]}));
+console.log('pbit round trip, capacity and rewind passed');
+}
+""", timeout=60)
+
+    def test_planet_local_atlas_ranges_and_land_cover(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const {openAsBlob}=await import('node:fs');
+const {fileURLToPath}=await import('node:url');
+let ranged=0,traffic=0;
+globalThis.XMLHttpRequest=class{
+    open(method,url){this.name=fileURLToPath(url);}
+    setRequestHeader(k,v){
+        assert.equal(k,'Range');
+        this.range=v.match(/^bytes=(\d+)-(\d+)$/).slice(1).map(Number);
+    }
+    async send(){
+        try{
+            let b=await openAsBlob(this.name);
+            if(this.range){
+                ranged++;
+                b=b.slice(this.range[0],this.range[1]+1);
+                if(!b.size)throw Error('Range');
+            }
+            this.status=200;this.response=b;traffic+=b.size;
+            await this.onload();
+        }catch(e){this.onerror();}
+    }
+};
+const A=await gg('BuiltAtlas'),S=await gg('ChartSpace'),C=await gg('Cosmos');
+const {townMesh}=await gg('TownView');
+const cities=[[18.0687,59.3293],[2.3488,48.85341],[-74.006,40.71],[24.94,60.17],[36.81667,-1.28333],[139.6917,35.6895],[-46.63,-23.55],[151.207,-33.867]];
+const w=A.cityWindow(()=>{});
+for(const [lon,lat] of cities){
+ let city=S.earthPoint({lon,lat,name:''});
+ const n=A.localTown(city.up,city.body.radius),start=performance.now();
+ w.update(lon,lat,1080,n.radius);
+ while(w.pending&&performance.now()-start<18000)await new Promise(r=>setTimeout(r,25));
+ const m=townMesh(w.tiles,n,650,()=>0,1,1.5);
+ const stat=m?.userData;
+ const p=[];
+ for(let i=-6;i<=6;i++)p.push(w.wet(lon,lat+i*.0006));
+ assert.ok(!w.missing&&!w.pending&&stat?.houses>500&&stat?.streets>1000&&stat?.lakes>0,[lon,lat]);
+ if(lon===2.3488||lon===18.0687)assert.ok(p.includes(2),'central river');
+ const pos=m.geometry.getAttribute('position');
+ assert.ok(pos.count>30000&&pos.array.every(Number.isFinite));
+ m?.geometry.dispose();m?.material.dispose();
+}
+w.close();
+assert.ok(ranged>20&&traffic<40*1024*1024,[traffic,ranged]);
+const {atlasBytes,checkedAtlas}=await gg('AtlasIO');
+await assert.rejects(checkedAtlas('Habitat',391935));
+await assert.rejects(checkedAtlas('Habitat',391937));
+await assert.rejects(atlasBytes("Habitat0",-3,2));
+await assert.rejects(atlasBytes("Habitat0",0,200e6));
+const {coverWindow,vegetated}=await gg('LandCover');
+const atlas=coverWindow();
+for (const [lon,lat,value] of [[23.88,52.75,115],[115.106,-8.798,200],[-70.028,-32.677,60],[18.068,59.32,50],[0,89,-1],[0,-75,-1]]){
+    const info={};await atlas.update(lon,lat,400,true);
+    const k=atlas.sample(lon,lat,info);
+    assert.ok(!atlas.failed&&info.valid===(value!==-1));
+    assert.equal(k,Math.max(0,value));
+    assert.equal(vegetated(k),k===115);
+    assert.ok(!info.coarse);
+}
+const pending=atlas.update(-147,65,125000,true);
+const incoming=atlas.update(23.88,52.75,700,true);
+await Promise.all([pending,incoming]);
+assert.equal(atlas.sample(23.88,52.75),115);
+const info={};atlas.sample(14,48,info);assert.ok(info.valid&&info.coarse);
+const {materialAt}=await gg("ChartSample");
+const {visit}=await gg('Planet');
+const item=S.searchChart('bialowieza')[0];
+const sc=S.sceneAt(visit('yta jorden 52.75 23.88'),null,item);
+sc.cover=atlas;
+assert.equal(materialAt(sc).type,'leaf');
+assert.equal(materialAt({...sc,focus:{...item,building:true}}).type,'unknown');
+assert.equal(materialAt(sc,{kind:'quartz',source:'test'}).type,'quartz');
+atlas.clear();
+console.log('eight real urban areas and local vegetation read',ranged,traffic);
+}
+""", timeout=60)
+
+    def test_planet_leaf_geometry_and_smooth_dive(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const {nucleosome,localAtom}=await gg("Chromatin");
+const {chartZoomStep}=await gg('StarChart'),{lo,hi}=await gg('ChartSpace');
+const {atoms,edges,referenceSite,nearest,strand}=nucleosome();
+assert.equal(atoms.length,13607);
+assert.equal(atoms.filter(a=>a.group<2).length,6021);
+assert.deepEqual(strand.map(a=>a.length),[146,146]);
+assert.deepEqual(atoms[referenceSite].p,[0,0,0]);
+assert.equal(atoms[localAtom()].s,'P');
+for(const [s,i] of Object.entries(nearest)){
+    assert.equal(atoms[i].s,s);
+    assert.equal(localAtom({material:'leaf',index:133333},s),i);
+}
+const seen=new Set();
+for(const [a,b] of edges){
+    const dist=Math.hypot(...atoms[a].p.map((x,j)=>x-atoms[b].p[j]));
+    assert.ok(a<b&&atoms[a].group===atoms[b].group&&dist>=1&&dist<2.5);
+    seen.add(a+','+b);
+}
+assert.equal(seen.size,edges.length);
+assert.equal(seen.size,14430);
+const site=atoms.findLastIndex(a=>a.s==='N');
+assert.equal(localAtom({material:'leaf',atom:'N',index:site},'N'),site);
+const {openPbit}=await gg('Pbit'),book=await openPbit();
+const probe={element:'N',medium:'leaf',body:9,scale:-8.91,h:87,up:[1,0,0],index:site};
+assert.ok(book.save(probe));
+assert.equal(book.latest()[0].index,site);
+assert.equal(book.latest()[0].medium,'leaf');
+assert.equal(book.latest()[0].element,'N');
+for(const origin of [-2,-27,lo+.064,hi-.22]){
+    for(const dir of [-1,1]){
+        const v=dir*2.4;
+        const expected=chartZoomStep(origin,0,origin,v,.2);
+        let x={scale:origin,velocity:0,goal:origin,speed:v};
+        for(let i=0;i<20;i++)x=chartZoomStep(x.scale,x.velocity,x.goal,x.speed,.01);
+        for(const k of ['scale','velocity','goal'])assert.ok(Math.abs(x[k]-expected[k])<1e-8,[k,x[k],expected[k]]);
+        const reversed=chartZoomStep(x.scale,x.velocity,x.scale,-v,1e-7);
+        assert.ok(Math.abs(reversed.scale-x.scale)<1e-6&&Math.abs(reversed.velocity-x.velocity)<.0001);
+        assert.ok(x.scale>=lo&&x.scale<=hi);
+    }
+}
+console.log("chromatin sites and smooth zoom verified");
+}
+""", timeout=60)
+
+    def test_planet_hyperspace_sources_are_disjoint_and_bounded(self):
+        self.run_js(r"""
+{
+const gg=f=>import("./qml/components/engine/RelationCloud"+f+".js");
+const fs=await import('node:fs');const S=await gg('Survey'),L=await gg('LabLessons');
+const bytes=(await import('node:zlib')).gunzipSync(fs.readFileSync('./qml/components/engine/RelationCloudSurvey.bin'));
+const data=S.installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
+const scene=installation(128),relations=(await gg('RelationLessons')).relationLessons({scene});
+const b=L.createLabLessons(0,data,relations),deck=b.train,panel=b.panel(32);
+assert.equal(panel.length,32);
+assert.equal(new Set(panel.map(r=>r.input)).size,panel.length);
+assert.equal(deck.length,16);
+assert.equal(new Set(b.domains).size,6);
+for(const name of new Set(b.domains)){
+ const size=deck.reduce((sum,d,k)=>sum+(b.domains[k]===name?d.length:0),0);
+ assert.ok(size>=2000000,name+' '+size);
+}
+assert.equal(b.stats().attempts,0);
+assert.ok(b.bytes>0&&b.bytes<=L.lessonLimit);
+const gaia=await gg('GaiaCounts'),o=await gg('OrbitPeriods');
+assert.equal(gaia.gaiaOrder,7);
+assert.equal(gaia.gaiaCounts.length,196608);
+assert.equal(gaia.gaiaCounts.reduce((v,n)=>v+n,0),1812731847);
+assert.equal(o.periods.reduce((v,r)=>v+r[1],0),o.periodSource.count-o.periodSource.omitted);
+const inputs=new Set(panel.map(r=>r.input));
+for(const [k,d] of deck.entries()){
+ // Exhaust the observational tables. The dense T,p,S grid is addressed
+ // analytically, test the end points of every pressure and salt interval.
+ for(let i=0;i<d.length;i+=k===2?307:k>=12?251:1){
+  const row=d.at(i);
+  if(!/^@x:[ -~]+=$/.test(row.input)||row.input.length+row.target.length+1>32||!row.target||inputs.has(row.input))
+   assert.fail('invalid or overlapping '+k+' / '+row.input);
+ }
+ assert.ok(d.at(d.length-1).target);
+}
+for(const i of [0,1,3,5,6,7,8]){
+ const keys=new Set();
+ for(const part of [deck[i],b.quiz[i]])for(let k=0;k<part.length;k++){
+  const row=part.at(k);
+  if(keys.has(row.input))assert.fail('duplicate '+row.input);
+  keys.add(row.input);
+  if(i===0){
+   const [,a,op,c]=/^@x:(\d+)([+*/-])(\d+)=$/.exec(row.input);
+   assert.equal(Number(row.target),({'+':+a + +c,'-':a-c,'*':a*c,'/':a/c})[op]);
+  }
+ }
+}
+assert.equal(deck[0].length+b.quiz[0].length,5702);
+assert.equal(deck[9].length+b.quiz[9].length,173224+1097833);
+assert.equal(deck[10].length+b.quiz[10].length,100817);
+assert.equal(deck[11].length+b.quiz[11].length,5595);
+for(const [k,n,ops] of [[12,2048,2],[13,1024,3],[14,1024,3]]){
+ assert.equal(deck[k].length+b.quiz[k].length,n*n*ops);
+ for(const [pool,held] of [[deck[k],false],[b.quiz[k],true]]){
+  for(let i=0;i<pool.length;i+=127){
+   const row=pool.at(i),[a,c]=row.input.match(/\d+/g).map(Number);
+   assert.equal((a&15)===(c&15),held);
+   assert.equal(row.group,b.domains[k]);
+  }
+ }
+}
+assert.equal(b.include({train:Array(32)},32),null);
+assert.equal(b.include({train:[]},8),null);
+for(let n=0;n<36;n++){
+ const data={train:[],validation:panel.slice()};
+ const finish=b.include(data,32);
+ assert.equal(data.train.length,1);assert.deepEqual(data.validation,panel);
+ const group=data.train[0].group;
+ finish({groups:{[group]:{loss:group==='logic'?12:1}}},n%2===0);
+ finish(null,true);
+ if(n===17)assert.equal(group,'logic');
+}
+assert.equal(b.stats().attempts,36);
+assert.equal(b.stats().saved,18);
+assert.deepEqual(b.panel(32),panel);
+
+}
+""", timeout=95)
+
+    def test_planet_hyperspace_universe_pairs(self):
+        report=self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const bytes=(await import('node:zlib')).gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+const atlas=(await gg('Survey')).installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
+const pairs=(await gg('UniverseLessons')).universeLessons(atlas);
+const {createLabLessons}=await gg('LabLessons'),N=await gg('LabNumerics'),model={scene:installation(736)};
+const book=createLabLessons(0,atlas,(await gg('RelationLessons')).relationLessons(model));
+const a=await N.fitNumbers(book),b=await N.fitNumbers(book,{transfer:false});
+assert.ok(a.shared.length>=7&&a.exportState().length<b.exportState().length);
+assert.ok(Number.isFinite(a.order));
+for(const deck of pairs.decks){
+ for(const [held,n] of [[true,deck.tests],[false,deck.count]]){
+  for(let i=0;i<=512;i++){
+   const row=deck.at(Math.floor(i*(n-1)/512),held);
+   assert.ok(row.i<row.j);
+   assert.equal((row.j*(row.j-1)/2+row.i)%17===0,held);
+   assert.ok(N.spatialOrder(a.order,row.x,row.y)===row.answer);
+  }
+  assert.throws(()=>deck.at(n,held),RangeError);
+ }
+}
+assert.equal(pairs.decks.length,14);
+assert.equal(pairs.decks.reduce((n,d)=>n+d.count,0),1117436624603);
+assert.match(pairs.probe(a.order),/3584\/3584/);
+assert.match(pairs.show('par dr1 1',a.order),/källor per befolkad cell/);
+assert.match(pairs.show('par meteor 3',a.order),/fart/);
+assert.match(pairs.show('par icon 1',a.order),/modellväder/);
+const view=(await gg('ViewLessons')).viewLessons();
+view.observe({x:1,z:0});view.observe({x:2,z:0});
+const tags=new Set();
+for(let i=0;i<24;i++){
+ pairs.advance(a.order);
+ const pass={train:[]},done=book.include(pass,32,view,pairs);
+ assert.ok(done);tags.add(pass.train[0].input.slice(0,3));done(null,i%2===0);
+}
+assert.deepEqual(tags,new Set(['@x:','@v:','@u:']));
+const studio=(await gg('LabStudio')).createLabStudio({head:()=>model,enabled:()=>({checked:true}),fileSize:()=>0,active:()=>true});
+const t=performance.now();assert.match(await studio.command('48*19'),/912/);
+const cold=performance.now()-t;
+const warm=performance.now();
+for(let i=0;i<1000;i++)assert.match(await studio.command('48*19'),/912/);
+const elapsed=performance.now()-warm;
+console.log(JSON.stringify({cold,warm1000:elapsed,bytes:studio.bytes(),shared:a.shared,
+ before:b.exportState().length,after:a.exportState().length,pairs:pairs.probe(a.order)}));
+}
+""")
+        print(report.strip())
+
+    @unittest.skipUnless(os.environ.get('GG_TEST_LAB_TRAINING')=='1','paired six-domain CPU trial')
+    def test_planet_hyperspace_balanced_training(self):
+        report=self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const bytes=(await import('node:zlib')).gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+const atlas=(await gg('Survey')).installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
+const scene=installation(736),O=await gg('Omni'),P=await gg('TrainingPolicy');
+const model=(await C.enableCausalLanguageAsync(C.createModel(scene,vocab,{hidden:5,seed:42}),
+ {width:16,layers:2,heads:2,ffn:42,context:32,factorRank:16,seed:42})).model;
+const studio=(await gg('LabStudio')).createLabStudio({head:()=>model,
+ enabled:()=>({checked:true}),fileSize:()=>0,active:()=>true});
+const session=O.initSession(),book=studio.lessons(),domains=[...new Set(book.domains)];
+const axes=domains.map(name=>book.domains.flatMap((id,k)=>name===id?[k]:[]));
+const quiz=r=>axes.map(ids=>book.quiz[ids[r%ids.length]].at(207+Math.floor(r/ids.length)));
+const panels=Array.from({length:12},(_,i)=>Array.from({length:5},(_,k)=>quiz(i*5+k)).flat());
+assert.equal(new Set(panels.flat().map(x=>x.input)).size,360);
+async function results(head){
+ const groups=domains.map(()=>({loss:0,hits:0}));
+ for(const panel of panels){
+  const res=await C.scoreCausalKnowledgeAsync(head,panel,{budgetMs:12000});
+  assert.equal(res.status,'PASS');
+  for(const [j,g] of domains.entries()){
+   const t=res.groups[g];
+   groups[j].loss+=t.loss/panels.length;groups[j].hits+=Math.round(t.accuracy*t.examples);
+  }
+ }
+ return {loss:groups.reduce((s,v)=>s+v.loss,0)/6,hits:groups.reduce((s,v)=>s+v.hits,0),groups};
+}
+const initial=await results(model),arms=['base','lab'].map(name=>({name,head:model,accepted:0,counts:Array(6).fill(0)}));
+console.log(JSON.stringify({domains,initial}));
+for(let r=0;r<256;r++){
+ for(const arm of arms){
+  const batch=O.causalKnowledgeDataset(session,{round:r,context:32,examplesPerDomain:4,
+   validationPerDomain:4,trainingSelection:'spread',anchorValidation:true});
+  const done=arm.name==='lab'?studio.include(batch,32):null;
+  for(const q of batch.train.slice(24))arm.counts[domains.indexOf(q.group)]++;
+  const before=await C.scoreCausalKnowledgeAsync(arm.head,batch.validation);
+  const out=await C.trainCausalKnowledgeAsync(arm.head,batch.train,{
+   learningRate:r<48?.1:P.AUTOMATIC_RATES[(r-48)%P.AUTOMATIC_RATES.length],
+   gradientStrategy:'domain-minnorm',validationExamples:batch.validation,budgetMs:12000});
+  assert.equal(out.status,'PASS');
+  const ok=out.validation.loss<before.loss&&P.causalKnowledgeRetention(before,out.validation,
+   arm.head.language.knowledgeAnchors,{requireNonRegression:true}).accepted;
+  if(ok){arm.head=out.model;arm.accepted++;}
+  done?.(before,ok);
+ }
+ if([47,127,255].includes(r))for(const {name,head,accepted,counts} of arms){
+  const score=await results(head);
+  console.log(JSON.stringify({round:r+1,name,accepted,counts,score}));
+  assert.ok(accepted>0&&score.loss<initial.loss);
+ }
+}
+assert.ok(arms[1].counts.every(n=>n>0));
+}
+""",timeout=900)
+        print(report.strip())
+
+    def test_planet_hyperspace_joint_learning(self):
+        report=self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const bytes=(await import('node:zlib')).gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+const atlas=(await gg('Survey')).installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
+const model={scene:installation(736)},studio=(await gg('LabStudio')).createLabStudio({head:()=>model,
+ enabled:()=>({checked:true}),fileSize:()=>0,active:()=>true});
+const book=studio.lessons(),rounds=(await gg('LabRounds')).labRounds(book),n=10n**19n;
+assert.equal(rounds.count,n);
+const inputs=new Set();
+for(const i of [0n,1n,2n,2n**53n,2n**53n+1n,n-2n,n-1n]){
+ const rows=rounds.round(i);
+ assert.equal(new Set(rows.map(r=>r.group)).size,6);
+ assert.deepEqual(rounds.round(i),rows);
+ inputs.add(rows.map(r=>r.input).join('|'));
+}
+assert.equal(inputs.size,7);
+assert.throws(()=>rounds.round(n),RangeError);assert.throws(()=>rounds.round(-1n),RangeError);
+for(let r=0;r<60;r++){
+ const data={train:[],validation:book.panel(32)},before=structuredClone(data.validation);
+ const done=studio.include(data,32);
+ assert.equal(new Set(data.train.map(q=>q.group)).size,6);
+ assert.deepEqual(data.validation,before);
+ if(r%4===3)for(const q of rounds.round(BigInt(r)>>2n))assert.ok(data.train.some(x=>x.input===q.input));
+ done(null,true);
+}
+assert.equal(book.stats().saved,60);
+for(let i=25;i<=32;i++){
+ const data={train:Array.from({length:i},()=>({input:'placeholder'}))};
+ studio.include(data,32);assert.ok(data.train.length<=32);
+}
+assert.match(await studio.command('fråga '+n),/Språk/);
+assert.match(await studio.command('fråga '+(n+1n)),/Välj/);
+assert.match(await studio.command('överlapp 64'),/64 provomgångar/);
+const expert=await (await gg('LabNumerics')).fitNumbers(book);
+await assert.rejects(rounds.probe(expert,{cancel:()=>true}),/LAB_CANCELLED/);
+const out=await rounds.probe(expert,{n:1000000});
+for(let i=0;i<6;i++)for(let j=0;j<6;j++){
+ assert.equal(out.both[i][j],out.both[j][i]);
+ assert.ok(out.both[i][j]>=out.all&&out.both[i][j]<=out.both[i][i]&&out.both[i][i]<=out.n);
+}
+assert.ok(out.all<out.n&&out.all>.9*out.n);
+console.log(out.report);
+}
+""",timeout=120)
+        print(report.strip())
+
+    def test_planet_hyperspace_memory_and_controls(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const model=C.createModel(installation(128),vocab,{hidden:5,seed:42}),copy=structuredClone(model);
+const bank=(await gg('LabMemory')).labMemory(model);
+for(const [a,b] of [[3,6895],[16000,5],[32768,32768]]){
+ const payload=n=>Uint8Array.from({length:n},(_,i)=>(i*31+n)&255),x=payload(a),y=payload(b);
+ bank.put(x);x.fill(0);assert.deepEqual(bank.read(),payload(a));
+ bank.put(y);bank.read().fill(0);assert.deepEqual(bank.read(),y);
+ assert.throws(()=>bank.put(new Uint8Array(32769)),/PAYLOAD/);
+ assert.ok(bank.stats().bytes<=320*1024&&bank.stats().hits);
+ assert.ok(bank.undo());assert.deepEqual(bank.read(),payload(a));assert.equal(bank.undo(),false);
+}
+const {createLabStudio}=await gg('LabStudio'),box={checked:true};
+let size=0,updates=0;
+const studio=createLabStudio({head:()=>model,enabled:()=>box,fileSize:()=>size,active:()=>true});
+const init=studio.command('prov');studio.stop();await assert.rejects(init,/LAB_CANCELLED/);
+size=32*1024*1024;assert.match(await studio.command('kör'),/32 MiB/);size=0;
+assert.match(await studio.command('av'),/av/);assert.ok(!box.checked);
+assert.match(await studio.command('på'),/3D-minne/);assert.ok(box.checked);
+assert.match(await studio.command('48*19'),/912/);
+assert.match(await studio.command('vatten 293 101 0'),/flytande vatten/);
+assert.match(await studio.command('norad 15,34'),/94 min/);
+assert.match(await studio.command('1\/0'),/Utanför/);
+const status=await studio.command('kör',()=>updates++);
+assert.match(status,/stopp/);await studio.command('stopp');
+const stopped=updates;await new Promise(r=>setTimeout(r,45));
+assert.equal(stopped,updates);assert.match(await studio.command('ångra'),/Ingen/);
+const weights=(await studio.command('gaia')).weights;
+const next=await studio.command('rsi');
+assert.notDeepEqual(next.weights,weights);
+assert.deepEqual((await studio.command('fel')).weights,next.weights);
+assert.deepEqual((await studio.command('ångra')).weights,weights);
+assert.deepEqual((await studio.command('universum')).weights,weights);
+assert.equal((await studio.command('normal')).mode,'off');
+assert.deepEqual(model,copy);
+}
+""")
+
+    def test_planet_hyperspace_view_and_sky(self):
+        report=self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const {tuneSky,skyStudy,skyIndex,skyRegions}=await gg('SkyStudy'),{gaiaCounts}=await gg('GaiaCounts');
+const regions=skyRegions();
+assert.equal(regions.bytes,32640);
+for(const [zoom,cells] of [[1,4096],[2,1024],[3,256],[6,64]]){
+ const result=regions.read(0,zoom);
+ assert.equal(result.cells,cells);assert.equal(result.used,cells*15/16);
+ assert.ok(Math.abs(Math.hypot(result.x,result.y)-1)<1e-10);
+ let x=0,y=0;
+ for(let i=0;i<cells;i++)if(i%64>=4){
+  const d=Math.log10(gaiaCounts[i])-4;x+=1/Math.hypot(1,d);y+=d/Math.hypot(1,d);
+ }
+ assert.ok(Math.abs(result.density-4-y/x)<1e-5);
+}
+const start=skyStudy();
+assert.equal(start.test,12288);assert.equal(start.groups,3072);
+assert.equal(skyIndex(-3,48),skyIndex(357,48));assert.equal(skyIndex(4,91),-1);
+const tuned=await tuneSky(start.weights),control=await tuneSky(start.weights,undefined,{recursive:false,rounds:tuned.attempts});
+assert.equal(tuned.attempts,control.attempts);
+assert.ok(tuned.history.length>=2&&tuned.improved);
+assert.deepEqual(tuned.history[0],control.history[0]);assert.notDeepEqual(tuned.history[1],control.history[1]);
+assert.equal(tuned.history.reduce((loss,h)=>{assert.ok(h.loss<loss);return h.loss;},tuned.before),tuned.loss);
+const trial=skyStudy(tuned.weights),fixed=skyStudy(tuned.fixed);
+assert.ok(trial.mae<fixed.mae&&trial.mae<start.mae&&trial.mae<start.baseline);
+// A changed test target can change a score, never the fit or its neighbours.
+gaiaCounts[0]+=500;
+try{
+ assert.deepEqual(regions.read(0,1),skyRegions().read(0,1));
+ const changed=skyStudy();
+ assert.deepEqual(changed.weights,start.weights);assert.deepEqual(changed.model,start.model);
+ assert.notEqual(changed.mae,start.mae);assert.deepEqual(await tuneSky(start.weights),tuned);
+}finally{gaiaCounts[0]-=500;}
+const {viewLessons}=await gg('ViewLessons'),v=viewLessons(),cosmos=await gg('Cosmos');
+const view=cosmos.approach('sol'),sky=(await gg('SpaceView')).spaceView({value:null},()=>{},{width:1280,height:720});
+const u=sky.scene.children.find(m=>m.material.uniforms?.gaiaView).material.uniforms;
+const {photoControl}=await gg('SceneCamera');
+photoControl('zoom 4',view);view.space.gaiaWeights=tuned.weights;
+const fieldView=viewLessons();
+view.yaw=0;fieldView.observe(view);assert.match(fieldView.report(),/Gaiafält · 240\/256/);
+let texture;
+for(const [mode,index] of [['observed',1],['model',2],['error',3],['off',0]]){
+ view.space.gaiaMode=mode;sky.update(view,0);
+ assert.equal(u.gaiaView.value,index);assert.equal(sky.camera.zoom,4);
+ if(index){texture??=u.survey.value;assert.equal(texture,u.survey.value);}
+}
+assert.ok(texture.image.data.some((x,i)=>i%4===2&&x>0));
+assert.ok(texture.image.data.some((x,i)=>i%4===3&&x>0));
+for(let i=0;i<24;i++){view.space.delta=[0,0,10**(9+i*.01)];v.observe(view);}
+assert.ok(v.stats().accepted>0);const seen=v.stats().seen;
+v.observe(view);assert.equal(v.stats().seen,seen);
+const earth=cosmos.approach('jorden');earth.space.skimming=true;
+v.observe(earth);assert.match(v.report(),/luft \(K\)/);assert.equal(v.source,'Vind');
+const before=structuredClone(earth);v.observe(earth);assert.deepEqual(earth,before);
+v.reset();assert.equal(v.take(),null);
+console.log(JSON.stringify({reference:start.baseline,ols:start.mae,fixed:fixed.mae,
+ recursive:trial.mae,nonRecursive:skyStudy(control.weights).mae,updates:tuned.history.length,attempts:tuned.attempts,counts:tuned.counts}));
+}
+""")
+        print(report.strip())
+
+    @unittest.skipUnless(os.environ.get('GG_TEST_AQUARIUS')=='1','full local atlas run')
+    def test_planet_hyperspace_epoch(self):
+        report=self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const bytes=(await import('node:zlib')).gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+const atlas=(await gg('Survey')).installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
+const {createLabLessons}=await gg('LabLessons'),N=await gg('LabNumerics');
+const model={scene:installation(736)},book=createLabLessons(0,atlas,(await gg('RelationLessons')).relationLessons(model));
+const initial=await N.fitNumbers(book),bank=(await gg('LabMemory')).labMemory(model);
+bank.put(initial.exportState((await gg('SkyStudy')).skyStudy().weights));
+const original=N.readNumbers(bank.read()),before=N.numberProbe(book,original,Infinity);
+let progress=0;
+const result=await N.trainNumbers(book,original,{progress:n=>{assert.ok(n>=progress);progress=n;}});
+assert.ok(progress>0);assert.equal(result.seen,book.train.reduce((n,d)=>n+d.length,0));
+assert.ok(result.changes>0&&result.gain>0&&result.gain<=result.seen-result.right);
+assert.ok(result.trained.exportState().length<original.exportState().length);
+bank.put(result.trained.exportState(original.weights));
+const after=N.numberProbe(book,N.readNumbers(bank.read()),Infinity);
+assert.equal(before.n,after.n);assert.equal(after.missing,0);
+assert.ok(after.correct>=before.correct);
+assert.ok(after.correct>.99*after.n);
+assert.ok(result.review.every((r,i)=>r.length<=64&&r.every(j=>j<book.train[i].length)));
+assert.equal(book.panel(32).length,32);assert.ok(bank.stats().canUndo);
+const rounds=(await gg('LabRounds')).labRounds(book);
+const overlap=await rounds.probe(N.readNumbers(bank.read()),{n:1000000});
+console.log(overlap.report);
+console.log(JSON.stringify({seen:result.seen,right:result.right,quiz:after.n,before:before.correct,after:after.correct,
+ changes:result.changes,gain:result.gain,originalBytes:original.exportState().length,trainedBytes:result.trained.exportState().length,
+ lessons:book.bytes,bank:bank.stats().bytes,errors:after.rows.filter(r=>r.correct!==r.n).map(r=>[r.name,r.n-r.correct])}));
+}
+""",timeout=240)
+        print(report.strip())
+
+    def test_planet_relation_lessons_pose_and_replay(self):
+        self.run_js(r"""
+{
+const {relationLessons}=await import('./qml/components/engine/RelationCloudRelationLessons.js');
+const {createLabLessons}=await import('./qml/components/engine/RelationCloudLabLessons.js');
+for(const points of [16,128]){
+    const model=C.createModel(installation(points),vocab,{hidden:5,seed:42});
+    const {positions}=S.observeScene(model.scene),deck=relationLessons(model);
+    const observed=i=>Math.round(1000*positions[i])+0; // Canonicalize -0 as the text does.
+    assert.ok(deck.bytes>0&&deck.bytes<1024*1024);
+    if(points===128)assert.ok(deck.train.length+deck.quiz.length>2000000);
+    const lab=createLabLessons(0,null,deck),slot=lab.names.indexOf('Egna 3D-relationer');
+    assert.equal(lab.domains[slot],'geometry');
+    // Exhaust the small scene independently. A coordinate pair occurring
+    // on several axes is one comparison. No pairs are stored by the deck.
+    const expected=new Set(),split=new Map(),axes=new Set();
+    if(points===16)for(let a=0;a<3;a++){
+        for(let i=a;i<positions.length;i+=3)for(let j=a;j<positions.length;j+=3)
+            if(observed(i)!==observed(j))expected.add(observed(i)+','+observed(j));
+    }
+    for(const test of [false,true]){
+        const pool=(test?lab.quiz:lab.train)[slot],n=pool.length;
+        assert.ok(n>0&&n%2===0);
+        assert.equal(n,(test?deck.quiz:deck.train).length);
+        for(const i of [-1,.5,n])assert.throws(()=>deck.question(i,test),RangeError);
+        for(let i=0;i<(points===16?n:512);i++){
+            const row=pool.at(i),{group,input,target}=row;
+            const match=/^@x:k([0-9a-z]+),(-?\d+),(-?\d+)=$/.exec(input);
+            assert.ok(match&&group==='geometry'&&input.length+target.length+1<=32);
+            const id=parseInt(match[1],36),a=id>>>26,from=(id>>>13)&8191,to=id&8191;
+            const x=Number(match[2]),y=Number(match[3]);
+            assert.ok(a<3&&from!==to&&x!==y);
+            axes.add(a);
+            assert.equal(x,observed(3*from+a));assert.equal(y,observed(3*to+a));
+            assert.equal(target,x>y?'1':'0');
+            if(points===16)assert.ok(expected.delete(x+','+y),'unknown or repeated pair');
+            const key=Math.min(from,to)*8192+Math.max(from,to);
+            if(split.has(key))assert.equal(split.get(key),test,'point pair leaked across splits');
+            split.set(key,test);
+            // The opposite direction is adjacent in the unpermuted pool.
+            if(i<32){
+                assert.deepEqual(pool.at(i+n),row);
+                const direct=pool.ordered(i),inverse=pool.ordered(i^1);
+                const [,u,v]=direct.input.slice(0,-1).split(',');
+                assert.ok(inverse.input.endsWith(','+v+','+u+'='));
+                assert.notEqual(inverse.target,direct.target);
+            }
+        }
+    }
+    assert.equal(expected.size,0);assert.equal(axes.size,3);
+    const saved=deck.question(0);
+    model.scene.time+=1;
+    assert.deepEqual(deck.question(0),saved);
+    assert.notDeepEqual(relationLessons(model).question(0),saved);
+    model.scene.time-=1;
+    assert.deepEqual(relationLessons(model).question(0),saved);
+}
+}
+""")
+
+    def test_planet_ground_atlas_and_transport(self):
+        self.run_js(r"""
+{
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
+const {gunzipSync}=await import('node:zlib');
+const bytes=gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+const data=installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
+const {elevation}=await import('./qml/components/engine/RelationCloudSurface.js');
+const {climate,meteorTrack}=await import('./qml/components/engine/RelationCloudClimate.js');
+const {convection,dielectric,plasmaReport,plasmaData}=await import('./qml/components/engine/RelationCloudPlasma.js');
+const {modes,swellHeight}=await import('./qml/components/engine/RelationCloudSeaSpectrum.js');
+const {cells}=await import('./qml/components/engine/RelationCloudPlaces.js');
+assert.ok(Object.values(cells).reduce((s,c)=>s+c.split('\n').length,0)>170000);
+const roads=gunzipSync(await readFile('./qml/components/engine/RelationCloudRoads.bin'));
+const segments=roads.readUInt32LE(64800*4);
+assert.ok(segments>600000&&roads.length===64801*4+8*segments);
+for(const n of ['tokyo','london','sydney','nairobi','new york','rio de janeiro','stockholm','-82 179.99']){
+    const v=C.approach('jorden '+n);
+    assert.equal(C.current(v.space).name,'jorden');
+    const before=v.space.delta.slice();
+    assert.ok(C.setOrbitTick(v.space,90*60,v));
+    assert.ok(Math.hypot(...v.space.delta.map((x,i)=>x-before[i]))>1000);
+    assert.ok(C.setOrbitTick(v.space,0,v));
+    assert.ok(Math.hypot(...v.space.delta.map((x,i)=>x-before[i]))<.001);
+}
+assert.ok(!C.approach('jorden 91 0'));
+assert.ok(elevation('jorden',87,28)>4000&&elevation('jorden',-130,0)<-2000);
+assert.ok(elevation('månen',-11.32,-43.37)<-2000&&elevation('mars',-133,18)>16000);
+for(const n of ['jorden','månen','mars'])assert.equal(elevation(n,-180,0),elevation(n,180,0));
+assert.equal(C.dwarfs.length,5);
+assert.equal(C.asteroids.length,1023);
+assert.equal(data.planets.size,5595);
+assert.equal(C.moons.length,456);
+const planets=C.bodies.filter(o=>o.elements);
+assert.equal(planets.length,8);
+for(const name of [...planets,...C.dwarfs,...C.asteroids,...C.moons].map(o=>o.name).concat([...data.planets.keys()])){
+    const v=C.approach('yta '+name);
+    assert.ok(v?.space.skimming,name);
+    const s=v.space,o=C.current(s),r=Math.hypot(...s.delta);
+    assert.ok(Number.isFinite(r)&&r>C.groundRadius(o,s.delta,s),name);
+    assert.ok(Math.abs(r-C.ridingRadius(o,s.delta,s))<.0001,name);
+}
+for(const o of [...C.dwarfs,...C.asteroids,C.lookup('trappist-1 e')]){
+    assert.notDeepEqual(C.positionAt(o,{days:31}),C.positionAt(o,{days:0}));
+}
+for(const name of ['sgr','m87','kvasar','vitt hål']){
+    const s=C.approach(name).space,o=C.current(s);
+    s.guide=o;
+    C.fly(s,s.delta.map(x=>-x*12));
+    assert.equal(!!s.captured,name!=='vitt hål');
+    assert.ok(Math.abs(Math.hypot(...s.delta)/o.radius-(s.whiteHole?1.005:1))<1e-10);
+}
+const pass=C.approach('sgr').space;
+pass.delta[0]=4*C.current(pass).radius;
+C.fly(pass,[0,0,-2*pass.delta[2]]);
+assert.ok(!pass.captured);
+const v=C.approach('hh30');
+assert.ok(Math.abs(Math.hypot(...v.space.delta)/C.au-560)<.01);
+assert.ok(Math.abs(C.dustOrbit(C.current(v.space),365.25)-Math.sqrt(.45)*2*Math.PI)<.001);
+const sea=climate('jorden',.5,.4,1,0),high=climate('jorden',.5,.4,1,8000);
+assert.ok(high.density<sea.density&&high.density>0&&sea.pressure===101325);
+assert.ok(sea.daily>climate('jorden',.5,-.4,1,0).daily);
+const {path}=meteorTrack();
+assert.ok(path.at(-1).mass<path[0].mass&&path.at(-1).energy<path[0].energy);
+const {data:flow,n,depth,frames,samples:[quiet,spot]}=convection();
+assert.equal(flow.length,n*n*depth*frames*4);
+assert.notDeepEqual(flow.slice(0,n*n*depth*4),flow.slice(-n*n*depth*4));
+assert.notDeepEqual(flow.slice(0,n*n*4),flow.slice(n*n*4,n*n*8));
+assert.deepEqual(flow,(await plasmaData()).data);
+assert.ok(spot.alfven>quiet.alfven&&spot.electric>0);
+for(const run of [quiet,spot]){
+    assert.ok(run.courant<1&&run.kinetic>0&&run.kinetic<1000);
+    assert.ok(Math.abs(run.vertical)<.1);
+}
+assert.ok(quiet.kinetic>spot.kinetic&&quiet.heat>Math.abs(spot.heat));
+assert.equal(dielectric(0,1e9).groupSpeed,299792458);
+const optical=dielectric(1e19,5e14);
+assert.ok(optical.fp>28e9&&optical.fp<29e9&&optical.groupSpeed<299792458);
+assert.equal(dielectric(1e19,1e9).groupSpeed,0);
+assert.throws(()=>dielectric(-1,1e9),RangeError);
+assert.match(await plasmaReport(1),/ingen fortplantning/);
+assert.match(await plasmaReport(100),/grupphastighet/);
+assert.match(C.physicsLabel(C.approach('solfläck').space),/Fotosfärmodell 5772 K/);
+for(const m of modes)assert.ok(Math.abs(m.omega**2-9.81*Math.hypot(m.kx,m.kz))<1e-8);
+assert.notEqual(swellHeight(11,7,0),swellHeight(11,7,1));
+}
+""", timeout=90)
 
     def test_planet_light_gravity_and_reversible_orbits(self):
         self.run_js(r"""
@@ -2675,6 +4889,241 @@ assert.ok(length(relative(sun,observer).map((v,i)=>v-before[i]))<.001);
 assert.ok(setOrbitTick(space,0));
 assert.deepEqual(epoch(),start);assert.equal(expose(view),home);
 assert.deepEqual(planets.map(o=>o.p),original);
+}
+""")
+
+    def test_planet_orion_mass_and_tracers(self):
+        self.run_js(r"""
+{
+const {settleGas}=await import('./qml/components/engine/RelationCloudGravity.js');
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const N=await import('./qml/components/engine/RelationCloudNebula.js');
+const {profiles}=await import('./qml/components/engine/RelationCloudStellarFields.js');
+const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
+const {gunzipSync}=await import('node:zlib');
+const bytes=gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
+
+// Hold the cloud fixed, move just one point mass, then remove that source.
+const box={centre:[0,0,0],step:.04,size:[25,25,25]};
+const centre=(25**3-1)/2,density=new Float32Array(25**3);
+density[centre]=15;
+const step=(side,speed)=>settleGas(box,density,[{p:[.08*side,0,0],mass:10*Math.abs(side)}],
+    null,15000,speed).moved;
+const left=step(-1,.09),right=step(1,.09),pressure=step(0,.09);
+assert.ok(left[centre-1]>pressure[centre-1]&&right[centre+1]>pressure[centre+1]);
+assert.ok(left[centre+1]<pressure[centre+1]&&right[centre-1]<pressure[centre-1]);
+assert.ok(Math.abs(left[centre-1]-right[centre+1])<.0001);
+assert.ok(step(0,0)[centre]>pressure[centre]);
+assert.equal(density[centre],15);
+
+const env=N.orionVolume(),{levels,path,knots,stars}=env;
+assert.deepEqual(levels.map(l=>l.step),[1,.2,.04]);
+assert.equal(knots.length,12);
+assert.equal(path.length,28);
+assert.equal(stars.length,1383);
+assert.equal(env.emitter.mass,2.5);
+assert.ok(levels[2].stats.warmest>levels[0].stats.warmest&&levels[0].stats.warmest>15);
+const hot=knots.find(k=>k.name==='HOPS-370');
+assert.ok(Math.abs(Math.atan2(hot.xyz[1],hot.xyz[0])*180/Math.PI-(83.75+27.629/240))<1e-8);
+assert.ok(Math.abs(Math.asin(hot.xyz[2]/Math.hypot(...hot.xyz))*180/Math.PI+5+9/60+33.47/3600)<1e-8);
+assert.deepEqual(env.emitter.p,hot.p);
+for(const level of levels){
+    const {size,centre,step,stats,grid}=level;
+    assert.ok(stats.before>0&&stats.redistributed>0);
+    assert.ok(Math.abs(stats.before-stats.after)<stats.before*1e-6);
+    // Sample all connecting segments at sub-cell intervals, including
+    // the transition between the old wide-field and close-up paths.
+    for(let i=1;i<path.length;i++){
+        const a=path[i-1].p,b=path[i].p;
+        const n=Math.ceil(Math.hypot(...a.map((x,j)=>x-b[j]))*2/step);
+        for(let l=0;l<=n;l++){
+            const c=a.map((v,j)=>Math.floor((v+(b[j]-v)*l/n-centre[j])/step+size[j]/2));
+            if(c.some((x,j)=>x<0||x>=size[j]))continue;
+            const index=c[0]+size[0]*(c[1]+size[1]*c[2]);
+            assert.ok(grid[4*index]>90,'break in the gas spine');
+        }
+    }
+}
+const front=C.approach('orion a'),o=C.current(front.space);
+for(const name of ['orionsida','orionbak']){
+    const v=C.approach(name);
+    assert.equal(C.current(v.space).index,o.index);
+    assert.ok(Math.abs(Math.hypot(...v.space.delta)/o.radius-2.45)<1e-10);
+    assert.ok(Math.hypot(...v.space.delta.map((x,j)=>x-front.space.delta[j]))>3*o.radius);
+    assert.equal(N.orionVolume(),env);
+}
+const frame=C.observationFrame(o);
+for(const c of N.cloudCores(o,profiles)){
+    const source=knots.find(k=>k.name===c.tracer);
+    const expect=C.world(source.xyz.map((x,j)=>(x-o.xyz[j])*C.ly/o.radius));
+    const actual=frame[0].map((x,j)=>x*c.x+frame[1][j]*c.y+frame[2][j]*c.z);
+    assert.ok(Math.hypot(...actual.map((x,j)=>x-expect[j]))<1e-8);
+}
+assert.match(C.gasData(front.space),/HOPS-370/);
+}
+""")
+
+    def test_planet_nebula_atlas_and_stellar_birth_sites(self):
+        self.run_js(r"""
+{
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const N=await import('./qml/components/engine/RelationCloudNebula.js');
+const {profiles}=await import('./qml/components/engine/RelationCloudStellarFields.js');
+const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
+const {gunzipSync}=await import('node:zlib');
+const bytes=gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+const data=installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
+const library=N.associateFields(profiles);
+assert.equal(library.tiles.length,64);
+assert.ok(library.tiles.every(t=>t.bands&&t.contrast>0&&Number.isFinite(t.mean)));
+assert.equal(library.references.length,27);
+const ridge=N.orionRidge();
+assert.equal(ridge.length,16);
+assert.ok(Math.abs(ridge[4].p[0]+12.925)<.001&&Math.abs(ridge[4].p[2]+27.523)<.001);
+assert.ok(Math.abs(Math.hypot(...ridge.at(-1).p.map((x,j)=>x+(j===2?420:0)))-467.31)<.001);
+const grid=N.orionGrid(),[w,h,d]=N.cloudSize;
+assert.equal(grid.length,w*h*d*4);
+for(const {p} of ridge){
+    const [x,y,z]=p.map((n,j)=>Math.floor(n+N.cloudSize[j]/2));
+    assert.ok(grid[4*((z*h+y)*w+x)]>90);
+}
+const clump=N.collapse(12,1e5,.1);
+assert.ok(clump.ratio>1&&Math.abs(clump.years-106600)<2);
+assert.ok(N.collapse(200,1e3,.03).ratio<1);
+const cloud=C.lookup('omc-2'),near=N.neighbourhood(cloud.xyz,cloud.radius/C.ly);
+let stars=0;
+for(let i=0;i<data.baseCount;i++){
+    const k=7*i,bits=data.words[k+5];
+    if((bits&255)!==1||!(bits>>>16)||!data.f[k+3])continue;
+    if(Math.hypot(...cloud.xyz.map((x,j)=>x-data.f[k+j]))<=3.6*cloud.radius/C.ly)stars++;
+}
+assert.ok(stars>0&&stars===near.stars&&near.flux>0&&near.strength>0);
+const before=N.cloudCores(cloud,profiles),first=C.lookup('omc-2 / s1');
+const totals={wise:[0,0,0],plate:[0,0,0]};
+let nebulae=0;
+for(let i=0;i<data.baseCount;i++){
+    if(![7,10,11,23].includes(data.words[7*i+5]&255))continue;
+    const row=data.read(i),tile=profiles.get(row.name)?.[0];
+    const colour=library.estimate(row,row.xyz,tile);
+    assert.ok([...colour.warm,...colour.cool,...colour.response].every(Number.isFinite));
+    nebulae++;
+    const cores=N.cloudCores(row,profiles);
+    if(!N.forming(row)){assert.equal(cores.length,0);continue;}
+    assert.equal(row.type,7);
+    assert.ok(cores.some(c=>c.z<0)&&cores.some(c=>c.z>0));
+    const total=row.info.startsWith('WISE H II')?totals.wise:totals.plate;
+    total[0]++;
+    const n=cores.reduce((a,c)=>a+(c.ratio>1?Math.min(12,Math.ceil(2*c.ratio)):0),0);
+    if(n){
+        const last=C.lookup(row.name+' / S'+n);
+        assert.ok(last?.young&&last.root.index===row.index&&last.p.every(Number.isFinite));
+        assert.equal(last.method,3);
+        total[1]++;total[2]+=n;
+    }
+    assert.equal(C.lookup(row.name+' / S'+(n+1)),null);
+}
+assert.equal(nebulae,1586);
+assert.deepEqual(totals,{wise:[1381,1273,33257],plate:[14,11,288]});
+assert.deepEqual(N.cloudCores(cloud,profiles),before);
+assert.deepEqual(C.lookup(first.name).local,first.local);
+assert.ok(near.gradient.every(Number.isFinite)&&Math.hypot(...near.gradient)>0);
+assert.ok(Math.abs(near.gradient[1]-near.gradient[3])<1e-10);
+const zero={x:0,y:0,z:0,w:0},shape=N.scaffold(42,[zero]);
+assert.deepEqual(shape,N.scaffold(42,[zero]));
+assert.ok(shape.includes(255)&&shape.includes(0));
+const v=C.approach('WISE G317.059-00.937'),o=C.current(v.space);
+v.space.delta=v.frame[2].map(x=>1.4*x*o.radius);
+const star=C.resolveApproach(v.space,o);
+assert.ok(star.young&&star.index===C.lookup(star.name).index);
+assert.match(C.gasData(v.space),/Modell från liknande siktlinjer/);
+assert.match(C.gasData(C.approach('orion a').space),/29 unga modellstjärnor/);
+assert.equal(C.current(C.approach('orionfilament').space).index,cloud.index);
+const view=C.approach('stoftskiva');
+assert.equal(C.current(view.space).index,first.index);
+assert.ok(Math.abs(Math.hypot(...view.space.delta)/C.au-115)<1e-10);
+assert.equal(C.dustOrbit(first,-500),-C.dustOrbit(first,500));
+assert.ok(Math.abs(C.dustOrbit(first,500)/C.dustOrbit(first,500,4)-8)<1e-10);
+const experiment=C.approach('vitt hål').space;
+assert.equal(C.current(experiment),C.current(C.approach('sgr').space));
+assert.match(C.location(experiment),/Hypotetiskt/);
+assert.equal(C.lookup('vitt hål'),undefined);
+for(const name of ['modellfält 1','modellhop 1']){
+    const visit=C.approach(name);
+    const {field}=C.localFields(visit.space).find(entry=>entry.o.name===name);
+    assert.equal(new Set(field.knots).size,6);
+    for(const slot of field.knots){
+        const member=field.point(slot);
+        assert.ok(member.type===1||member.birthCloud);
+        assert.deepEqual(member.path,C.lookup(member.name).path);
+    }
+}
+assert.ok(C.lookup('modellstjärna 1').young);
+assert.ok(C.lookup('modellstjärna 1000000000000000000000000').p.every(Number.isFinite));
+}
+""")
+
+    def test_planet_uhd_cloud_tiles_and_flight(self):
+        self.run_js(r"""
+{
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const {installSurvey}=await import('./qml/components/engine/RelationCloudSurvey.js');
+const {spaceView}=await import('./qml/components/engine/RelationCloudSpaceView.js');
+const {gunzipSync}=await import('node:zlib');
+const bytes=gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
+let refresh=false,target,tiles=[],frame,light=null,cache,previewWidth;
+const sky=spaceView({value:null},()=>{refresh=true},{width:1280,height:720,type:T.HalfFloatType});
+const renderer={domElement:{width:3840,height:2160},setRenderTarget(t){target=t;},render(m){
+    if(m===sky.scene||!m.material.uniforms.resolvedGas?.value)return;
+    const u=m.material.uniforms;
+    if(!u.inMotion.value){
+        cache=target;
+        assert.ok(target.scissorTest&&target.viewport.equals(target.scissor));
+        tiles.push(target.viewport.toArray());
+    }else previewWidth=target.viewport.z;
+    light=u.lamp.value.toArray();
+}};
+const tick=()=>{
+    refresh=false;
+    sky.update(frame,1);sky.render(renderer);
+    return sky.scene.children.find(m=>m.visible&&m.userData.id===frame.space.anchor)?.material.uniforms.gas?.value;
+};
+const visit=name=>{frame=C.approach(name);frame.yaw=0;};
+visit('orion a');
+const object=C.current(frame.space);
+frame.space.delta=frame.frame[2].map(x=>x*object.radius*.38);
+const preview=tick(),source=light;
+assert.equal(preview.image.width,720);assert.ok(refresh);
+assert.equal(previewWidth,720);
+assert.equal(tick(),preview);
+assert.equal(tiles.length,1);
+frame.yaw=.12;
+assert.equal(tick(),preview,'moving discards a partial view');
+assert.ok(previewWidth>300&&previewWidth<400,'fast motion keeps a smaller region in the same texture');
+frame.space.spectrum=1;tick();
+tiles=[];
+for(let i=0;i<15;i++)assert.equal(tick(),preview,'no visible tile seams');
+const sharp=tick();
+assert.ok(!refresh);
+assert.deepEqual(light,source,'changing the filter must keep the light fixed');
+assert.equal(sharp.image.width,3840);assert.equal(sharp.image.height,2160);
+assert.deepEqual(tiles,Array.from({length:16},(_,i)=>[i%4*960,Math.floor(i/4)*540,960,540]));
+assert.equal(tick(),sharp);assert.equal(tiles.length,16,'still frame must reuse the integral');
+visit('pelarna');tick();
+assert.notEqual(tick(),sharp);
+visit('orion a');
+assert.notEqual(tick(),sharp,'no reuse after another volume took ownership');
+let disposed=0;
+assert.equal(cache.texture,sharp);
+cache.addEventListener('dispose',()=>disposed++);
+renderer.domElement={width:1280,height:720};
+tick();
+assert.equal(disposed,1);
+assert.equal(sky.texture.image.width,1280);
+for(let i=0;refresh&&i<6;i++)tick();
+assert.equal(tick().image.width,1280);
 }
 """)
 
@@ -2817,7 +5266,18 @@ for(const y of [1.52,110,210,12000,50000,23]){
     assert.ok(camera.near>0 && camera.near<y && camera.far>y+2*radius);
     assert.ok(Math.abs(camera.position.y-y)<1e-9);
     assert.ok(camera.getWorldDirection(new T.Vector3()).y<-.999);
-    assert.equal(coast.visible,y<12000);
+    assert.ok(coast.visible,'Downward flight at '+y);
+}
+for(const z of [2449.9,2450.1,4399.9,4400.1,11000,26000,350000]){
+    const h=6000,frame=planetFrame(0,z),drop=z*z/(radius+Math.sqrt(radius*radius-z*z));
+    const pitch=-Math.atan2(h+drop,z);
+    place(camera,{...pose,z,y:h,frame,pitch});
+    assert.equal(coast.visible,z<350000,'Geometric horizon at '+z);
+    const delta=uniforms.coastOffset.value;
+    assert.ok(Math.abs(camera.position.z-delta.z-z*(1+h/radius))<1e-8);
+    assert.ok(Math.abs(camera.position.y-delta.y-(h-drop*(1+h/radius)))<1e-8);
+    place(camera,{...pose,z,y:h,frame,pitch:0,yaw:Math.PI});
+    assert.equal(coast.visible,false,'Behind the eye at '+z);
 }
 let dry=0;
 for(let a=0;a<3;a++)for(const sign of [-1,1])for(let i=0;i<=divisions;i+=6){
@@ -3170,6 +5630,22 @@ assert.ok(Math.abs((u.windTrack.value.x-drift.x)*1000-drift.z)<.001);
 assert.ok(Math.abs((u.windTrack.value.y-drift.y)*1000-drift.w)<.001);
 assert.ok(u.solarVector.value.equals(u.shoreKey.value));
 rain(u.weatherFX.value.x);assert.equal(drops.geometry.instanceCount,2048);
+lighting.update({x:0,y:.3},'regn',1,false,17);
+rain(u.weatherFX.value.x);assert.equal(drops.geometry.instanceCount,20480);
+// Run the actual scalar GLSL expression in JS. Integrate the whole
+// projected footprint in radius units for stationary and moving drops.
+const kernel=drops.material.fragmentShader.match(/float exposureMean\([^)]*\)\s*\{([^}]+)\}/);
+assert.ok(kernel);
+const mean=new Function('x2','y','h','const {max,min,sqrt}=Math;'+kernel[1].replace(/float /g,'let '));
+assert.equal(mean(0,0,0),1);
+assert.ok(Math.abs(mean(0,0,7)-2*Math.SQRT2/21)<1e-12);
+for(const h of [0,1e-8,.0001,.001,1,7,50]){
+    let area=0;
+    for(let x=-1.415;x<1.42;x+=.01)
+        for(let y=-h-1.41;y<h+1.42;y+=.02)area+=mean(x*x,y,h);
+    area*=.01*.02;
+    assert.ok(Math.abs(area-Math.PI)<1.5e-5,`half path ${h}, area ${area}`);
+}
 lighting.update({x:1,y:0},'regn',-1,true);
 rain(u.weatherFX.value.x);assert.ok(!drops.visible);
 assert.equal(u.rainCloud.value,1);
@@ -3544,7 +6020,7 @@ const {openAquarius}=await import('./qml/components/engine/RelationCloudAquarius
 const X=await import('./qml/components/engine/RelationCloudContext.js');
 const O=await import('./qml/components/engine/RelationCloudOmni.js');
 const {info,bytes}=await openAquarius();
-assert.deepEqual([info.release,info.files,info.operators,info.valid,info.paths,info.rows.length],[5,1298,419,253,256,676]);
+assert.deepEqual([info.release,info.files,info.operators,info.valid,info.paths,info.rows.length],[5,1304,419,253,256,676]);
 const basePanel=O.causalKnowledgeDataset(O.initSession(),{context:32,examplesPerDomain:4,progressiveStage:0,validationPerDomain:4,anchorValidation:true});
 for(const text of info.rows){
     const panel={...basePanel,train:basePanel.train.slice()};
@@ -3993,6 +6469,40 @@ for(const shape of [{width:8},{width:8,factorRank:2},{width:16,factorRank:16}]){
  assert.deepEqual(actual,old);assert.deepEqual(L.trainBatch(c,weights,examples,options),old);
  assert.equal(actual.before.groups.language.examples,2);assert.equal(Object.keys(actual.before.groups).length,6);
  assert.deepEqual(weights,original);
+}
+""")
+
+    def test_generation_reads_one_row_per_step_and_keeps_custom_bridge_full_tape(self):
+        self.run_js(r"""
+const {createRegisterBridge}=await import('./qml/components/engine/RelationCloudGeometricRegisters.js'),
+ scene=installation(128),pose=G.observeGeometry(scene.geometry,scene.time).pose;
+for(const projection of [{},{factorRank:3}]){
+ const c=L.config({width:8,layers:2,heads:2,ffn:13,context:8,...projection}),w=L.initialize(c,42),original=w.slice();
+ function registers(){
+  const memory=Paged.createMemory({byteLength:16*1024*1024,fixedCloud:0}),writer=Paged.prepareMemory(memory,pose);
+  try{Paged.write16Batch(writer,Uint32Array.from(w,(_,i)=>2*i),Uint16Array.from(w,v=>v&65535));}
+  finally{Paged.releaseMemory(writer);}
+  return createRegisterBridge({memory,pose,weightOffset:0,weightCount:w.length});
+ }
+ for(const [prompt,temperature] of [['',0],['Älv 🌍',.72]]){
+  const options={maxTokens:6,temperature,seed:1234},prefixes=[],
+   custom={coordinateBridge:true,*weights(fallback){return fallback;},*transition(phase,mode,state){
+    if(phase==='INPUT')prefixes.push(state.tokens.slice());
+    if(phase==='OUTPUT'&&mode==='enter')assert.equal(state.x.length,prefixes.at(-1).length*c.width);
+    if(phase==='OUTPUT'&&mode==='leave')assert.deepEqual(state.logits,L.forward(c,w,prefixes.at(-1)).logits);
+    return state;
+   }},full=await L.generateAsync(c,w,prompt,{...options,geometryBridge:custom});
+  assert.equal(full.status,'PASS');assert.equal(prefixes.length,full.generatedTokens);
+  assert.deepEqual(await L.generateAsync(c,w,prompt,options),full);
+  const real=registers(),selected=registers();
+  try{
+   assert.deepEqual(await L.generateAsync(c,w,prompt,{...options,geometryBridge:real}),full);
+   for(const tokens of prefixes)await L.forwardSelectedAsync(c,w,tokens,
+    {targetStart:tokens.length-1,targetCount:1,geometryBridge:selected});
+   assert.equal(real.stats().observedScalars,selected.stats().observedScalars,'Only the last row reaches the head');
+  }finally{real.close();selected.close();}
+ }
+ assert.deepEqual(w,original);
 }
 """)
 

@@ -2,7 +2,6 @@
 // The mip chain filters fine grain as the projected footprint gets larger.
 import * as T from '../../knowledge-cell/vendor/three.module.js';
 import {coastalSamples} from './RelationCloudIslandSamples.js';
-import {cloudVolume} from './RelationCloudIslandClouds.js';
 
 function filteredField(bytes,w,h,format,wrapT){
     const map=new T.DataTexture(bytes,w,h,format);
@@ -177,7 +176,6 @@ const bake=`
 export function islandMaterials(uniforms,prepare){
     const data=coastalSamples();
     uniforms.coastGrain={value:filteredField(data.relief,128,128,T.RGBAFormat,T.MirroredRepeatWrapping)};
-    uniforms.cloudField={value:cloudVolume(data.weather)};
     const layers=['basalt','heartwood','capillaries','meadowSky'];
     const targets=layers.map(key=>{
         const target=new T.WebGLRenderTarget(512,512,{depthBuffer:false,

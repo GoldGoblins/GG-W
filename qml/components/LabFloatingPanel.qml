@@ -5,6 +5,7 @@ import "." as RuntimeTheme
 FocusScope {
     id: root
     required property string title
+    property var compass: null
     property string closeLabel: "STÄNG"
     property string actionLabel: ""
     property bool actionEnabled: true
@@ -83,7 +84,7 @@ FocusScope {
     Rectangle {
         anchors.fill: parent
         color: RuntimeTheme.GGTheme.canvas
-        border.color: root.activeFocus ? RuntimeTheme.GGTheme.accent : RuntimeTheme.GGTheme.dim
+        border.color: root.compass ? root.compass.gilt : root.activeFocus ? RuntimeTheme.GGTheme.accent : RuntimeTheme.GGTheme.dim
         radius: 4
         MouseArea {
             anchors.fill: parent
@@ -95,11 +96,12 @@ FocusScope {
         id: bar
         anchors { top: parent.top; left: parent.left; right: parent.right; margins: 1 }
         height: 32
-        color: RuntimeTheme.GGTheme.panel
+        color: root.compass ? "#242424" : RuntimeTheme.GGTheme.panel
         GGText {
             anchors { left: parent.left; leftMargin: 10; right: actions.left; verticalCenter: parent.verticalCenter }
             text: root.title
-            color: RuntimeTheme.GGTheme.bright
+            color: root.compass ? root.compass.cream : RuntimeTheme.GGTheme.bright
+            font.family: root.compass ? "Georgia" : Qt.application.font.family
             font.pixelSize: 12
             elide: Text.ElideRight
         }
@@ -122,6 +124,7 @@ FocusScope {
             anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
             spacing: 4
             GgButton {
+                compass: root.compass
                 objectName: root.objectName + "Action"
                 visible: root.actionLabel.length > 0
                 enabled: root.actionEnabled
@@ -130,12 +133,14 @@ FocusScope {
                 onClicked: root.actionRequested()
             }
             GgButton {
+                compass: root.compass
                 objectName: root.objectName + "Maximize"
                 text: root.maximized ? "ÅTERSTÄLL" : "MAXIMERA"
                 height: 24
                 onClicked: root.maximized = !root.maximized
             }
             GgButton {
+                compass: root.compass
                 objectName: root.objectName + "Close"
                 text: root.closeLabel
                 height: 24
