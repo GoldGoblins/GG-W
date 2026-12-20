@@ -5674,7 +5674,8 @@
     "tools/world/build_web.py": "0o644",
     "tools/world/extend_distance_atlas.py": "0o644",
     "tools/world/import_desi_dr1.py": "0o644",
-    "tools/world/weather-validation.mjs": "0o644"
+    "tools/world/weather-validation.mjs": "0o644",
+    "docs/LOGIKLABB-194-kurvan.png": "0o644"
   },
   "files": {
     ".gitattributes": "2677ddae44940b1a1aa829193cdffbe7007f1913d6074ef27a5fe7a44e4f939e",
@@ -5684,8 +5685,8 @@
     "GAME.md": "72aeaa32a5a9595543c1502c3b7f0afc8c4f41a7587a0205ba7381afd4ed5e68",
     "GAME_ENGINE_ARCHITECTURE.md": "4179d9edf1eb140580aa0201d249ceda33d4f0eff6a770d388f6e492beba2e4e",
     "OMNI-GPT-PROFILES.md": "3c7a415b5835529e186537c51baade16a41fd4eafdd43ded942b5131b75b0edf",
-    "README.md": "18dd3833617a8cf5802ebccba5d9ef61cdd9e55b9109eb675df742e1aed556b3",
-    "WINDOWS-PORT.json": "235f38248ce194d105c07a81084b2f9bb199342c5d62993134d0dd342c4be79a",
+    "README.md": "4fb1fd39fe335947a295c51b24a19b7e020180e0ad88e2e907cf99b181175208",
+    "WINDOWS-PORT.json": "35a4e69145ecc77e485587403ba6c37ad6cc9832011ff663998ac877c7d076f6",
     "backend/action_done_when.py": "768e01b8a1611970eef235ea7a77bb621752546b6d5e95e65d504e8ed0ab6860",
     "backend/action_effect_observer.py": "b09eeeba4707130806d3cce208ed2f5c78565c078b46aab7278ff1d0c08508d7",
     "backend/action_effect_recovery.py": "be2a0fad0845380534009739184463e180370d49b3a767988fcfe2c67b778268",
@@ -7974,7 +7975,7 @@
     "packaging/share/README.txt": "23726d4408f146a9e290b5494042626347e40e5183f34a1412618df48769ae87",
     "packaging/share/run-gg-ai-desktop.sh": "cfdf4039c55c3f4558f589828c61452934732638466237206e72794b43a94737",
     "packaging/share/update-gg-ai-desktop.sh": "b2e452229e7b19c8c80d7ff6dfb4e67e0fa8d6508ada8930cacfe17346c3d2a7",
-    "packaging/source-base.json": "af5be50439099cfc3ca2e803f1c267c1a2eb1b48e6c97bde92c876a242178d39",
+    "packaging/source-base.json": "d01c41948f6f763e2b292fa8f505569764f0fb4349d76222867dcd4b198eb242",
     "qml/Main.qml": "606893987ba32127bcf154275bad95165aa8c7e20c70e765d5875a66c28f9b2c",
     "qml/assets/knowledge-cell.png": "30f98f80bf5da04534fe2808ae85d5f0a7e928afbf09f2d122e40da0aa7702b1",
     "qml/assets/osint-globe-map.svg": "09855a2f49d1db83190dc213e79d3c5a4b7aa17228da263f2c6c101345b711ea",
@@ -10149,7 +10150,8 @@
     "tools/world/build_web.py": "e3da9a14c565a69ffbb5b872c0e283b36129a5a4ff38736412ef59fa2a378c30",
     "tools/world/extend_distance_atlas.py": "a4f4f9d8ae9d0beaf5d24eeb194f4d3799760f707053c9e645edefc3e8dc3374",
     "tools/world/import_desi_dr1.py": "df6e43f23c5c79403ee500f3175bdf058e7155b60dc7cac3a6bb69b9c4eee8c5",
-    "tools/world/weather-validation.mjs": "1e849b0763219debf275b165741720a7da1353ae8767b3cd9a9efc2a08a872e3"
+    "tools/world/weather-validation.mjs": "1e849b0763219debf275b165741720a7da1353ae8767b3cd9a9efc2a08a872e3",
+    "docs/LOGIKLABB-194-kurvan.png": "be20e6aabc9efa8b8a54e4cbc84182480d18010b066335e97c6d434aaa31fbd6"
   },
   "foundation_gate": {
     "image_id": "97c0e93637396aaba41236514c2db34944969646cf5317ccc6de962de6b96174",

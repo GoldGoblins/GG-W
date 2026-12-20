@@ -7,7 +7,7 @@
     "application-code": 717,
     "configuration": 14,
     "contracts": 6,
-    "documentation": 80,
+    "documentation": 81,
     "entrypoints-and-guidance": 55,
     "gg-skills": 9,
     "gpt-knowledge": 285,
@@ -91,24 +91,24 @@
       "path": "README.md",
       "category": "entrypoints-and-guidance",
       "kind": "file",
-      "bytes": 146859,
-      "sha256": "18dd3833617a8cf5802ebccba5d9ef61cdd9e55b9109eb675df742e1aed556b3",
+      "bytes": 147103,
+      "sha256": "4fb1fd39fe335947a295c51b24a19b7e020180e0ad88e2e907cf99b181175208",
       "mode": "0o644"
     },
     {
       "path": "SOURCE-MANIFEST.json",
       "category": "entrypoints-and-guidance",
       "kind": "file",
-      "bytes": 901437,
-      "sha256": "8ae8e489dbccc20ceb0eec234d05df5c9f3ca8d3031eb7f98262fbabec683e54",
+      "bytes": 901588,
+      "sha256": "7354096af097ba66279394f78d506d91bfef563cf96b768535a375f51716837a",
       "mode": "0o644"
     },
     {
       "path": "WINDOWS-PORT.json",
       "category": "entrypoints-and-guidance",
       "kind": "file",
-      "bytes": 1849870,
-      "sha256": "235f38248ce194d105c07a81084b2f9bb199342c5d62993134d0dd342c4be79a",
+      "bytes": 1850038,
+      "sha256": "35a4e69145ecc77e485587403ba6c37ad6cc9832011ff663998ac877c7d076f6",
       "mode": "0o644"
     },
     {
@@ -6557,6 +6557,14 @@
       "kind": "file",
       "bytes": 196400,
       "sha256": "3cdcabfc0133dadc013266ca94159e50de31a2853dc76d353c116704545fd63b",
+      "mode": "0o644"
+    },
+    {
+      "path": "docs/LOGIKLABB-194-kurvan.png",
+      "category": "documentation",
+      "kind": "file",
+      "bytes": 236484,
+      "sha256": "be20e6aabc9efa8b8a54e4cbc84182480d18010b066335e97c6d434aaa31fbd6",
       "mode": "0o644"
     },
     {
@@ -18763,8 +18771,8 @@
       "path": "packaging/source-base.json",
       "category": "installation-and-packaging",
       "kind": "file",
-      "bytes": 125077,
-      "sha256": "af5be50439099cfc3ca2e803f1c267c1a2eb1b48e6c97bde92c876a242178d39",
+      "bytes": 125114,
+      "sha256": "d01c41948f6f763e2b292fa8f505569764f0fb4349d76222867dcd4b198eb242",
       "mode": "0o644"
     },
     {

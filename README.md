@@ -6,7 +6,7 @@ Windows repo: [github.com/GoldGoblins/GG-W](https://github.com/GoldGoblins/GG-W)
 
 ## Explore the islands in Logiklabb
 
-In Desktop 194, enter `@zoom universum` in Logiklabb. Choose **Båda** to see the universe and the curve together, **Kurvan** for the curve alone or **Universum** for the sky alone. Select a star to read its coordinates. [Explore the scale controls](GAME.md#skala-i-bildfönstret) · [Optional world data](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194)
+In Desktop 194, enter `@zoom universum` in Logiklabb. Choose **Båda** to see the universe and the curve together, **Kurvan** for the curve alone or **Universum** for the sky alone. Select a star to read its coordinates. [See the curve in Desktop 194](docs/LOGIKLABB-194-kurvan.png) · [Explore the scale controls](GAME.md#skala-i-bildfönstret) · [Optional world data](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194)
 
 Start at `@nätet` to explore the cosmic web. Press **G** to fly with Merlin. Hold the right mouse button to aim at a light and fly with **W**. Hold **Shift** for up to 3.5 seconds to build speed. Release Shift while moving to keep your throttle, hold **Alt** to fine-tune your approach, and press **S** to back away from a star.
 
@@ -351,6 +351,8 @@ Restart the desktop after installing the backend update.
 ## Patch notes · 2026-12-21 · Desktop 194
 
 Switch between **Båda**, **Kurvan** and **Universum** without moving the camera or losing the selected point. Undo and redo include layer changes. The ring is a visual projection. Its overview shows 4,096 sampled points, with more available in numbered fields.
+
+![Logiklabb in curve-only mode. A ring of projected stars surrounds the centre of the view. Point 97 is selected and its coordinates are visible.](docs/LOGIKLABB-194-kurvan.png)
 
 ### Optional world data
 

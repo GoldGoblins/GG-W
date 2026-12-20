@@ -2218,6 +2218,7 @@
     "docs/LOGIKLABB-192-strand.jpg",
     "docs/LOGIKLABB-192-zoom.jpg",
     "qml/components/engine/RelationCloudHerbarium.bin",
-    "qml/components/engine/RelationCloudRoads.bin"
+    "qml/components/engine/RelationCloudRoads.bin",
+    "docs/LOGIKLABB-194-kurvan.png"
   ]
 }
