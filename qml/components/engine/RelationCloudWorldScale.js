@@ -199,6 +199,15 @@ function models(refresh){
             }
             return true;
         }
+        if(f.grid){
+            // Hit test the same integer cells that were painted, not the
+            // nearest star on the ring. Empty space clears the selection.
+            const {left,top,step,columns,count}=f.grid;
+            const col=Math.floor((x*f.W-left)/step),row=Math.floor((y*f.H-top)/step);
+            const index=row*columns+col;
+            chosenPoint=col>=0&&col<columns&&row>=0&&index<count?index:null;
+            return true;
+        }
         if(f.curve){
             let limit=9;
             chosenPoint=null;
@@ -210,11 +219,41 @@ function models(refresh){
         }
         return false;
     }
+    // A separate inspection layout. Preserve both the exact point objects and
+    // their 3D positions, even when two projected centres share a pixel.
+    function pointGrid(f){
+        const more=curve.extend(384);
+        if(more)refresh();
+        const count=curve.points.length;
+        const width=Math.floor(f.W*.74),height=Math.floor(f.H*.49);
+        if(!count||more||width*height<count){
+            f.note=more?'Läser in fältet…':count?'Förstora bildfönstret för att visa alla rutor.':'Tomt fält';
+            return;
+        }
+        let step=Math.floor(Math.sqrt(width*height/count));
+        while(step>1&&Math.floor(width/step)*Math.floor(height/step)<count)step--;
+        const columns=Math.min(count,Math.floor(width/step)),rows=Math.ceil(count/columns);
+        const left=Math.round(f.W*.54-columns*step/2),top=Math.round(f.H*.365-rows*step/2);
+        f.grid={left,top,step,columns,rows,count};
+        const ctx=f.front,side=Math.max(1,Math.floor(step*.65)),pad=Math.floor((step-side)/2);
+        for(let i=0;i<count;i++){
+            const x=left+(i%columns)*step,y=top+Math.floor(i/columns)*step;
+            const z=curve.points[i].p[2];
+            ctx.fillStyle=z>.033?'#ffd89c':z<-.033?'#bdadf4':'#e0e0df';
+            if(i===chosenPoint){
+                ctx.fillStyle='#ffaf36';ctx.fillRect(x,y,step,step);
+                ctx.fillStyle='#382305';
+            }
+            if(i!==chosenPoint||side<step)ctx.fillRect(x+pad,y+pad,side,side);
+        }
+        f.note=count+' punkter · en ruta per punkt · klicka för adress';
+    }
     function points(f){
         cloud.material=starlight;
         starlight.uniforms.diameter.value=bound(f.px*.015,5,13);
         f.curve=[];
-        projectStars(f,curve,refresh,(p,q,i,c,gain)=>{
+        if(f.skyMode==='grid')pointGrid(f);
+        else projectStars(f,curve,refresh,(p,q,i,c,gain)=>{
             f.curve.push(q);
             particle(p,c,gain);
             if(i===chosenPoint){
@@ -226,11 +265,12 @@ function models(refresh){
         f.field=String(field);
         const label=f.field.length>13?f.field.slice(0,5)+'…'+f.field.slice(-6):f.field;
         f.info=field?'Stjärnfält '+label:'Kurvans stjärnor · y² = x³ + 7';
-        f.note=curve.points.length+(field?' stjärnor':' provpunkter')+' · klicka för koordinater';
+        if(f.skyMode!=='grid')f.note=curve.points.length+(field?' stjärnor':' provpunkter')+' · klicka för koordinater';
         if(chosenPoint!=null&&curve.points[chosenPoint]){
             const s=curve.points[chosenPoint];
             f.note='Punkt '+(chosenPoint+1)+' · exakta koordinater';
             f.coordinates='x = '+s.x+'\ny = '+s.y;
+            f.pointAddress='@kurvpunkt '+s.x+' '+s.y;
         }
     }
     function botanical(f,shoot){
@@ -336,13 +376,14 @@ export function worldScale(renderer,state,scenery,centreHit,report){
         }
         if(cmd==='endTurn'){turning=false;return;}
         if(cmd==='history'){if(frame?.skyMode)replay(x>0);return;}
-        if(cmd==='both'||cmd==='curve'||cmd==='universe'){
+        if(cmd==='both'||cmd==='curve'||cmd==='universe'||cmd==='grid'){
             if(frame?.skyMode&&10**goal>curveStart&&cmd!==skyMode){
                 remember();skyMode=cmd;turning=false;refresh();
             }
             return;
         }
         if(cmd==='field'&&!frame?.curve)return;
+        if(frame?.skyMode==='grid'&&(cmd==='turn'||(!frame.grid&&(cmd==='pick'||cmd==='scoop'))))return;
         const target=worldGoal(cmd,x,goal,frame?.sc.body??sceneAt(state.view,state.coast,focus).body);
         if(cmd==='focus'||(target!=null&&10**target<=curveStart)){
             past.length=future.length=0;
@@ -426,12 +467,13 @@ export function worldScale(renderer,state,scenery,centreHit,report){
             const sandView=mat&&sampleKind(mat,w)==='sand';
             const shoot=focus?.shoot;
             const plantView=shoot&&w>.04&&w<=(herbarium[shoot.id]?.height??0)*18;
-            if(f.skyMode!=='curve'&&!sandView&&!plantView&&(w/ly>5e6||w/sc.body.radius<100&&sc.body.type<=5))
+            const showSky=f.skyMode!=='curve'&&f.skyMode!=='grid';
+            if(showSky&&!sandView&&!plantView&&(w/ly>5e6||w/sc.body.radius<100&&sc.body.type<=5))
                 atlas.draw(f);
             renderer.autoClear=false;
             if(sandView)geometry.grains(f,dt);
             else{
-                if(f.skyMode!=='curve'&&w>=.0018&&!plantView)sky.draw(f);
+                if(showSky&&w>=.0018&&!plantView)sky.draw(f);
                 if(w<.0018||f.tile||f.leafView)specimen(f,state);
                 if(shoot)geometry.botanical(f,shoot);
                 if(f.skyMode&&f.skyMode!=='universe')geometry.points(f);
@@ -442,7 +484,8 @@ export function worldScale(renderer,state,scenery,centreHit,report){
             const reference=f.medium==='unknown'?'Referens · ':'';
             const info={active:true,scale:(scale-lo)/(hi-lo),range:spanText(w),suggested:timeDial(scale),
                 info:reference+(f.info||f.material||sc.body.name),note:f.note||f.description||'',
-                coordinates:f.coordinates,field:f.field,skyMode:f.skyMode,canUndo:!!past.length,canRedo:!!future.length};
+                coordinates:f.coordinates,pointAddress:f.pointAddress,grid:f.grid,
+                field:f.field,skyMode:f.skyMode,canUndo:!!past.length,canRedo:!!future.length};
             const msg=JSON.stringify(info);
             if(msg!==previous){report(info);previous=msg;}
             return true;

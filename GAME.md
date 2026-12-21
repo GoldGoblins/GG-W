@@ -1,6 +1,6 @@
 # Logiklabb · Den trettonde klangen
 
-> **GitHub · Desktop 194** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
+> **GitHub · Desktop 195** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
 
 **Spela i GG AI Desktop.** Öppna Game Engine → Logiklabb → 3D relationsmoln, använd Aquarius, skriv `@torget` och öppna bildfönstret. Tryck **G**. Merlin ska vara synlig framför kameran. I **C** väljer du en annan dräkt eller tar tillbaka Merlin. Öppna **L** för att besöka ett djur eller en plats. Prova **@barnen** och **E** för en kort spelbar scen.
 
@@ -30,6 +30,10 @@ Växter, vävnad och atomstruktur använder [de lokala modellerna och deras käl
 Kurvans läge är ett grafiskt val. Varje giltigt par på y² ≡ x³ + 7 modulo 2²⁵⁶ − 2³² − 977 får 16 Gaussviktade Fourierfrekvenser per koordinat, med sinus och cosinus för varje frekvens. Den första frekvensen placerar punkterna på en torus runt nätet. Dess stora radie är 1,10 gånger nätets radie och rörets radie är högst 0,06 gånger nätets radie. Stjärnorna har fasta lägen. Deras färger och ljusstyrkor är till för att skilja dem åt. De ingår inte i astronomiska kataloger.
 
 Översikten visar 4 096 kontrollerade punkter. De numrerade stjärnfälten täcker tillsammans alla giltiga par (x, y). Varje fält prövar upp till 4 096 olika x-värden i en fast ordning och visar samtliga giltiga y för dessa x. Steget mellan x-värdena är skilt från noll i primkroppen och ordningen går därför igenom varje x exakt en gång. Det sista fältet är kortare. Bara det valda fältet beräknas. Heltalskoordinaterna bevaras även när flera stjärnor hamnar på samma bildpunkt. Punkten i oändligheten saknar ett sådant koordinatpar.
+
+**Punktvy i patch 195.** Skriv `@zoom universum` i Logiklabb och välj **Punktvy**. Då får varje punkt i det öppna fältet en egen ruta i läsordning. Två stjärnor som delar pixel i ringen kan väljas var för sig här. Klicka på en ruta och välj **Kopiera adress**. Klistra in kommandot `@kurvpunkt x y` i Logiklabb för att öppna samma koordinatpar igen. Adressen är oberoende av fältnummer och kamera. En punkt kan ha ett annat lokalt nummer när den öppnas med kommandot.
+
+**Kurvan** tar dig tillbaka till ringen med samma punkt vald. Klicka utanför rutorna för att avmarkera. Använd **Nästa** eller `@stjärnfält 194` för att byta fält. Ett fält kan innehålla högst 8 192 punkter. Om bildytan är för liten, förstora fönstret. Rutornas placering är en läsordning. För den geometriska projektionen använder du ringvyn.
 
 Stjärnvyn har en lokal historik på 128 steg. Den bevarar fältnummer, punktval, inmatade heltal, kameravinklar och skala. Vid återgång räknas fältets punkter fram igen i samma ordning. Ett nytt val efter ångra ersätter den senare grenen. Historiken släpps när du lämnar stjärnvyn. Den här återställningen gäller visningen. En ensam bildpunkt räcker inte för att bestämma de ursprungliga heltalen. Världens klocka, provboken och modellens träning har egna historiker.
 

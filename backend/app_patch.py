@@ -13,11 +13,11 @@ class AppPatch:
 # One number per completed, coherent update. Keep the README patch ledger in
 # sync before refreshing FILE-CATALOG.json. Existing processes keep their copy.
 LOADED_PATCH = AppPatch(
-    number=194,
+    number=195,
     changes=(
-        'I Logiklabb, öppna bildfönstret och skriv @zoom universum.',
-        'Välj Båda, Kurvan eller Universum uppe till höger. Kameran och punktvalet ligger kvar.',
-        'Använd B för att ångra ett lagerbyte och N för att göra om det.',
+        'Skriv @zoom universum i Logiklabb. Välj Punktvy för en egen ruta per punkt i det öppna fältet.',
+        'Markera en ruta och välj Kopiera adress. Klistra in kommandot i Logiklabb för att öppna punkten igen.',
+        'Välj Kurvan för att se punkten i ringen. B och N ångrar och gör om visningsbytet.',
     ),
 )
 

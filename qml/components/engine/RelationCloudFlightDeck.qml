@@ -654,6 +654,25 @@ Item {
             z:7;spacing:4
             anchors { right:parent.right; rightMargin:14; top:parent.top; topMargin:14 }
             Key {
+                objectName:"copyPointAddress"
+                visible:!!deck.world.pointAddress
+                label:"Kopiera adress"
+                help:"Kopiera @kurvpunkt med exakta x och y för att öppna punkten igen"
+                onFire:{
+                    addressText.selectAll()
+                    addressText.copy()
+                    addressText.deselect()
+                    deck.notice="Punktadress kopierad · klistra in den i Logiklabb"
+                    message.restart()
+                }
+                TextEdit {
+                    id:addressText
+                    objectName:"pointAddressText"
+                    visible:false;readOnly:true;textFormat:TextEdit.PlainText
+                    text:deck.world.pointAddress||""
+                }
+            }
+            Key {
                 objectName:"skyMode_both";label:"Båda";help:"Visa kurvan och universum"
                 picked:deck.world.skyMode==="both"
                 Accessible.checkable:true;Accessible.checked:picked
@@ -670,6 +689,12 @@ Item {
                 picked:deck.world.skyMode==="universe"
                 Accessible.checkable:true;Accessible.checked:picked
                 onFire:deck.send("world:universe")
+            }
+            Key {
+                objectName:"skyMode_grid";label:"Punktvy";help:"Visa varje punkt i det öppna fältet i en egen ruta"
+                picked:deck.world.skyMode==="grid"
+                Accessible.checkable:true;Accessible.checked:picked
+                onFire:deck.send("world:grid")
             }
         }
         Key {

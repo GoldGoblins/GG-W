@@ -24,7 +24,7 @@
     },
     "GAME.md": {
       "upstream_sha256": null,
-      "windows_sha256": "72aeaa32a5a9595543c1502c3b7f0afc8c4f41a7587a0205ba7381afd4ed5e68"
+      "windows_sha256": "6a11d30966224c54f8ac1e0a5a217b144b23f8f2defe0db8778ce3caf5cce563"
     },
     "GAME_ENGINE_ARCHITECTURE.md": {
       "upstream_sha256": null,
@@ -32,7 +32,7 @@
     },
     "README.md": {
       "upstream_sha256": "1fa0f62e802aa8e200ac4de9147d20d5777b395dd14ba58299be28e2b9f50eae",
-      "windows_sha256": "4fb1fd39fe335947a295c51b24a19b7e020180e0ad88e2e907cf99b181175208"
+      "windows_sha256": "90fd655488cba3fa770987f0026e78e21c6d4916a5d954cf4a063d4ea06b36d8"
     },
     "backend/action_done_when.py": {
       "upstream_sha256": null,
@@ -52,7 +52,7 @@
     },
     "backend/app_patch.py": {
       "upstream_sha256": null,
-      "windows_sha256": "f5314448a2320fce6cddbfebc151bce0c7c5ab92a2cfe1cfe0a1248a295aebbd"
+      "windows_sha256": "86c5d8eaf6ccbb3a1f10ade772feeafdb500ff5e9b46a524da6a9325f38d601e"
     },
     "backend/application_paths.py": {
       "upstream_sha256": "20ec0345b0b2415f2586b8e08a1df58efba42b8e818dfd45345f601a5d56a2c1",
@@ -2360,7 +2360,7 @@
     },
     "packaging/source-base.json": {
       "upstream_sha256": null,
-      "windows_sha256": "d01c41948f6f763e2b292fa8f505569764f0fb4349d76222867dcd4b198eb242"
+      "windows_sha256": "8e0c75fba8b55a066547402e726ba8c8efaca60f5d6c860ed6dc5c11508e07d3"
     },
     "qml/Main.qml": {
       "upstream_sha256": null,
@@ -7672,7 +7672,7 @@
     },
     "qml/components/engine/RelationCloudFlightDeck.qml": {
       "upstream_sha256": null,
-      "windows_sha256": "f5aed5c0d49ac015f9f9ecd86e3cc9204fbf2e4aa54f1c7b5ed714b098fd4e76"
+      "windows_sha256": "8130c47f2effad2b32aa4fa9163c0b96c156fc43be143963f64fc036891a3505"
     },
     "qml/components/engine/RelationCloudFlora.js": {
       "upstream_sha256": null,
@@ -8060,11 +8060,11 @@
     },
     "qml/components/engine/RelationCloudWorldScale.js": {
       "upstream_sha256": null,
-      "windows_sha256": "1e3fa130fb862721d7979389a83846bd77384363e6cebda7dbdbfaf37537cb17"
+      "windows_sha256": "cdc946be01b503fe15581978b5aef1ff87fd781395dee81a87991207487a34a4"
     },
     "tests/test_game_engine_world_scale.py": {
       "upstream_sha256": null,
-      "windows_sha256": "103d730625cc330ab4ed204625221627cc8f1edb33c7ee5d6ef7cbd9cdf2fd6d"
+      "windows_sha256": "3eb07df1e4e0ef86ffe8167856dcd6b7a9551c46b03a29036e48ae0318836048"
     },
     "tools/world/SURVEY-CREDITS.md": {
       "upstream_sha256": null,
@@ -8149,6 +8149,10 @@
     "docs/LOGIKLABB-194-kurvan.png": {
       "upstream_sha256": null,
       "windows_sha256": "be20e6aabc9efa8b8a54e4cbc84182480d18010b066335e97c6d434aaa31fbd6"
+    },
+    "docs/LOGIKLABB-195-kurvan.png": {
+      "upstream_sha256": null,
+      "windows_sha256": "f46bcae9ab941920c3957271ff90445a8fd67fcf2d8982da3d36498e8849e458"
     }
   },
   "container_runtime": {

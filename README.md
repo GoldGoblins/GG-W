@@ -6,6 +6,10 @@ Windows repo: [github.com/GoldGoblins/GG-W](https://github.com/GoldGoblins/GG-W)
 
 ## Explore the islands in Logiklabb
 
+In Desktop 195, enter `@zoom universum` in Logiklabb and choose **Punktvy**. Each point in the current field gets its own square. Select one and use **Kopiera adress** to return to it later.
+
+![Logiklabb with the universe and the projected stars of Bitcoin’s elliptic curve visible together](docs/LOGIKLABB-195-kurvan.png)
+
 In Desktop 194, enter `@zoom universum` in Logiklabb. Choose **Båda** to see the universe and the curve together, **Kurvan** for the curve alone or **Universum** for the sky alone. Select a star to read its coordinates. [See the curve in Desktop 194](docs/LOGIKLABB-194-kurvan.png) · [Explore the scale controls](GAME.md#skala-i-bildfönstret) · [Optional world data](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194)
 
 Start at `@nätet` to explore the cosmic web. Press **G** to fly with Merlin. Hold the right mouse button to aim at a light and fly with **W**. Hold **Shift** for up to 3.5 seconds to build speed. Release Shift while moving to keep your throttle, hold **Alt** to fine-tune your approach, and press **S** to back away from a star.
@@ -347,6 +351,13 @@ zoom and navigation use no model calls. A raster is not a physical simulation;
 alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
+
+## Patch notes · 2026-12-21 · Desktop 195
+
+In Desktop 194, stars could share a pixel in the 3D ring. **Punktvy** now lets you select them individually. The overview contains 4,096 points. Each square represents one point in the open field.
+
+- Choose **Kopiera adress** to copy the exact coordinates as `@kurvpunkt x y`. Paste the command into Logiklabb to reopen the same point, even after changing fields.
+- Choose **Kurvan** to see the selected point in the ring. Press **B** to undo a view change or **N** to redo it.
 
 ## Patch notes · 2026-12-21 · Desktop 194
 

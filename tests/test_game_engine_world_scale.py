@@ -91,10 +91,10 @@ def controls():
         QTest.qWait(35)
         assert hud.property('starFieldActive')
         hidden('pilotProbe')
-        for key in ('both','curve','universe'):
+        for key in ('both','curve','universe','grid'):
             assert obj('skyMode_'+key).property('picked')==(key==mode)
     sky('both',field='0')
-    for mode in ('curve','universe','both'):
+    for mode in ('curve','universe','grid','both'):
         QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('skyMode_'+mode).toPoint())
         assert events[-1][-1]=='world:'+mode,events
         if mode=='universe':
@@ -115,6 +115,13 @@ def controls():
     assert coordinates.property('text')==pair
     assert coordinates.property('contentWidth')<=coordinates.width()
     assert coordinates.property('contentHeight')<=coordinates.height()
+    hidden('copyPointAddress')
+    address='@kurvpunkt '+'8'*78+' '+'7'*78
+    sky('grid',field='0',coordinates=pair,pointAddress=address)
+    obj('copyPointAddress')
+    assert hud.findChild(QQuickItem,'pointAddressText').property('text')==address
+    sky('universe')
+    hidden('copyPointAddress')
     hud.setProperty('panel','m');QTest.qWait(35)
     hidden('skyMode_curve')
     wheel(where('pilotChart'),'zoom')
@@ -231,6 +238,42 @@ const get=name=>import(root+'RelationCloud'+name+'.js');
   if(info.coordinates||info.field!=null)throw Error('hidden point selection');
   w.input({key:'world:curve'});draw();
   if(info.coordinates!==pair)throw Error('lost point selection');
+  const firstAddress=info.pointAddress;
+  if(firstAddress!=='@kurvpunkt '+sample.points[0].x+' '+sample.points[0].y)throw Error('exact address');
+  w.input({key:'world:grid'});draw();const gridPixels=starPixels();
+  const cells=info.grid;
+  if(!cells||cells.count!==4096||cells.step<1||info.pointAddress!==firstAddress)throw Error('grid selection');
+  const centres=new Set();
+  for(let i=0;i<cells.count;i++){
+      const x=Math.floor(cells.left+(i%cells.columns+.5)*cells.step);
+      const y=Math.floor(cells.top+(Math.floor(i/cells.columns)+.5)*cells.step);
+      if(x<0||x>=480||y<0||y>=270)throw Error('grid clipped');
+      centres.add(y*480+x);
+      const j=((269-y)*480+x)*4;
+      if(i!==0&&gridPixels[j]<80)throw Error('unlit point '+i);
+  }
+  if(centres.size!==cells.count)throw Error('grid overlap');
+  const addresses=new Set();
+  for(const i of [0,96,97,cells.count-1]){
+      const x=(cells.left+(i%cells.columns+.5)*cells.step)/480;
+      const y=(cells.top+(Math.floor(i/cells.columns)+.5)*cells.step)/270;
+      w.input({key:'world:pick',x,y});draw();
+      if(!info.note.startsWith('Punkt '+(i+1)+' ')||!info.pointAddress)throw Error('cell hit '+i);
+      addresses.add(info.pointAddress);
+  }
+  if(addresses.size!==4)throw Error('cell aliases');
+  const last=info.pointAddress;
+  const lastPair=info.coordinates;
+  w.input({key:'world:curve'});draw();
+  if(info.grid||info.pointAddress!==last)throw Error('ring return');
+  w.input({key:'world:history',x:-1});draw();
+  if(info.skyMode!=='grid'||info.pointAddress!==last)throw Error('grid undo');
+  w.input({key:'world:pick',x:0,y:0});draw();
+  if(info.pointAddress||info.coordinates)throw Error('grid deselect');
+  w.input({key:'world:curve'});draw();
+  const [,px,py]=last.split(' ');
+  w.input({key:'world:level',x:6,point:{x:BigInt(px),y:BigInt(py)}});draw();
+  if(info.coordinates!==lastPair||info.pointAddress!==last)throw Error('address round trip');
   const leaf={...mark,extract:{kind:'leaf',source:'leaf'}};
   for(const x of [-3,-4.32,-5.06,-7.77]){move(x,leaf);inspect('leaf '+x);}
   if(info.skyMode!=null)throw Error('sky controls at leaf scale');
