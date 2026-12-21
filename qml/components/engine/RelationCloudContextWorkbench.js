@@ -821,7 +821,6 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         for(const name of ['train','aquarius','file','weights','token'])el(name).disabled=busy||adding;
         for(const name of ['generate','document','check','project'])el(name).disabled=busy||adding||!loaded;
         el('prompt').disabled=!booting&&!loaded;
-        el('coach').disabled=!aquarius;
         if(!aquarius)put('rounds',booting?'laddar…':'ej laddad');
         el('guide').hidden=!aquarius&&!booting;
         el('resolve').disabled=!booting&&(!loaded||adding||busy&&!resolving);
@@ -842,7 +841,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         stopReference();
         run++;busy=loaded=false;retainedBytes=0;
         staging?.close();staging=null;
-        worker?.close();aquarius=null;el('coach').checked=false;clearAnswer();
+        worker?.close();aquarius=null;clearAnswer();
         worker=null;buttons();
         for(const id of ['source','size','factors','time','score','decoder','output','projection'])put(id,'—');
         put('status',message);
@@ -935,7 +934,6 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             check();worker?.close();worker=next;staging=null;loaded=true;aquarius=info;
             if(!plato&&!el('prompt').value)el('prompt').value='hej ';
             if(plato&&el('prompt').value==='hej ')el('prompt').value='';
-            if(!filename)el('coach').checked=false;
             if(plato){info.cursor=filename?previous.cursor:0;put('rounds',fmt(info.rows.length)+' texter');}
             clearAnswer();
             for(const id of ['size','factors','time','score','decoder','output','projection'])put(id,'—');
@@ -1935,7 +1933,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     }
     buttons();
     return {get retainedBytes(){return retainedBytes+(coast?coast.bytes+scene.ground.byteLength:0)+(player?.display?.retainedBytes??0);},
-        get teaching(){return !!aquarius&&el('coach').checked;},
+        get teaching(){return !!aquarius?.rows?.length;},
         nextExample(){
             if(!this.teaching)return null;
             const {cursor,rows}=aquarius;

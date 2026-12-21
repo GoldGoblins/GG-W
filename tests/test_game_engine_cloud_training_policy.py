@@ -31,6 +31,20 @@ class RelationCloudTrainingPolicyTests(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stderr[-7000:])
         self.assertFalse(scratch.path.exists())
 
+    def test_live_rate_selection_uses_train_gain_and_keeps_exploring(self):
+        self.run_js(r"""
+const r=P.liveRates(),[a,b,c]=P.AUTOMATIC_RATES;
+r.observe(0,a,1,NaN);r.observe(1,b,0,0);
+assert.deepEqual(r.stats(),{trials:0,reused:0});
+r.observe(0,a,1,.95);r.observe(1,b,1,.75);r.observe(2,c,1,.97);
+assert.equal(r.choose(2),b);
+r.observe(2,b,1,2);
+assert.equal(r.choose(2),c);
+r.observe(2,c,1,.99);
+assert.equal(r.choose(2),a);
+assert.deepEqual(r.stats(),{trials:5,reused:1});
+""")
+
     def test_coarse_to_fine_search_keeps_only_two_bounded_counters_and_never_ends_on_rejection(self):
         self.run_js(r"""
 const initial=P.initialSampling(),snapshot=JSON.stringify(initial),states=[];let state=initial;

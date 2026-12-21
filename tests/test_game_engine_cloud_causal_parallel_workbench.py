@@ -335,9 +335,8 @@ try{
  assert.deepEqual(masks,['factor-0','factor-1']);assert.equal(s.factorSweep.tested,2);
  assert.equal(s.factorSweep.accepted,0);assert.deepEqual(h.wb.api.model(),source);
 }finally{h.wb.cancel('TEST_DONE');await workersClosed();}
-const next=causalWorkers({capturePackets:true}),teacher=await ready({factory,files,causalWorkerFactory:next.factory,causalResident:true});
-teacher.elements.set('geom-qwen4',{checked:true});
-teacher.elements.set('geom-chatgpt',{checked:true});
+const next=causalWorkers({capturePackets:true}),teacher=await ready({factory,files,causalWorkerFactory:next.factory,causalResident:true,
+ trainingSources:{qwen4:true,chatgpt:true}});
 try{
  const source=teacher.wb.api.model(),s=await teacher.wb.api.start({maxPasses:12,steps:1}),
   packets=orderedPackets(next,['causal-train','causal-apply']).filter(p=>p.options.gradientMask?.startsWith('factor-')),
@@ -920,6 +919,31 @@ for(const badAck of [false,true]){
  }finally{gate.resolve();h.wb.cancel('TEST_DONE');await workersClosed();}
 }
 """)
+
+    def test_live_student_waits_for_checkpoint_ack_and_resumes_without_claiming_joint_gain(self):
+        self.run_js(r"""
+const files=await protectedCausalSeed(),h=await ready({files}),gate=deferred();
+try{
+ const before=h.wb.api.model().language.steps;
+ let stored=false;
+ h.options.writeGate=gate.promise;h.options.onStored=f=>{if(f.learningState.rsi)stored=true;};
+ const run=h.wb.api.start({liveScene:true,maxPasses:6,steps:1});
+ await until(()=>stored,35);
+ const s=h.wb.status().rsi;
+ assert.ok(s.attempts>=2&&s.accepted>0&&s.pending);
+ assert.equal(s.saved,0);assert.equal(h.wb.api.session().rsi,undefined);
+ gate.resolve();assert.equal((await run).status,'PASS');
+ assert.equal(h.wb.status().rsi.saved,s.accepted);
+ assert.equal(h.wb.status().service.acceptedPasses,0);
+ assert.equal(h.wb.api.model().language.steps,before);
+ const resumed=await ready({files});
+ try{
+  assert.deepEqual(resumed.wb.api.session().rsi,h.wb.api.session().rsi);
+  assert.equal(resumed.wb.status().rsi.saved,s.accepted);
+  assert.equal(resumed.wb.status().rsi.attempts,0);
+ }finally{resumed.wb.cancel('TEST_DONE');}
+}finally{gate.resolve();h.wb.cancel('TEST_DONE');await workersClosed();}
+""",timeout=100)
 
     def test_retained_trial_records_one_complete_wall_time_without_a_checkpoint(self):
         self.run_js(r"""

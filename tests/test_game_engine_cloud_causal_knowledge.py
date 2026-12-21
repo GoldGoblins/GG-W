@@ -166,7 +166,8 @@ for(let round=0;round<48;round++){
  assert.deepEqual(await asyncData,next);assert.deepEqual(O.causalKnowledgeDataset(session,request),baseline);
  assert.equal(next.train.length,32);assert.ok(next.train.every(row=>!seed.holdout.some(h=>h.input===row.input)));
  const added=next.train.pop();assert.deepEqual(added,{group:'replay',input:expected.input,target:expected.target});
- assert.deepEqual(next,baseline);added.input='changed';
+ assert.deepEqual(baseline.teacherCounts,{qwen4:0,chatgpt:0});
+ assert.deepEqual(next,{...baseline,teacherCounts:{qwen4:1,chatgpt:0}});added.input='changed';
 }
 assert.equal(O.serializeSession(session),initial);
 const custom=O.addMaterial(session,JSON.stringify({input:[...teacher[0].studentPrefix],target:'x'}),{context:16}).session;
@@ -179,7 +180,7 @@ for(const round of [0,1,12]){
 const sweep={...settings,round:0,examplesPerDomain:2,progressiveStage:0},full={...sweep,qwen4:'all'},
  baseline=O.causalKnowledgeDataset(session,sweep),next=await O.causalKnowledgeDatasetAsync(session,full),
  teacherRows=teacher.map(row=>({group:'replay',input:row.input,target:row.target}));
-assert.deepEqual(next,{...baseline,train:[...baseline.train,...teacherRows]});assert.equal(next.train.length,31);
+assert.deepEqual(next,{...baseline,teacherCounts:{qwen4:12,chatgpt:0},train:[...baseline.train,...teacherRows]});assert.equal(next.train.length,31);
 assert.deepEqual(O.causalKnowledgeDataset(custom,full).train.slice(-11),teacherRows.slice(1));
 assert.throws(()=>O.causalKnowledgeDataset(session,{...settings,qwen4:'all'}),/OMNI_CAUSAL_EXAMPLES_INVALID/);
 assert.throws(()=>O.causalKnowledgeDataset(session,{qwen4:1}),/OMNI_CAUSAL_OPTIONS_INVALID/);
@@ -199,7 +200,7 @@ for(const [examplesPerDomain,qwen4] of [[4,'one'],[2,undefined],[1,undefined]]){
   request.chatgpt=false;
   assert.deepEqual(await pending,joint);assert.deepEqual(O.causalKnowledgeDataset(session,request),normal);
   const {train,...checks}=joint,{train:original,...prior}=normal;
-  assert.deepEqual(checks,prior);assert.ok(train.length<=32);
+  assert.deepEqual(checks,{...prior,teacherCounts:{qwen4:qwen4?1:0,chatgpt:6}});assert.ok(train.length<=32);
   const width=Math.max(2,examplesPerDomain);
   assert.deepEqual(train.slice(6*width),original.slice(6*examplesPerDomain));
   assert.equal(new Set(train.map(r=>r.input)).size,train.length);
@@ -220,7 +221,7 @@ for(let chatgptRound=0;chatgptRound<102;chatgptRound++){
  const data=O.causalKnowledgeDataset(session,{...sweep,chatgpt:true,chatgptRound});
  assert.equal(data.train.length,32);
  const [answer]=data.train.splice(12,1);
- assert.deepEqual(data,baseline);
+ assert.deepEqual(data,{...baseline,teacherCounts:{qwen4:12,chatgpt:1}});
  assert.equal(answer.group,data.groups[chatgptRound%6]);
  rotated.add(answer.input);
 }

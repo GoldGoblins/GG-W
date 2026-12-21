@@ -84,6 +84,7 @@ def controls():
         it=hud.findChild(QQuickItem,name)
         assert it and not it.isVisible(),name
     hidden('skyMode_both')
+    hidden('skyCounts')
     obj('pilotProbe')
     def sky(mode,**extra):
         world=dict(active=True,scale=.99,skyMode=mode,canUndo=True,canRedo=True,**extra)
@@ -93,24 +94,48 @@ def controls():
         hidden('pilotProbe')
         for key in ('both','curve','universe','grid'):
             assert obj('skyMode_'+key).property('picked')==(key==mode)
-    sky('both',field='0')
+    sky('both',field='0',loadedPoints=4096)
+    def check_count(caption,reading):
+        row=obj('currentSkyCount')
+        assert row.property('caption')==caption
+        assert ''.join(row.property('reading').split())==reading
+    check_count('Urval · inlästa','4096')
+    events.clear()
+    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('toggleSkyCounts').toPoint())
+    hidden('currentSkyCount')
+    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('toggleSkyCounts').toPoint())
+    check_count('Urval · inlästa','4096')
+    assert not events,events
+    # The open panel must leave all grid cells and both sliders accessible.
+    counts=obj('skyCounts')
+    for w,h in [(480,270),(1280,720)]:
+        window.resize(w,h);hud.setSize(window.size());QTest.qWait(30)
+        edge=counts.mapToScene(QPointF(counts.width(),counts.height()))
+        assert edge.x()<.17*w and edge.y()<obj('pilotScale').mapToScene(QPointF()).y(),edge
     for mode in ('curve','universe','grid','both'):
         QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('skyMode_'+mode).toPoint())
         assert events[-1][-1]=='world:'+mode,events
         if mode=='universe':
             sky(mode)
+            check_count('Kurvlager','Dolt')
             hidden('nextStarField')
             hidden('curveCoordinates')
             obj('undoStars')
+        elif mode=='grid':
+            sky(mode,field='1',loadedPoints=384)
+            check_count('Fält · inlästa','384')
+            sky(mode,field='1',loadedPoints=4016,grid=dict(count=4016))
+            check_count('Egna rutor','4016')
         else:
-            sky(mode,field='0')
+            sky(mode,field='0',loadedPoints=4096)
     QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('nextStarField').toPoint())
     assert events[-1][-1]=='world:field' and events[-1][1]==1,events
     for key,step in [('undoStars',-1),('redoStars',1)]:
         QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where(key).toPoint())
         assert events[-1][-1]=='world:history' and events[-1][1]==step,events
     pair='x = '+'8'*78+'\ny = '+'7'*78
-    sky('curve',field='0',coordinates=pair)
+    sky('curve',field='0',coordinates=pair,loadedPoints=4096)
+    check_count('Urval · inlästa','4096')
     coordinates=obj('curveCoordinates')
     assert coordinates.property('text')==pair
     assert coordinates.property('contentWidth')<=coordinates.width()
@@ -124,6 +149,7 @@ def controls():
     hidden('copyPointAddress')
     hud.setProperty('panel','m');QTest.qWait(35)
     hidden('skyMode_curve')
+    hidden('skyCounts')
     wheel(where('pilotChart'),'zoom')
     QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('applyChartWorld').toPoint())
     assert any(e[-1]=='world:focus' for e in events),events
@@ -175,7 +201,7 @@ const get=name=>import(root+'RelationCloud'+name+'.js');
   let j=0;
   while(w.needsFrame(now+201)&&j++<135)draw();
   inspect('sample');
-  if(!info.note.includes('4096'))throw Error('incomplete sample');
+  if(!info.note.includes('4096')||info.loadedPoints!==4096)throw Error('incomplete sample');
   const {curveSample}=await get('Curve');
   const sample=curveSample(1);sample.extend(64);
   w.input({key:'world:level',x:6,point:sample.points[0]});draw();
@@ -191,6 +217,7 @@ const get=name=>import(root+'RelationCloud'+name+'.js');
       return rgba;
   }
   const turned=starPixels();
+  if(info.loadedPoints!==4096)throw Error('missing count on selection');
   w.input({key:'world:field',x:1});draw();
   if(info.field!=='1'||info.coordinates)throw Error('next field');
   w.input({key:'world:history',x:-1});draw();
@@ -216,6 +243,7 @@ const get=name=>import(root+'RelationCloud'+name+'.js');
       const pixels=starPixels();
       if(info.skyMode!==mode||info.scale!==zoom)throw Error('mode or zoom '+mode);
       if((info.field==null)!==(mode==='universe'))throw Error('hidden field '+mode);
+      if(mode==='universe'?info.loadedPoints!=null:info.loadedPoints!==4096)throw Error('layer count '+mode);
       let centre=0,ring=0;
       for(let y=0;y<270;y++)for(let x=0;x<480;x++){
           const i=4*(y*480+x);
@@ -242,6 +270,7 @@ const get=name=>import(root+'RelationCloud'+name+'.js');
   if(firstAddress!=='@kurvpunkt '+sample.points[0].x+' '+sample.points[0].y)throw Error('exact address');
   w.input({key:'world:grid'});draw();const gridPixels=starPixels();
   const cells=info.grid;
+  if(info.loadedPoints!==cells?.count)throw Error('grid count');
   if(!cells||cells.count!==4096||cells.step<1||info.pointAddress!==firstAddress)throw Error('grid selection');
   const centres=new Set();
   for(let i=0;i<cells.count;i++){

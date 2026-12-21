@@ -1,10 +1,15 @@
 // The studio owns a single finite exercise run. No timers survive a stop,
 // no survey data is copied into a user checkpoint and no network is used.
-import {survey} from './RelationCloudSurvey.js';
+import {survey,surveyStatus,loadSurvey} from './RelationCloudSurvey.js';
 import {relationLessons} from './RelationCloudRelationLessons.js';
 import {createLabLessons,lessonLimit} from './RelationCloudLabLessons.js';
 import {fitNumbers,readNumbers,numberProbe,trainNumbers} from './RelationCloudLabNumerics.js';
+import {fitQuestions,parseQuestion,questionAnswer,questionBytes} from './RelationCloudLabLanguage.js';
 import {labMemory} from './RelationCloudLabMemory.js';
+import {modelFocus} from './RelationCloudFocus.js';
+import {trainStudent,studentAnswer,improveDialogue} from './RelationCloudDistillation.js';
+import {findPlace} from './RelationCloudGeography.js';
+import {nuclide} from './RelationCloudAtoms.js';
 import {skyStudy,tuneSky} from './RelationCloudSkyStudy.js';
 import {viewLessons} from './RelationCloudViewLessons.js';
 import {universeLessons} from './RelationCloudUniverseLessons.js';
@@ -30,19 +35,78 @@ function response(action,expert){
     return 'Numerisk uppskattning · '+action+' → '+({i:'is',v:'vattenånga',l:'flytande vatten'}[value]??value)+unit+
         (key.startsWith('h')?'\nIndata i K, kPa och g/kg. Upplösning omkring 1 K.':'');
 }
-export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progress=()=>{}}){
+// Read the atlas already used by the scene. The result identifies its
+// source separately from the trained student and the generative teacher.
+function localFact(text){
+    const s=text.toLowerCase().trim().replace(/\s+/g,' ').replace(/[?.!]$/,'');
+    let m;
+    if((m=/^(?:var ligger|koordinater (?:för|till)) ([\p{L} .'-]+(?:, ?[a-z]{2})?)$/u.exec(s))){
+        const p=findPlace(m[1]);
+        if(p?.country)return {source:'GeoNames',group:'geometry',
+            answer:p.name+' ('+p.country+') · '+p.lat.toFixed(5)+'°, '+p.lon.toFixed(5)+'°'};
+    }
+    if((m=/^(?:vilket atomnummer har|atomnummer (?:för )?|hur många (protoner|neutroner) har)\s*([a-zåäö]+(?:-?\d{1,3})?)$/.exec(s))){
+        if(m[1]==='neutroner'&&!/\d/.test(m[2]))return null;
+        const atom=nuclide(m[2]);
+        if(atom?.z)return {source:'IAEA',group:'science',
+            answer:m[1]==='neutroner'?atom.id+' har '+atom.n+' neutroner.':
+                atom.name[0].toUpperCase()+atom.name.slice(1)+' ('+atom.symbol+') har atomnummer '+atom.z+'.'};
+    }
+    return null;
+}
+export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progress=()=>{},onFocus=()=>{}}){
     let book=null,atlas=null,bank=null,epoch=null,last='',serial=0,frames=0,attempted=false,working=null;
-    const view=viewLessons();
+    const view=viewLessons(),focus=modelFocus(onFocus);
+    // One student bank per workbench. It has no chat data, and survives
+    // individual training passes, pause and replacement of the survey.
+    const studentReserve=96*1024;
+    let studentBank=null,studentSize=0,studentSetup=null,teacherCounts=null;
+    function warmStudent(){
+        if(studentSetup)return studentSetup;
+        const model=head();
+        if(!model?.scene||fileSize()+studentReserve>lessonLimit)return null;
+        studentSetup=Promise.resolve().then(async()=>{
+            const {domains,counts}=trainStudent(),memory=labMemory(model);
+            if(!await focus.install(domains,memory))return false;
+            studentBank=memory;
+            studentSize=memory.stats().bytes+memory.stats().cacheBytes;
+            teacherCounts=counts;
+            onFocus(studentStats());
+            return true;
+        }).catch(()=>{onFocus({...focus.stats(),failed:true});return false;});
+        return studentSetup;
+    }
+    function improve(rule,round){
+        if(!active()||!studentBank||fileSize()+studentReserve>lessonLimit)return null;
+        return improveDialogue(focus.read('language'),rule,round);
+    }
+    function quick(text,rule){
+        if(!text||text.length>160)return null;
+        const facts=localFact(text);
+        if(facts)return facts;
+        const predict=()=>studentBank&&fileSize()+studentReserve<=lessonLimit?
+            studentAnswer(text,focus.read,rule):null;
+        if(studentBank)return predict();
+        return warmStudent()?.then(predict)??null;
+    }
+    function studentStats(){
+        return {...focus.stats(),bytes:studentSize,teachers:teacherCounts?{...teacherCounts}:null};
+    }
     let cached=null,hits=0,pairs=null,rounds=null,turn=0,extra=0;
     function read(){
         if(cached){hits++;return cached;}
-        const expert=readNumbers(bank.read());
+        const bytes=bank.read(),questions=bytes.slice(0,questionBytes);
+        const expert=readNumbers(bytes.subarray(questionBytes));
         const {mae,test,baseline}=skyStudy(expert.weights);
-        cached={expert,sky:{mae,test,baseline}};
+        cached={expert,questions,sky:{mae,test,baseline}};
         return cached;
     }
     function publish(memory,bytes){
-        memory.put(bytes);
+        const packed=new Uint8Array(questionBytes+bytes.length);
+        packed.set(cached?.questions??fitQuestions());
+        packed.set(bytes,questionBytes);
+        memory.put(packed);
+        focus.numeric(memory.read());
         bank=memory;cached=null;
     }
     function stop(){
@@ -55,6 +119,7 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
             const model=head();
             book=createLabLessons(model?.language?.steps??0,survey,model?.scene?relationLessons(model):null);
             rounds=labRounds(book);turn=model?.language?.steps??0;extra=0;
+            if(bank)focus.numeric(null);
             atlas=survey;bank=null;cached=null;hits=0;last='';attempted=false;pairs=null;
         }
         return book;
@@ -78,8 +143,8 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
         return finish;
     }
     // Reserve room for XYZ current + undo, decoded bytes and hard-row indices.
-    const fits=()=>fileSize()+lessons().bytes+(pairs?.bytes??0)+320*1024+32640<=lessonLimit;
-    const bytes=()=>view.bytes+(book?.bytes??0)+(bank?.stats().bytes??0)+(book?.reviewBytes()??0)+(cached?182*11*2:0)+(pairs?.bytes??0);
+    const fits=()=>fileSize()+lessons().bytes+(pairs?.bytes??0)+320*1024+32640+studentReserve<=lessonLimit;
+    const bytes=()=>studentSize+view.bytes+(book?.bytes??0)+(bank?.stats().bytes??0)+(book?.reviewBytes()??0)+(cached?182*11*2+questionBytes:0)+(pairs?.bytes??0);
     function observe(camera,apply){
         if(!active()||!enabled()?.checked||!fits())return null;
         view.observe(camera);
@@ -101,7 +166,7 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
         if(action==='stopp'||action==='av'){
             stop();attempted=true;
             if(action==='av'&&box)box.checked=false;
-            return action==='av'?'Hyperspace · av':'Stoppar varvet. Föregående modell bevaras. @hyperspace av stänger även av vyträningen.';
+            return action==='av'?'Hyperspace · vyträning av':'Stoppar varvet. Föregående modell bevaras. @hyperspace av stänger även av vyträningen.';
         }
         if(action==='på'&&box)box.checked=true;
         if(action==='normal')return {mode:'off',message:'Gaia-lager av.'};
@@ -121,6 +186,7 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
         const ticket=serial,cancel=()=>ticket!==serial||atlas!==survey||!active()||!fits();
         if(action==='ångra'){
             if(!bank?.undo())return 'Ingen tidigare numerisk version i minnet.';
+            focus.numeric(bank.read());
             cached=null;last='';data.setReview(null);progress('');
             return {weights:read().expert.weights.slice(),message:'Föregående numeriska version återläst från 3D-minnet.'};
         }
@@ -138,7 +204,8 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
             const memory=labMemory(source);
             publish(memory,initial.exportState(study.weights));
         }
-        const {expert:original,sky}=read();
+        const {expert:original,sky,questions}=read();
+        if(action?.question)return questionAnswer(questions,action.question,original);
         if(action==='fråga'||action.startsWith('fråga '))return rounds.show(action.slice(6).replace(/\s/g,''),original);
         if(action==='överlapp'||action.startsWith('överlapp ')){
             const n=action==='överlapp'?16384:Number(action.slice(9));
@@ -203,12 +270,24 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
         }
         if(action&&action!=='på')return response(action,original);
         const stats=bank.stats();
-        return ['Hyperspace · språkblandning '+(box?.checked?'på':'av')+' · '+original.models+' numeriska samband',
+        return ['Hyperspace · vyträning '+(box?.checked?'på':'av')+' · '+original.models+' numeriska samband',
             help,examples,last,'3D-minne '+fmt(stats.bytes)+' B · '+hits+' cacheträffar · '+(stats.canUndo?'ångra ett steg':'grundversion'),
             'Egen 3D-ordning används av '+original.shared.length+' frågetyper.',
             'Modellfil '+(fileSize()?fmt(fileSize())+' B':'ej mätt')+' · '+(atlas?'atlas ansluten':'katalogövningar väntar'),
             fmt(rounds.count)+' möjliga kombinationer med sex delfrågor · '+fmt(extra)+' extra delfrågor i språkpass',
             view.report(),data.report(),pairs.report()].filter(Boolean).join('\n');
     }
-    return {lessons,command,stop,fits,bytes,observe,include};
+    function trainingRounds() {
+        lessons();
+        return rounds;
+    }
+    function ask(text){
+        const question=active()&&parseQuestion(text);
+        if(!question)return null;
+        // A cold atlas may replace the lesson book during the first fit.
+        // Join that existing load so the fit starts on the final book.
+        const pending=surveyStatus==='loading'?loadSurvey():Promise.resolve();
+        return pending.then(()=>active()?command({question}):null).then(result=>result?.answer?result:null);
+    }
+    return {lessons,command,stop,fits,bytes,observe,include,trainingRounds,ask,warmStudent,quick,improve,studentStats,checkpoint:focus.checkpoint};
 }

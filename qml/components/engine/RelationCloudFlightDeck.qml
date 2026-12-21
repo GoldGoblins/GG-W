@@ -192,6 +192,46 @@ Item {
             onClicked: keyCap.fire()
         }
     }
+    component CountRow: Item {
+        id: countRow
+        required property string caption
+        required property string reading
+        required property real count
+        height: 30
+        Accessible.role: Accessible.StaticText
+        Accessible.name: caption+" "+reading
+        Label {
+            anchors { left:parent.left; right:amount.left; rightMargin:3 }
+            height:18; text:countRow.caption; font.pixelSize:12
+        }
+        Micro {
+            id:amount
+            anchors.right:parent.right
+            height:18; text:countRow.reading; color:deck.amber
+        }
+        // All three bars span 1 to 10^80. A zero or hidden count has no marker.
+        Rectangle {
+            id: track
+            y:22; width:parent.width; height:2; color:"#554e43"
+            Rectangle {
+                id: fill
+                width:parent.width*deck.clampUnit(Math.log10(Math.max(1,countRow.count))/80)
+                height:parent.height; color:deck.gilt
+            }
+            Repeater {
+                model:9
+                Rectangle {
+                    required property int index
+                    x:Math.round((track.width-1)*index/8); y:-2
+                    width:1; height:6; color:deck.edge
+                }
+            }
+            Rectangle {
+                visible:countRow.count>0
+                x:fill.width-2; y:-1; width:4; height:4; rotation:45; color:deck.amber
+            }
+        }
+    }
     component Rail: Item {
         id: rail
         required property int channel
@@ -648,6 +688,64 @@ Item {
             width:map.width-(microButtons.visible?microButtons.width+34:24)
             text:microButtons.visible?"Vrid  ·  Högerdra för att flytta  ·  Hjul för zoom":
                 "Dra för att vrida   ·   Högerdra för att flytta   ·   Dubbelklicka för fokus"
+        }
+        // Stay in the left margin of Point View, above the flight controls.
+        Plate {
+            id: counts
+            objectName:"skyCounts"
+            visible:deck.outerSky
+            z:7; x:14; y:9
+            width:expanded ? 164 : 83
+            height:expanded ? 149 : 43
+            property bool expanded:true
+            MouseArea {
+                anchors.fill:parent
+                acceptedButtons:Qt.AllButtons
+                onWheel: wheel=>{wheel.accepted=true}
+            }
+            Key {
+                objectName:"toggleSkyCounts"
+                x:7; y:7; width:69
+                label:counts.expanded ? "Antal ▴" : "Antal ▾"
+                help:counts.expanded ? "Dölj jämförelsen av antal" : "Jämför stjärnadresser, kurvpunkter och öppet fält"
+                picked:counts.expanded
+                Accessible.checkable:true; Accessible.checked:picked
+                onFire:counts.expanded=!counts.expanded
+            }
+            Micro {
+                visible:counts.expanded
+                anchors {right:parent.right;rightMargin:10}
+                y:7;height:29;text:"Logskala"
+            }
+            Column {
+                visible:counts.expanded
+                x:10;y:40;width:parent.width-20
+                CountRow {
+                    width:parent.width
+                    caption:"Stjärnadresser"; reading:"10²⁴"; count:1e24
+                }
+                CountRow {
+                    width:parent.width
+                    caption:"Kurvan"; reading:"≈ 1,16 × 10⁷⁷"; count:1.16e77
+                }
+                CountRow {
+                    objectName:"currentSkyCount"
+                    width:parent.width
+                    readonly property bool hiddenLayer:deck.world.skyMode==="universe"
+                    count:hiddenLayer ? 0 : (deck.world.grid?.count ?? deck.world.loadedPoints ?? 0)
+                    caption:hiddenLayer ? "Kurvlager" : deck.world.grid ? "Egna rutor" :
+                        deck.world.field==="0" ? "Urval · inlästa" : "Fält · inlästa"
+                    reading:hiddenLayer ? "Dolt" : count.toLocaleString(Qt.locale("sv_SE"),"f",0)
+                }
+                Micro {
+                    width:parent.width;height:13;font.pixelSize:11
+                    text:"1"; color:deck.subdued
+                    Micro {
+                        anchors.right:parent.right
+                        height:parent.height;font.pixelSize:11;text:"10⁸⁰"
+                    }
+                }
+            }
         }
         Row {
             visible:deck.outerSky

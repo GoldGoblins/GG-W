@@ -57,7 +57,7 @@
       <article class="metric" id="virtual-work-card" hidden title="Faktiska SGD-steg i slutförda prov delat med deras uppmätta förflutna kärntid, inklusive validering och väntan. Ingen jämförelse mot en annan processor."><div><small>VIRTUELLT ARBETE</small><span class="value" id="virtual-work-value">—</span></div><small id="virtual-work-scope">Faktiska steg/s · ännu inga slutförda prov</small></article>
       <article class="metric" title="Storleken på räknade arrayer. Hela processens RAM, tillfälliga objekt och runtime mäts inte här."><div><small>ARRAYER · RAM</small><span class="value" id="resident">—</span></div><small id="state-scope">Arrayer inkl. facit och referenser</small></article>
       <article class="metric"><div><small id="metric-packed-label">PACKAD DATA</small><span class="value" id="packed">—</span></div><small id="packed-scope">Samma fas- och hastighetssymboler</small></article>
-      <article class="metric" title="Räknade modell- och arbetsarrayer i den aktiva vyn plus relationsmolnets grafikbuffertar i RAM. Övriga GG, körtidsmiljö, tillfälliga kopior och VRAM ingår inte."><div><small>LOGIKLABB · RAM</small><span class="value" id="lab-ram">—</span></div><small>Varav grafikbuffertar · <span id="render-bytes">—</span></small></article>
+      <article class="metric" title="Räknade modell- och arbetsarrayer i den aktiva vyn plus relationsmolnets grafikbuffertar i RAM. Qwen3, övriga GG, körtidsmiljö, tillfälliga kopior och VRAM ingår inte."><div><small>LOGIKLABB · RAM</small><span class="value" id="lab-ram">—</span></div><small>Varav grafikbuffertar · <span id="render-bytes">—</span></small></article>
     </section>
 
     <section class="workspace" aria-label="Moln och verktyg">
@@ -212,7 +212,7 @@ fe20c8e3 00100073</textarea>
                     <small id="geom-context-nav" hidden></small>
                     <span id="geom-context-time" hidden>—</span>
                     <small id="geom-context-coast" hidden></small>
-                    <small id="geom-context-prediction" hidden title="Under körning tränas rörelseprognosen på lokala mätningar. Förbättringar prövas på skilda kontrollsteg. Markera Aquarius för att även träna byte-modellen på rörelse."></small>
+                    <small id="geom-context-prediction" hidden title="Under körning tränas rörelseprognosen på lokala mätningar. Förbättringar prövas på skilda kontrollsteg. Aquarius bidrar automatiskt med rörelseövningar när sådana finns."></small>
                     <output id="geom-context-output" hidden class="geometric-answer">—</output>
                     <details id="geom-context-log" hidden><summary>Senaste frågor</summary><div id="geom-context-turns"></div></details>
                     <select id="geom-context-files" aria-label="Läsbar källfil från Aquarius" hidden></select>
@@ -224,6 +224,29 @@ fe20c8e3 00100073</textarea>
                     <output id="geom-context-lesson" class="geometric-answer" hidden></output>
                     <button id="geom-context-learn" hidden>LÄGG TILL ÖVNINGEN I GG</button>
                     <span id="geom-context-decoder" hidden>—</span>
+                    <details id="qwen-panel" class="tool-details">
+                      <summary>Fråga GG · Hyperspace och Qwen3</summary>
+                      <div class="details-body">
+                        <p>GG svarar direkt när den lilla modellen eller atlasen kan frågan. Friare svar från Qwen3 kan ta längre tid. Chatten används inte för träning.</p>
+                        <div id="qwen-log" role="log" aria-label="GG, senaste frågor och svar" tabindex="0" hidden></div>
+                        <label for="qwen-prompt">Fråga GG</label>
+                        <textarea id="qwen-prompt" rows="3" maxlength="2048" placeholder="Enter skickar · Skift + Enter byter rad" spellcheck="false"></textarea>
+                        <div class="row">
+                          <button type="button" class="primary" id="qwen-send" disabled>Skicka</button>
+                          <button type="button" id="qwen-stop" disabled>Frigör</button>
+                          <button type="button" id="qwen-clear" disabled>Ny chatt</button>
+                        </div>
+                        <span id="qwen-status" role="status">Redo för frågor</span>
+                        <div class="qwen-measure"><span>Svarstid</span><strong id="qwen-time" title="Från skickad fråga till första text och färdigt svar i panelen">—</strong></div>
+                        <div class="qwen-measure"><span>Merkle · Laser</span><strong id="geom-focus" title="Innehållskontroll av ämnesdelarna, sparad modell och numeriskt 3D-minne när de finns">Väntar</strong></div>
+                        <details class="tool-details">
+                          <summary>Underlag för snabbsvar</summary>
+                          <p id="geom-student-sources">Förbereder den lilla modellen…</p>
+                          <small>Exemplen tränar avgränsade uppgifter. Merkle kontrollerar modellens innehåll. Ett svar kan ändå vara fel.</small>
+                        </details>
+                        <small>Prova ”Hej!”, ”Vad är 37 plus 25?” eller ”Var ligger Göteborg?”. Qwen3 får upp till tre tidigare frågepar. Ny chatt rensar texten.</small>
+                      </div>
+                    </details>
                     <details id="geom-context-options" class="tool-details">
                       <summary>Textminne · GG + Aquarius Plato</summary>
                       <div class="details-body">
@@ -257,21 +280,52 @@ fe20c8e3 00100073</textarea>
                   <div class="geometric-fact"><dt title="Pass">Pass</dt><dd id="geom-fact-passes">—</dd></div>
                   <div class="geometric-fact"><dt title="Validerade och sparade förbättringar i samma tidsfönster sedan arbetsytan laddades">Sparade framsteg</dt><dd id="geom-fact-learning-total">0</dd></div>
                   <div class="geometric-fact"><dt title="Valideringsfel · före → nu">Valideringsfel</dt><dd id="geom-fact-validation">—</dd></div>
+                  <div class="geometric-fact"><dt title="Minskning av kontrollfelet sedan första jämförbara mätningen i passföljden">Felminskning</dt><dd id="geom-fact-progress">—</dd></div>
+                  <div class="geometric-fact"><dt title="Godkända pass delat med startade pass i samma körning">Godkända pass</dt><dd id="geom-fact-accepted">—</dd></div>
                   <div class="geometric-fact"><dt title="Senaste lärförsök">Senaste lärförsök</dt><dd id="geom-fact-decision">—</dd></div>
+                  <div id="geom-blockers" class="geometric-fact"><dt>Skyddade områden</dt><dd id="geom-fact-blockers">—</dd></div>
                   <div class="geometric-fact"><dt title="Senaste hela pass">Senaste hela pass</dt><dd id="geom-fact-last-pass">—</dd></div>
                 </dl>
                 <div class="geometric-teaching">
+                  <div class="qwen-measure" title="Vanliga träningssteg där GG valde en annan steglängd efter att ha jämfört träningsfelet i de sex områdena"><span>GG · träningssteg</span><strong id="geom-rsi-rates">—</strong></div>
+                  <div class="qwen-measure" title="Godkända justeringar av ord och ordpar i snabbsvaren under den här sessionen"><span>RSI · snabbsvar</span><strong id="geom-rsi-steps">—</strong></div>
+                  <div class="qwen-measure" title="Korsentropi på separata kontrollfraser före och efter. Lägre är bättre. Antalet rätt inkluderar rätt hänvisning till läraren."><span>Fel · rätt</span><strong id="geom-rsi-result">—</strong></div>
+                  <div class="qwen-measure" title="Resultat och godkänd steglängd för den lilla modellen"><span>Prov · steg</span><strong id="geom-rsi-rule">—</strong></div>
+                  <div class="qwen-measure" title="Antal generationer i den senast bekräftade modellfilen. Arbetet sparas också när du pausar."><span>RSI · modellfil</span><strong id="geom-rsi-saved">—</strong></div>
                   <label for="geom-material">Lär modellen</label>
                   <div class="row">
                     <textarea id="geom-material" rows="2" maxlength="4096" spellcheck="false" placeholder="Text eller kodad övning" aria-describedby="geom-material-status"></textarea>
                     <button id="geom-add" class="primary">LÄGG TILL</button>
                   </div>
-                  <div class="geometric-sources" role="group" aria-label="Träningskällor">
-                    <label class="check" title="Ett lokalt lärarsvar per vanligt AI-pass och alla tolv vid riktade faktorprov. Valet gäller från nästa pass."><input type="checkbox" id="geom-qwen4" checked>Qwen4 · 12 svar</label>
-                    <label class="check" title="Sex lokala svar per vanligt pass. Vid riktade faktorprov med Qwen4 ryms ett extra svar åt gången. Valet gäller från nästa pass."><input type="checkbox" id="geom-chatgpt" checked>ChatGPT · 102 svar</label>
-                    <label class="check" id="geom-context-mix" title="Träna också på Aquarius. Tryck STARTA eller ladda Aquarius under Textminne för att aktivera valet."><input type="checkbox" id="geom-context-coach" disabled aria-label="Träna också på Aquarius" aria-describedby="geom-context-rounds">Aquarius · <span id="geom-context-rounds">ej laddad</span></label>
-                    <label class="check" title="Blanda in övningar från vyn och sex kunskapsområden. DeepSeek R1 och Qwen3 bidrar med kontrollerade räknesvar."><input type="checkbox" id="geom-lab-mix" checked>Hyperspace · lär från vyn</label>
-                  </div>
+                  <details id="geom-domain-progress" class="tool-details">
+                    <summary>Kontrollfel per område</summary>
+                    <dl class="geometric-overview">
+                      <div class="geometric-fact"><dt>Aritmetik</dt><dd id="geom-fact-change-arithmetic">—</dd></div>
+                      <div class="geometric-fact"><dt>Logik</dt><dd id="geom-fact-change-logic">—</dd></div>
+                      <div class="geometric-fact"><dt>Tillstånd</dt><dd id="geom-fact-change-state">—</dd></div>
+                      <div class="geometric-fact"><dt>Vetenskap</dt><dd id="geom-fact-change-science">—</dd></div>
+                      <div class="geometric-fact"><dt>Geometri</dt><dd id="geom-fact-change-geometry">—</dd></div>
+                      <div class="geometric-fact"><dt>Språk</dt><dd id="geom-fact-change-language">—</dd></div>
+                    </dl>
+                    <small>Första mätning → nu. Lägre är bättre. Fyra fasta kontrollfrågor per område i varje körning.</small>
+                  </details>
+                  <section class="geometric-sources" id="geom-sources" aria-label="Gemensam träning">
+                    <div class="section-heading"><h3>Gemensam träning</h3><span id="geom-source-state">Väntar</span></div>
+                    <div class="geometric-fact"><span title="Antal källor som bidrog med exempel i det senaste slutförda språkpasset">Källor i senaste pass</span><strong id="geom-source-count">—</strong></div>
+                    <div id="geom-context-mix" class="geometric-fact"><span>Aquarius</span><strong id="geom-context-rounds">ej laddad</strong></div>
+                    <output id="geom-qwen3-status" class="vector" role="status">Qwen3 väntar på språkpass</output>
+                    <details class="tool-details">
+                      <summary>Exempel per källa</summary>
+                      <dl class="geometric-overview" id="geom-source-rows">
+                        <div class="geometric-fact"><dt>Qwen3 · granskade</dt><dd id="geom-source-qwen3">—</dd></div>
+                        <div class="geometric-fact"><dt>Qwen4 · övningar</dt><dd id="geom-source-qwen4">—</dd></div>
+                        <div class="geometric-fact"><dt>ChatGPT · övningar</dt><dd id="geom-source-chatgpt">—</dd></div>
+                        <div class="geometric-fact"><dt>Aquarius</dt><dd id="geom-source-aquarius">—</dd></div>
+                        <div class="geometric-fact"><dt>Hyperspace</dt><dd id="geom-source-hyperspace">—</dd></div>
+                      </dl>
+                      <small>Antal exempel i senaste slutförda språkpasset. Alla källor ingår automatiskt när de är redo och får plats. Qwen4 och ChatGPT bidrar med färdiga övningar. Grundövningar och eget material tillkommer.</small>
+                    </details>
+                  </section>
                   <output id="geom-lab-live" class="vector"></output>
                   <output id="geom-lab-status" class="vector" role="status"></output>
                 </div>

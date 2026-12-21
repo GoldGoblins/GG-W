@@ -1020,7 +1020,7 @@ for(const loseStart of [true,false]){
         self.assertGreaterEqual(summary['primaryAttemptedUpdates'],8)
         self.assertTrue(summary['primaryFactsMatch'])
         self.assertTrue(summary['sharedNetworkFactsMatch'])
-        self.assertEqual(summary['factLayout']['rows'],80)
+        self.assertEqual(summary['factLayout']['rows'],89)
         self.assertGreater(summary['factLayout']['observerBatches'],0)
         self.assertGreater(summary['factLayout']['scrollSamples'],0)
         self.assertGreaterEqual(summary['factLayout']['stateCount'],2)
@@ -3561,23 +3561,15 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 assert status()['geometric']['textMemoryBytes']==baseline_bytes
                 assert len(field('output').split('\n\n'))==11 and 'morphosoftspace' in field('output')
                 assert status()['geometric']['textMemoryBytes']<40*1024*1024,field('size')
-                # All three training sources stay together even with Textminne closed.
+                # Aquarius joins the same training run without any source switches.
                 click_dom('#geom-context-options > summary')
                 assert browser_json('''(() => {
-                    const sources=document.querySelector('.geometric-teaching .geometric-sources');
-                    const boxes=Array.from(sources.querySelectorAll('input[type=checkbox]'));
-                    const counter=document.getElementById('geom-context-rounds').getBoundingClientRect();
-                    const box=boxes[2].getBoundingClientRect();
-                    return !document.getElementById('geom-context-options').open &&
-                        boxes.map(x=>x.id).join(',')==='geom-qwen4,geom-chatgpt,geom-context-coach,geom-lab-mix' &&
-                        boxes[3].checked && boxes[3].getBoundingClientRect().top>box.bottom &&
-                        document.querySelectorAll('#geom-context-coach').length===1 &&
-                        !boxes[2].disabled && !boxes[2].checked && box.width>0 &&
-                        box.top>boxes[1].getBoundingClientRect().bottom && counter.left>box.right &&
-                        Math.abs((counter.top+counter.bottom)-(box.top+box.bottom))<3;
+                    const sources=document.getElementById('geom-sources');
+                    const counter=document.getElementById('geom-context-rounds');
+                    return !sources.querySelector('input[type=checkbox]') &&
+                        sources.querySelectorAll('#geom-source-rows dd').length===5 &&
+                        counter.offsetWidth>0 && /texter|text /.test(counter.textContent);
                 })()''')
-                click_dom('#geom-context-mix')
-                assert browser_json('document.getElementById("geom-context-coach").checked')
                 click_dom('#geom-context-options > summary')
                 click_dom('#computer-start')
                 wait_for(lambda:((status()['geometric'].get('service') or {}).get('lastLanguageDecision') or {}).get('aquariusExample'),
@@ -3675,8 +3667,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 assert status()['geometric']['textMemoryBytes']==0 and not pixels()
                 assert not field('code') and not field('lesson')
                 assert browser_json('''(() => {
-                    const box=document.getElementById('geom-context-coach');
-                    return box.disabled && !box.checked && box.offsetWidth>0;
+                    return document.getElementById('geom-context-rounds').offsetWidth>0;
                 })()''')
                 assert field('rounds')=='ej laddad'
             times=sorted(browser_json('''(() => {
@@ -4563,7 +4554,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                         early:byId('geom-add').getBoundingClientRect().top<metrics[0].getBoundingClientRect().top,
                         sections:metrics.length,overflow:panel.scrollWidth-panel.clientWidth};
                 })()''')
-                assert compact==dict(tabs=['work','advanced'],inline=True,closed=3,overview=6,
+                assert compact==dict(tabs=['work','advanced'],inline=True,closed=3,overview=11,
                                      early=True,sections=8,overflow=0),compact
                 click_dom('#data-main-details > summary')
                 assert browser_json('''(() => {
@@ -4578,6 +4569,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 assert browser_json('''window.__payloadNode===document.querySelector("#geometric-lab #data-main-slot #payload-input")
                     &&document.getElementById("data-main-details").open''')
                 click_dom('#data-main-details > summary')
+                click_dom('#geom-domain-progress > summary')
                 for _ in range(compact['sections']):
                     click_dom('#geom-summary .geometric-fact-section:not([open]) > summary')
                 facts=browser_json('''(() => {
@@ -4616,7 +4608,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                         // observer checks without adding A/B work every update.
                         if(stage!=='live-update')compareContainment(stage);
                         const current=[...summary.querySelectorAll('dd[id^="geom-fact-"]')],actual=rows.map(rect),
-                            same=current.length===80&&['tested','kept','changes'].every(key=>ids.includes('geom-fact-factor-'+key))
+                            same=current.length===89&&['tested','kept','changes'].every(key=>ids.includes('geom-fact-factor-'+key))
                                 &&current.every((node,i)=>node===nodes[i]&&node.id===ids[i]
                                 &&node.parentElement===rows[i]&&rows[i].children.length===2&&rows[i].firstElementChild.tagName==='DT'),
                             height=Math.max(...actual.map((r,i)=>Math.abs(r.height-baseline[i].height))),
@@ -4668,7 +4660,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                     probe.finish=()=>{observer.disconnect();return {...probe.snapshot('paused'),stress:probe.stress};};
                     window.__geomFactLayout=probe;return {...probe.snapshot('initial'),stress:probe.stress};
                 })()''')
-                assert facts['rows']==80 and facts['rowHeightMin']==19 and facts['rowHeightMax']==19 and facts['headerHeight']==19,facts
+                assert facts['rows']==89 and facts['rowHeightMin']==19 and facts['rowHeightMax']==19 and facts['headerHeight']==19,facts
                 assert facts['panelWidth']>0 and facts['panelHeight']>0 and not facts['failures'],facts
                 assert facts['containment']['checks']>=5 and not facts['containment']['failures'],facts
                 assert all(facts['stress'][key] for key in ('realZeros','zeroLoss','ellipsis','headerEllipsis')),facts
@@ -4724,7 +4716,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 })()''')
                 assert shared_facts,paused
                 fact_layout=browser_json('window.__geomFactLayout.finish()')
-                assert fact_layout['rows']==80 and fact_layout['observerBatches']>0 and fact_layout['stateCount']>=2,fact_layout
+                assert fact_layout['rows']==89 and fact_layout['observerBatches']>0 and fact_layout['stateCount']>=2,fact_layout
                 assert fact_layout['scrollSamples']>0 and fact_layout['maxScrollDrift']<=.1 and not fact_layout['failures'],fact_layout
                 assert fact_layout['containment']['checks']>=7 and not fact_layout['containment']['failures'],fact_layout
                 settled=dict(passes=service['passes'],updates=service['attemptedUpdates'],steps=paused['language']['steps'])

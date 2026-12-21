@@ -815,7 +815,14 @@ def _learning_state(value):
     trim_chars='\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
     coast = type(value) is dict and 'coast' in value
     motion = type(value) is dict and 'motion' in value
-    _keys(value,('schema','revision','materials') + (('coast',) if coast else ()) + (('motion',) if motion else ()))
+    rsi = type(value) is dict and 'rsi' in value
+    _keys(value, ('schema', 'revision', 'materials') + (('coast',) if coast else ())
+          + (('motion',) if motion else ()) + (('rsi',) if rsi else ()))
+    if rsi:
+        rule = value['rsi']
+        _need(type(rule) is list and len(rule) == 17 and all(type(n) is int for n in rule)
+              and rule[0] == 1 and 0 <= rule[1] <= 0xffffffff and 0 <= rule[2] < 8
+              and all(128 <= n <= 512 for n in rule[3:]), 'MODEL_LEARNING_STATE_RSI_INVALID')
     if motion:
         bins = value['motion']
         _need(type(bins) is list and len(bins) == 15 and

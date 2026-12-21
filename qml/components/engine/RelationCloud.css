@@ -69,6 +69,17 @@ body.is-advanced .primary-only { display: none !important; }
 #geom-context input { min-width: 0; max-width: 100%; }
 #geom-context-files { min-width: 0; width: 100%; }
 #geom-context [hidden] { display: none; }
+#qwen-panel { font-size: 11px; }
+#qwen-panel[open] > summary, #qwen-send, #qwen-log strong { color: #efcf94; }
+#qwen-log { max-height: 34vh; overflow-y: auto; white-space: pre-wrap; line-height: 1.5; color: var(--bright); user-select: text; }
+#qwen-log > div { padding: 6px 0; border-top: 1px solid var(--line); }
+#qwen-log strong { display: block; margin-bottom: 4px; }
+#qwen-prompt { border: 1px solid var(--edge); background: var(--raised); }
+#qwen-prompt:focus { border-color: #efcf94; box-shadow: none; }
+#qwen-status { color: var(--muted); font-variant-numeric: tabular-nums; }
+#geom-student-sources { white-space: pre-line; font-variant-numeric: tabular-nums; }
+.qwen-measure { display: flex; justify-content: space-between; gap: 6px; color: var(--dim); }
+.qwen-measure strong { font-weight: normal; color: var(--positive); text-align: right; font-variant-numeric: tabular-nums; }
 #geom-context-output, #geom-context-code, #geom-context-lesson { max-height: 15em; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #geom-context-image { position: relative; width: 100%; padding: 0; cursor: grab; touch-action: none; overflow: hidden; }
 #geom-context-image:active { cursor: grabbing; }
@@ -112,10 +123,15 @@ body.is-advanced .primary-only { display: none !important; }
 .geometric-fact dd { color: var(--positive); text-align: right; }
 .geometric-fact-note { color: var(--dim); font-size: 9px; }
 .geometric-teaching { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
-.geometric-sources { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.geometric-sources input[type=checkbox] { flex: 0 0 12px; }
-.geometric-sources input[type=checkbox]:not(:checked)::before { content: ''; width: 10px; height: 10px; margin: 1px; box-shadow: inset 0 0 0 1px var(--muted); }
-#geom-material { height: 46px; min-height: 46px; }
+.geometric-teaching > .qwen-measure { min-width: 0; height: 16px; line-height: 16px; white-space: nowrap; }
+.geometric-teaching > .qwen-measure strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.geometric-sources { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding-block: 4px; min-width: 0; }
+.geometric-sources h3 { margin: 0; color: var(--text); }
+.geometric-sources .section-heading > span, .geometric-sources .geometric-fact strong { color: var(--positive); text-align: right; }
+.geometric-sources > .geometric-fact { grid-template-columns: auto minmax(0, 1fr); }
+.geometric-sources > .geometric-fact > span { color: var(--muted); }
+#geom-source-rows { margin: 4px 0; }
+#geom-qwen3-status { height: 4.5em; overflow-y: auto; line-height: 1.5; white-space: pre-line; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .geometric-teaching #geom-add { flex: 0 0 auto; align-self: stretch; }
 #geom-material-status { height: 32px; overflow-y: auto; overflow-wrap: anywhere; }
 #geom-growth-result { height: 64px; overflow-y: auto; }

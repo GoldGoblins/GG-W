@@ -62,11 +62,11 @@
             if (ready || failure) announce();if(ready&&!failure)resumeWhenConnected();
         });
     try {
-        const [THREE, math, merkle, workbenchModule, archive, dashboardModule,dynamicsModule,dynamicsViewModule,aiModule,matrixModule,geometryModule,clockModule,neuralModule,neuralViewModule,gpuClientModule,languageModule,languageViewModule,sceneModule,rotorModule,rotorGeometry,computerModule,computerViewModule,geometricModule,geometricCore] = await Promise.all([
+        const [THREE, math, merkle, workbenchModule, archive, dashboardModule,dynamicsModule,dynamicsViewModule,aiModule,matrixModule,geometryModule,clockModule,neuralModule,neuralViewModule,gpuClientModule,languageModule,languageViewModule,sceneModule,rotorModule,rotorGeometry,computerModule,computerViewModule,geometricModule,geometricCore,qwenModule] = await Promise.all([
             import('../../knowledge-cell/vendor/three.module.js'),
             import('./RelationCloudMath.js'), import('./RelationCloudMerkle.js'),
             import('./RelationCloudWorkbench.js'), import('./RelationCloudArchive.js'),
-            import('./RelationCloudDashboard.js'),import('./RelationCloudDynamicsWorkbench.js'),import('./RelationCloudDynamicsView.js'),import('./RelationCloudAIWorkbench.js'),import('./RelationCloudMatrixWorkbench.js'),import('./RelationCloudGeometry.js'),import('./RelationCloudClock.js'),import('./RelationCloudNeuralWorkbench.js'),import('./RelationCloudNeuralView.js'),import('./RelationCloudGPUClient.js'),import('./RelationCloudLanguageWorkbench.js'),import('./RelationCloudLanguageView.js'),import('./RelationCloudLanguageScene.js'),import('./RelationCloudRotorWorkbench.js'),import('./RelationCloudRotorGeometry.js'),import('./RelationCloudComputer.js'),import('./RelationCloudComputerView.js'),import('./RelationCloudGeometricWorkbench.js'),import('./RelationCloudGeometricComputer.js')]);
+            import('./RelationCloudDashboard.js'),import('./RelationCloudDynamicsWorkbench.js'),import('./RelationCloudDynamicsView.js'),import('./RelationCloudAIWorkbench.js'),import('./RelationCloudMatrixWorkbench.js'),import('./RelationCloudGeometry.js'),import('./RelationCloudClock.js'),import('./RelationCloudNeuralWorkbench.js'),import('./RelationCloudNeuralView.js'),import('./RelationCloudGPUClient.js'),import('./RelationCloudLanguageWorkbench.js'),import('./RelationCloudLanguageView.js'),import('./RelationCloudLanguageScene.js'),import('./RelationCloudRotorWorkbench.js'),import('./RelationCloudRotorGeometry.js'),import('./RelationCloudComputer.js'),import('./RelationCloudComputerView.js'),import('./RelationCloudGeometricWorkbench.js'),import('./RelationCloudGeometricComputer.js'),import('./RelationCloudQwenPanel.js')]);
         let model, snapshot, pointGeometry, pointMesh, referenceGeometry, referenceMesh;
         let shellGeometry, shellMesh, linkGeometry, linkMesh, trailGeometry, trailMesh, selected = 0;
         let cloudRadii = [], linkPairs = [], sceneRadius = 5, maxDistance = 60, pairTarget = 0;
@@ -834,7 +834,10 @@
             if(computerView){computerView.activateLegacyTool(key);return;}
             applyInspector({section:'advanced',tool:key});
         }
+        const qwen = qwenModule.createQwenPanel(() => active && !document.hidden && aiVisible && aiKind === 'geometric',
+            prompt=>geometric?.api.askLab(prompt));
         function syncAdmissions(){
+            if (!aiVisible || aiKind !== 'geometric') qwen.suspend();
             const task=computer?.status().task||'rotor',managed=inspectorSection!=='advanced';
             const wanted={dynamics:dynamicsVisible,ai:aiVisible&&aiKind==='legacy16',
                 neural:aiVisible&&aiKind==='scalable'||managed&&task==='neural'||!!computer?.owns('neural'),
@@ -1385,6 +1388,7 @@
             if(!active)neural?.cancel();
             if(!active){language?.cancel();languagePresented=false;languageView.setVisible(false);}
             if(!active)geometric?.cancel();
+            if(!active)qwen.suspend();
             if(!active)matrix?.cancel();
             if(!active)rotor?.cancel();
             if(!active)dynamicsView.cancelWorkMotion();
@@ -1653,6 +1657,7 @@
             clearView(){languagePresented=false;languageView.setVisible(false);syncSceneSource();},
             recordOperation(event){dashboard?.recordOperation(event);}});
         geometric=geometricModule.createGeometricWorkbench({
+            qwenTutor:qwen.tutor,
             isActive:()=>active&&!document.hidden,isBusy:()=>systemBusy('geometric'),targetHz:()=>targetHz,
             busy(value){busy=!!value;toggleBusy();if(!value)syncSceneMetrics();},notice,storage:storageCall,nativeTransport,
             requestDoom:requestGeometricDoom,

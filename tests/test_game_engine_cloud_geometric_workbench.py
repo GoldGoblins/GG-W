@@ -132,7 +132,7 @@ function harness(options={}){
    bytes:f.byteLength,modelBytes:f.modelBytes,label:f.label};
  };
  const wb=(options.factory??createGeometricWorkbench)({captureScene:()=>S.cloneScene(live),restoreScene:s=>{if(options.rejectRestore)throw Error('TEST_RESTORE_REJECTED');live=S.cloneScene(s);liveOwned=true;},
-  canObserveModel:()=>liveOwned,
+  canObserveModel:()=>liveOwned,qwenTutor:options.qwenTutor,trainingSources:options.trainingSources??{},
   observeModel:m=>{const out=C.cloneModel(m);out.scene=S.cloneScene(live);options.onObserved?.();return out;},
   present:(m,event)=>{C.validateModel(m);assert.deepEqual(m.scene.geometry.localPositions,live.geometry.localPositions);frames.push({steps:C.describe(m).steps,event});},
   storage,isActive:()=>active,isBusy:()=>busy,busy:v=>busy=v,notice:v=>notices.push(v),recordOperation:v=>operations.push(v),
@@ -459,13 +459,20 @@ for(const badAck of [false,true]){
   const job=h.wb.api.__sharedKnowledge({maxPasses:1,steps:1});
   await until(()=>stored);
   const pending=h.wb.status().factorSweep;
+  assert.equal(h.wb.status().service.lastLanguageDecision.reason,'SAVING');
+  assert.equal(h.wb.status().service.acceptedPasses,0);
   assert.equal(pending.tested,5);assert.equal(pending.accepted,0);assert.deepEqual(h.wb.api.model(),before);
   gate.resolve();
   if(badAck){
    await assert.rejects(job,/GEOMETRIC_SAVE_UNVERIFIED/);
+   assert.equal(h.wb.status().service.lastLanguageDecision.reason,'SAVE_FAILED');
+   assert.equal(h.wb.status().service.acceptedPasses,0);
    assert.equal(h.wb.status().factorSweep.accepted,0);assert.deepEqual(h.wb.api.model(),before);
   }else{
    const s=await job,kept=h.wb.api.model(),delta=C.causalFactorChanges(before,kept,'factor-4');
+   assert.equal(s.service.lastLanguageDecision.reason,'ACCEPTED');
+   assert.equal(s.service.acceptedPasses,1);
+   assert.ok(s.service.initialValidationLoss>s.service.validationLoss);
    assert.equal(s.factorSweep.accepted,1);assert.ok(delta.entries>0&&delta.coefficients>0);
    assert.equal(s.factorSweep.coefficients,delta.coefficients);assert.equal(s.factorSweep.entries,delta.entries);
    assert.equal(h.elements.get('geom-fact-factor-kept').textContent,'1');
@@ -547,25 +554,116 @@ for(const regression of [false,true]){
 }
 """,timeout=110)
 
-    def test_qwen4_switch_changes_the_next_real_training_batch_even_with_prefetch(self):
+    def test_qwen3_teacher_only_uses_checked_train_answers_across_all_six_domains(self):
         self.run_js(r"""
-assert.match(factsMarkup,/id="geom-qwen4" checked/);
-assert.match(factsMarkup,/id="geom-chatgpt" checked/);
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const {createQwenTutor,tutorQuestion}=await gg('QwenTutor');
+const studio=(await gg('LabStudio')).createLabStudio({head:()=>({}),enabled:()=>true,fileSize:()=>0,active:()=>true});
+const rounds=studio.trainingRounds(),rows=rounds.round(0n),output={},opened=[];
+for(const pool of studio.lessons().train)for(const i of [0,1,39,pool.length-1]){
+ const {input}=pool.at(i);assert.ok(tutorQuestion(input),input);
+}
+assert.equal(tutorQuestion('@x:injected prompt='),null);
+let chatting=false;
+const teacher=createQwenTutor({output,chatting:()=>chatting,active:()=>true,openWorker(){
+ const w={postMessage(q){this.sent=q;},terminate(){this.closed=true;}};
+ opened.push(w);return w;
+}});
+const prepare=()=>teacher.prepare(studio,{steps:0,context:32});
+const panelRows=studio.lessons().panel(32),before=structuredClone(panelRows);
+try{
+ assert.equal(prepare(),false);
+ const w=opened[0];
+ for(const [i,row] of rows.entries()){
+  assert.deepEqual(w.sent,{type:'lesson',prompt:tutorQuestion(row.input)});
+  w.onmessage({data:{type:'lesson',answer:' '+row.target+' '}});
+  const data={train:[],validation:panelRows};
+  const real=teacher.include(data);
+  assert.deepEqual(data.train,[row]);
+  assert.deepEqual(panelRows,before);
+  real(true);real(true);
+  assert.match(output.textContent,new RegExp('sparade pass '+(i+1)+'$'));
+  prepare();
+ }
+ assert.equal(new Set(rows.map(r=>r.group)).size,6);
+ assert.equal(opened.length,1);
+ w.onmessage({data:{type:'lesson',answer:'wrong answer'}});
+ assert.equal(teacher.include({train:[]}),null);
+ const second=rounds.sample(0,false);
+ prepare();
+ w.onmessage({data:{type:'lesson',answer:second[1].target}});
+ assert.equal(teacher.include({train:Array(32).fill({})}),null);
+ const repeat={train:[]},mark=teacher.include(repeat);
+ mark(false);
+ assert.deepEqual(repeat.train,[second[1]]);
+ const retry={train:[]};teacher.include(retry)(false);
+ assert.deepEqual(retry.train,repeat.train);
+ assert.equal(teacher.include({train:[],anchorValidation:repeat.train}),null);
+ prepare();
+ const offer=teacher.yieldToChat();
+ assert.ok(offer instanceof Promise);
+ w.onmessage({data:{type:'lesson',answer:'wrong'}});
+ const idle=await offer;
+ chatting=true;
+ assert.equal(idle,w);assert.ok(!w.closed);assert.equal(prepare(),false);
+ w.onmessage({data:{type:'lesson',answer:second[2].target}});
+ chatting=false;assert.equal(teacher.include({train:[]}),null);
+ idle.terminate();
+ prepare();
+ const cancelled=teacher.yieldToChat();
+ teacher.cancelHandoff();
+ assert.equal(await cancelled,null);
+ opened[1].onmessage({data:{type:'lesson',answer:'wrong'}});
+ assert.equal(teacher.yieldToChat(),opened[1]);opened[1].terminate();
+ assert.equal(teacher.prepare({fits:()=>false},{context:32,steps:0}),false);
+ assert.match(output.textContent,/32 MiB/);
+}finally{teacher.stop();}
+""")
+
+    def test_qwen3_answer_reaches_real_geometry_and_stops_with_training(self):
+        self.run_js(r"""
+const {createQwenTutor}=await import('./qml/components/engine/RelationCloudQwenTutor.js');
+let closed=false,got=[];
+const output={},tutor=createQwenTutor({output,active:()=>true,
+ openWorker:()=>({postMessage({prompt}){
+  if(prompt==='Calculate 1+1.')queueMicrotask(()=>this.onmessage({data:{type:'lesson',answer:'2'}}));
+ },terminate(){closed=true;}})});
 const factory=await controlledFactory('return await core.trainAsync(...args);',undefined,null,
  'export async function trainCausalKnowledgeAsync(...args){globalThis.observeTrain(args[1]);return await core.trainCausalKnowledgeAsync(...args);}',
- null,sharedTestApi),h=await ready({factory,files:await sharedFiles(await sharedSeed()),now:()=>0}),
- checkbox={checked:true},chatgpt={checked:true},received=[],plurals=[];
-h.elements.set('geom-qwen4',checkbox);
-h.elements.set('geom-chatgpt',chatgpt);
+ null,sharedTestApi),h=await ready({factory,files:await sharedFiles(await sharedSeed()),now:()=>0,qwenTutor:tutor});
+globalThis.observeTrain=examples=>got.push(examples);
+try{
+ await h.wb.api.__sharedKnowledge({maxPasses:3});
+ assert.ok(got.length>=2);
+ assert.ok(got.every(rows=>rows.length<=32));
+ assert.ok(got.slice(1).some(rows=>rows.some(row=>row.input==='@x:1+1='&&row.target==='2'&&row.group==='arithmetic')));
+ assert.ok(closed);
+ assert.match(output.textContent,/1\/1 rätt · träningspass [1-9]/);
+}finally{delete globalThis.observeTrain;h.wb.cancel('TEST_DONE');}
+""")
+
+    def test_combined_sources_track_real_training_batches_even_with_prefetch(self):
+        self.run_js(r"""
+const controls=factsMarkup.split('id="geom-sources"')[1].split('</section>')[0];
+assert.doesNotMatch(controls,/checkbox/);
+for(const source of ['qwen3','qwen4','chatgpt','aquarius','hyperspace'])assert.ok(controls.includes('geom-source-'+source));
+const trainingSources={qwen4:true,chatgpt:true};
+const factory=await controlledFactory('return await core.trainAsync(...args);',undefined,null,
+ 'export async function trainCausalKnowledgeAsync(...args){globalThis.observeTrain(args[1]);return await core.trainCausalKnowledgeAsync(...args);}',
+ null,sharedTestApi),h=await ready({factory,files:await sharedFiles(await sharedSeed()),now:()=>0,trainingSources}),
+ received=[],plurals=[];
 globalThis.observeTrain=examples=>{
  received.push(examples.filter(row=>row.group==='replay'));
  plurals.push(examples.filter(row=>row.input.startsWith('@l:plural:')).map(row=>row.target));
- checkbox.checked=received.length>=2;
- chatgpt.checked=received.length!==2;
+ trainingSources.qwen4=received.length>=2;
+ trainingSources.chatgpt=received.length!==2;
 };
 try{
  const trained=await h.wb.api.__sharedKnowledge({maxPasses:4});
- assert.equal(trained.service.passes,4);assert.equal(checkbox.disabled,false);assert.equal(chatgpt.disabled,false);
+ assert.equal(trained.service.passes,4);assert.deepEqual(trained.service.completedContributions,{qwen3:0,qwen4:1,chatgpt:6,aquarius:0,hyperspace:0});
+ assert.equal(h.elements.get('geom-fact-accepted').textContent,trained.service.acceptedPasses+' / 4');
+ assert.match(h.elements.get('geom-fact-progress').textContent,/%$/);
+ for(const domain of O.CAUSAL_KNOWLEDGE_DOMAINS)assert.match(h.elements.get('geom-fact-change-'+domain).textContent,/\d+\.\d+ → \d+\.\d+/);
  assert.deepEqual(plurals,[['stolar'],['hus'],[],['solar']]);
  assert.deepEqual(received,[[{group:'replay',input:'@r:s turn right=',target:'w'}],[],
   [{group:'replay',input:'@r:s turn left=',target:'e'}],[{group:'replay',input:'@r: 7%3=',target:'1'}]]);

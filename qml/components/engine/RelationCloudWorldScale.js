@@ -263,6 +263,8 @@ function models(refresh){
             }
         });
         f.field=String(field);
+        // Report loaded records independently of selection, clipping and pixel overlap.
+        f.loadedPoints=curve.points.length;
         const label=f.field.length>13?f.field.slice(0,5)+'…'+f.field.slice(-6):f.field;
         f.info=field?'Stjärnfält '+label:'Kurvans stjärnor · y² = x³ + 7';
         if(f.skyMode!=='grid')f.note=curve.points.length+(field?' stjärnor':' provpunkter')+' · klicka för koordinater';
@@ -485,7 +487,8 @@ export function worldScale(renderer,state,scenery,centreHit,report){
             const info={active:true,scale:(scale-lo)/(hi-lo),range:spanText(w),suggested:timeDial(scale),
                 info:reference+(f.info||f.material||sc.body.name),note:f.note||f.description||'',
                 coordinates:f.coordinates,pointAddress:f.pointAddress,grid:f.grid,
-                field:f.field,skyMode:f.skyMode,canUndo:!!past.length,canRedo:!!future.length};
+                field:f.field,loadedPoints:f.loadedPoints,skyMode:f.skyMode,
+                canUndo:!!past.length,canRedo:!!future.length};
             const msg=JSON.stringify(info);
             if(msg!==previous){report(info);previous=msg;}
             return true;

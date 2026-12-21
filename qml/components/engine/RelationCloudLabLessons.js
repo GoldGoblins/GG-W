@@ -43,6 +43,14 @@ function arithmetic(){
     return {train:Uint32Array.from(train),quiz:Uint32Array.from(quiz),question,sources,bytes:bytes.byteLength};
 }
 
+// The student sees the same TRAIN partition as the byte learner. Never expose
+// the sealed arithmetic rows, including commuted versions of a held-out pair.
+export function teachArithmetic(accept){
+    const deck=arithmetic();
+    for(const i of deck.train)accept(deck.question(i));
+    return deck.sources.slice(1);
+}
+
 function wind(){
     const seen=new Set(),train=[],quiz=[],good=quality('east')|quality('north');
     // September for training, November for the probe. Dedupe *after*

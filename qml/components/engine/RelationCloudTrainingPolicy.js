@@ -3,6 +3,31 @@
  * No model, decoded weights, trial history or cache is retained here. */
 import {CAUSAL_KNOWLEDGE_DOMAINS} from './RelationCloudOmni.js';
 export const AUTOMATIC_RATES=Object.freeze([.1,.05,.2,.025,.0125,.00625,.003125,.0015625,.00078125]);
+// Feedback for ordinary live six-domain updates. Recovery, matched growth
+// and factor sweeps own their rate schedules. On alternate ordinary trials
+// try the previously most productive TRAIN rate. New observations decay
+// that preference. Neither validation labels nor chat enter this estimate.
+export function liveRates(){
+    const scores=new Map();
+    let trials=0,reused=0;
+    function choose(index){
+        const normal=AUTOMATIC_RATES[index];
+        if(trials%2!==1||scores.size<2)return normal;
+        let best=normal,gain=0;
+        for(const [rate,value] of scores)if(value>gain){best=rate;gain=value;}
+        return best;
+    }
+    function observe(index,rate,before,after){
+        if(!AUTOMATIC_RATES.includes(rate)||!(before>0)||!Number.isFinite(before)||!Number.isFinite(after)||after<0)return;
+        const gain=Math.max(-1,(before-after)/before);
+        for(const [r,n] of scores)scores.set(r,n*.95);
+        scores.set(rate,scores.has(rate)? .6*scores.get(rate)+.4*gain:gain);
+        trials++;
+        if(AUTOMATIC_RATES[index]!==rate)reused++;
+    }
+    return {choose,observe,stats:()=>({trials,reused})};
+}
+
 export const FINE_START=4;
 export const AUTOMATIC_GROWTH=Object.freeze([1,2,4,8]);
 export const CAUSAL_GROWTH_CYCLE=Object.freeze([

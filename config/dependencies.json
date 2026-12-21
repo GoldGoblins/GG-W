@@ -1,5 +1,21 @@
 {
   "schema": "gg.ai-desktop.dependencies.v1",
+  "logiklabb_language": {
+    "scope": "Optional Qwen3-1.7B Q4_K_M text chat inside the Logiklabb page. Private runtime assets, separate from GG training and the 32 MiB atlas.",
+    "install": "python packaging/install_logiklabb_language.py",
+    "license": "Qwen3 Apache-2.0, @wllama/wllama MIT. Distributed by their respective upstreams.",
+    "rev": "daeb8e2d528a760970442092f6bf1e55c3b659eb",
+    "model": "Qwen3-1.7B-Q4_K_M.gguf",
+    "source": "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF",
+    "size": 1282439264,
+    "digest": "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5",
+    "archive": "https://registry.npmjs.org/@wllama/wllama/-/wllama-4.1.0.tgz",
+    "integrity": "sha512-xth8DsL5/pxqZXf48TiY7Y+kRz/mmpxe8DMwuxeid8Mbzj5NoymuLVk4NpAlHxg2R8eD3bcFJv/IIVqGlF8HxQ==",
+    "wasmFiles": {
+      "index.js": "39fe66c525981b00933f01f2d974cca051fd408cac27cf00720f8daf0421ac39",
+      "wllama.wasm": "4479bbad00e1d88b434c846313ceac3e47b4fb96107e691546e78ea3d99f62f5"
+    }
+  },
   "pbit": {
     "source": "https://git.colony.technology/pbit",
     "revision": "dce549a0acf5e06e90e45323e061ec2475b1f81a",

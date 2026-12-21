@@ -1,6 +1,6 @@
 # Logiklabb · Den trettonde klangen
 
-> **GitHub · Desktop 195** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
+> **GitHub · Desktop 201** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
 
 **Spela i GG AI Desktop.** Öppna Game Engine → Logiklabb → 3D relationsmoln, använd Aquarius, skriv `@torget` och öppna bildfönstret. Tryck **G**. Merlin ska vara synlig framför kameran. I **C** väljer du en annan dräkt eller tar tillbaka Merlin. Öppna **L** för att besöka ett djur eller en plats. Prova **@barnen** och **E** för en kort spelbar scen.
 
@@ -31,6 +31,10 @@ Kurvans läge är ett grafiskt val. Varje giltigt par på y² ≡ x³ + 7 modulo
 
 Översikten visar 4 096 kontrollerade punkter. De numrerade stjärnfälten täcker tillsammans alla giltiga par (x, y). Varje fält prövar upp till 4 096 olika x-värden i en fast ordning och visar samtliga giltiga y för dessa x. Steget mellan x-värdena är skilt från noll i primkroppen och ordningen går därför igenom varje x exakt en gång. Det sista fältet är kortare. Bara det valda fältet beräknas. Heltalskoordinaterna bevaras även när flera stjärnor hamnar på samma bildpunkt. Punkten i oändligheten saknar ett sådant koordinatpar.
 
+**Antal i patch 196.** Skriv `@zoom universum` och titta uppe till vänster. De två översta raderna jämför universumsmodellens 10²⁴ stjärnadresser med kurvans cirka 1,16 × 10⁷⁷ punkter. Alla tre mätare använder samma logaritmiska skala från 1 till 10⁸⁰. Varje intervall mellan strecken motsvarar en faktor 10¹⁰.
+
+Den nedersta raden räknar inlästa punkter i översikten eller det öppna fältet. Flera av dem kan hamna på samma pixel. När rutorna i **Punktvy** är klara visar raden antalet separata rutor. I läget **Universum** står det att kurvlagret är dolt. Klicka på **Antal** för att fälla ihop eller visa jämförelsen.
+
 **Punktvy i patch 195.** Skriv `@zoom universum` i Logiklabb och välj **Punktvy**. Då får varje punkt i det öppna fältet en egen ruta i läsordning. Två stjärnor som delar pixel i ringen kan väljas var för sig här. Klicka på en ruta och välj **Kopiera adress**. Klistra in kommandot `@kurvpunkt x y` i Logiklabb för att öppna samma koordinatpar igen. Adressen är oberoende av fältnummer och kamera. En punkt kan ha ett annat lokalt nummer när den öppnas med kommandot.
 
 **Kurvan** tar dig tillbaka till ringen med samma punkt vald. Klicka utanför rutorna för att avmarkera. Använd **Nästa** eller `@stjärnfält 194` för att byta fält. Ett fält kan innehålla högst 8 192 punkter. Om bildytan är för liten, förstora fönstret. Rutornas placering är en läsordning. För den geometriska projektionen använder du ringvyn.
@@ -55,9 +59,55 @@ $env:GG_TEST_AQUARIUS_HD = '1'
 & $python -X utf8 -B -m unittest -v tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
 ```
 
+## Qwen3 som lärare i Logiklabb
+
+Öppna **3D relationsmoln → Modell** och tryck **Starta**. Under **Gemensam träning** ser du hur många av de fem källorna som bidrog till senaste slutförda språkpasset. Öppna **Exempel per källa** för att se antalet övningar från varje källa.
+
+Qwen3 behöver sina [lokala modellfiler](README.md#qwen3-chat-in-logiklabb). Qwen4 och ChatGPT bidrar med färdiga exempel. Aquarius läser in texterna automatiskt när du startar med standardinställningarna. Har du valt en egen text behålls det valet. Hyperspace fyller lediga platser med övningar. En källa kan visa noll medan den laddar, när ett exempel redan har använts i passet eller när inget godkänt exempel ryms.
+
+De gröna värdena visar arbetet i modellen. **Godkända pass** räknar sparade pass i den aktuella körningen delat med antalet påbörjade pass. **Sparade framsteg** omfattar också andra validerade ändringar sedan vyn öppnades. **Felminskning** visar den procentuella förändringen från första kontrollen. **Kontrollfel per område** jämför fyra fasta kontrollfrågor per område. Ett lägre värde betyder mindre fel på just dessa frågor. Om ett område försämras behåller GG den tidigare modellen. Håll pekaren över **Skyddade områden** för att se hela listan.
+
+Varje omgång innehåller räkning, logik, tillstånd, vetenskap, geometri och språk. Logiklabb växlar mellan numrerade kombinationer och att turas om mellan källorna i varje område. De tio triljonerna är möjliga kombinationer av träningsfrågor i Logiklabb. En delfråga kan förekomma flera gånger. Qwen3 får en fråga åt gången utan tillgång till facit.
+
+Håll pekaren över räknaren för att se hur det går per område under den öppna vyn.
+
+- **Rätt** räknar svar som stämmer med facit av alla besvarade frågor.
+- **Träningspass** räknar slutförda försök med ett kontrollerat svar. GG kan öva på samma svar flera gånger. Högst ett svar per område väntar i minnet och ett får plats per vanligt pass.
+- **Sparade pass** räknar försök med lärarsvar där hela modelländringen klarade kontrollerna och sparades. Räknaren visar ingen garanti för att GG kan besvara en viss fråga själv.
+
+**Pausa** stoppar undervisningen och frigör Qwen3. GG behåller sparade framsteg. Vikterna för Qwen3 ligger utanför GG:s gräns på 32 MiB. Riktade faktorprov och separata kunskapsprov använder sina vanliga underlag.
+
+## Fråga GG
+
+Öppna **Modell → Fråga GG · Hyperspace och Qwen3**. Skriv **hej** och tryck Enter. Den gröna raden **Svarstid** mäter tiden från skickad fråga tills texten har lagts in i panelen. Bildskärmen visar svaret vid nästa uppdatering. För Qwen3 ser du tiden till första texten och tiden för hela svaret.
+
+| Källa i panelen | Prova |
+|---|---|
+| GG · Snabbsvar | `Vad är 37 plus 25?`, `Är 81 udda?`, `12 kg i g`, `area 13x11`, `x=7;x*=11;x`, `katt i plural` |
+| GG · GeoNames | `Var ligger Göteborg?` ger koordinater och landskod. Vid lika namn väljs orten med störst registrerad befolkning. |
+| GG · IAEA | `Vilket atomnummer har järn?` eller `Hur många neutroner har kol-14?` |
+| GG · Hyperspace | `7 bitvis xor 3`, `Vatten 293 K 101 kPa 0 g/kg` eller `Omloppstid vid 15,34 varv per dygn` |
+
+**Underlag för snabbsvar** visar hur många lärarexempel som har använts. Den lilla modellen lär sig känna igen korta svenska meddelanden och väljer ett färdigt svar för till exempel hälsningar. För vissa räkneuppgifter lär den sig vilken beräkning som passar lärarsvaren. Den tränas när vyn öppnas. De gröna mätvärdena för sparade pass fortsätter att mäta ordinarie GG-träning.
+
+**Merkle · Laser** visar sex ämnesdelar när den lilla modellen är klar. Logiklabb läser tillbaka dem ur 3D-minnet, kontrollerar innehållet och återanvänder resultatet. Den sparade GG-modellen och Hyperspaces numeriska minne tillkommer när de finns. Då visas åtta delar. Kontrollen avser innehållet i modellen. Den bedömer inte om svaren är riktiga.
+
+Övriga frågor går till Qwen3 i Logiklabb. Chatten kan vara öppen medan GG tränar. Qwen3 avslutar pågående övning innan den svarar i chatten och kan sedan fortsätta undervisa. Dina chattmeddelanden används aldrig som övningar.
+
+### Löpande inlärning i Logiklabb
+
+Tryck på **Starta** i 3D-relationsmolnet. I **Modell** visar de gröna raderna hur inlärningen går. Du kan fortsätta fråga GG under arbetet. **Pausa** stoppar nya försök och låter Logiklabb spara godkända ändringar. Nästa start använder den sparade modellen.
+
+* **GG · träningssteg** visar hur ofta GG ändrat steglängden i vanliga träningsförsök för de sex kunskapsområdena. GG jämför hur mycket träningsfelet sjönk vid tidigare steg och växlar mellan att prova och återanvända. Äldre resultat får mindre vikt. Den statistiken gäller den öppna vyn. Tillväxt, återhämtning och särskilda faktorprov följer sina egna regler. Den gemensamma modellen måste fortfarande klara alla tidigare kontroller.
+* **RSI · snabbsvar** visar hur många förbättringsförsök som har godkänts sedan vyn öppnades. RSI betyder här att nästa försök utgår från både de senast godkända vikterna och den steglängd som valdes. GG provar en justering vart fjärde avslutat språkpass, med början efter det första passet. Den lilla modellen lär sig hur enskilda ord och ordpar ska vägas när den väljer mellan sex typer av korta svar och att lämna frågan vidare.
+* **Fel · rätt** visar korsentropi och antal rätt på 26 fasta svenska kontrollfraser. Lägre fel är bättre. En ändring måste sänka felet både på övningarna och på kontrollfraserna. Varje tidigare rätt beslut i de två grupperna måste behållas. Dessa fraser används för urval och mäter därför inte allmän språkförmåga. Antalet rätt kan stå still medan felet sjunker.
+* **RSI · modellfil** visar hur många justeringar som har sparats. De räknas separat från GG:s gemensamma språkpass. Nya svarsvikter används i chatten när modellfilen har bekräftats. Logiklabb samlar ändringar till ordinarie sparning, paus eller nästa lediga tillfälle efter 64 språkpass. De 14 vikterna, steglängden och generationsräknaren ryms i den befintliga filen. Om utrymmet för övningar blir fullt har eget material företräde.
+
+Inlärningen har fasta gränser. Den ändrar varken programkod eller Qwen3:s vikter. Resultaten kan plana ut även om nya försök fortsätter. Använd **Lär modellen** för att lägga till eget övningsmaterial.
+
 ## Hyperspace i Logiklabb · 192
 
-Starta **3D relationsmoln**, ladda Aquarius under **Textminne** och öppna `@sol`. Låt **Hyperspace · lär från vyn** vara ikryssad. Flytta kameran eller ändra tid och läs `@hyperspace här` igen. `@softspace` fungerar som samma kommando.
+Starta **3D relationsmoln**, ladda Aquarius under **Textminne** och öppna `@sol`. Vyträningen är aktiv från början. Flytta kameran eller ändra tid och läs `@hyperspace här` igen. `@softspace` fungerar som samma kommando.
 
 | Vad vill du göra? | Skriv i Logiklabb |
 |---|---|
@@ -69,7 +119,7 @@ Starta **3D relationsmoln**, ladda Aquarius under **Textminne** och öppna `@sol
 | Jämför två värden från samma källa | `@hyperspace par` listar källor och antal. Prova `@hyperspace par dr1 200000000000`, `@hyperspace par meteor 3`, `@softspace par smhi` eller `@hyperspace par atom 301`. |
 | Ställ en numerisk fråga | `@hyperspace 48*19`, `@hyperspace vatten 293 101 0` (K, kPa, g/kg), `@hyperspace norad 15,34` (varv/dygn), `@hyperspace gaia 4` (mas) eller `@hyperspace desi 0,6` (rödförskjutning). |
 | Kör ett varv och jämför | `@hyperspace` visar status. `@hyperspace prov` gör stickprov. `@hyperspace kör` går igenom de numeriska träningsfrågorna en gång. Följ räknaren och prova igen efter varvet. `@hyperspace rsi` prövar ändringar av träningsregeln för Gaia. |
-| Pausa eller gå tillbaka | `@hyperspace stopp` avbryter varvet. `@hyperspace av` stänger även av inblandningen av övningar från vyn. `@hyperspace på` aktiverar den igen. **Pausa** avbryter pågående arbete. `@hyperspace ångra` återställer den senaste numeriska ändringen ett steg. |
+| Pausa eller gå tillbaka | `@hyperspace stopp` avbryter varvet. `@hyperspace av` pausar även nya observationer från vyn. De vanliga övningarna fortsätter i gemensam träning. `@hyperspace på` aktiverar den igen. **Pausa** avbryter pågående arbete. `@hyperspace ångra` återställer den senaste numeriska ändringen ett steg. |
 
 **Det som lärs under visningen.** Vid synliga bildrapporter hämtas förändringar från kameran och miljön. Vyn kan ge avstånd, himmelstäthet, kosmisk temperatur, vind, moln, fukt, lufttryck och temperatur beroende på plats. En stillastående signal ger inga nya träningsexempel. Varje storhet får tolv förändringar för anpassning och åtta följande för kontroll. En ny prognosregel behöver sänka absolutfelet med över en procent mot både föregående regel och oförändrat värde. Prognoserna skriver aldrig över fysiken eller observationerna.
 

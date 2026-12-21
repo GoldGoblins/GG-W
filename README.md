@@ -6,6 +6,8 @@ Windows repo: [github.com/GoldGoblins/GG-W](https://github.com/GoldGoblins/GG-W)
 
 ## Explore the islands in Logiklabb
 
+**Desktop 201** · [Try continuous learning and quick replies](GAME.md#löpande-inlärning-i-logiklabb) or [run the six CPU regression tests](#logiklabb-cpu-regression-test).
+
 In Desktop 195, enter `@zoom universum` in Logiklabb and choose **Punktvy**. Each point in the current field gets its own square. Select one and use **Kopiera adress** to return to it later.
 
 ![Logiklabb with the universe and the projected stars of Bitcoin’s elliptic curve visible together](docs/LOGIKLABB-195-kurvan.png)
@@ -351,6 +353,132 @@ zoom and navigation use no model calls. A raster is not a physical simulation;
 alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
+
+## Patch notes · 2026-12-21 · Desktop 201
+
+Since Desktop 195, Logiklabb can answer short questions while GG trains. Open **3D relationsmoln → Modell**, press **Starta** and type **hej**. The green counters show which trials passed the checks and which changes were saved.
+
+The quick-reply model adjusts word and word-pair weights during training. It accepts a change only when training and control loss both fall and previously correct control answers stay correct. The 26 phrases guide selection, so their scores describe this control set. Pausing saves accepted changes for the next run. Private chat stays separate.
+
+| Desktop | Changes since 195 |
+|---|---|
+| 201 | [Continuous learning in Logiklabb](GAME.md#löpande-inlärning-i-logiklabb) adapts training steps and checks each change to quick replies against 26 Swedish phrases. Green counters show progress and confirmed saves. |
+| 200 | [Fråga GG](GAME.md#fråga-gg) answers greetings and supported short questions during training. A compact student learns from verified examples. The panel shows response times, sources and Merkle checks for the model. |
+| 199 | [Combined training](#training-gg-with-qwen3) brings five sources together automatically. Green counters show confirmed saves, error reduction and results by domain. [Fråga GG](GAME.md#fråga-gg) uses Hyperspace and Qwen3. |
+| 198 | [Train GG with Qwen3](GAME.md#qwen3-som-lärare-i-logiklabb). Six areas share one local teacher. GG checks answers before training and counts saved improvements separately. |
+| 197 | [Ask Qwen3 in Logiklabb](#qwen3-chat-in-logiklabb). The optional chat runs inside the model panel and keeps its history separate from GG training. |
+| 196 | [Compare model sizes](GAME.md#skala-i-bildfönstret). Antal shows the stellar address count and approximate curve size alongside the number of loaded points or separate cells in Punktvy. |
+
+### Logiklabb CPU regression test
+
+- **Scope.** [Six tests](tests/test_logiklabb_core.py) exercise one vector of
+  2,048 trits packed four per word. For 1,000 field pairs, the suite compares
+  each forward result with unpacked block exchanges, checks the inverse and
+  then undoes the entire chain. A separate JavaScript run checks all 6,144
+  XYZ components and restores the vector on a fixture containing all 81
+  four-trit patterns.
+- **Measured run.** GG Desktop patch 201, Windows 11 x64, AMD Ryzen 7 7735HS,
+  Python 3.13.16, psutil 7.2.2, Node.js 24.20.0. All six tests passed.
+  The 500-round-trip process peaked at 25.082 MiB. The timed process peaked
+  at 25.652 MiB and completed 10,000 round trips in 10.5832 s, or 1,889.8
+  steps/s. A forward step includes projection. The inverse counts as one
+  additional step. Results depend on hardware, runtime and load.
+- **Reproduce from the project root.** Use Python 3.12+ with psutil and
+  install Node.js for the JavaScript check. Without Node.js that check skips.
+  On Windows run `.\.venv-windows\Scripts\python.exe -B -m unittest tests/test_logiklabb_core.py -v`.
+  On Linux run `python3 -B -m unittest tests/test_logiklabb_core.py -v` in
+  the project environment.
+- **Limits.** Both CPU workers must stay below 32 MiB absolute peak RSS,
+  including the interpreter. The timed run must exceed 1,000 steps/s.
+  The test defines the block schedule. Logiklabb's `reference_words`
+  executes the exchanges and their inverse, and `project_angles` produces
+  the coordinates. Each exchange is its own inverse, so reversing the
+  sequence restores the input. The test samples the state space. Its
+  memory limits exclude the parent test runner, Node.js, the desktop UI,
+  GPU resources and training models.
+
+### Training GG with Qwen3
+
+In **Logiklabb → 3D relationsmoln → Modell**, press **Starta**. The common
+training loop uses Qwen3, supplied Qwen4 and ChatGPT exercises, Aquarius
+and Hyperspace. **Exempel per källa** shows actual contributions to the
+last completed language pass. Sources can still be loading, lack an eligible
+example or have no free slot. GG keeps running if optional assets are absent.
+After installing them, pause and start again.
+
+The green counters separate attempts from confirmed saves. **Felminskning**
+compares the current validation loss with the first reading of the run.
+**Kontrollfel per område** shows the same comparison on four fixed examples
+in each of the six areas. Lower is better. A zero change means no measured
+gain at the displayed precision. These checks cover a limited set of tasks.
+
+Qwen3 answers one training question at a time in the embedded page.
+Logiklabb checks each answer against the exercise key. Up to six checked
+answers rotate through ordinary training batches, one per batch. The teacher
+has no access to the private chat or quiz. Hover over the counters for a
+breakdown by domain. A saved pass means the whole batch passed GG's checks.
+See [how questions are selected](GAME.md#qwen3-som-lärare-i-logiklabb).
+
+### Qwen3 chat in Logiklabb
+
+Open **Modell → Fråga GG · Hyperspace och Qwen3**. Press Enter to send
+or Shift+Enter for a new line. Try “Hej!”, “Vad är summan av 37 och 25?”
+or “Vilket atomnummer har järn?”. The status shows the source and elapsed
+time to insert the answer into the panel. Qwen3 reports time to first text
+and total time. The display refresh adds its own delay.
+
+Logiklabb fits a small student from checked teacher labels as the geometric
+view opens. A word and bigram classifier handles short Swedish messages.
+The structured tasks use feature selection, unit ratios and noun edits.
+The student can answer supported questions during a teacher exercise, even
+without optional Qwen3 weights. It has a separate reversible XYZ bank and
+rebuilds from bundled examples each time the page loads. It never writes
+the user's conversation into the GG checkpoint.
+
+**Underlag för snabbsvar** shows the examples that fit these tasks. The
+word classifier uses 33 verified labels from 50 synthetic prompts sent to
+Qwen3-1.7B in Logiklabb, plus authored examples. Replies to greetings are
+templates. Structured tasks also use 7 Qwen4 and 100 ChatGPT exercises and
+5,431 distinct TRAIN arithmetic expressions from the existing Qwen3-235B
+and DeepSeek R1 dataset. No external model call is required to fit them.
+GeoNames and IAEA answers use local reference data. Hyperspace handles
+further numerical questions. See [examples and limits](GAME.md#fråga-gg).
+
+**Merkle · Laser** counts verified model parts. Six subject records are
+read back from XYZ memory and checked against the fitted records before
+publication. The focus index reuses these immutable records on subsequent
+questions. The same tree includes the verified GG checkpoint and the
+numeric Hyperspace bank when available. Moving to a new checkpoint, updating
+the numeric bank or undoing a change refreshes the corresponding branch.
+The root describes this model snapshot. Transient training candidates,
+reference catalogs, chat text and the optional teacher runtime are outside
+it. The checkpoint format is unchanged.
+
+With the optional local assets, set `GG_TEST_LOGIKLABB_DISTILL=1` and run
+`python -B -m unittest tests.test_game_engine_qwen.LogiklabbChatTests.test_repeat_dialogue_teacher_in_logiklabb`
+to compare all 50 teacher classifications with the captured labels. The
+test sends only its built-in synthetic messages.
+
+General chat and the teacher share one optional
+[Qwen3-1.7B Q4_K_M](https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF)
+model through [wllama](https://github.com/ngxson/wllama) in the page's CPU
+worker. Chat gets priority after the current exercise. The worker uses a
+2,048-token context and returns up to 192 tokens. Up to three previous
+exchanges fit in the chat prompt. **Ny chatt** clears the text. **Stoppa**
+interrupts generation. **Frigör** releases an idle chat worker. When training
+continues the teacher can reclaim that worker. Leaving the view releases
+both uses. The page keeps the recent text until cleared or unloaded.
+Chat has no scene controls, training writes or model server.
+
+On a fresh installation, run `python packaging/install_logiklabb_language.py`
+from the project root once with curl and internet access. This downloads
+and verifies about 1.29 GB in `.runtime/logiklabb-language`. The assets
+stay outside the source package, the 32 MiB atlas and the GG array meter.
+Inference uses additional RAM. The page never downloads missing weights.
+For the optional eight-question Swedish check, set `GG_TEST_LOGIKLABB_QWEN=1`
+and run `python -B -m unittest -v tests.test_game_engine_qwen`. The test
+clears history between questions and reports exact short answers after
+normalizing case and surrounding punctuation. It only measures these prompts.
 
 ## Patch notes · 2026-12-21 · Desktop 195
 

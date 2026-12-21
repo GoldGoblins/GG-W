@@ -1,6 +1,6 @@
 /* One bounded learning stream over the existing geometric model. Text windows
  * and coded exercises share tokens, parameters and validation. The replay
- * state stores added materials and optional coastal and motion policies. Seed splits regenerate
+ * state stores added materials and optional coastal, motion and dialogue policies. Seed splits regenerate
  * deterministically. No oracle participates in prediction. */
 import * as L from './RelationCloudLanguage.js';
 import {validMotion} from './RelationCloudMotion.js';
@@ -44,8 +44,15 @@ function parseRows(value){
 export function validateSession(session){
     const coast=Object.hasOwn(session??{},'coast');
     const motion=Object.hasOwn(session??{},'motion');
+    const rsi=Object.hasOwn(session??{},'rsi');
+    if(rsi){
+        // v1, accepted generations, step index, 7 word and 7 pair gains.
+        const a=session.rsi;
+        need(Array.isArray(a)&&a.length===17&&Array.from(a).every((n,i)=>Number.isInteger(n)&&
+            (i===0?n===1:i===1?n>=0&&n<=0xffffffff:i===2?n>=0&&n<8:n>=128&&n<=512)),'OMNI_RSI_INVALID');
+    }
     if(motion)need(validMotion(session.motion),'OMNI_MOTION_INVALID');
-    need(fields(session,['schema','revision','materials',...(coast?['coast']:[]),...(motion?['motion']:[])])&&session.schema===SESSION_SCHEMA,'OMNI_SESSION_INVALID');
+    need(fields(session,['schema','revision','materials',...(coast?['coast']:[]),...(motion?['motion']:[]),...(rsi?['rsi']:[])])&&session.schema===SESSION_SCHEMA,'OMNI_SESSION_INVALID');
     if(coast){
         const a=session.coast;
         need(Array.isArray(a)&&a.length===18&&Array.from(a).every((n,i)=>Number.isInteger(n)&&
@@ -70,6 +77,10 @@ export function validateSession(session){
     need(bytes(canonical(session))<=MAX_SESSION_BYTES,'OMNI_SESSION_SIZE_INVALID');return session;
 }
 export function initSession(){return {schema:SESSION_SCHEMA,revision:0,materials:[]};}
+export function withRSI(session,rsi){
+    try{return validateSession({...session,rsi});}
+    catch(error){if(error.message==='OMNI_SESSION_SIZE_INVALID')return null;throw error;}
+}
 export function withMotion(session,motion){
     try{return validateSession({...session,motion});}
     catch(error){if(error.message==='OMNI_SESSION_SIZE_INVALID')return null;throw error;}
@@ -80,6 +91,7 @@ export function withCoast(session,coast){
     catch(error){if(error.message==='OMNI_SESSION_SIZE_INVALID')return null;throw error;}
 }
 export function cloneSession(session){validateSession(session);return {schema:SESSION_SCHEMA,revision:session.revision,
+    ...(session.rsi?{rsi:session.rsi.slice()}:{}),
     ...(session.motion?{motion:session.motion.slice()}:{}),
     ...(session.coast?{coast:session.coast.slice()}:{}),
     materials:session.materials.map(material=>({...material,...(material.returns?{returns:[...material.returns]}:{})}))};}
@@ -469,6 +481,14 @@ const chatgptTrain={
     ]
 };
 export const CHATGPT_CONTEXT=Math.max(...Object.values(chatgptTrain).flatMap(rows=>rows.map(([input,target])=>5+bytes(input+target))));
+// Primitive values only. Keep both source tables private and immutable
+// from the perspective of the compact student's fitting code.
+export function teachCompact(accept){
+    for(const row of qwen4Train)accept('qwen4',row.input.join('').trim(),row.target);
+    for(const rows of Object.values(chatgptTrain))
+        for(const [input,target] of rows)accept('chatgpt',input,target);
+}
+
 function codedReplayRow(raw,context,heldout){
     const input=raw.input.join(''),key=fit(raw.input,16).join(''),value={group:'replay',input:'@r:'+input+'=',target:raw.target};
     return bytes(value.input+value.target)+1<=context&&!heldout.some(row=>key===row.input)?value:null;
@@ -624,7 +644,7 @@ function causalProgressivePlan(source,session,stage,round){
 }
 function causalKnowledgeFrom(source,session,settings){
     const {round,examplesPerDomain,validationPerDomain,anchorValidation,trainingSelection,progressiveStage}=settings,context=source.context,
-        train=[],validation=[],anchors=[],progressive=progressiveStage===undefined?null:causalProgressivePlan(source,session,progressiveStage,round),
+        teacherCounts={qwen4:0,chatgpt:0},train=[],validation=[],anchors=[],progressive=progressiveStage===undefined?null:causalProgressivePlan(source,session,progressiveStage,round),
         chatgpt=settings.chatgpt&&context>=CHATGPT_CONTEXT,focused=settings.qwen4==='all',mix=chatgpt&&!focused,
         userInputs=chatgpt||settings.qwen4?new Set(session.materials.flatMap(material=>material.kind==='rows'?
             parseRows(material.value).map(old=>old.input.join('')):[])):null;
@@ -644,7 +664,7 @@ function causalKnowledgeFrom(source,session,settings){
             phase=spread?causalSpreadPhase(training.length,round):round*regular,
             count=answer?regular:examplesPerDomain;
         for(let i=0;i<count;i++)train.push({...training[(phase+(spread?Math.floor(i*training.length/count):i))%training.length]});
-        if(answer&&!train.some(old=>old.input===answer.input))train.push(answer);
+        if(answer&&!train.some(old=>old.input===answer.input)){train.push(answer);teacherCounts.chatgpt++;}
         if(anchorValidation){
             // Preserve the ORIGINAL two fixed anchor rows exactly. Broader
             // panels add authored heldouts around them, never replace them
@@ -666,7 +686,7 @@ function causalKnowledgeFrom(source,session,settings){
     if(chatgpt&&focused){
         const n=CAUSAL_KNOWLEDGE_DOMAINS.length,at=settings.chatgptRound,
             answer=answerFor(CAUSAL_KNOWLEDGE_DOMAINS[at%n],Math.floor(at/n));
-        if(answer&&!train.some(old=>old.input===answer.input))train.push(answer);
+        if(answer&&!train.some(old=>old.input===answer.input)){train.push(answer);teacherCounts.chatgpt++;}
     }
     // Advance the row once per tour of the materials. Using the global
     // round for both choices skips rows whenever the counts share a factor.
@@ -683,10 +703,10 @@ function causalKnowledgeFrom(source,session,settings){
         for(const raw of questions){
             if(userInputs.has(raw.input.join('')))continue;
             const row=codedReplayRow(raw,context,source.protectedRows);
-            if(row&&!train.some(old=>old.input===row.input))train.push(row);
+            if(row&&!train.some(old=>old.input===row.input)){train.push(row);teacherCounts.qwen4++;}
         }
     }
-    return {groups:[...CAUSAL_KNOWLEDGE_DOMAINS],train,validation,...(anchorValidation?{
+    return {groups:[...CAUSAL_KNOWLEDGE_DOMAINS],train,validation,teacherCounts,...(anchorValidation?{
         anchorValidation:anchors,validationCoverage:{domains:CAUSAL_KNOWLEDGE_DOMAINS.length,perDomain:validationPerDomain,
             examples:validation.length,anchorPerDomain:2,anchorExamples:anchors.length}}:{}),...(progressive?{
                 discoveryValidation:progressive.validation,discoveryRetentionValidation:progressive.retention,curriculumCoverage:{...progressive.coverage}}:{})};
@@ -762,6 +782,7 @@ export function addMaterial(session,text,{vocab=OMNI_VOCAB,context=CONTEXT}={}){
     if(duplicate)return {session:cloneSession(session),admission:{accepted:false,reason:'ALREADY_PRESENT',kind:material.kind,acceptedExamples:0,stagedExamples:0,evictedMaterials:0,bytes:sessionBytes(session),requiredSymbols:[]}};
     need(session.revision<0xffffffff,'OMNI_REVISION_LIMIT');
     const next=cloneSession(session);next.revision++;next.materials.push(material);let evictedMaterials=0;
+    if(next.rsi&&bytes(canonical(next))>MAX_SESSION_BYTES)delete next.rsi;
     if(next.motion&&bytes(canonical(next))>MAX_SESSION_BYTES)delete next.motion;
     if(next.coast&&bytes(canonical(next))>MAX_SESSION_BYTES)delete next.coast;
     while(next.materials.length>MAX_MATERIALS||bytes(canonical(next))>MAX_SESSION_BYTES){need(next.materials.length>1,'OMNI_SESSION_SIZE_INVALID');next.materials.shift();evictedMaterials++;}

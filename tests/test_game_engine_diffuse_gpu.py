@@ -705,7 +705,8 @@ const G=await import('./RelationCloudGeometry.js'),S=await import('./RelationClo
 const scene=S.captureScene(G.createGeometry(M.createModel({clouds:9,pointsPerCloud:128,layout:'central',distribution:'volume'}),{normalize:true}),.5);
 const pose=G.observeGeometry(scene.geometry,scene.time).pose;
 const {createLabStudio}=await import('./RelationCloudLabStudio.js');
-const studio=createLabStudio({head:()=>({scene}),enabled:()=>document.getElementById('geom-lab-mix'),
+const viewPractice={checked:true};
+const studio=createLabStudio({head:()=>({scene}),enabled:()=>viewPractice,
     fileSize:()=>0,active:()=>true});
 const app=createContextWorkbench({ready:()=>true,hud:()=>{},snapshot:async()=>({pose}),corpus:()=>'',learn:()=>{},environment:()=>null,
     labCommand:studio.command,labStop:studio.stop,labObserve:studio.observe});
@@ -748,24 +749,24 @@ await ask('hyperspace normal',/Gaia-lager av/);
 await ask('hyperspace ångra',/återläst/);
 await ask('hyperspace kör',/Hyperspace ·/);
 await ask('softspace stopp',/Stoppar/);
-await ask('hyperspace av',/Hyperspace · av/);
-await ask('softspace på',/språkblandning på/);
-await ask('zoom 1 AU',/3D-karta/);
+await ask('hyperspace av',/Hyperspace · vyträning av/);
+await ask('softspace på',/vyträning på/);
+await ask('zoom karta 1 AU',/3D-karta/);
 const image=el('image');
 await wait(()=>image.dataset.atlas?.startsWith('1 AU '),'chart metres');
 image.dispatchEvent(new WheelEvent('wheel',{deltaY:-120,bubbles:true,cancelable:true}));
 await wait(()=>!image.dataset.atlas?.startsWith('1 AU '),'wheel');
-await ask('zoom nätet',/3D-karta · nätet/);
+await ask('zoom karta nätet',/3D-karta · nätet/);
 await wait(()=>image.dataset.atlas?.includes('md ljusår'),'cosmic zoom');
 await ask('softspace zoom 4',/Rymdvy · 4×/);
 if(image.querySelector('#navigation-chart'))throw Error('map over optical zoom');
-await ask('zoom nätet',/3D-karta · nätet/);
+await ask('zoom karta nätet',/3D-karta · nätet/);
 await ask('hyperspace gaia',/observationer/);
 if(image.querySelector('#navigation-chart'))throw Error('map over gaia');
-await ask('zoom 1 AU',/3D-karta/);
-await ask('zoom av',/3D-karta stängd/);
+await ask('zoom karta 1 AU',/3D-karta/);
+await ask('zoom karta av',/Tillbaka från zoom/);
 if(image.querySelector('#navigation-chart'))throw Error('map after close');
-await ask('zoom nätet',/3D-karta · nätet/);
+await ask('zoom karta nätet',/3D-karta · nätet/);
 image.dispatchEvent(new KeyboardEvent('keydown',{key:'m'}));
 if(image.querySelector('#navigation-chart'))throw Error('chart did not close');
 console.log('hyperspace local lab and zoom verified');

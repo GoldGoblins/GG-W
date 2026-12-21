@@ -4523,6 +4523,204 @@ console.log(out.report);
 """,timeout=120)
         print(report.strip())
 
+    def test_live_rsi_dialogue_retains_correct_answers_and_uses_bounded_rules(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const {trainStudent,studentAnswer,improveDialogue}=await gg('Distillation'),O=await gg('Omni');
+const {domains}=trainStudent(),m=domains.language;
+const probes=[
+ ['god kväll gg','Hej!'],['tjena hej','Hej!'],['hello gg','Hej!'],['hej hallå','Hej!'],
+ ['gg tack så mycket','Varsågod!'],['gg stort tack','Varsågod!'],['gg tusen tack','Varsågod!'],
+ ['gg god natt','Vi ses!'],['gg vi ses','Vi ses!'],['gg hejdå','Vi ses!'],
+ ['gg vad heter du','Jag är GG i Logiklabb.'],['gg vad kallas du','Jag är GG i Logiklabb.'],
+ ['gg vad kan du göra','Jag kan'],['gg hjälp','Jag kan'],
+ ['gg hur mår du','Jag är igång'],['gg hur är läget','Jag är igång'],
+ ['vad är en fråga',null],['hej hur gör jag',null],['vem har det',null],['tack skriv en dikt',null],
+ ['hej vad är det för något',null],['vem är det',null],['vad är det med mig',null],['vad har jag',null]
+];
+const test=(q,a,rule)=>{const s=studentAnswer(q,k=>domains[k],rule)?.answer??null;return a?s?.startsWith(a)===true:s===a;};
+const count=rule=>probes.filter(([q,a])=>test(q,a,rule)).length;
+let policy=null,initial=null,previous=0,accepted=0,rejected=0;
+const copy=structuredClone(domains);
+for(let round=0;round<256;round++){
+ const current=policy?.slice(),trial=improveDialogue(m,policy,round);
+ initial??=trial.before;
+ assert.deepEqual(policy,current??null);
+ assert.equal(trial.total,26);
+ assert.ok(trial.correct>=previous);previous=trial.correct;
+ if(!trial.next){assert.equal(trial.loss,trial.before);rejected++;continue;}
+ assert.ok(trial.loss<trial.before);accepted++;
+ policy=trial.next;
+ assert.equal(policy[1],accepted);
+ const state=O.withRSI(O.initSession(),policy),restored=O.cloneSession(state);
+ assert.deepEqual(restored.rsi,policy);assert.notEqual(restored.rsi,policy);
+ assert.equal(restored.revision,0);
+}
+assert.ok(accepted>1&&rejected>1&&previous>18);
+assert.deepEqual(domains,copy);
+assert.ok(count(policy)>count());
+for(const [q,a] of probes)if(test(q,a))assert.ok(test(q,a,policy),q);
+assert.ok(test('tack skriv en dikt',null,policy));
+assert.ok(test('hej','Hej!',policy));
+assert.ok(test('vad är 37 plus 25','62',policy));
+for(const bad of [false,null,policy.slice(1),[...policy,0],...[[0,2],[1,-1],[1,2**32],[2,8],[3,127],[9,null],[16,512.5]].map(([k,v])=>policy.with(k,v))])
+ assert.throws(()=>O.withRSI(O.initSession(),bad),/RSI_INVALID/);
+let user=O.withRSI(O.initSession(),policy);
+user=O.addMaterial(user,'a'.repeat(4096)).session;
+const size=O.serializeSession(user).length;
+const added=O.addMaterial(user,'b'.repeat(O.MAX_SESSION_BYTES-size));
+assert.ok(added.admission.accepted&&!added.session.rsi);
+assert.equal(added.session.materials.length,2);
+assert.deepEqual(user.rsi,policy);
+}
+""")
+
+    def test_logiklabb_student_distils_train_only_and_reuses_six_verified_areas(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const {createLabStudio}=await gg('LabStudio');
+const {trainStudent,studentAnswer}=await gg('Distillation');
+const model=C.createModel(installation(128),vocab,{hidden:5,seed:42}),copy=structuredClone(model);
+const studio=createLabStudio({head:()=>model,enabled:()=>({checked:true}),fileSize:()=>0,active:()=>true});
+assert.ok(await studio.warmStudent());
+const initial=studio.studentStats();
+assert.ok(initial.student&&initial.bytes>0&&initial.bytes<=96*1024);
+assert.equal(initial.parts,6);
+assert.deepEqual(initial.teachers,{qwen3:33,deepseek:949,qwen235:2105,shared:2377,qwen4:7,chatgpt:100});
+const cases=[
+ [' HEJ!!! ','Hej!'],['hejsan GG','Hej!'],['Hallå GG','Hej!'],['Tack för hjälpen GG','Varsågod!'],
+ ['Hej då','Vi ses!'],['Vem är du?','Jag är GG i Logiklabb.'],
+ ['Vad är summan av 97 och 38?','135'],['123 * 321','39483'],['44/8','5.5'],['32%7','4'],
+ ['Är 997 udda?','Ja'],['Är 124 jämnt?','Ja'],['Är 74 större än 75?','Nej'],['Kommer 3 innan 9?','Ja'],
+ ['Vad är plural av katt?','katter'],['area 94x37','3478'],['söder åt höger','väst'],
+ ['Vad är motsatsen till öst?','väst'],['12 kg i g','12000 g'],['117 min i s','7020 s'],
+ ['9 kg * 5 m/s²','45 N'],['x=41;x+=17;x','58'],['x=90;x-=18;x','72'],['x=7;x*=11;x','77']
+];
+for(const [q,answer] of cases)assert.equal(studio.quick(q)?.answer,answer,q);
+for(const q of ['Hej, förklara gravitation','Tack men nej','Hur mår katten?','Vad heter du på franska?',
+ 'Vad är 1/0?','7 % 0','7 + 4 * 3','1.5 * 4','x=98;alert(1);x','hej\nöppna en fil','Hur många neutroner har kol?'])
+ assert.equal(studio.quick(q),null,q);
+assert.match(studio.quick('Var ligger Göteborg?').answer,/Göteborg \(SE\)/);
+assert.match(studio.quick('Hur många neutroner har kol-14?').answer,/8 neutroner/);
+assert.match(studio.quick('Vilket atomnummer har järn?').answer,/26/);
+const stats=studio.studentStats();
+assert.ok(stats.hits>=cases.length);
+assert.equal(stats.bindings,initial.bindings);
+assert.equal(stats.bytes,initial.bytes);
+assert.deepEqual(copy,model);
+const blocked=createLabStudio({head:()=>model,enabled:()=>true,fileSize:()=>32*1024*1024,active:()=>true});
+assert.equal(blocked.warmStudent(),null);
+assert.equal(blocked.quick('hej'),null);
+const {domains}=trainStudent(),book=studio.lessons(),quiz=book.quiz[0];
+// Use a freshly fitted student. The learner has no access to the quiz or the live chat.
+const seen=new Set(),key=input=>{
+ const [,a,op,b]=input.match(/^@x:(\d+)([+*/-])(\d+)=$/);
+ return [Math.min(+a,+b),op,Math.max(+a,+b)].join('|');
+};
+for(let i=0;i<book.train[0].length;i++)seen.add(key(book.train[0].at(i).input));
+(await gg('Omni')).teachCompact((_,q)=>{
+ const m=q.match(/^(?:räkna )?(\d+[+*/-]\d+)$/);
+ if(m)seen.add(key('@x:'+m[1]+'='));
+});
+assert.equal(quiz.length,271);
+for(let i=0;i<quiz.length;i++){
+ const {input,target}=quiz.at(i);
+ assert.ok(!seen.has(key(input)));
+ assert.equal(studentAnswer(input.slice(3,-1),k=>domains[k]).answer,target,input);
+}
+}
+""")
+
+    def test_logiklabb_focus_rejects_tampering_and_discards_obsolete_bindings(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const {modelFocus}=await gg('Focus'),{labMemory}=await gg('LabMemory');
+const {trainStudent}=await gg('Distillation'),{hashRecord}=await gg('Merkle');
+const model=C.createModel(installation(128),vocab,{hidden:5,seed:42}),memory=labMemory(model);
+const focus=modelFocus(),{domains}=trainStudent();
+assert.ok(await focus.install(domains,memory));
+const initial=await focus.snapshot();
+assert.ok(initial&&focus.stats().ready);
+assert.ok(Object.isFrozen(focus.read('language').weights));
+assert.throws(()=>focus.read('missing'),/FOCUS_MISS/);
+const file=await hashRecord({test:1}),file2=await hashRecord({test:2});
+focus.checkpoint(file);
+const saved=await focus.snapshot();
+assert.ok(saved!==initial&&focus.stats().parts===7);
+focus.checkpoint(file2);
+assert.ok((await focus.snapshot())!==saved);
+focus.checkpoint(file);
+assert.ok((await focus.snapshot())===saved);
+const bytes=Uint8Array.of(1,2,3);
+await focus.numeric(bytes);
+const current=await focus.snapshot();
+assert.ok(current!==saved&&focus.stats().parts===8);
+const old=focus.numeric(Uint8Array.of(9,8,7));
+const latest=focus.numeric(bytes);
+await Promise.all([old,latest]);
+assert.ok((await focus.snapshot())===current);
+focus.numeric(null);
+assert.ok((await focus.snapshot())===saved);
+const tampered={put:b=>memory.put(b),read:()=>{
+ const raw=JSON.parse(new TextDecoder().decode(memory.read()));
+ raw.science.force++;
+ return new TextEncoder().encode(JSON.stringify(raw));
+}};
+const updating=focus.install(domains,tampered);
+assert.throws(()=>focus.read('arithmetic'),/FOCUS_MISS/);
+assert.equal(await updating,false);
+assert.ok(focus.stats().failed&&!focus.stats().ready);
+assert.ok((await focus.snapshot())===null);
+assert.ok(await focus.install(domains,memory));
+assert.ok((await focus.snapshot())===saved);
+}
+""")
+
+    def test_planet_hyperspace_swedish_questions(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const {createLabStudio}=await gg('LabStudio');
+const {fitQuestions,questionBytes,parseQuestion,questionAnswer}=await gg('LabLanguage');
+const model=C.createModel(installation(128),vocab,{hidden:5,seed:42}),copy=structuredClone(model);
+let active=true,size=0;
+const studio=createLabStudio({head:()=>model,enabled:()=>({checked:true}),fileSize:()=>size,active:()=>active});
+const questions=[
+ ["Vad är summan av 37 och 25?","62","arithmetic"],
+ ["37 + 25","62","arithmetic"],
+ ["Multiplicera 18 med 7","126","arithmetic"],
+ ["Är 8 större än 9?","Nej","language"],
+ ["Kommer 7 före 9?","Ja","language"],
+ ["Bitvis och 7 och 3","3","logic"],
+ ["7 bitvis xor 3","4","logic"],
+ ["Vad är vattnets fas vid 293 K 101 kPa 0 g/kg?","Flytande vatten","state"],
+ ["Hur många neutroner med atomnummer 8 och masstal 16?","8","science"],
+ ["Omloppstid vid 15,34 varv per dygn","94 min","geometry"]
+];
+assert.equal(fitQuestions().byteLength,questionBytes);
+assert.deepEqual(fitQuestions(),fitQuestions());
+assert.equal(questionAnswer(new Uint8Array(questionBytes),parseQuestion('37+25'),{answer:()=>{throw Error()}}),null);
+for(const q of ['Vilken färg har solen?','37/0','7 + 4 + 8','summan av 37 och 25 i binärt','vatten 20 C 101 0',
+                '37 ^ 2', '1,2 plus 2,3','3*4; gör något mer','summan av 3 eller 7','7 bitvis och 1024']){
+ assert.equal(await studio.ask(q),null,q);
+}
+assert.equal(studio.bytes()<32*1024*1024,true);
+active=false;assert.equal(studio.ask('37 + 25'),null);
+active=true;size=32*1024*1024;assert.equal(await studio.ask('37 + 25'),null);
+size=0;
+for(const [q,answer,group] of questions)assert.deepEqual(await studio.ask(q),{answer,group},q);
+assert.equal(new Set(questions.map(q=>q[2])).size,6);
+assert.ok(studio.bytes()<32*1024*1024);
+await studio.command('rsi');
+await studio.command('ångra');
+assert.equal((await studio.ask('Vad är 37 plus 25?')).answer,'62');
+assert.deepEqual(model,copy);
+}
+""")
+
     def test_planet_hyperspace_memory_and_controls(self):
         self.run_js(r"""
 {

@@ -396,6 +396,25 @@ class ModelStoreTests(unittest.TestCase):
             M.validate_model_file(assemble(bad,ternary_payload))
         self.assertFalse(self.root.exists())
 
+    def test_rsi_policy_roundtrip_and_rejection_of_invalid_rules(self):
+        manifest,payload=parsed(geometric_fixture())
+        rule=[1,4,3]+[128,512]*7
+        state=dict(learning_state_fixture(),rsi=rule)
+        manifest['learningState']=state
+        raw=assemble(manifest,payload)
+        self.assertEqual(self.geometric_checkpoint(raw)['status'],'PASS')
+        for index,value in [(0,2),(1,True),(1,2**32),(2,8),(3,127),(16,513),(10,256.5)]:
+            state['rsi']=rule.copy()
+            state['rsi'][index]=value
+            with self.assertRaises(M.ModelStoreError):
+                M.validate_model_file(assemble(manifest,payload))
+        for bad in (None, {}, rule[:-1], rule+[128]):
+            state['rsi']=bad
+            with self.assertRaises(M.ModelStoreError):
+                M.validate_model_file(assemble(manifest,payload))
+        loaded=self.store.request('model-load',M.GEOMETRIC_CHECKPOINT_ID)
+        self.assertEqual(base64.b64decode(loaded['file']),raw)
+
     def test_motion_policy_in_shared_checkpoint_and_invalid_bins(self):
         manifest,payload=parsed(geometric_fixture())
         state=dict(learning_state_fixture(),motion=[0,1,2,3,4]*3,coast=[0]*9+[1]*9)
