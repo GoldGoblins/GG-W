@@ -781,6 +781,129 @@ for(const [title,rows] of guide.fieldGuide){
 assert.equal(labels.size,120);
 """)
 
+    @unittest.skipUnless(os.environ.get('GG_TEST_AQUARIUS')=='1', 'Optional pinned Aquarius installation')
+    def test_colony_omni_rails_softspace_and_instruments(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const K=await gg('Colony'),{wasm}=await gg('Kernels'),M=await gg('OmniBrain');
+const q=await wasm('qbit'),p=await wasm('pbitNext'),shell=await wasm('softshell');
+for(let n=2;n<=7;n++)for(const bit of [0,1]){
+    const state=K.exactCircuit(q,n,K.paritySequence(n),bit);
+    assert.ok(K.verifyParity(state).includes('paritet '+bit));
+}
+const bell=K.exactCircuit(q,2,['h@0','cx@0,1']);
+assert.ok(bell.restored);
+assert.deepEqual(bell.rows.map(r=>[r.bits,r.p]),[['00',.5],['11',.5]]);
+for(const g of ['x','y','z','s','sdg','t','tdg','h','cx','cz','swap']){
+    const token=['cx','cz','swap'].includes(g)?g+'@0,1':g+'@0';
+    assert.ok(K.exactCircuit(q,2,['h@0',token],1).restored);
+}
+assert.deepEqual(K.exactCircuit(q,1,['h@0','z@0','h@0']).rows.map(r=>r.bits),['1']);
+assert.throws(()=>K.exactCircuit(q,2,['cx@1,1']));
+assert.throws(()=>K.exactCircuit(q,8,[]));
+for(const [kind,args] of [['run',['1'+'0'.repeat(30),'x@7','s@4','prefix@6']],
+    ['pair',['8,8','a.x@1','link@0,0','tick@4']],['packed',['10,10','mesh@3,5']]]){
+    const c=K.sparseCircuit(q,kind,args);
+    assert.ok(c.restored);assert.equal(c.probs.reduce((x,y)=>x+y),1);
+}
+assert.throws(()=>K.sparseCircuit(q,'run',['12','x@12']));
+assert.equal(K.journal(p,shell,Array.from({length:128},(_,i)=>BigInt(i))).count,128);
+const vol=K.pbitVolume(p),payload=Uint8Array.from({length:4096},(_,i)=>i&255);
+assert.deepEqual(vol.put(payload),payload);
+assert.throws(()=>vol.put(Uint8Array.of(7,8,9),()=>{throw Error('rejected')}),/rejected/);
+assert.deepEqual(vol.read(),payload);
+assert.throws(()=>vol.put(new Uint8Array(4097)));vol.clear();
+const book=K.softspaceBook(vol);
+book.save('Jord 🌍\nÅäö');book.save('@pi 8193');
+assert.throws(()=>book.save('å'.repeat(2048)));
+assert.deepEqual(book.read(),['@pi 8193','Jord 🌍\nÅäö']);
+book.undo();assert.equal(book.read()[0],'Jord 🌍\nÅäö');book.clear();
+assert.deepEqual(book.read(),['','']);
+const max=3n**2048n;
+for(const n of [1n,2n,8193n,20481n,57n*10n**42n,max-1n,max]){
+    const x=vol.put(M.addressPage(n));
+    assert.equal(x.length,512);assert.equal(M.pageAddress(x),n);
+    const y=M.relatePage(x);
+    assert.equal(y.total,Number((n-1n)%3n));assert.deepEqual(M.relatePage(y.page,true).page,x);
+}
+assert.throws(()=>M.addressPage(max+1n));assert.throws(()=>M.addressPage(0n));
+assert.throws(()=>M.pageAddress(new Uint8Array(512).fill(255)));
+vol.clear();
+const ref=M.createOmni(),fast=M.createOmni(),geom=installation(736).geometry;
+ref.bind(geom);fast.bind(geom);
+const tools=K.createColonyTools(wasm,null,null,M);
+assert.ok(await tools.start(fast));assert.ok(fast.stats().qbit);
+for(let i=0;i<1000;i++){
+    assert.equal(fast.step(),ref.step());
+    for(const k of ['input','h','response','feature','values','scores','pred','ref','win'])
+        assert.deepEqual(fast.signal[k],ref.signal[k]);
+}
+assert.deepEqual(fast.field.values,ref.field.values);
+assert.deepEqual(fast.checkpoint(),ref.checkpoint());
+const s=fast.checkVolume();
+assert.equal(s.length,768+fast.stats().xyzBytes);
+for(let i=0;i<s.weightPages;i++){
+    const row=fast.weightPage(i);
+    assert.deepEqual(M.addressPage(row.rank),row.page);
+    const mixed=M.relatePage(row.page),back=M.relatePage(mixed.page,true);
+    assert.equal(mixed.total,back.first);assert.deepEqual(back.page,row.page);
+}
+const saved=ref.checkpoint();fast.step();fast.restore(saved);
+assert.deepEqual(fast.checkpoint(),saved);
+const classic=M.createOmni();classic.restore(fast.checkpoint());
+assert.deepEqual(classic.checkpoint(),saved);
+const {omniSamples}=await gg('OmniSamples');
+for(const [l,deck] of omniSamples.entries())for(const row of deck){
+    const a=fast.evaluate(l,row),b=classic.evaluate(l,row);
+    assert.deepEqual(a.values,b.values);assert.deepEqual(a.scores,b.scores);
+}
+const missing=K.createColonyTools(async()=>{throw Error('offline')});
+assert.equal(await missing.start(classic),false);assert.equal(classic.stats().qbit,false);
+assert.deepEqual(classic.checkpoint(),saved);
+const w=K.simulateWater(await wasm('droplets'),8);assert.ok(w.divergence<1e-8);
+assert.equal(w.points.length,2048);
+for(const img of [K.renderLight(await wasm('liquidlight')),K.renderBrot(await wasm('brot'),'julia')]){
+    assert.equal(img.pixels.length,img.w*img.h*4);
+    assert.ok(new Set(new Uint32Array(img.pixels.buffer)).size>12);
+}
+}
+""")
+
+    @unittest.skipUnless(os.environ.get('GG_BENCH_OMNI')=='1', 'Optional local Omni timing')
+    def test_omni_rails_timing(self):
+        print(self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const K=await gg('Colony'),{wasm}=await gg('Kernels'),M=await gg('OmniBrain');
+const codes=K.qbitRails(await wasm('qbit')),p=await wasm('pbitNext');
+const train=[[],[],[]],predict=[[],[],[]],geom=installation(736).geometry;
+const median=series=>series.slice().sort((x,y)=>x-y)[Math.floor(series.length/2)];
+for(let r=0;r<14;r++){
+    let saved,values;
+    for(const mode of [r%3,(r+1)%3,(r+2)%3]){
+        const net=M.createOmni();
+        net.bind(geom);
+        if(mode)net.installVolume(K.pbitVolume(p));
+        if(mode===2)net.installRails(codes);
+        let t=performance.now();
+        for(let i=0;i<1000;i++)net.step();
+        if(r>=3)train[mode].push(performance.now()-t);
+        if(saved){
+            assert.deepEqual(net.checkpoint(),saved);
+            assert.deepEqual(net.field.values,values);
+        }
+        saved=net.checkpoint();values=net.field.values.slice();
+        t=performance.now();
+        for(let i=0;i<4000;i++)net.evaluate(0,[-1,i,27]);
+        if(r>=3)predict[mode].push(performance.now()-t);
+    }
+}
+console.log(JSON.stringify({runtime:process.version,modes:['XYZ','XYZ+Pbit','XYZ+Pbit+rails'],
+    train1000ms:train.map(median),predict4000ms:predict.map(median)}));
+}
+"""))
+
     def test_omni_shared_hyperspace_and_growth(self):
         self.run_js(r"""
 {

@@ -130,7 +130,7 @@ def terminal_view(html, engine):
     block('<input id="cmd"', '<button id="mark"', '<button id="terminal" aria-expanded="true">Chatt</button>')
     block('<div id="panel" hidden>', '<div id="tools">', markup + '''
     <div hidden><input id="query" type="hidden"><p id="answer"></p></div>''')
-    html = _once(html, 'PORTABEL &nbsp; / &nbsp; 210', 'PORTABEL &nbsp; / &nbsp; 218')
+    html = _once(html, 'PORTABEL &nbsp; / &nbsp; 210', 'PORTABEL &nbsp; / &nbsp; 219')
     html = _once(html, '</style>\n</head>', source('Stream.css') + '''
 #scene-composer{
  --text:#e9e9eb;--bright:#fff;--line:#777165;--accent:#aed7f9;--purple:#ccafff;
@@ -175,7 +175,7 @@ function panel(){
     memory += '\nconst waterAt=(()=>{\n'+source('Thermodynamics.js')+'\nreturn waterAt;})();\n'
     # Limit the file exercises to the modules actually bundled here.
     import json
-    modules = {'Stream', 'TutorData', 'TritMemory', 'GateData', 'WeightPages', 'WeightView',
+    modules = {'Colony', 'Stream', 'TutorData', 'TritMemory', 'GateData', 'WeightPages', 'WeightView',
                'BrainData', 'PhiData', 'OmniSamples', 'Thermodynamics', 'OmniBrain', 'Brain',
                'Motors', 'Coachwork', 'PaintSamples', 'VehicleFinish'}
     table = json.loads(source('ProgramData.js').split('export const programRows=')[1].strip().rstrip(';'))
@@ -191,7 +191,41 @@ function panel(){
     if chr(96) not in memory:
         memory = '\n'.join(line.lstrip() for line in memory.splitlines() if not line.lstrip().startswith('//'))
     script += ('\nconst portableTrits=(()=>{\n'+(trits+'\n'+memory).replace('export ', '')+
-               '\nomni.bind(space.scene.geometry).positions=geometryGG.observeGeometry(space.scene.geometry,space.scene.time).positions;return {showTrits,tritAnswer,showWeights,runGate,showBrain,attachOmni};})();\n')
+               '\nomni.bind(space.scene.geometry).positions=geometryGG.observeGeometry(space.scene.geometry,space.scene.time).positions;return {addressPage,pageAddress,relatePage,showTrits,tritAnswer,showWeights,runGate,showBrain,attachOmni};})();\n')
+    # Embed the same six audited freestanding kernels as the desktop.
+    import base64, gzip, hashlib
+    runtime = engine.parents[2] / '.runtime' / 'aquarius-v5'
+    config = json.loads((engine.parents[2] / 'config' / 'dependencies.json').read_text('utf-8'))
+    assets, notices = {}, []
+    for key, entry in config['colonytech']['files'].items():
+        if entry['path'].endswith('.wasm'):
+            wrapper = (runtime / (key+'.js')).read_text('utf-8')
+            assets[key] = json.loads(wrapper.removeprefix('export default ').strip().removesuffix(';'))
+            data = gzip.decompress(base64.b64decode(assets[key], validate=True))
+        else:
+            data = (runtime / ('COLONY-'+key)).read_bytes()
+            notices.append('colonytech/'+entry['repo']+' · '+entry['path']+'\n'+data.decode('utf-8'))
+        if hashlib.sha256(data).hexdigest() != entry['sha256']:
+            raise ValueError('Run node packaging/build_colony.mjs --fetch for '+key)
+    assets['notices'] = '\n\n'.join(notices)
+    script += '\nconst colony=(()=>{\n'+source('Colony.js').replace('export function ', 'function ')
+    script += '\nconst assets='+json.dumps(assets,separators=(',',':')).replace('</','<\\/')+""";
+async function load(name){
+    const src=assets[name];
+    const raw=typeof Uint8Array.fromBase64==='function'?Uint8Array.fromBase64(src):Uint8Array.from(atob(src),c=>c.charCodeAt(0));
+    const stream=new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const mod=await WebAssembly.compile(await new Response(stream).arrayBuffer());
+    if(WebAssembly.Module.imports(mod).length)throw Error('COLONY_INVALID');
+    return (await WebAssembly.instantiate(mod)).exports;
+}
+return createColonyTools(load,async()=>assets.notices,(key,start)=>{
+    if(start>1000000n)return null;
+    let text='';
+    for(let i=Number(start);i<=1000000 && text.length<16;i++)text+=digit(key==='pi'?0:1,i);
+    return text;
+},portableTrits);
+})();
+"""
     html = _studio_view(html, engine)
     html = _once(html, 'create();makeWorld();makeIsland(1);resize();choose(10);', script + PORTABLE_CHAT +
                  '\nresize();choose(10);')
@@ -230,6 +264,26 @@ function panel(){
     xyz = html[start:end]
     if chr(96) not in xyz and '\\\n' not in xyz:
         html = html[:start] + '\n'.join(line.lstrip(' \t') for line in xyz.split('\n')) + html[end:]
+    # Store the worker losslessly so the 12 MiB host limit still holds.
+    mark = '<script type="text/plain" id="aquarius-v5">'
+    start = html.index(mark)+len(mark)
+    end = html.index('</script>', start)
+    data = html[start:end].encode('utf-8')
+    packed = base64.b64encode(gzip.compress(data, compresslevel=6, mtime=0)).decode('ascii')
+    html = html[:start]+packed+html[end:]
+    html = _once(html,'function launch(move=0){','async function launch(move=0){')
+    worker = next(line for line in html.splitlines() if "$('aquarius-v5').textContent" in line)
+    html = _once(html, worker, """   aqBusy=true;const ticket=++astroId;
+   const src=$('aquarius-v5').textContent.trim();
+   const raw=typeof Uint8Array.fromBase64==='function'?Uint8Array.fromBase64(src):Uint8Array.from(atob(src),c=>c.charCodeAt(0));
+   let buffer;
+   try{
+    buffer=await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+   }finally{if(ticket===astroId)aqBusy=false;}
+   if(ticket!==astroId)return;
+"""+worker.replace("$('aquarius-v5').textContent","buffer"))
+    if len(html.encode('utf-8')) >= 12*1024*1024:
+        raise ValueError('Logiklabb view exceeds the Windows host limit')
     return html
 
 
@@ -297,6 +351,7 @@ function navigate(v,t){
  if(aquariusTurn){aquariusTurn.reply('Föregående scen stängdes.');aquariusTurn=null}
  travel(v);
  if($('err').textContent){t.reply('Okänt resmål. Prova /hjälp.','SCEN');return}
+ colony.visit(v);
  if(aq){aquariusTurn=t;t.reply($('answer').textContent,'AQUARIUS');return}
  if(/^@tr[äa]na$/i.test(v)){t.reply('Välj filer i träningspanelen.');return}
  const value=numMode()?' · decimal '+pos+' = '+digit(mode===7?1:0,pos):'';
@@ -307,12 +362,12 @@ new MutationObserver(()=>{
   aquariusTurn.reply($('answer').textContent,'AQUARIUS');aquariusTurn=null
  }
 }).observe($('answer'),{childList:true});
-const omniUI=portableTrits.attachOmni(()=>run);
+const omniUI=portableTrits.attachOmni(()=>run,null,null,colony);
 const terminalUI=createLabStream({
- ask:omniUI.ask(askLocal),scene:navigate,stop:()=>{},reset:()=>{aquariusTurn=null},
- intro:'Lokal modell · 48*19 · vatten 293 101 0 · gaia 4 · desi 0.6 · norad 15.34\n@strand · @fordon · @landskap · @eld · @nätet · @kurvan · @pi · @e · @träna',
+ ask:omniUI.ask(askLocal),scene:navigate,stop:()=>{},reset:()=>{colony.reset();aquariusTurn=null},
+ intro:'/colony · /qbit · /softspace\nLokal modell · 48*19 · vatten 293 101 0 · gaia 4 · desi 0.6 · norad 15.34\n@strand · @fordon · @landskap · @eld · @nätet · @kurvan · @pi · @e · @träna',
  commands:{
-  ...omniUI.commands,
+  ...omniUI.commands,...colony.commands,
   matris:['Kör matris · qwen · deepseek · fil',portableTrits.runGate],
   vikter:['Qwen3-235B och DeepSeek R1 · viktprov i XYZ',portableTrits.showWeights],
   trit:['Rotera XYZ-sida 0–105 · /trit 37+25',portableTrits.showTrits],

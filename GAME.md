@@ -1,8 +1,45 @@
 # Logiklabb · Den trettonde klangen
 
-> **GitHub · Desktop 218** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
+> **GitHub · Desktop 219** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
 
-**[Hämta bara Logiklabb.exe för Windows · 8,26 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-218/Logiklabb.exe)**. Öppna **Omni** eller skriv `/hjärna` i chatten. Den inbyggda CPU-vyn använder WebView2 och behåller träningen tills du stänger programmet. De fullständiga modellfilerna i GG sparar också framsteg mellan körningar.
+**[Hämta bara Logiklabb.exe för Windows · 8,48 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-219/Logiklabb.exe)**. Öppna **Omni** eller skriv `/hjärna` i chatten. Den inbyggda CPU-vyn använder WebView2 och behåller träningen tills du stänger programmet. De fullständiga modellfilerna i GG sparar också framsteg mellan körningar.
+
+**Softspace i patch 219.** Tryck **Starta**. Arbetsloggen visar när Omni använder Qbits tritkodning och när Pbit har läst tillbaka vikterna. I den fristående Windows-vyn ingår modulerna. För GG med en äldre Aquarius-installation hämtar `node packaging/build_colony.mjs --fetch` de sex låsta WebAssembly-modulerna med licenstexter. Kör samma kommando utan `--fetch` för lokal kontroll. Om en modul saknas kan Omni fortsätta med den ordinarie XYZ-beräkningen.
+
+| Skriv i Logiklabb | Vad du ser |
+| --- | --- |
+| `/softspace` | Aktiva neuroner, antal ord, använda byte, läsningar och återgångar. |
+| `/softspace sida 0` | Qwen- och DeepSeek-elevernas gemensamma viktsida. Nästa sida visar Phi-eleven. Från sida 2 visas Omnis lärda vikter i grupper om 32 neuroner. |
+| `/softspace adress 3^2048` | Sista möjliga läget i en sida. Gå från en valfri position till tritar i XYZ, lagra i Pbit och läs tillbaka positionsnumret. |
+| `/softspace spara @pi 8193` | Eget textregister. Använd `/softspace läs`, `/softspace ångra` eller `/softspace rensa`. Båda posterna delar på 4 094 byte UTF-8. |
+| `/softspace platser` | De två senaste stödda scenkommandona från chatten, exempelvis `@sol`, `@universum`, `@kurvan`, `@pi 8193` eller `@e 10`. En knapp skickar kommandot igen. |
+| `/qbit paritet 7 1` | Sju kontroller där en utgång i taget utelämnas. Alla återstående kombinationer har samma sannolikhet. Tillsammans har de sju utgångarna udda paritet. |
+| `/qbit bell`, `/qbit steg x@0`, `/qbit ångra` | Exakta kretsar med 1–7 positioner. `/qbit hjälp` visar även de särskilda grenregistren. |
+| `/musik pi 1`, `/musik e 1`, `/musik omni`, `/musik qbit` | Spela upp till 16 toner från läsbara decimaler, aktiveringar eller kretsens utfallsnummer. Stoppa med `/musik stopp`. |
+| `/colony` | Öppna instrumenten. Prova `/liquidlight 2`, `/brot julia`, `/vattenprov 16`, `/pbit`, `/softshell` och `/colony licenser`. |
+
+**Hur vikterna används.** Qbits simulator räknar vid start fram en tabell med två CX-grindar. Talen −1, 0 och +1 får koderna 00, 01 och 11. Antalet skilda bitar är då exakt avståndet mellan två tritar. Processorn kan jämföra 64 tritar med fyra ord och återanvända samma projektion under ett träningssteg. Programmet kör fortfarande med fysiskt RAM och CPU. Hastigheten beror på arbetslasten.
+
+Pbit rymmer här 512 ord à 64 bitar per kub. En kub håller alla tre elevprojektionerna (768 byte), upp till sex sidor lärda vikter (3 072 byte) och högst 192 etiketter, totalt högst 4 032 av 4 096 byte. En sida med 2 048 tritar i 512 byte intar **ett** av 3²⁰⁴⁸ lägen åt gången. Första adressen är 1. Sista adressen är 3²⁰⁴⁸. Viktsidans adress beskriver dess tritar. Etiketter och träningsräknare behövs också för att fortsätta ett träningspass. Fullstora externa modellfiler, atlasdata och den vanliga sparfilen behåller sina egna format. WebAssembly-modulens arbetsminne redovisas separat. Text- och scenregistren är temporära och rensas med **Ny**. Tidigare svar i chatten finns kvar tills du tömmer chatten.
+
+Paritetsprovet följer [den binära konstruktionen på Zenodo](https://zenodo.org/records/25530704). För viktsidor använder GG en egen variant modulo tre. I varje lager byts varje par (a,b) mot (a−b,b) modulo tre. Summan över de markerade tritarna bevaras. Efter elva lager jämför GG summan av alla 2 048 tritar med första triten och återställer hela sidan genom addition i omvänd lagerordning. Kontrollen avser återgång, utan antagande om slumpmässiga modellvikter.
+
+**Källor.** Från [ColonyTech](https://github.com/colonytech) använder GG [Qbit](https://github.com/colonytech/qbit), Pbit, Softshell, LiquidLight och två moduler ur demos. Den tidigare Pbit-versionen för vattnet ligger kvar separat. Softspace är teknisk referens. Övriga granskade arkiv omfattar separata verktyg och plattformar (speedrunpapi, denserender, frac, leanonme, scribed), nät- och protokollprojekt (httpc, pricklypair, minefield, zkqx), organisationsprofilen och glean. De ingår inte i denna körmiljö.
+
+**Lokalt jämförelseprov, patch 219.** Node 24.20.0 på Windows, 6 624 molnpunkter. Tre uppvärmningsserier följdes av elva serier i roterad ordning. Median i millisekunder utan programstart, inläsning, grafik, filskrivning eller ljud. Alla tre vägar gav identiska sparvärden och punktvärden i varje serie.
+
+| Arbete | XYZ | XYZ med Pbit | XYZ med Pbit och Qbits tritkodning |
+| --- | ---: | ---: | ---: |
+| 1 000 Omni-försök från start | 86,79 | 95,70 | 54,97 |
+| 4 000 utvärderingar av vindvärden efter träning | 128,93 | 129,40 | 62,68 |
+
+Kör i PowerShell från projektroten efter installation av modulerna. Tidsprovet har ingen hårdvaruberoende godkändgräns. Funktionstestet jämför varje lager under 1 000 försök, läser tidigare sparformat och kontrollerar kretsar och återgång.
+
+```powershell
+$env:GG_TEST_AQUARIUS='1'
+$env:GG_BENCH_OMNI='1'
+python -B -m unittest -v tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_colony_omni_rails_softspace_and_instruments tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_omni_rails_timing
+```
 
 **Arbetslogg i patch 218.** Tryck **Starta** och följ **Arbete** ovanför chatten. GG visar det aktuella provet, svaret, facit och varför vikterna ändrades eller behölls. **Visa underlag** ger fler mätvärden. Loggen visar exempel ungefär var tredje sekund, sammanfattar var trettionde sekund under arbete och summerar vid paus. De senaste 64 raderna finns i vyn. **Ny** rensar chatten, loggen och väntande svarsprov.
 

@@ -16,6 +16,80 @@
       "wllama.wasm": "4479bbad00e1d88b434c846313ceac3e47b4fb96107e691546e78ea3d99f62f5"
     }
   },
+  "colonytech": {
+    "install": "node packaging/build_colony.mjs --fetch",
+    "source": "https://github.com/colonytech",
+    "scope": "Offline WASM instruments. Keep the Aquarius pbit snapshot for legacy journals. Include COLONY-LICENSES with redistribution.",
+    "revisions": {
+      "demos": "1fe02b14583c44d6328a0ebb31336b9af5e6eb06",
+      "liquidlight": "59dccdff107515572d8b5f7d82d22c20a9035aa1",
+      "pbit": "77b94223e776ada1b0d4bbe9ff71db0d5b9b9c73",
+      "qbit": "451b528e047b5cdd1f20042607b3e47ee402d201",
+      "softshell": "d6a39d9bd47359b77295e36d156c4e4d40dcfba1"
+    },
+    "files": {
+      "qbit": {
+        "repo": "qbit",
+        "path": "wasm/qbit.wasm",
+        "sha256": "66f0e3b22da61ba910f67e51477e2594443e7f3f41d78b3a61b64ad081ee5919"
+      },
+      "pbitNext": {
+        "repo": "pbit",
+        "path": "wasm/pbit.wasm",
+        "sha256": "af1ec5a13f2a8982d474cde3de4a5429182904009a44a742bce7bbc7936f4a90"
+      },
+      "softshell": {
+        "repo": "softshell",
+        "path": "wasm/softshell.wasm",
+        "sha256": "b7dd3e271e6c0fa4a6be846a62cef51e651825e190572c6d0bc0143792f78e18"
+      },
+      "liquidlight": {
+        "repo": "liquidlight",
+        "path": "wasm/liquidlight_core.wasm",
+        "sha256": "6cc0f856b9ef9336efa8b28bc5092c64b4fe031320a5fc30898d8111d779deb1"
+      },
+      "brot": {
+        "repo": "demos",
+        "path": "brot/public/space/softspace_brot.wasm",
+        "sha256": "5650dbdbe50d44d0830c0a9b0bb2ea83279208991ba597402ff5fa3ec1f9a2c1"
+      },
+      "droplets": {
+        "repo": "demos",
+        "path": "water/public/space/softspace_water_sim.wasm",
+        "sha256": "6b02df2f0864f1e57d2efbfec4ee873b4e499b76068fe4d7c280ae8d0beb3a77"
+      },
+      "qbitLicense": {
+        "repo": "qbit",
+        "path": "license",
+        "sha256": "949bbf6237c15d7de1320aef53e852cba628a526955f447ef52feb5cc125824d"
+      },
+      "pbitLicense": {
+        "repo": "pbit",
+        "path": "LICENSE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      "demosLicense": {
+        "repo": "demos",
+        "path": "LICENSE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      "softshellLicense": {
+        "repo": "softshell",
+        "path": "LICENSE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      "liquidlightLicense": {
+        "repo": "liquidlight",
+        "path": "LICENSE",
+        "sha256": "18361ea56f3f65233fc514ffbc1325f6a1726f9b28b3b7e1a78427aa398e9e47"
+      },
+      "demosNotice": {
+        "repo": "demos",
+        "path": "water/native/pbit/NOTICE",
+        "sha256": "cfb491b59733296f71f223303bf6f6c1e60b1c3c86b954097efbcedecf011efc"
+      }
+    }
+  },
   "pbit": {
     "source": "https://git.colony.technology/pbit",
     "revision": "dce549a0acf5e06e90e45323e061ec2475b1f81a",

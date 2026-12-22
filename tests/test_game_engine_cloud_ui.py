@@ -2385,6 +2385,30 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                     el('qwen-log').clientHeight>0,el('stream-work').offsetHeight>0];
             })()''')
             assert all(result),result
+            if os.environ.get('GG_TEST_AQUARIUS')=='1':
+                result=browser_async('''(async()=>{
+                    const input=document.getElementById('geom-context-prompt'),chat=document.getElementById('qwen-log');
+                    async function query(text,pattern){
+                        input.value=text;
+                        input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+                        for(let i=0;i<120;i++){
+                            if(pattern.test(chat.lastElementChild.textContent))return;
+                            await new Promise(r=>setTimeout(r,25));
+                        }
+                        throw Error(chat.lastElementChild.textContent.slice(0,200));
+                    }
+                    await query('/softspace',/Pbit och XYZ/);
+                    if(!chat.lastElementChild.textContent.includes('Qbit · tritkodning'))return false;
+                    await query('/softspace sida 0',/512 av 512/);
+                    await query('/qbit bell',/4096 byte verifierade/);
+                    if(!chat.querySelector('canvas')||!chat.querySelector('.colony-picks'))return false;
+                    await query('/qbit ångra',/1 grind ·/);
+                    await query('/softspace spara @pi 8193',/SOFTSPACE · 10/);
+                    await query('/softspace läs',/@pi 8193/);
+                    await query('/brot julia',/Brot · julia/);
+                    return chat.querySelectorAll('canvas').length===1;
+                })()''',15)
+                assert result['ok'] and result['value'],result
             browser_json("(document.getElementById('computer-pause').click(),true)")
             wait_for(lambda:not status()['computer']['active'],'Pause not settled',20)
             wait_for(lambda: browser_json("document.getElementById('work-log').textContent.includes('Paus · sedan start')"),

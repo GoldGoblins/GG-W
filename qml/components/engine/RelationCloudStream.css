@@ -123,3 +123,8 @@ dialog.brain-xyz::backdrop {background:#08090bdd;}
   .brain-xyz button {padding:3px 6px;}
 }
 .brain-xyz input {width:6em;margin-left:6px;padding:5px;font:inherit;color:#e4e6ed;background:#0b0e13;border:1px solid #46484c;}
+
+#qwen-log .colony-image { width:100%; max-height:220px; object-fit:contain; display:block; margin:5px 0; }
+#qwen-log .colony-picks { display:flex; flex-wrap:wrap; gap:4px; padding:6px 0 2px; }
+#qwen-log .colony-picks button { color:var(--accent); padding:3px 6px; border:1px solid var(--line); }
+#qwen-log .colony-picks button:hover { color:var(--bright); border-color:currentColor; }

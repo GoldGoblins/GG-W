@@ -1,3 +1,6 @@
+import {createColonyTools} from './RelationCloudColony.js';
+import {addressPage,pageAddress,relatePage} from './RelationCloudOmniBrain.js';
+import {wasm} from './RelationCloudKernels.js';
 import {attachOmni} from './RelationCloudBrain.js';
 import {showWeights,runGate} from './RelationCloudWeightView.js';
 import {showTrits} from './RelationCloudTritMemory.js';
@@ -22,15 +25,22 @@ export function connectLab({computer,computerView,model,qwen}){
     }
     const scene=(value,turn,kind)=>{
         modelView();
-        return model.sendScene(value,turn,kind);
+        const result=model.sendScene(value,turn,kind);
+        if(!kind)return Promise.resolve(result).then(x=>{colony.visit(value);return x;});
+        return result;
     };
     let pendingProbe=null;
+    const colony=createColonyTools(wasm,async()=>(await import('../../../.runtime/aquarius-v5/colonyNotices.js')).default,
+        async(key,start)=>{
+            const {decimalWindow}=await import('./RelationCloudDecimals.js');
+            return (await decimalWindow(key,start.toString())).digits;
+        },{addressPage,pageAddress,relatePage});
     const brain=attachOmni(()=>{
         const state=computer.status();
         return state.active&&state.task==='geometric'&&model.omniActive();
-    },model.omniQuestion,model.omniProgress);
+    },model.omniQuestion,model.omniProgress,colony);
     const commands={
-        ...brain.commands,
+        ...brain.commands,...colony.commands,
         matris:['Kör matris · qwen · deepseek · fil',runGate],
         vikter:['Qwen3-235B och DeepSeek R1 · viktprov i XYZ',showWeights],
         trit:['Rotera XYZ-sida 0–105 · /trit 37+25',showTrits],
@@ -83,8 +93,8 @@ export function connectLab({computer,computerView,model,qwen}){
         }]
     };
     const stream=createLabStream({commands,ask:brain.ask(qwen.submit),scene,stop:qwen.stop,
-        intro:'Skriv en fråga till GG eller öppna @strand, @pi, @e och @återställ.',
-        reset(){pendingProbe=null;model.clearScene();qwen.reset();}});
+        intro:'/colony · /qbit · /softspace · Skriv en fråga till GG eller öppna @strand, @pi, @e och @återställ.',
+        reset(){colony.reset();pendingProbe=null;model.clearScene();qwen.reset();}});
     for(const [id,prefix] of Object.entries({'geom-add':'/lär ','geom-predict':'/prov ',
         'geom-context-generate':'/text ','geom-context-document':'/läs '})){
         $(id).addEventListener('click',()=>stream.focus(prefix));

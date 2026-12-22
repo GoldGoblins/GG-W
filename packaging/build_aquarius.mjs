@@ -6,6 +6,7 @@ import {stripTypeScriptTypes} from 'node:module';
 import {join, dirname} from 'node:path';
 import {gzipSync} from 'node:zlib';
 
+if(process.argv.includes('--fetch')||process.argv.includes('--colony'))await import('./build_colony.mjs');
 const root=dirname(import.meta.dirname);
 const {aquarius_computer:dep,aquarius_demos:demos,pbit}=JSON.parse(readFileSync(join(root,'config/dependencies.json')));
 const demoRoot=join(root,'.runtime/aquarius-demos');

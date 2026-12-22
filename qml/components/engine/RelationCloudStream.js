@@ -39,8 +39,18 @@ export function createLabStream({commands, ask, scene, reset, stop, intro}) {
             if(bottom)scroll();
         }
         return {attach(canvas){
+            if(!row.isConnected)return;
             for(const old of log.querySelectorAll('canvas'))old.remove();
             body.append(canvas);scroll();
+        },choices(items){
+            if(!row.isConnected)return;
+            const options=document.createElement('div');options.className='colony-picks';
+            for(const [text,command] of items){
+                const b=document.createElement('button');b.type='button';b.textContent=text;b.title=command;
+                b.onclick=()=>{if(!editing)dispatch(command);};
+                options.append(b);
+            }
+            body.append(options);scroll();
         },reply:(text,source)=>write(String(text??''),source,false),
             delta:text=>write(text,null,true),get text(){return body.textContent;}};
     }
@@ -90,9 +100,15 @@ export function createLabStream({commands, ask, scene, reset, stop, intro}) {
         if(history.length>64)history.shift();
         cursor=history.length;draft='';
         fill();input.focus();
+        dispatch(raw);
+    }
+    function dispatch(raw){
+        const line=raw.trimEnd();
         const item=turn(line);
         const run=async()=>{
             if(/^\/(?:hjälp|help|\?)$/i.test(line)){item.reply(help(),'KOMMANDON');return;}
+            if(/^@(qbit|colony|softspace|pbit|brot|liquidlight)(?:\s|$)/i.test(line))
+                return commands[line.split(/\s/)[0].slice(1).toLowerCase()][1](line.slice(line.split(/\s/)[0].length).trim(),item);
             if(line.startsWith('@'))return scene(line,item);
             if(!line.startsWith('/'))return ask(line,item);
             const [,key,args]=/^(\S+)\s*([\s\S]*)$/.exec(raw);

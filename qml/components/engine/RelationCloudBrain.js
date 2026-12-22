@@ -612,6 +612,8 @@ function createWorkLog(){
         if(s.accepted>from.accepted&&s.comparison)words.push(...s.comparison);
         if(s.quick?.total)words.push('Snabbsvar · '+s.quick.initialCorrect+' → '+s.quick.correct+' rätt av '+s.quick.total+'.');
         if(s.pairSample&&s.paired>from.paired)words.push('Senaste jämförelse · '+pair(s.pairSample));
+        if(s.qbit)words.push('Qbit · tvåbitars tritkodning för '+s.neurons+' neuroner i Omni.');
+        if(s.volume)words.push('Softspace · '+s.volume.length+' byte i '+s.volume.words+' Hilbertceller · '+s.volume.writes+' verifierade skrivningar.');
         words.push(...measurements(s,from),storage(s));
         return words.filter(Boolean).join('\n');
     }
@@ -652,6 +654,10 @@ function createWorkLog(){
             lastBeat=lastReport=now;beat=0;
             if(began)entry('Start · Omni',s.savedTrials?'Jag fortsätter från den inlästa modellen.':'Jag prövar mönster mot '+s.total+' kontrollfall.');
         }
+        if(s.qbit&&!last?.qbit)
+            entry('Qbit · Omni','Grindarna gav rätt kod för alla tre tritvärden. Omni använder tabellen i hela nätet.','ok');
+        if(s.volume&&!last?.volume)
+            entry('Softspace · Pbit','Jag läste tillbaka Omnis '+s.volume.length+' byte i XYZ. Alla värden stämde.','ok');
         if(last&&s.writes>last.writes)
             entry('Sparat · modellfil','Bekräftat av GG · '+fmt(s.savedTrials)+' försök · '+(s.writeBytes/1024).toFixed(1)+' KiB.','ok');
         if(last&&(s.writeErrors>last.writeErrors||s.uncertain&&!last.uncertain))
@@ -687,7 +693,7 @@ function createWorkLog(){
     return {observe,areas:()=>areas(last),summary:()=>first?describe(last,first):'Väntar på modellen.'};
 }
 
-export function attachOmni(running,catalogue=null,progress=null){
+export function attachOmni(running,catalogue=null,progress=null,colony=null){
     const button=document.createElement('button');
     button.title='Öppna Omni i 3D · /hjärna';button.onclick=omniView;
     document.getElementById('stream-help').before(button);
@@ -698,6 +704,7 @@ export function attachOmni(running,catalogue=null,progress=null){
     work.observe(progress?progress():omni.stats(),performance.now());
     function refresh(force=false){
         const enabled=active();
+        if(enabled)colony?.start(omni);
         let s;
         if(progress){
             omni.play(enabled);
