@@ -138,6 +138,15 @@ export function instruments(send,getView,getScene,story,spatial=false){
         }
         if(v.space?.whiteHole&&current(v.space).name==='sgr')packet.area='Vitt hål · hypotes';
         packet.kmh=Math.round(3.6*Math.hypot(v.actor?.velocity||0,v.actor?.climb||0));
+        if(v.actor?.car){
+            const a=v.actor;
+            packet.mode=a.car.name;
+            packet.route=packet.mode+' · '+(a.surface||'')+' · I ny · G kliv av';
+            if(a.ride==='car'){
+                packet.speedText=(a.velocity<0?'R':a.gear)+'  ·  '+packet.kmh+' km/h';
+                packet.motor=a.brake?'BROMS':a.rpm+' varv/min';
+            }
+        }
         packet.boost=!!v.actor?.boost;
         packet.flying=!!v.actor?.flight;
         packet.riding=!!v.actor?.ride;

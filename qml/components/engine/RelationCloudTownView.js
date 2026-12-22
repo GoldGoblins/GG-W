@@ -37,8 +37,11 @@ function townGeometry(tiles,frame,half,at,style,minSize,waterWeight=()=>0,stage=
             // drawing offset is not a surveyed bridge clearance.
             const wet=water?0:waterWeight(u,v);
             const y=at(u,v,true)+lift+(bridge?2.8:1.75*wet);
-            const j=put(u-dx,y,v-dz,tint);
-            put(u+dx,y,v+dz,tint);
+            // Carry road coordinates in the otherwise unused wall UVs.
+            const road=style===3&&k>=8&&k<=10;
+            const along=road?(10-k)*4096+Math.min(t*d,4095.9):0;
+            const j=put(u-dx,y,v-dz,tint,1,0,along,road?-32-width:0);
+            put(u+dx,y,v+dz,tint,1,0,along,road?-32+width:0);
             if(i)faces.push(j-2,j,j+1,j-2,j+1,j-1);
         }
         streets++;
@@ -102,20 +105,40 @@ export function townObject(geometry){
     // Keep only the ground exaggerated. Roof heights remain in true metres,
     // also during a zoom. Use the same positions for ray intersection.
     const pos=geom.attributes.position,unscaled=levels.map((_,k)=>points[k*3+1]);
-    const settings={limit:{value:half},centre:{value:new T.Vector2()},angle:{value:new T.Vector2(1,0)}};
+    const settings={axle:{value:new T.Vector4()},lamp:{value:new T.Vector4()},limit:{value:half},centre:{value:new T.Vector2()},angle:{value:new T.Vector2(1,0)}};
     const material=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
     material.onBeforeCompile=shader=>{
         for(const name in settings)shader.uniforms['town_'+name]=settings[name];
         const header='varying vec3 townPoint;\nvarying vec2 facade;\n';
         shader.vertexShader=header+shader.vertexShader.replace('#include <begin_vertex>',
             '#include <begin_vertex>\n townPoint=position; facade=uv;');
-        shader.fragmentShader=header+'uniform float town_limit;uniform vec2 town_centre,town_angle;\n'+
+        shader.fragmentShader=header+'uniform float town_limit;uniform vec2 town_centre,town_angle; uniform vec4 town_axle,town_lamp;\n'+
             shader.fragmentShader.replace('#include <color_fragment>',`
                 #include <color_fragment>
                 vec2 a=town_angle;
                 vec2 d=mat2(a.x,a.y,-a.y,a.x)*townPoint.xz+town_centre;
                 if(max(abs(d.x),abs(d.y))>town_limit)discard;
                 ${flight?`
+                if(facade.y< -12.){
+                    float across=abs(facade.y+32.);
+                    float longitudinal=facade.x;
+                    float halfLane=longitudinal>=8192.?7.5:longitudinal>=4096.?4.5:2.7;
+                    float along=mod(longitudinal,4096.);
+                    float blurRoad=clamp(fwidth(across)*.7,.012,.34);
+                    float centre=(1.-smoothstep(.064,.064+blurRoad,across))*step(3.,mod(along,7.));
+                    float edge=1.-smoothstep(.088,.088+blurRoad,abs(across-halfLane+.22));
+                    float wheel=exp(-pow(abs(across-.59*halfLane)*1.95,2.));
+                    diffuseColor.rgb*=1.08-.21*wheel;
+                    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.69,.66,.57),
+                        (.84*centre+.72*edge)*(1.-smoothstep(.09,.34,blurRoad)));
+                    vec2 local=townPoint.xz-town_axle.xy;
+                    vec2 pos=abs(vec2(dot(local,town_axle.zw),dot(local,vec2(-town_axle.w,town_axle.z))));
+                    if(town_lamp.w>0.){
+                        diffuseColor.rgb*=.37+.63*smoothstep(.72,1.35,max(pos.x/town_lamp.w,pos.y));
+                        vec2 rim=vec2(max(0.,pos.x-town_lamp.w+.36),pos.y-.91);
+                        diffuseColor.rgb+=town_lamp.rgb*1.74*exp(-4.75*dot(rim,rim));
+                    }
+                }else{
                 vec2 cells=facade/vec2(3.35,3.10);
                 vec2 blur=min(vec2(.6),fwidth(cells));
                 vec2 t=abs(fract(cells)-.54);
@@ -123,7 +146,7 @@ export function townObject(geometry){
                 float glass=f.x*f.y;
                 float mean=.25*smoothstep(.04,.5,length(blur));
                 diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.08,.15,.19),
-                    .68*max(mean,glass*(1.-4.*mean))); `:''}
+                    .68*max(mean,glass*(1.-4.*mean))); }`:''}
             `);
     };
     material.customProgramCacheKey=()=>flight?'town-flight':'town-map';
@@ -152,7 +175,7 @@ export function townObject(geometry){
 
 // Bilinear interpolation of the exact elevation samples used by the chart.
 // Water streets and bridges use the surface elevation, not the bed.
-function levelAt(w,n,data,x,z,radius){
+export function levelAt(w,n,data,x,z,radius){
     const k=n+1;
     const u=Math.max(0,Math.min(n,(.5+x/w)*n)),v=Math.max(0,Math.min(n,(.5+z/w)*n));
     const i=Math.min(n-1,Math.floor(u)),j=Math.min(n-1,Math.floor(v)),a=j*k+i;

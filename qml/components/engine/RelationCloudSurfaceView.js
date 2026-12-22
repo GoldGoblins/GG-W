@@ -603,7 +603,7 @@ export function surfaceView(strata,plane,refresh,planckMap,globe=weatherGlobe(re
     const lens=new T.OrthographicCamera();
     let stones,ground,urban,entry,previous='',enabled=false,probe;
     let mode='';
-    function update(space,t,globe){
+    function update(space,t,globe,life){
         const o=current(space),r=Math.hypot(...space.delta);
         enabled=false;
         mode=scaleMode(space);
@@ -807,7 +807,7 @@ export function surfaceView(strata,plane,refresh,planckMap,globe=weatherGlobe(re
             const inTown=!mode&&o.name==='jorden'&&altitude<18000;
             if(inTown){
                 if(!urban){urban=cityView(refresh);terrainScene.add(urban.group);}
-                urban.update(o,space,time,sun,up,axes,altitude);
+                urban.update(o,space,t,sun,up,axes,altitude,life);
             }
             const key=[o.index,hydroRevision(),inTown?urban.revision:-1,u.inspection.value,space.soil?.revision??0,
                 space.physics?.water?.map(r=>r.time).join(),...space.delta,...axes.elements].join(',');

@@ -348,6 +348,23 @@ class ModelStoreTests(unittest.TestCase):
         self.assertEqual(loaded['steps'],23)
         self.assertNotIn('corpus',loaded)
 
+    def test_omni_practice_admission_and_original_session_limit(self):
+        manifest,payload=parsed(geometric_fixture())
+        manifest['learningState']=learning_state_fixture()
+        record=dict(v=1,course=10**10,pairs=10**9,files=534,turn=10**10,
+                    trials=[10**10]*6,replay=[55]*6,centres=base64.b64encode(bytes(17)).decode())
+        manifest['practice']=record
+        raw=assemble(manifest,payload)
+        self.assertEqual(self.geometric_checkpoint(raw)['status'],'PASS')
+        for change in (dict(trials=[0]*6),dict(course=-1),dict(other=1),dict(centres='!'),
+                       dict(centres=base64.b64encode(bytes([13])+bytes(16)).decode()),
+                       dict(centres=base64.b64encode(bytes([0,255])+bytes(15)).decode()),
+                       dict(centres=base64.b64encode(bytes(34)).decode())):
+            with self.assertRaises(M.ModelStoreError):
+                M.validate_model_file(assemble(dict(manifest,practice={**record,**change}),payload))
+        saved=self.store.request('model-load',M.GEOMETRIC_CHECKPOINT_ID)
+        self.assertEqual(base64.b64decode(saved['file']),raw)
+
     def test_optional_omni_learning_state_roundtrips_with_one_rolling_checkpoint(self):
         manifest,payload=parsed(binary_fixture('language'))
         before=copy.deepcopy(manifest['model']);state=learning_state_fixture()

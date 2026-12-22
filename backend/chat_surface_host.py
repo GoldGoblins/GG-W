@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from backend.qml_root_reference import MainRootReference
+from backend import game_engine_mining_qt  # Register the native Logiklabb QML controls.
 
 from backend.application_paths import STATE_ROOT, prepare_codex_skills
 from backend.platform_files import secure_open, NOFOLLOW, CLOEXEC, NONBLOCK, sync_directory

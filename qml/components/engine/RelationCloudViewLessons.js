@@ -1,3 +1,4 @@
+import {omni} from './RelationCloudOmniBrain.js';
 // Sample the scene clock and observer used by the renderer. The predictor
 // estimates the next sampled value, never writes back into physics or weather.
 import {current,groundSite,weatherPoint,screenRay,equator} from './RelationCloudCosmos.js';
@@ -10,7 +11,7 @@ const labels={d:'avstånd (log₁₀ m)',a:'luft (K)',p:'tryck (hPa)',e:'östvin
 function sample(view,region){
     const s=view.space,body=s&&current(s),epoch=s?.physics?.epoch;
     const values={};
-    let atmosphere,field,source='Vatten',name=body?.name??'Strand';
+    let atmosphere,field,sky,source='Vatten',name=body?.name??'Strand';
     if(epoch){values.t=epoch.T;source='COBE / Planck';}
     else if(s){
         const distance=Math.hypot(...s.delta);
@@ -25,7 +26,10 @@ function sample(view,region){
             // The same J2000 direction as the centre of the angular overlay.
             const v=screenRay(view),[x,y,z]=v.map((_,j)=>v.reduce((sum,c,i)=>sum+c*equator[i][j],0));
             const i=skyIndex(Math.atan2(y,x)*180/Math.PI,Math.asin(Math.max(-1,Math.min(1,z)))*180/Math.PI);
-            if(i>=0&&(i&63)>=4)values.g=Math.log10(gaiaCounts[i]);
+            if(i>=0&&(i&63)>=4){
+                values.g=Math.log10(gaiaCounts[i]);
+                sky=i&~1;
+            }
             if(i>=0){
                 field=region(i,view.photo?.zoom??1);
                 values['f'+field.cells]=field.density;
@@ -41,7 +45,7 @@ function sample(view,region){
         const {air,pressure,east,north,humidity,cover}=atmosphere;
         Object.assign(values,{a:air,p:pressure==null?null:pressure/100,e:east,n:north,h:humidity,c:cover});
     }
-    return {name,values,source,field};
+    return {name,values,source,field,sky};
 }
 export function viewLessons(){
     const tracks=new Map();
@@ -91,7 +95,11 @@ export function viewLessons(){
         }
         // Separate namespace from the sealed catalogue exercises. Only one
         // new comparison waits for an ordinary language pass, never a queue.
+        if(row.sky!=null&&row.sky!==omni.views.get(3)?.[0])
+            omni.observe(3,[row.sky,gaiaCounts[row.sky],gaiaCounts[row.sky+1]]);
         if(changed.length){
+            if(changed.some(t=>t.key==='e'||t.key==='n'))
+                omni.observe(0,[-1,Math.round(row.values.e*100),Math.round(row.values.n*100)]);
             const {key,a,b}=changed[cursor++%changed.length];
             const x=Math.round(a*100),y=Math.round(b*100);
             if(x!==y)pending={group:'state',input:'@v:'+key+x+','+y+'=',target:y>x?'1':'0'};

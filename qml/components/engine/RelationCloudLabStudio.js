@@ -1,8 +1,12 @@
+import {gaiaCounts} from './RelationCloudGaiaCounts.js';
+import {programRows} from './RelationCloudProgramData.js';
+import {omni} from './RelationCloudOmniBrain.js';
+import {tritAnswer,tritBytes} from './RelationCloudTritMemory.js';
 // The studio owns a single finite exercise run. No timers survive a stop,
 // no survey data is copied into a user checkpoint and no network is used.
 import {survey,surveyStatus,loadSurvey} from './RelationCloudSurvey.js';
 import {relationLessons} from './RelationCloudRelationLessons.js';
-import {createLabLessons,lessonLimit} from './RelationCloudLabLessons.js';
+import {createLabLessons,lessonLimit,orbitSample} from './RelationCloudLabLessons.js';
 import {fitNumbers,readNumbers,numberProbe,trainNumbers} from './RelationCloudLabNumerics.js';
 import {fitQuestions,parseQuestion,questionAnswer,questionBytes} from './RelationCloudLabLanguage.js';
 import {labMemory} from './RelationCloudLabMemory.js';
@@ -59,7 +63,7 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
     const view=viewLessons(),focus=modelFocus(onFocus);
     // One student bank per workbench. It has no chat data, and survives
     // individual training passes, pause and replacement of the survey.
-    const studentReserve=96*1024;
+    const studentReserve=192*1024+tritBytes; // also reserve Omni's XYZ bank and decoded weights
     let studentBank=null,studentSize=0,studentSetup=null,teacherCounts=null;
     function warmStudent(){
         if(studentSetup)return studentSetup;
@@ -68,8 +72,12 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
         studentSetup=Promise.resolve().then(async()=>{
             const {domains,counts}=trainStudent(),memory=labMemory(model);
             if(!await focus.install(domains,memory))return false;
+            // One XYZ bank. Keep the verified teacher record at the front
+            // and replace only its Omni suffix. Count the bank once in omni.bytes().
+            studentSize=memory.stats().cacheBytes;
+            omni.bind(model.scene.geometry);
+            omni.attach(memory,true);
             studentBank=memory;
-            studentSize=memory.stats().bytes+memory.stats().cacheBytes;
             teacherCounts=counts;
             onFocus(studentStats());
             return true;
@@ -82,6 +90,12 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
     }
     function quick(text,rule){
         if(!text||text.length>160)return null;
+        if(fileSize()+studentReserve<=lessonLimit){
+            const match=tritAnswer(text);
+            if(match)return match;
+        }
+        const projected=omni.answer(text);
+        if(projected)return {source:'Omni',group:'science',answer:projected};
         const facts=localFact(text);
         if(facts)return facts;
         const predict=()=>studentBank&&fileSize()+studentReserve<=lessonLimit?
@@ -113,12 +127,84 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
         serial++;if(epoch)epoch.cancel=true;
         frames=0;view.reset();live('');progress('');
     }
+    let studying=false,course=0,paired=0,fileRows=0,lastSource='',savedTrials=0,savedTurn=0,savedVersion=0;
+    // Link a generated training observation to its original exercise only
+    // while it is a candidate. Never use a prompt or a guard as rehearsal.
+    let origin=new WeakMap(),retry=null,rehearsed=0;
+    function remember(record){
+        if(!record)return;
+        savedTrials=record.trials.reduce((n,x)=>n+x,0);savedTurn=record.turn;
+        savedVersion=atob(record.centres).length/17;
+    }
+    function resume(record){
+        if(!record)return;
+        omni.restore(record);origin=new WeakMap();retry=null;rehearsed=0;
+        turn=record.turn;course=record.course;paired=record.pairs;fileRows=record.files;
+        remember(record);
+    }
+    function snapshot(){
+        if(!studying&&!savedTrials&&!savedTurn)return undefined;
+        return {...omni.checkpoint(),course,turn,pairs:paired,files:fileRows};
+    }
+    function progressState(){
+        const info=omni.stats();
+        return {...info,course,paired,fileRows,rehearsed,turn,savedTrials,savedVersion,lastSource,
+            dirty:studying&&(info.trials!==savedTrials||turn!==savedTurn),
+            due:studying&&(info.trials-savedTrials>=256||turn-savedTurn>=256)};
+    }
+    function begin(){
+        omni.bind(head()?.scene?.geometry);
+        studying=true;
+        if(surveyStatus==='idle')loadSurvey();
+        practice();
+    }
+    function practice(){
+        if(!studying||!active()||!enabled()?.checked||!fits())return;
+        if(!pairs){
+            const candidate=universeLessons(atlas);
+            if(fileSize()+book.bytes+candidate.bytes+320*1024+32640+studentReserve<=lessonLimit)pairs=candidate;
+        }
+        // Prime the next six-subject round even when the main optimiser is
+        // working on a fixed comparison batch. Never read a quiz row here.
+        const seq=BigInt(course);
+        observeRows(rounds.round(seq%rounds.count),0);
+        observeRows(rounds.sample(Number(seq),false),0);
+        // A geometry attempt also runs if the causal update was rejected.
+        // Chat and the camera are independent of this clock.
+        omni.step();course++;
+        const {row,pred,ref}=omni.signal;
+        if(pred!==ref&&origin.has(row))retry=origin.get(row);
+    }
+    function nextExtra(context,r){
+        if(!studying||!enabled()?.checked)return null;
+        if(r%4===0&&pairs?.decks.length){
+            const decks=pairs.decks,deck=decks[paired%decks.length];
+            const row=deck.trainAt(Math.floor(paired/decks.length));
+            let x=row.x,y=row.y;
+            // Keep the relative order even at the 16-byte context limit.
+            if(context<18){
+                x=Math.round(x/11);y=Math.round(y/11);
+                if(x===y)x+=row.answer;
+            }
+            const input='@u:'+x+','+y+'=',target=String(row.answer);
+            if(input.length+target.length+1>context)return null;
+            return {group:deck.group,input,target,source:deck.name};
+        }
+        if(r%4===2){
+            const index=fileRows%programRows.length,names=programRows[index];
+            const prefix='@f:'+index.toString(36)+':',line=names.join(' ').toLowerCase();
+            const j=1+Math.floor(fileRows/programRows.length)%(line.length-1);
+            return {group:'language',input:prefix+line.slice(Math.max(0,j-context+prefix.length+2),j),
+                target:line[j],source:names[0]};
+        }
+        return null;
+    }
     function lessons(){
         if(!book||atlas!==survey){
             stop();
             const model=head();
-            book=createLabLessons(model?.language?.steps??0,survey,model?.scene?relationLessons(model):null);
-            rounds=labRounds(book);turn=model?.language?.steps??0;extra=0;
+            book=createLabLessons(turn||model?.language?.steps||0,survey,model?.scene?relationLessons(model):null);
+            rounds=labRounds(book);turn||=model?.language?.steps??0;extra=0;
             if(bank)focus.numeric(null);
             atlas=survey;bank=null;cached=null;hits=0;last='';attempted=false;pairs=null;
         }
@@ -126,11 +212,29 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
     }
     function include(data,context){
         const dataBook=lessons(),slot=data.train.length;
-        const finish=dataBook.include(data,context,view,pairs);
+        const bonus=slot<32&&context>=16?nextExtra(context,turn):null;
+        let finish=bonus&&slot===31?null:dataBook.include(data,context,view,pairs);
+        if(bonus&&data.train.length<32&&!data.train.some(row=>row.input===bonus.input)){
+            const {source,...exercise}=bonus;
+            data.train.push(exercise);
+            if(exercise.input.startsWith('@u:'))paired++;else fileRows++;
+            lastSource=source;
+            finish??=()=>{};
+        }
+        if(!finish)finish=dataBook.include(data,context,view,pairs);
         if(!finish)return null;
         // Keep the live or priority row, then fill open seats in rotating
         // order. Never displace a teacher or touch validation examples.
         const primary=data.train[slot],r=turn++;
+        // Feed mistakes back to the causal model using the source answer,
+        // never the prediction. Reuse an open slot, preserving the teacher.
+        if(studying&&retry&&data.train.length<32){
+            if(retry.input.length+retry.target.length+1<=context&&
+               !data.train.some(x=>x.input===retry.input)&&!data.validation?.some(x=>x.input===retry.input)){
+                data.train.push(retry);rehearsed++;
+            }
+            retry=null;
+        }
         if(data.train.length<32){
             const combined=r%4===3,rows=combined?rounds.round((BigInt(r)>>2n)%rounds.count):rounds.sample(r-Math.floor(r/4),false);
             for(let j=0;j<rows.length&&data.train.length<32;j++){
@@ -140,11 +244,41 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
                 data.train.push(row);extra++;
             }
         }
+        if(studying&&!enabled()?.checked)return finish;
+        // Only generated science lessons enter the graph, never chat or quiz rows.
+        observeRows(data.train,slot);
         return finish;
+    }
+    function observeRows(rows,slot){
+        for(let i=slot;i<rows.length;i++){
+            const {input,target,group}=rows[i];
+            function submit(lane,row){
+                if(omni.observe(lane,row)&&studying&&group)
+                    origin.set(omni.views.get(lane),{input,target,group});
+            }
+            const wind=/^@x:w(-?\d+),(-?\d+)=$/.exec(input);
+            if(wind)submit(0,[0,Number(wind[1]),Number(wind[2])]);
+            const sky=/^@x:a(\d+):/.exec(input);
+            if(sky){
+                const k=Number(sky[1])&~1;
+                if((k&63)>=4)submit(3,[k,gaiaCounts[k],gaiaCounts[k+1]]);
+            }
+            const sum=/^@x:(\d{1,2})\+(\d{1,2})=$/.exec(input);
+            if(sum)submit(5,[-1,Number(sum[1]),Number(sum[2])]);
+            const water=/^@x:h(\d+),(\d+),(\d+)=$/.exec(input);
+            if(water)submit(1,['ilv'.indexOf(target),...water.slice(1).map(Number)]);
+            const orbit=/^@x:r([0-7]),(-?\d+),(\d+),(\d+)=$/.exec(input);
+            if(orbit)submit(2,orbit.slice(1).map(Number));
+            const field=/^@x:dc(\d+):/.exec(input);
+            if(field&&survey?.dr1){
+                const k=Number(field[1])&~1,dr=survey.dr1;
+                submit(4,[k,dr.count(k),dr.count(k+1)]);
+            }
+        }
     }
     // Reserve room for XYZ current + undo, decoded bytes and hard-row indices.
     const fits=()=>fileSize()+lessons().bytes+(pairs?.bytes??0)+320*1024+32640+studentReserve<=lessonLimit;
-    const bytes=()=>studentSize+view.bytes+(book?.bytes??0)+(bank?.stats().bytes??0)+(book?.reviewBytes()??0)+(cached?182*11*2+questionBytes:0)+(pairs?.bytes??0);
+    const bytes=()=>studentSize+omni.bytes()+(book?0:tritBytes)+view.bytes+(book?.bytes??0)+(bank?.stats().bytes??0)+(book?.reviewBytes()??0)+(cached?182*11*2+questionBytes:0)+(pairs?.bytes??0);
     function observe(camera,apply){
         if(!active()||!enabled()?.checked||!fits())return null;
         view.observe(camera);
@@ -161,7 +295,32 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
         }).catch(error=>{if(error.message!=='LAB_CANCELLED')progress('Kunde inte slutföra Gaia-provet.');});
         return bank?read().expert.order:null;
     }
+    function catalogueQuestion(action){
+        const pair=/^(gaia|desi) cell (\d{1,8})$/.exec(action);
+        if(pair){
+            const i=Number(pair[2]),dr=survey?.dr1,gaia=pair[1]==='gaia';
+            if(!gaia&&!dr)return 'Väntar på DESI-katalogen.';
+            const count=gaia?k=>gaiaCounts[k]:dr.count;
+            if(i+1>=(gaia?gaiaCounts.length:(dr.prefix.length-1)*16))return 'Cellen är utanför katalogen.';
+            const a=count(i),b=count(i+1);
+            return a===b?'Båda cellerna har '+a+' poster.':omni.forecast(gaia?3:4,[i,a,b]);
+        }
+        const orbit=/^bana ([0-7]) (\d{1,4})$/.exec(action);
+        if(orbit){
+            const week=Number(orbit[2]);
+            if(week>=4096)return 'Välj vecka 0–4095.';
+            const row=orbitSample(Number(orbit[1]),week);
+            const values=row.input.slice(4,-1).split(',').map(Number);
+            return values[2]===values[3]?'Oförändrat avstånd vid den här upplösningen.':omni.forecast(2,values);
+        }
+        return null;
+    }
     async function command(action='',notify=()=>{}){
+        if(action==='omni')return omni.report();
+        if(typeof action==='string'&&action.startsWith('omni ')){
+            const answer=omni.query(action.slice(5))??catalogueQuestion(action.slice(5));
+            if(answer)return answer;
+        }
         const box=enabled();
         if(action==='stopp'||action==='av'){
             stop();attempted=true;
@@ -275,7 +434,7 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
             'Egen 3D-ordning används av '+original.shared.length+' frågetyper.',
             'Modellfil '+(fileSize()?fmt(fileSize())+' B':'ej mätt')+' · '+(atlas?'atlas ansluten':'katalogövningar väntar'),
             fmt(rounds.count)+' möjliga kombinationer med sex delfrågor · '+fmt(extra)+' extra delfrågor i språkpass',
-            view.report(),data.report(),pairs.report()].filter(Boolean).join('\n');
+            omni.report(),view.report(),data.report(),pairs.report()].filter(Boolean).join('\n');
     }
     function trainingRounds() {
         lessons();
@@ -289,5 +448,5 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
         const pending=surveyStatus==='loading'?loadSurvey():Promise.resolve();
         return pending.then(()=>active()?command({question}):null).then(result=>result?.answer?result:null);
     }
-    return {lessons,command,stop,fits,bytes,observe,include,trainingRounds,ask,warmStudent,quick,improve,studentStats,checkpoint:focus.checkpoint};
+    return {begin,practice,end(){studying=false;retry=null;origin=new WeakMap();},progressState,snapshot,resume,remember,lessons,catalogueQuestion,command,stop,fits,bytes,observe,include,trainingRounds,ask,warmStudent,quick,improve,studentStats,checkpoint:focus.checkpoint};
 }

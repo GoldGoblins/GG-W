@@ -44,6 +44,13 @@ def controls():
     from PySide6.QtQml import QQmlEngine,QQmlComponent
     from PySide6.QtQuick import QQuickWindow,QQuickItem
     from PySide6.QtTest import QTest
+    sys.path.insert(0, str(PROJECT))
+    from backend.game_engine_mining_qt import MiningControl
+    from PySide6.QtCore import QEventLoop,QTimer
+    def wait_worker():
+        loop=QEventLoop()
+        QTimer.singleShot(100,loop.quit)
+        loop.exec()
     app=QGuiApplication([]); eng=QQmlEngine()
     comp=QQmlComponent(eng,QUrl.fromLocalFile(str(Path('qml/components/engine/RelationCloudHud.qml').resolve())))
     assert comp.isReady(),comp.errorString()
@@ -106,6 +113,32 @@ def controls():
     QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('toggleSkyCounts').toPoint())
     check_count('Urval · inlästa','4096')
     assert not events,events
+    sky('curve',field='0',loadedPoints=4096,orbit=[.5,.5,.16,0,0,.28],miningView=1)
+    control=obj('hyperspaceMining').findChild(MiningControl)
+    session=control.session
+    assert not session.state['active']
+    obj('miningLanes')
+    for mode in ('miningShared','miningSolo'):
+        QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where(mode).toPoint())
+        assert not obj('miningRun').isEnabled() and not session.state['active']
+    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('miningLocal').toPoint())
+    for lanes in (100000,1000000,5000000000000,10000):
+        QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('miningCapacity').toPoint())
+        assert obj('hyperspaceMining').property('fleet')==lanes
+        assert not session.state['active']
+    QTest.mouseClick(window,Qt.LeftButton,Qt.NoModifier,where('miningRun').toPoint())
+    for _ in range(200):
+        wait_worker()
+        if session.state['total']>0 or not session.state['active']:break
+    assert session.state['total']>=10000 and not session.state['live'],session.state['status']
+    assert session.state['restored'] and session.state['pbitRows']>0
+    sky('universe')
+    hidden('skyMining')
+    wait_worker()
+    session.thread.join(3)
+    assert not session.state['active']
+    sky('both',field='0',loadedPoints=4096)
+    assert not hud.findChild(QQuickItem,'hyperspaceMining')
     # The open panel must leave all grid cells and both sliders accessible.
     counts=obj('skyCounts')
     for w,h in [(480,270),(1280,720)]:
@@ -167,6 +200,41 @@ const get=name=>import(root+'RelationCloud'+name+'.js');
   const gl=r.getContext();
   const view={visitId:1,frame:[[1,0,0],[0,1,0],[0,0,1]],x:0,y:1,z:0,pitch:-.5,yaw:0};
   const state={view,epoch:performance.timeOrigin,frozen:true,cursor:0,coast:Array(48).fill(.25)};
+  const {instrumentsFrame}=await get('StarChart'),{sceneAt}=await get('ChartSpace');
+  const {cartography,chartCamera}=await get('ChartRelief');
+  const map=cartography(canvas,()=>{},r);
+  const original=JSON.stringify(view);
+  for(const full of [false,true,false]){
+      const sc=sceneAt(view,state.coast);
+      const f=instrumentsFrame(sc,{full,W:480,H:270,style:1,w:54,pitch:.69,yaw:.59,pan:[0,0,0],zero:0});
+      const cam=chartCamera(f,new T.PerspectiveCamera(),new T.OrthographicCamera());
+      if(Boolean(cam.isPerspectiveCamera)!==full)throw Error('wrong camera');
+      const v=[.1,.12,.19],projected=f.project(v),ndc=new T.Vector3(...v).project(cam);
+      if(Math.hypot(projected[0]-240*(1+ndc.x),projected[1]-135*(1-ndc.y))>.001)
+          throw Error('marker and camera disagree');
+      map.draw(f);
+      if(!map.pick(f,.5,.5))throw Error('centre miss');
+      const corners=[[.03,.03],[.97,.03],[.03,.97],[.97,.97]];
+      for(const [x,y] of corners){
+          if(!!map.pick(f,x,y)!==full)throw Error('terrain extent '+[full,x,y]);
+      }
+  }
+  map.close();
+  let latest;
+  const pilot=worldScale(r,state,[],()=>null,d=>latest=d,()=>state.view);
+  function pilotZoom(width){
+      pilot.input({key:'world:metres',x:Math.log10(width)});
+      const start=performance.now();
+      for(let i=1;i<8;i++){
+          if(pilot.draw(start+i*205)||!latest?.native||!pilot.pose)
+              throw Error('pilot replaced by chart at '+width);
+      }
+      return pilot.pose;
+  }
+  const home=pilotZoom(54),close=pilotZoom(30),far=pilotZoom(220);
+  if(Math.abs(home.y-view.y)>.001||!(close.y<home.y&&far.y>home.y))throw Error('camera travel');
+  pilot.input({key:'world:reset'});
+  if(pilot.pose||JSON.stringify(view)!==original)throw Error('zoom displaced pilot');
   const mark={index:0,up:[0,1,0],h:0,extract:{kind:'quartz',source:'Sand'}};
   let info;
   const w=worldScale(r,state,[],()=>null,d=>{info=d;});
@@ -261,6 +329,12 @@ const get=name=>import(root+'RelationCloud'+name+'.js');
   verifyLayers('curve','world:history',-1);
   verifyLayers('universe','world:history',1);
   if(verifyLayers('both').some((v,i)=>v!==both[i]))throw Error('changed view on restoring both');
+  w.input({key:'world:level',x:6,mining:true});draw();
+  const orbit=info.orbit;
+  if(info.miningView!==1||info.skyMode!=='curve'||orbit?.length!==6||!orbit.every(Number.isFinite))
+      throw Error('missing mining camera');
+  w.input({key:'world:turn',x:.15,y:.08});draw();
+  if(!info.orbit.some((v,i)=>v!==orbit[i]))throw Error('mining camera did not rotate');
   w.input({key:'world:level',x:6,point:sample.points[0]});draw();
   w.input({key:'world:universe'});draw();
   if(info.coordinates||info.field!=null)throw Error('hidden point selection');

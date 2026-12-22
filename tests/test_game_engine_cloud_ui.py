@@ -788,6 +788,9 @@ for(const loseStart of [true,false]){
             return {**summary, 'outerScratchCleaned': not scratch.path.exists(),
                     'outerScratchBytesReclaimed': reclaimed}
 
+    def test_omni_cloud_shared_activity_and_visibility(self):
+        self.run_qt_check('omni-field')
+
     def test_same_geometric_model_program_native_checkpoint_and_reload(self):
         summary = self.run_qt_check('processor')
         self.assertTrue(summary['sameLearnedParameters'])
@@ -1095,7 +1098,7 @@ def check_qt(scenario):
         import re
         engine_dir=PROJECT/'qml/components/engine'
         entry=(engine_dir/'RelationCloud.js').read_text(encoding='utf-8')
-        anchor='geometric.api.start({budgetSeconds,causalLanguage:true})'
+        anchor='geometric.api.start({budgetSeconds,causalLanguage:true,liveScene:true})'
         assert entry.count(anchor)==1
         entry=entry.replace(anchor,'geometric.api.start({budgetSeconds,causalLanguage:false})')
         entry=re.sub(r"import\('(\.\.?/[^']+)'\)",
@@ -1752,7 +1755,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             value = check()
             if value:
                 return value
-            if frame_host_rhi or scenario in ('load-real','dynamics-real','ai-continuous-real','matrix-real','geometry-real','neural-real','rotor-real','computer-real') or (
+            if frame_host_rhi or scenario in GUEST_SCENARIOS or scenario in ('load-real','dynamics-real','ai-continuous-real','matrix-real','geometry-real','neural-real','rotor-real','computer-real') or (
                     scenario in ('geometric-frame-rate','geometric-context') and os.environ.get('GG_GEOMETRIC_FRAME_NATIVE_CAUSAL')=='1'):
                 # Use the same GIL-releasing Qt exec primitive as the real
                 # desktop, rather than starving its native Python GPU thread.
@@ -1765,6 +1768,15 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             # so the native controller's background verification/scratch walk
             # progresses as it does under the application's normal exec loop.
             time.sleep(.002)
+        if description.startswith(('Reloaded coordinate model', 'Shared byte/symbol work')):
+            g=status()['geometric']
+            work=g.get('service') or {}
+            primary=work.get('primary') or {}
+            summary=[g.get(k) for k in ('running','ready','steps','sharedFeatures')]
+            summary.extend(work.get(k) for k in ('languageTrials','attemptedUpdates','passes','stopReason'))
+            summary.extend(primary.get(k) for k in ('passes','attemptedUpdates','running'))
+            summary.append(browser_json('document.getElementById("geom-state").textContent.slice(0,100)'))
+            raise AssertionError((description,summary))
         raise AssertionError(f'{description}; warnings={warnings}')
 
     def item(name):
@@ -2318,6 +2330,29 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             except AssertionError as error:
                 raise AssertionError((str(error), status()['language'], host.actions)) from error
 
+        if scenario=='omni-field':
+            wait_for(lambda:status()['geometric']['ready'] and status().get('omniCloud'),'Omni did not bind')
+            wait_for(lambda:status()['frames']>0,'Missing cloud frame')
+            first=status()['omniCloud']
+            assert first['points']==status()['pointCount'] and first['neurons']==186,first
+            assert first['links']>first['drawnLinks']>0,first
+            browser_json("(document.getElementById('computer-start').click(),true)")
+            wait_for(lambda:status()['omniCloud']['neurons']>186,'No visible new neurons',20)
+            browser_json("(document.getElementById('computer-pause').click(),true)")
+            wait_for(lambda:not status()['computer']['active'],'Pause not settled',20)
+            browser_json("window.ggRelationCloud.configure({clouds:9,pointsPerCloud:736,phaseBits:6,layout:'central',distribution:'volume'})")
+            wait_for(lambda: (status().get('omniCloud') or {}).get('points')==6624,'No full field')
+            view_data=status()['omniCloud']
+            assert view_data['neurons']>186 and view_data['trits']==3072+(view_data['neurons']-173)*64,view_data
+            assert 0<=view_data['point']<6624 and view_data['connections']>0
+            browser_json("(document.getElementById('links').click(),true)")
+            wait_for(lambda:not status()['omniCloud']['drawnLinks'],'Connections still visible')
+            browser_json("(document.getElementById('links').click(),true)")
+            wait_for(lambda:status()['omniCloud']['drawnLinks']>0,'Connections not restored')
+            assert browser_json("document.getElementById('omni-probe').textContent")
+            assert not warnings,warnings
+            print('PASS omni-field',flush=True)
+            return
         wait_model_lookup()
         initial = status()
         assert initial['ready'], initial
@@ -2466,10 +2501,10 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             # Knowledge is acknowledged and durably admitted while the same
             # guest remains installed/running; no manual PAUSE/START sequence.
             revision=replay['revision'];before_material_sequence=status()['geometricGuest']['frameSequence']
-            browser_json('''(()=>{const e=document.getElementById('geom-material');
-                e.value='Nytt material medan samma maskin kör spelet.';e.dispatchEvent(new Event('input',{bubbles:true}));return true;})()''')
+            browser_json('''(()=>{const e=document.getElementById('geom-context-prompt');
+                e.value='/lär Nytt material medan samma maskin kör spelet.';e.dispatchEvent(new Event('input',{bubbles:true}));return true;})()''')
             assert not browser_json('document.getElementById("geom-add").disabled||document.getElementById("geom-add").inert')
-            click_dom('#geom-add')
+            browser_json('document.getElementById("geom-context-prompt").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}))')
             wait_for(lambda:status()['geometric']['omni']['revision']>revision and not status()['geometric']['omni']['pending'],
                      'Material waited for a manual guest pause instead of being saved live',10)
             replay=browser_json('window.ggRelationCloud.geometricSession()')
@@ -2483,8 +2518,21 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             click_dom('.geometric-probe summary')
             assert not browser_json('document.getElementById("geom-predict").disabled||document.getElementById("geom-predict").inert')
             click_dom('#geom-predict')
-            wait_for(lambda:browser_json('document.getElementById("geom-answer").textContent.includes("%")'),
-                     'The running machine did not answer the text probe',10)
+            browser_json('document.getElementById("geom-context-prompt").value="/prov hej "')
+            browser_json('document.getElementById("geom-context-prompt").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}))')
+            def probe_finished():
+                reply=browser_json('document.getElementById("qwen-log").lastElementChild?.lastElementChild?.textContent')
+                if reply and reply!='Väntar på modellens svar…':
+                    assert '%' in reply, reply[:120]
+                    return browser_json('document.getElementById("geom-answer").textContent')==reply
+                return False
+            try:
+                wait_for(probe_finished,'The running machine did not answer the text probe',10)
+            except AssertionError:
+                evidence=browser_json('''(() => {const e=id=>document.getElementById(id);
+                    return [e("qwen-log").childElementCount,e("qwen-log").lastElementChild?.lastElementChild?.textContent?.slice(0,100),
+                        e("geom-answer").textContent.slice(0,90),e("geom-predict").disabled,e("geom-state").textContent.slice(0,80)]})()''')
+                raise AssertionError(evidence)
             wait_for(lambda:status()['computer']['active'] and status()['geometric']['guest']['installed']
                      and status()['geometricGuest']['frameSequence']>query_sequence,
                      'Text inference did not return to the same running guest',8)
@@ -2574,10 +2622,16 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             # trials AND the scheduled real primary trial within the original
             #10s handoff bound; a metadata migration alone cannot satisfy it.
             def resumed_shared_work():
-                current=status()['geometric'];work=current.get('service') or {};primary=work.get('primary') or {}
-                return (current.get('sharedFeatures') and work.get('languageTrials',0)>=8
-                    and work.get('attemptedUpdates',0)>=8 and primary.get('passes',0)>=1
-                    and primary.get('attemptedUpdates',0)>=8 and not primary.get('running'))
+                # Sample the original counters in the renderer. Copying the
+                # entire dashboard into Python every frame competes with the
+                # work whose ten-second deadline we are measuring.
+                return browser_json('''(()=>{
+                    const current=window.ggRelationCloud.geometricStatus();
+                    const work=current.service,primary=work?.primary;
+                    return !!(current.sharedFeatures && work?.languageTrials>=8
+                        && work.attemptedUpdates>=8 && primary?.passes>=1
+                        && primary.attemptedUpdates>=8 && !primary.running);
+                })()''')
             wait_for(resumed_shared_work,
                      'Shared byte/symbol work did not finish before reopening the guest in the full store',10)
             retained_models()
@@ -2655,8 +2709,9 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             assert migrated['value']['steps']==4 and not status()['geometric']['modelFile']['matchesModel']
             assert slot.read_bytes()==old_raw and len(list(model_root.glob('*.ggmodel')))==1
             click_dom('details.geometric-probe > summary')
-            browser_json('document.getElementById("geom-probe").value="hej "')
             click_dom('#geom-predict')
+            browser_json('document.getElementById("geom-context-prompt").value="/prov hej "')
+            browser_json('document.getElementById("geom-context-prompt").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}))')
             wait_for(lambda:not status()['geometric']['running'] and status()['geometric']['modelFile']['matchesModel'],
                      'First volume readout did not save its migrated model',10)
             assert browser_json('document.getElementById("geom-answer").textContent').startswith(prepared['value']['expectedNext'])
@@ -2861,7 +2916,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                     return {surface:scene.x===0&&scene.y===0&&Math.abs(scene.width-innerWidth)<1&&
                             Math.abs(scene.height-innerHeight)<1,
                         clear:[...document.querySelectorAll('.scene-controls,.tools,.metric-grid,.telemetry,.chart-card,'+
-                            '.footer,#scene-composer,.context-chat,.context-chat input,.context-chat button,#computer-start')]
+                            '.footer,#scene-composer,.context-chat,.context-chat textarea,.context-chat button,#computer-start')]
                             .every(node=>{const style=getComputedStyle(node);return style.backgroundImage==='none'&&
                                 style.backgroundColor==='rgba(0, 0, 0, 0)'&&style.borderLeftWidth==='0px'&&style.borderRightWidth==='0px'}),
                         twoLines:input.borderTopWidth==='0px'&&input.borderBottomWidth==='0px'&&
@@ -3316,7 +3371,12 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             assert '9/9' in field('status'),field('status')
             assert '150000000000000' in ''.join(field('size').split()),field('size')
             assert '147000000' in ''.join(field('factors').split()),field('factors')
-            click_dom('#geom-context-generate')
+            def send_text_command(button, command, argument):
+                click_dom(button)
+                assert browser_json('document.getElementById("geom-context-prompt").value')==command+' '
+                browser_json('document.getElementById("geom-context-prompt").value+='+json.dumps(argument))
+                browser_json('document.getElementById("geom-context-prompt").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}))')
+            send_text_command('#geom-context-generate','/text','hej')
             wait_for(lambda: field('time')!='—',
                      'Context inference did not finish',20)
             assert 'ms/steg' in field('time') and 'AI vid steg' in field('decoder'),field('status')
@@ -3352,7 +3412,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             click_dom('#geom-context-project')
             wait_for(lambda:'nollskilda' in field('projection'),'Missing matrix projection',20)
             result.update(projection=field('projection'),projectionTime=field('status'))
-            click_dom('#geom-context-document')
+            send_text_command('#geom-context-document','/läs','hej')
             wait_for(complete,'Document inference did not finish',45)
             assert field('output').count('%')==3 and 'hel läsning' in field('time'),field('status')
             result.update(longRead=field('time'))
@@ -3397,7 +3457,8 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             click_dom('#section-work')
             if os.environ.get('GG_TEST_AQUARIUS')=='1':
                 def ask(query):
-                    browser_json('document.getElementById("geom-context-prompt").value='+json.dumps(query))
+                    browser_json('document.getElementById("geom-context-prompt").value='+json.dumps(query if query.startswith('@') else '/scen '+query))
+                    browser_json('document.getElementById("geom-context-prompt").dispatchEvent(new Event("input"))')
                     click_dom('#geom-context-resolve')
                     wait_for(complete,'Aquarius request did not settle',25)
 
@@ -3439,7 +3500,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 click_dom('#geom-context-import')
                 wait_for(complete,'Source did not load into the nine spheres',30)
                 assert 'engine/src/crystalCore.ts' in field('source') and '9/9' in field('status'),field('status')
-                click_dom('#geom-context-generate')
+                send_text_command('#geom-context-generate','/text','function')
                 wait_for(complete,'No readout after source load',20)
                 assert 'AI vid steg' in field('decoder') and 'ms/steg' in field('time')
                 result.update(aquariusSource=True)
@@ -4525,7 +4586,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             contract=browser_json('''(() => {
                 const visible=id=>{const e=document.getElementById(id);return !!e&&e.getClientRects().length>0;};
                 const a=window.ggRelationCloud,m=a.geometricModel();
-                return {keys:Object.keys(m).sort(),context:m.context,requiredWords:a.geometricStatus().requiredWords,material:visible('geom-material'),add:visible('geom-add'),
+                return {keys:Object.keys(m).sort(),context:m.context,requiredWords:a.geometricStatus().requiredWords,material:visible('geom-context-prompt'),add:visible('geom-add'),
                     start:visible('computer-start'),pause:visible('computer-pause'),old:visible('omni-material'),
                     task:visible('computer-task'),build:visible('lang-build'),canvas:document.querySelectorAll('canvas').length,
                     virtualMemory:visible('virtual-memory-card'),virtualWork:visible('virtual-work-card'),
@@ -4560,7 +4621,8 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 assert browser_json('''(() => {
                     const input=document.getElementById('payload-input');
                     window.__payloadNode=input;
-                    return input.getClientRects().length>0&&!input.inert;
+                    const button=document.querySelector('[aria-controls="payload-input"]');
+                    return input.hidden&&button.getClientRects().length>0&&!button.disabled;
                 })()''')
                 click_dom('#section-advanced')
                 click_dom('#tab-data')
@@ -4668,7 +4730,7 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 click_dom('#computer-start')
                 wait_for(lambda:managed()['active'] and (status()['geometric'].get('service') or {}).get('running'),
                          'Causal inspector START did not admit its normal learner',10)
-                assert browser_json('window.__payloadNode.inert && !document.getElementById("geom-material").inert')
+                assert browser_json('window.__payloadNode.inert && !document.getElementById("geom-add").inert')
                 wait_for(lambda:browser_json('document.getElementById("geom-fact-improvements").textContent')=='0',
                          'Initial zero improvement count was not presented by the live learner',5)
                 register_frames=set();register_samples=[]
@@ -4774,8 +4836,8 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             assert trial['value']['error']<1e-6 and trial['value']['actualChanges'],trial
             assert trial['value']['retainedSteps']==0 and trial['value']['bytes']>0,trial
             material='egen ny kunskap: järn och vatten kan undersökas i samma försök.'
-            browser_json('document.getElementById("geom-material").value='+json.dumps(material))
-            click_dom('#geom-add')
+            browser_json('document.getElementById("geom-context-prompt").value='+json.dumps("/lär "+material))
+            browser_json('document.getElementById("geom-context-prompt").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}))')
             try:
                 wait_for(lambda:status()['geometric']['omni']['pending']>=1 or status()['geometric']['omni']['revision']==1,
                          'Material did not enter the existing geometric learner',5)
@@ -4833,8 +4895,8 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             assert expected['ok'],expected
             before_probe=paused['transitions']
             click_dom('details.geometric-probe > summary')
-            browser_json('document.getElementById("geom-probe").value='+json.dumps(query))
-            click_dom('#geom-predict')
+            browser_json('document.getElementById("geom-context-prompt").value='+json.dumps('/prov '+query))
+            browser_json('document.getElementById("geom-context-prompt").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}))')
             wait_for(lambda:not status()['geometric']['running'] and status()['geometric']['transitions']>=before_probe+3,
                      'Probe did not execute coordinate state transitions',10)
             assert browser_json('document.getElementById("geom-answer").textContent').startswith(expected['value']),expected
@@ -4856,6 +4918,16 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             root.setProperty('experiment','cloud')
             cloud=wait_for(lambda:item('gameEngineCloudLab'),'Geometric page did not recreate')
             wait_for(lambda:cloud.property('ready'),'Geometric page did not become ready after reload')
+            # Recreating the QML page also creates a fresh browser profile.
+            # Exercise the same primary-only START on both sides of reload.
+            browser=item('gameEngineCloudBrowser')
+            main_profile_web_profile=browser.property('profile')
+            main_profile_web_profile.setUrlRequestInterceptor(main_profile_interceptor)
+            main_profile_interceptor.counts['RelationCloud.js']=0
+            cloud.setProperty('ready',False)
+            assert not reload_page.call([engine.newQObject(browser)]).isError()
+            wait_for(lambda:cloud.property('ready'),'Did not reload primary-only fixture')
+            assert main_profile_interceptor.counts['RelationCloud.js']>0
             wait_model_lookup()
             assert managed()['task']=='geometric' and not managed()['active'],managed()
             assert browser_json('window.ggRelationCloud.geometricModel()')==held_model

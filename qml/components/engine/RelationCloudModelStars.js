@@ -1,3 +1,4 @@
+import {readAtlasModel,readSky} from './RelationCloudAtlasModel.js';
 // Virtual catalogue for the game, wholly separate from survey measurements.
 // Mixed radix, one-based public numbers. Only a single level's slot ever
 // reaches a GPU integer. Decimal strings survive JSON, QML and worker hops.
@@ -28,6 +29,79 @@ function stream(seed){
     for(let i=0;i<16;i++)next();
     return next;
 }
+// A procedural population, never inserted into survey.read(), survey.find()
+// or the observation counts. Only the selected branch needs to exist.
+const groupSize=32;
+let procedural;
+function virtualSky(){
+    if(!procedural)procedural=createPopulation(readSky(readAtlasModel().field));
+    return procedural;
+}
+export function createPopulation(sky){
+    const fit={local:{...sky.local,bandwidth:[.35,.03]},
+        luminous:{...sky.luminous,bandwidth:[.14,.05]}};
+    const spread=sky.cluster*.4;
+    function centre(group){
+        const index=Math.min(15,Math.floor(16*group*groupSize/sky.count));
+        const cell=sky.cells[index],rng=stream(0x56b573d100000000n+BigInt(group));
+        // Sum of twelve centred uniforms has unit variance. Reject a draw
+        // outside the simulated volume instead of pinning it to a shell.
+        for(let attempt=0;attempt<12;attempt++){
+            const c=cell.centre.map(v=>{
+                let z=-6;
+                for(let j=0;j<12;j++)z+=rng();
+                return v+cell.sigma*z;
+            });
+            if(Math.hypot(...c)<2.8e10)return c;
+        }
+        return cell.centre;
+    }
+    function xyz(i,c=centre(Math.floor(i/groupSize))){
+        const rng=stream(0x5e88f9a100000000n+BigInt(i));
+        return c.map(v=>v+spread*(rng()+rng()+rng()-1.5));
+    }
+    function root(i,ly,world){
+        const coord=xyz(i);
+        return {index:-4000000000-i,modelOrdinal:i,xyz:coord,p:world(coord.map(v=>v*ly)),
+            type:14,angle:tau*((i*.618033988749895)%1),name:'modellområde '+(i+1)};
+    }
+    function neighbours(o){
+        const offsets=[],base=o.modelOrdinal-o.modelOrdinal%groupSize,c=centre(base/groupSize);
+        let weight=0;
+        for(let i=base;i<Math.min(base+groupSize,sky.count);i++){
+            if(i===o.modelOrdinal)continue;
+            const v=xyz(i,c).map((x,j)=>(x-o.xyz[j])/3.2e8);
+            const d2=v.reduce((s,x)=>s+x*x,0);
+            if(d2>=1)continue;
+            weight+=1/(.01+d2);
+            offsets.push([...v,weight]);
+        }
+        return {offsets,weight};
+    }
+    // A small spatial index is needed only for free flight, not direct jumps.
+    // Cull each group by its exact bounding box before materializing any member.
+    let centres;
+    function nearest(eye,range){
+        if(!centres){
+            centres=new Float64Array(Math.ceil(sky.count/groupSize)*3);
+            for(let j=0;j<centres.length;j+=3)centres.set(centre(j/3),j);
+        }
+        let best=range,hit=-1;
+        for(let j=0;j<centres.length;j+=3){
+            const r=best+1.5*spread;
+            if(Math.abs(centres[j]-eye[0])>r||Math.abs(centres[j+1]-eye[1])>r||
+                Math.abs(centres[j+2]-eye[2])>r)continue;
+            const c=[centres[j],centres[j+1],centres[j+2]],base=j/3*groupSize;
+            for(let i=base;i<Math.min(sky.count,base+groupSize);i++){
+                const v=xyz(i,c),d=Math.hypot(v[0]-eye[0],v[1]-eye[1],v[2]-eye[2]);
+                if(d<best){best=d;hit=i;}
+            }
+        }
+        return hit;
+    }
+    return {count:sky.count,root,nearest,neighbours,fit};
+}
+
 // Fit a joint luminosity / colour distribution, preserving covariance.
 // One distribution describes a nearby sample. The other only represents
 // the luminous end seen in the spectroscopically confirmed LGGS members.
@@ -132,7 +206,9 @@ function neighbourhood(atlas,root){
 
 function makeField(parent,level,atlas,ly,world,frameFor){
     const root=parent.root??parent;
-    const ordinal=atlas.ordinal[-root.index-1],step=atlas.nuclei.length;
+    const simulated=root.modelOrdinal!==undefined;
+    const ordinal=simulated?root.modelOrdinal:atlas.ordinal[-root.index-1];
+    const step=simulated?atlas.count:atlas.nuclei.length;
     const prefix=parent.address??'';
     const key=level?parent.index:'sector'+ordinal;
     let field=cache.get(key);
@@ -141,7 +217,7 @@ function makeField(parent,level,atlas,ly,world,frameFor){
         return field;
     }
     const sector=sectors.get(atlas);
-    const count=level?counts[level]:sector.groups[ordinal];
+    const count=level?counts[level]:simulated?Math.ceil((counts[0]-ordinal)/step):sector.groups[ordinal];
     const random=stream(BigInt('1'+(prefix||String(ordinal))));
     // Neighbourhood, galaxy group, galactic disc, stellar associations,
     // individual stars. These scales are priors, not measured host sizes.
@@ -150,9 +226,9 @@ function makeField(parent,level,atlas,ly,world,frameFor){
     const pos=new Float32Array(count*3),light=new Float32Array(count*3);
     const tilt=parent.angle,cs=Math.cos(tilt),sn=Math.sin(tilt);
     const scatter=()=>random()+random()+random()-1.5;
-    const web=level===0?neighbourhood(atlas,root):null;
-    const richness=sector.richness[ordinal];
-    const fit=fits.get(atlas);
+    const web=level===0?(simulated?atlas.neighbours(root):neighbourhood(atlas,root)):null;
+    const richness=simulated?(level?parent.richness:Math.log1p(web.offsets.length)/Math.log(groupSize)):sector.richness[ordinal];
+    const fit=simulated?atlas.fit:fits.get(atlas);
     const frame=level===2?frameFor(parent):null;
     for(let i=0,k=0;i<count;i++,k+=3){
         const r=.94*random()**(level===1?.7:level===2?.76:.4);
@@ -225,7 +301,8 @@ function makeField(parent,level,atlas,ly,world,frameFor){
         return {address,index,path,p,root,richness,fieldIndex:key,slot,method:3,radius,type,value,young,birthCloud,
             name:labels[level]+' '+(BigInt(address)+1n),angle:(slot*2.39996+tilt)%tau,
             colour:star?colour:light[k]<1?0xffcd94:0xb6ceff,
-            info:(star?(young?'ung modellstjärna':'modellstjärna')+' · cirka '+value+' K':'simulerad struktur')+' · kring @'+root.name};
+            info:(star?(young?'ung modellstjärna':'modellstjärna')+' · cirka '+value+' K':'simulerad struktur')+
+                (simulated?' · genererad ur 512-byteprofilen':' · kring @'+root.name)};
     }
     field={body,atlas,count,pos,light,point,group:level<4,galaxies:[],model:true,knots};
     if(cache.size>=14)cache.delete(cache.keys().next().value);
@@ -237,10 +314,12 @@ function slotFor(address,level,n){
     return level?num:Math.floor(num/n);
 }
 export function resolveModel(address,atlas,read,ly,world,sources,frameFor){
-    if(!atlas?.nuclei.length||!widths.includes(address.length))return null;
-    integratedLight(atlas,sources);
-    const n=atlas.nuclei.length;
-    let parent=read(atlas.nuclei[Number(address.slice(0,9))%n]);
+    if(!widths.includes(address.length)||!/^\d+$/.test(address))return null;
+    const simulated=!atlas?.nuclei.length;
+    if(simulated)atlas=virtualSky();else integratedLight(atlas,sources);
+    const n=simulated?atlas.count:atlas.nuclei.length;
+    const ordinal=Number(address.slice(0,9))%n;
+    let parent=simulated?atlas.root(ordinal,ly,world):read(atlas.nuclei[ordinal]);
     for(let level=0;level<5;level++){
         parent=makeField(parent,level,atlas,ly,world,frameFor).point(slotFor(address,level,n));
         if(widths[level]===address.length)return parent;
@@ -250,21 +329,25 @@ export function resolveModel(address,atlas,read,ly,world,sources,frameFor){
 // Descend from the nearest active nucleus, or follow an explicit route.
 // This exact same set feeds the renderer, picker and floating origins.
 export function modelFields(space,atlas,read,ly,eye,relative,focus,world,sources,frameFor){
-    if(!atlas?.nuclei.length||space.model===false)return [];
+    if(space.model===false)return [];
     const bound=3.2e8;
     const lock=space.guide??space.course;
     const aimed=lock?.root??lock;
     const target=lock?.address?lock:focus.address?focus:null;
     // Keep an explicitly selected nucleus throughout its approach, even
     // while other mapped regions pass closer to the camera.
-    let parent=aimed&&atlas.ordinal[-aimed.index-1]>=0?aimed:target?.root;
+    const simulated=!atlas?.nuclei.length||target?.root?.modelOrdinal!==undefined;
+    if(simulated)atlas=virtualSky();
+    const n=simulated?atlas.count:atlas.nuclei.length;
+    let parent=simulated?target?.root:aimed&&atlas.ordinal[-aimed.index-1]>=0?aimed:target?.root;
+    if(simulated&&parent?.modelOrdinal===undefined)parent=null;
     if(!parent||Math.hypot(...relative(parent,space))>bound*ly*2){
         if(Math.hypot(...eye)<5e7)return [];
-        const {hit}=atlas.query(eye,bound*2,0,null,false,true);
+        const hit=simulated?atlas.nearest(eye,bound*2):atlas.query(eye,bound*2,0,null,false,true).hit;
         if(hit<0)return [];
-        parent=read(hit);
+        parent=simulated?atlas.root(hit,ly,world):read(hit);
     }
-    integratedLight(atlas,sources);
+    if(!simulated)integratedLight(atlas,sources);
     let path=target?.root.index===parent.index?target.address:'';
     const items=[];
     for(let level=0;level<5;level++){
@@ -279,7 +362,7 @@ export function modelFields(space,atlas,read,ly,eye,relative,focus,world,sources
         const pos=field.pos;
         const reach=level>=1?3.5:2;
         let slot=-1,best=Infinity;
-        if(path.length>=widths[level])slot=slotFor(path,level,atlas.nuclei.length);
+        if(path.length>=widths[level])slot=slotFor(path,level,n);
         if(slot<0||Math.hypot(centre[0]+pos[3*slot],centre[1]+pos[3*slot+1],
             centre[2]+pos[3*slot+2])>reach*field.light[3*slot+2]){
             path='';

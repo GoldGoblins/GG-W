@@ -21,6 +21,7 @@ from backend.test_artifact_budget import ArtifactBudget
 
 PROJECT = Path(__file__).resolve().parents[1]
 SHADER_LAB = PROJECT / 'qml/components/engine/LogicLab.js'
+HYPERSPACE_MINING = PROJECT / 'qml/components/engine/RelationCloudMiningKernel.js'
 MASK = (1 << 32) - 1
 
 
@@ -205,14 +206,19 @@ class BrowserGpuRuntime:
                     scratch = self._scratch.__enter__()
                     profile = scratch.path / 'browser'
                     page_file = scratch.path / 'lab.html'
+                    # The pinned Aquarius Softspace module runs only in its
+                    # dedicated offline compute page. No remote script sources.
+                    wasm = " 'wasm-unsafe-eval'" if self.script_path == HYPERSPACE_MINING else ""
                     page_file.write_text('<!doctype html><meta charset="utf-8">'
                         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
-                        'script-src \'unsafe-inline\'; connect-src \'none\'">', encoding='utf-8')
+                        f'script-src \'unsafe-inline\'{wasm}; connect-src \'none\'">', encoding='utf-8')
                     self._process = subprocess.Popen([
                         browser, '--headless=new', '--remote-debugging-address=127.0.0.1',
                         '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
                         '--disable-background-networking', '--disable-component-update', '--disable-sync',
                         '--disable-extensions', '--disk-cache-size=1048576',
+                        *(['--disable-gpu-shader-disk-cache', '--disable-application-cache',
+                           '--disable-cache'] if self.script_path == HYPERSPACE_MINING else []),
                         '--user-data-dir=' + str(profile), 'about:blank',
                     ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
@@ -263,6 +269,12 @@ class BrowserGpuRuntime:
                 self.close()
                 raise
 
+    def _program_source(self):
+        return self.script_path.read_text(encoding="utf-8")
+
+    def _check_scratch(self, result):
+        result['scratch_bytes_retained'] = self._scratch.check_budget()['artifact_bytes']
+
     def evaluate(self, settings):
         with self._evaluation:
             self._check_open()
@@ -270,12 +282,15 @@ class BrowserGpuRuntime:
                 raise RuntimeError('GPU_RUNTIME_NOT_READY')
             expression = ('window.ggLogicLabResult=null;window.ggLogicLabConfig='
                 + json.dumps(settings, ensure_ascii=True) + ';\n'
-                + self.script_path.read_text(encoding='utf-8'))
+                + self._program_source())
             executed = self._call('Runtime.evaluate', dict(expression=expression, awaitPromise=True,
                 returnByValue=True, timeout=self.timeout_s * 1000))
             if 'exceptionDetails' in executed:
                 raise RuntimeError('GPU_COMPUTE_JAVASCRIPT_FAILED')
-            value = self._call('Runtime.evaluate', dict(expression='window.ggLogicLabResult', returnByValue=True))
+            result_expression = 'window.ggLogicLabResult'
+            if self.script_path == HYPERSPACE_MINING:
+                result_expression = '(()=>{const r=window.ggLogicLabResult;window.ggLogicLabResult=null;return r})()'
+            value = self._call('Runtime.evaluate', dict(expression=result_expression, returnByValue=True))
             result = value.get('result', {}).get('value')
             if not isinstance(result, dict):
                 raise RuntimeError('GPU_STRUCTURED_RESULT_MISSING')
@@ -283,7 +298,7 @@ class BrowserGpuRuntime:
             self._check_open()
             with self._lock:
                 self._check_open()
-                result['scratch_bytes_retained'] = self._scratch.check_budget()['artifact_bytes']
+                self._check_scratch(result)
             return result
 
     def close(self):

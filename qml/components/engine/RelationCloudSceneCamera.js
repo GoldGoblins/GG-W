@@ -1,3 +1,7 @@
+import {urban,townPlan} from './RelationCloudCities.js';
+import {townContact} from './RelationCloudTraffic.js';
+import {garage,vehicle,watercraft,airborne,gearbox} from './RelationCloudMotors.js';
+import {streetMap} from './RelationCloudTraffic.js';
 // Coordinates follow the pinned Aquarius v5 Optics and World renderers.
 // Field height is the coarse two-octave ss_cf_terrain_h used for ray marching
 // (aquariuslab/computer, softspace_optics_wasm.c, CC BY 4.0, adapted to JS).
@@ -267,7 +271,7 @@ function support(scene,frame){
     return h;
 }
 export function chase(a){
-    return a.distance*(a.ride==='boat'?2.36:a.ride?1.34+.16*Math.min(1,Math.abs(a.velocity)/100):a.lens?.54:.86);
+    return a.distance*(a.ride==='boat'?2.36:a.ride==='car'?1.43+.002*Math.abs(a.velocity):a.ride?1.34+.16*Math.min(1,Math.abs(a.velocity)/100):a.lens?.54:.86);
 }
 export function followView(view,ground,blocked){
     const a=view.actor;
@@ -279,8 +283,8 @@ export function followView(view,ground,blocked){
     const altitude=view.y-ground[17],scene={island:true,ground};
     const lagoon=blocked&&view.frame[1][1]>0&&Math.hypot(view.frame[1][0],view.frame[1][2])*radius<79;
     const steps=lagoon?Math.max(10,Math.ceil(distance/.15)):10;
-    const sx=Math.sin(view.yaw),cx=Math.cos(view.yaw);
-    function boom(angle,side){
+    function boom(angle,side,azimuth=view.yaw){
+        const sx=Math.sin(azimuth),cx=Math.cos(azimuth);
         const back=Math.cos(angle),s=Math.sin(angle);
         let frame=view.frame,y=view.y-.48,limit=0;
         for(let i=1;i<=steps;i++){
@@ -293,9 +297,27 @@ export function followView(view,ground,blocked){
             if(lagoon&&d>.84&&blocked(next[1][0]*radius,h,next[1][2]*radius))break;
             frame=next;y=Math.max(h,floor);limit=d;
         }
-        return {frame,y,pitch:angle,limit};
+        return {frame,y,pitch:angle,limit,azimuth};
     }
     let best=boom(pitch,shoulder);
+    // A tree behind the boot must not force a car camera inside the roof.
+    if(a.car&&best.limit<distance*.83){
+        let score=best.limit;
+        outer:for(const rise of [.26,.5,.78,1.04]){
+            for(const swivel of [0,.48,-.48,.93,-.93]){
+                const alt=boom(Math.max(-1.43,pitch-rise),0,view.yaw+swivel);
+                const weight=alt.limit-rise-.84*Math.abs(swivel);
+                if(weight>score){best=alt;score=weight;}
+                if(alt.limit>=distance*.97)break outer;
+            }
+        }
+        if(best.limit<distance*.62){
+            const angle=-1.24;
+            best={frame:travel(view.frame,-distance*Math.sin(view.yaw)*Math.cos(angle),
+                distance*Math.cos(view.yaw)*Math.cos(angle),altitude),
+                y:view.y-.48-distance*Math.sin(angle),pitch:angle,azimuth:view.yaw};
+        }
+    }
     if(lagoon&&!ride&&!a.flight&&best.limit<Math.min(2.45,.82*distance)){
         // Prefer a small change of shoulder to putting the eye inside a
         // tree. No geometry is removed and the actor's pose is unchanged.
@@ -308,7 +330,7 @@ export function followView(view,ground,blocked){
         }
     }
     const {frame,y}=best;
-    return {...view,frame,x:frame[1][0]*radius,z:frame[1][2]*radius,y,pitch:best.pitch,roll:-(a.bank||0)*.13};
+    return {...view,frame,x:frame[1][0]*radius,z:frame[1][2]*radius,y,yaw:best.azimuth,pitch:best.pitch,roll:-(a.bank||0)*.13};
 }
 
 // Limit the distance-based drive in metres per second. A linear blend with
@@ -515,6 +537,7 @@ export function sceneNavigation(button,environment,changed,action){
         return b.material.name+' · '+msg;
     }
     function reset(){
+        streets.close();
         if(scene)delete scene.soil;
         if(sedimentFrame){cancelAnimationFrame(sedimentFrame);sedimentFrame=0;}
         eye=scene?.eyeHeight??0;
@@ -858,15 +881,117 @@ export function sceneNavigation(button,environment,changed,action){
         }
         if(keys.size||a?.jumps||view.space?.level)raf=requestAnimationFrame(tick);
     }
+    const streets=streetMap(()=>{
+        if(view?.space&&view.actor?.ride==='car'){
+            driveCar(view.actor,0,0,0,false);
+            update();
+        }
+    });
+    let serial=0;
+    function summon(code){
+        if(!scene?.island||view.diving||view.space?.span)return 'Välj en plats på marken först.';
+        const s=view.space,car=vehicle(code),water=watercraft.includes(car.kind),air=airborne.includes(car.kind);
+        if(s&&(s.band||current(s)?.name!=='jorden'&&!air||current(s)?.type>5))return 'Välj hemvärlden eller en plats på jorden.';
+        if(car.kind==='tåg'&&!s)return 'Välj en järnväg på jorden först, till exempel @jorden stockholm.';
+        // Commit the new pose once, without submitting an intermediate
+        // standing character or another cold character material.
+        if(view.actor?.ride==='boat')board(null);
+        if(s&&view.actor?.car)streets.close();
+        stop();
+        if(water&&!s&&!navigable(scene.ground,view.frame,view.yaw)){
+            api.visit('båt');
+            view.frame=planetFrame(berth.x,berth.z);
+        }
+        if(!view.actor)view.actor={...gear};
+        const a=view.actor;
+        if(s)enterSurface(current(s),view.yaw,view.pitch,true);
+        const zoom=({motorcykel:3.26,cross:3.39,fartyg:9,skepp:10,flygplan:8,glidare:9,rymdskepp:8,tåg:9,lastbil:7,kite:6,fallskärm:6})[car.kind]||4.65;
+        Object.assign(a,{ride:air?'racer':'car',car,velocity:0,climb:0,vy:0,trim:0,bank:0,speed:0,
+            yaw:view.yaw,boost:false,flight:false,jumps:0,hold:null,tap:null,distance:zoom,
+            gear:1,cut:0,turbo:0,steer:0,spin:0,slip:0,stride:0,slope:0,brake:false,rpm:1030,
+            surface:'',pendingRoad:!!s&&!water,wet:0});
+        view.pitch=air?-.06:-.105;
+        if(air){
+            if(!s)view.y=Math.max(view.y,support(scene,view.frame)+1.84);
+        }else driveCar(a,0,0,0,false);
+        update();
+        return car.name+' · WASD · '+(air?'Space / Ctrl höjd':water?'håll dig på vatten':car.tyreRadius?'Space broms':'Space handbroms')+' · I ny variant · G kliv av';
+    }
+    function driveCar(a,turn,gas,dt,brake){
+        const s=view.space,car=a.car,sea=scene.ground[17],o=s&&current(s);
+        const rail=car.kind==='tåg',water=watercraft.includes(car.kind);
+        const offset=(frame,dx,dz)=>travel(frame,dx,dz,0,s?o.radius:radius);
+        let hit=s&&streets.locate(o,s,view.frame,rail);
+        if(hit&&a.pendingRoad&&hit.ready){
+            a.pendingRoad=false;
+            if(hit.near<(rail?205:85)){
+                const e=hit.edge,lane=rail?0:e.k===10?1.17:1.75;
+                view.frame=offset(view.frame,...hit.offset(hit.px-hit.x-lane*e.dz,hit.pz-hit.z+lane*e.dx));
+                const [x,z]=hit.offset(e.dx,e.dz);
+                a.yaw=view.yaw=Math.atan2(x,-z);
+                hit=streets.locate(o,s,view.frame,rail);
+            }
+        }
+        let floor=hit?hit.floor:support(scene,view.frame);
+        const frequency=car.tyreRadius?180:70;
+        const parts=Math.max(1,Math.ceil(dt*Math.max(frequency,Math.abs(a.velocity)/.56)));
+        for(let i=0;i<parts&&dt;i++){
+            const up=view.frame[1],place=s?null:localSite(up),sand=nearLagoon(up)||['desert','oasis'].includes(place?.kind);
+            const town=urban(place),plan=town?townPlan(town):null;
+            const city=plan&&townContact(plan,...localXZ(place,up));
+            const surface=hit?.on||city?.street?'asfalt':sand?'sand':place?.kind==='ice'?'is':
+                place?.kind==='alpine'?'snö':place?.kind==='meadow'?'gräs':'grus';
+            if(a.pendingRoad||rail&&!hit?.on){a.surface=rail?'Söker spår':'Läser vägar';a.velocity=0;break;}
+            const h=dt/parts;
+            a.wet=view.showers?1:0;
+            let spin=gearbox(a,car,h,rail?0:turn,gas,brake,surface,a.slope,Math.min(1,view.pace??1));
+            if(water)spin=turn*.82*h*clamp(a.velocity/3,-1,1);
+            if(rail){
+                const [x,z]=hit.offset(hit.edge.dx,hit.edge.dz);
+                const delta=Math.atan2(x,-z)-a.yaw;
+                spin=Math.atan2(Math.sin(2*delta),Math.cos(2*delta))*.5;
+            }
+            const heading=a.yaw+spin-(water||rail?0:a.slip),path=a.velocity*h;
+            const candidate=offset(view.frame,path*Math.sin(heading),-path*Math.cos(heading));
+            const test=s&&streets.locate(o,s,candidate,rail);
+            const x=candidate[1][0]*radius,z=candidate[1][2]*radius;
+            const low=nearLagoon(candidate[1]);
+            const next=test?test.floor:support(scene,candidate);
+            const deep=test?test.wet>0&&!test.on:low?islandHeight(scene.ground,x,z)<sea-.14:next<sea-.14;
+            const wall=!s&&low&&cottages.some(([u,v,r])=>Math.hypot(u-x,v-z)<r+.42);
+            const building=plan&&townContact(plan,...localXZ(place,candidate[1])).blocked;
+            if(path&&(wall||building||test?.blocked||rail&&!test?.on||(!water&&deep)||
+                (water&&(test?test.wet===0:!navigable(scene.ground,candidate,heading)))||
+                !water&&next-floor>.4+.74*Math.abs(path)&&!test?.on)){
+                a.velocity=a.spin=a.bank=a.slip=0;a.brake=true;break;
+            }
+            const slope=path&&Math.abs(next-floor)<.42?Math.atan((next-floor)/path):0;
+            a.slope=water?0:clamp(slope,-.65,.65);
+            floor=next;hit=test;
+            view.frame=candidate;view.yaw+=spin;a.yaw+=spin;
+            if(water)a.surface='Vatten';
+            if(rail)a.surface='Räls';
+        }
+        eye=eyeM;
+        if(water&&!s)floor=sea;
+        view.x=view.frame[1][0]*radius;view.z=view.frame[1][2]*radius;
+        view.y=(s?sea+floor-o.radius:floor)+eye;
+        if(s)s.delta=view.frame[1].map(x=>(floor+eye)*x);
+        a.boost=a.turbo>.82&&car.street;
+        if(!gas&&Math.abs(a.velocity)<.09){
+            a.velocity=a.spin=a.bank=a.trim=a.steer=a.slip=0;
+            a.turbo=0;a.rpm=1030;a.boost=false;
+        }
+    }
     function board(kind){
         if(!scene.island||view.diving)return false;
         if(view.space){
             const o=current(view.space);
-            if(kind!=='racer'||view.space.band||o.type>5)return false;
+            if((kind!=='racer'&&!view.actor?.ride)||view.space.band||o.type>5)return false;
             if(!view.actor)toggleWalker();
             const a=view.actor;
             stop();
-            if(a.ride){a.ride=null;a.flight=true;}
+            if(a.ride){streets.close();delete a.car;a.ride=null;a.flight=true;a.distance=3.85;}
             else{
                 enterSurface(o,view.yaw,view.pitch,true);
                 a.ride='racer';a.flight=false;
@@ -877,6 +1002,7 @@ export function sceneNavigation(button,environment,changed,action){
         const a=view.actor;
         if(a.ride){
             const boat=a.ride==='boat';
+            if(a.car){delete a.car;a.distance=3.85;}
             if(boat){
                 // Step out on the pier when moored. Away from the pier
                 // use the same sea-level support as a walking visitor.
@@ -906,12 +1032,15 @@ export function sceneNavigation(button,environment,changed,action){
         update();return true;
     }
     function drive(a,turn,throttle,dt,vertical=0){
-        const boat=a.ride==='boat',boost=keys.has('shift');
+        if(a.ride==='car')return driveCar(a,turn,throttle,dt,vertical>0);
+        const aircraft=a.car&&['fallskärm','glidare','flygplan'].includes(a.car.kind);
+        const boat=a.ride==='boat',boost=keys.has('shift')&&!aircraft;
         // W is a throttle. Shift adds thrust. Coasting, braking and reverse
         // have different response times, including on slow frames.
         a.boost=boost&&throttle>0;
         const motor=Math.min(1,view.pace??1);
-        const target=motor*(throttle>0?(boat?(boost?9:4.7):59):throttle*(boat?2.4:16));
+        const airspeed=aircraft?({fallskärm:9,glidare:38,flygplan:93})[a.car.kind]:59;
+        const target=motor*(throttle>0?(boat?(boost?9:4.7):airspeed):throttle*(boat?2.4:16));
         const braking=throttle&&a.velocity*throttle<0;
         let displacement;
         if(!boat&&a.boost&&!braking&&motor===1){
@@ -999,7 +1128,7 @@ export function sceneNavigation(button,environment,changed,action){
     function toggleWalker(){
         if(view.diving)return;
         if(view.space){
-            if(view.actor){leaveSurface();delete view.actor;}
+            if(view.actor){streets.close();leaveSurface();delete view.actor;}
             else view.actor={...gear,yaw:view.yaw,trim:view.pitch,distance:3.85,stride:0,speed:0,jumps:0,flight:true,hold:null};
             update();return;
         }
@@ -1096,7 +1225,28 @@ export function sceneNavigation(button,environment,changed,action){
                     }
                 }
             }
-            if(scene.island&&key==='p'){if(x)board('racer');return;}
+            if(scene.island&&key==='k'){
+                if(x){
+                    const i=garage.findIndex(c=>c.id===view.actor?.car?.code);
+                    summon(garage[(i+1)%garage.length].id);
+                }
+                return;
+            }
+            if(scene.island&&key==='i'){
+                if(x){
+                    const car=view.actor?.car;
+                    if(car?.seed===String(serial+1))serial++;
+                    summon((car?.kind||'rally')+':'+(++serial));
+                }
+                return;
+            }
+            if(scene.island&&key==='p'){
+                if(x){
+                    if(view.actor?.ride==='car'){delete view.actor.car;view.actor.ride=null;streets.close();}
+                    board('racer');
+                }
+                return;
+            }
             if(scene.island&&key==='e'&&view.actor&&x&&board('boat'))return;
             if(scene.island&&key==='g'){if(x)toggleWalker();return;}
             if(scene.island&&/^[ebnv]$/.test(key)){
@@ -1120,7 +1270,7 @@ export function sceneNavigation(button,environment,changed,action){
                 delete view.space.course;delete view.space.guide;delete view.space.tracking;delete view.space.preview;
                 acquireAfter=0;
             }
-            if(view.space&&!view.space.skimming&&(key==='arrowup'||key==='w')){
+            if(!view.actor?.ride&&view.space&&!view.space.skimming&&(key==='arrowup'||key==='w')){
                 if(!x){delete view.space.guide;delete view.space.tracking;acquireAfter=0;}
                 else if(!keys.has(key)&&freeLook===null)acquireAfter=performance.now();
             }
@@ -1204,8 +1354,8 @@ export function sceneNavigation(button,environment,changed,action){
     },{passive:false});
     for(const name of ['keydown','keyup'])button.addEventListener(name,e=>{
         const key=e.key===' '?'space':e.key.toLowerCase();
-        if(!scene||!/^(w|a|s|d|space|control|shift|alt|r|f|e|b|n|v|g|p|arrow(left|right|up|down))$/.test(key))return;
-        if(/^[ebnvgp]$/.test(key)&&(!scene.island||e.ctrlKey))return;
+        if(!scene||!/^(w|a|s|d|space|control|shift|alt|r|f|e|b|n|v|g|p|i|k|arrow(left|right|up|down))$/.test(key))return;
+        if(/^[ebnvgpki]$/.test(key)&&(!scene.island||e.ctrlKey))return;
         if(key==='f'&&(!view.space||e.ctrlKey))return;
         if((key==='shift'||key==='alt')&&!scene.island)return;
         const altFlight=scene.island&&!view.actor?.ride&&(view.space||view.actor?.flight)&&
@@ -1216,7 +1366,7 @@ export function sceneNavigation(button,environment,changed,action){
         if(!e.repeat)input('key',Number(name==='keydown'),0,key);
     });
     button.addEventListener('blur',stop);window.addEventListener('blur',stop);
-    const api={earthwork,get view(){return view;},input,stop,aim(name,keepThrust=false){
+    const api={earthwork,summon,get view(){return view;},input,stop,aim(name,keepThrust=false){
         if(!view?.space)return false;
         if(view.actor?.ride)board('racer');
         delete view.space.preview;

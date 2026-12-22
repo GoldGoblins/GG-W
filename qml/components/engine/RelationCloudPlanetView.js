@@ -396,6 +396,9 @@ function rockField(scene,uniforms,sea,optics){
 export function planetMaterial(uniforms,optics){
     uniforms.filmSamples={value:6};
     uniforms.cityCentre={value:new T.Vector4()};
+    uniforms.sill={value:new T.Vector4()};
+    uniforms.sillAxis={value:new T.Vector3()};
+    uniforms.sillLamp={value:new T.Color()};
     uniforms.streetEast={value:new T.Vector3()};
     uniforms.streets={value:null};
     uniforms.polarGate={value:new T.Vector4()};
@@ -418,6 +421,8 @@ export function planetMaterial(uniforms,optics){
             varying vec4 climate;
             varying float height,humidity;
             varying vec3 groundPoint,slope;
+            uniform vec4 sill;
+            uniform vec3 sillAxis,sillLamp;
             void main(){
                 groundPoint=position+modelMatrix[3].xyz-vec3(0.,seaLevel,0.);slope=normal;
                 climate=biome;height=bed;humidity=moisture;
@@ -438,6 +443,8 @@ export function planetMaterial(uniforms,optics){
             varying vec4 climate;
             varying float height,humidity;
             varying vec3 groundPoint,slope;
+            uniform vec4 sill;
+            uniform vec3 sillAxis,sillLamp;
             // Keep the density of the local photo materials on cliffs as
             // well as plains. Normal weights agree across the cube edges.
             vec3 triplanar(sampler2D layer,vec3 p,vec3 n){
@@ -679,6 +686,15 @@ export function planetMaterial(uniforms,optics){
                     .71*pow(max(0.,dot(reflect(d,n),solar())),111.));
                 // Local diffuse occlusion remains in shade, including under trees.
                 surface*=contactLight(groundPoint,dist);
+                if(sill.w>0.&&dist<42.){
+                    vec3 offset=groundPoint-sill.xyz;
+                    vec2 local=vec2(dot(offset,sillAxis),dot(offset,cross(sillAxis,normal)));
+                    vec2 pad=abs(local)/vec2(sill.w,.96);
+                    float overlap=1.-smoothstep(.65,1.43,max(pad.x,pad.y));
+                    surface*=1.-.68*overlap;
+                    vec2 rim=vec2(max(0.,abs(local.x)-sill.w+.39),abs(local.y)-.915);
+                    surface+=sillLamp*exp(-4.65*dot(rim,rim));
+                }
                 surface=aerialGround(surface,normal,d,dist,day);
                 // When the surface itself cuts through the cloud layer,
                 // integrate only the visible segment, never the bank behind it.
@@ -764,6 +780,16 @@ export function planetaryView(scene,uniforms,optics,material=planetMaterial(unif
         else origin.copy(up).multiplyScalar(radius/8192).round().multiplyScalar(8192);
         camera.position.copy(up).multiplyScalar(radius+h).sub(origin);
         camera.position.y+=sea;
+        const driver=uniforms.life?.player,car=driver?.actor?.car;
+        const pad=uniforms.sill.value;
+        pad.w=0;
+        if(car&&['rally','tuner','bil','lastbil','truck'].includes(car.kind)){
+            const [east,normal,south]=driver.frame,a=driver.actor.yaw;
+            const r=radius+driver.y-sea-1.61;
+            pad.set(normal[0]*r-origin.x,normal[1]*r-origin.y,normal[2]*r-origin.z,car.length*.5);
+            uniforms.sillAxis.value.fromArray(east.map((e,i)=>e*Math.sin(a)-south[i]*Math.cos(a)));
+            uniforms.sillLamp.value.setHex(car.street?car.accent:0).multiplyScalar(1.7);
+        }
         const gate=uniforms.polarGate.value;
         gate.w=0;
         const here=orbit?null:localSite(frame[1]);
@@ -795,7 +821,7 @@ export function planetaryView(scene,uniforms,optics,material=planetMaterial(unif
         exhibit(camera,frame[1],inhabited);
         if(close&&!cover)cover=rockField(scene,uniforms,sea,optics);
         cover?.(up,close);
-        const harbourView=!view.diving&&up.y>oceanCap&&h<120&&Math.hypot(up.x,up.z)*radius>12&&coastInView(up.x*radius,up.z*radius);
+        const harbourView=!view.diving&&up.y>oceanCap&&h<120&&(Math.hypot(up.x,up.z)*radius<38||coastInView(up.x*radius,up.z*radius));
         if(!nature&&(inhabited||harbourView||uniforms.life?.player))nature=biosphere(scene,uniforms,sea,optics);
         nature?.(up,inhabited,uniforms.clockS?.value??0,clearance,camera,harbourView);
         if(close&&clearance<7&&!litter)litter=forestLitter(scene,uniforms,sea);

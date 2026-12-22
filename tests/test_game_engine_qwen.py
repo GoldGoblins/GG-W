@@ -101,13 +101,13 @@ SCRIPT = r"""
     try {
         await wait(() => window.ggRelationCloud);
         assert(window.ggRelationCloud.status().ready, 'cloud failed to load');
-        const panel = el('panel'), input = el('prompt'), log = el('log');
+        const panel = el('panel'), input = document.getElementById('geom-context-prompt'), log = el('log');
         assert(!panel.open && el('stop').disabled && panel.offsetWidth > 100, 'panel unavailable');
         const send = prompt => {
             input.value = prompt;
             input.dispatchEvent(new Event('input'));
             input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
-            assert(input.readOnly && !el('stop').disabled, 'submit');
+            assert(!input.value && !el('stop').disabled && !el('stop').hidden, 'submit');
         };
         const questions = TEST_CASES;
         if (questions) {
@@ -115,7 +115,7 @@ SCRIPT = r"""
             let hits = 0;
             for (const [question, expected] of questions) {
                 send(question);
-                await wait(() => !input.readOnly);
+                await wait(() => el('stop').textContent!=='Stoppa');
                 assert(!el('stop').disabled && !input.value && log.childElementCount === 1,'inference');
                 const text = log.lastElementChild.lastElementChild.textContent;
                 const actual = text.toLowerCase().trim().replace(/^[\s"'*]+|[\s"'*.!?]+$/g,'');
@@ -140,7 +140,51 @@ SCRIPT = r"""
             emit(type, text) { this.onmessage({data:{type,text,prior:0}}); }
             terminate() { this.stopped = true; }
         };
-        panel.open = true;
+        const box=document.getElementById('scene-composer'),tools=document.querySelector('.tools');
+        const rect=box.getBoundingClientRect();
+        assert(rect.right<tools.getBoundingClientRect().left&&rect.bottom<=document.getElementById('model-metrics').getBoundingClientRect().top,'left terminal');
+        assert(![...tools.querySelectorAll('textarea,input:not([type])')].some(e=>!e.readOnly&&e.offsetWidth),'split input');
+        const key=(key,extra={})=>input.dispatchEvent(new KeyboardEvent('keydown',{key,...extra,cancelable:true}));
+        input.value='draft';key('Enter',{shiftKey:true});assert(!log.childElementCount,'multiline');
+        const payload=document.getElementById('payload-input'),original=payload.value;
+        const edit=document.querySelector('button[aria-controls="payload-input"]');
+        assert(edit&&payload.hidden,'missing chat editor');
+        edit.click();assert(input.value===original,'edit source');
+        input.value='discard';key('Escape');
+        assert(input.value==='draft'&&payload.value===original,'cancel changed source');
+        edit.click();input.value='Local text';key('Enter');
+        assert(input.value==='draft'&&payload.value==='Local text'&&created===0,'edit leaked to chat');
+        edit.click();input.value=original;key('Enter');
+        el('clear').click();
+        input.value='/sta';key('Tab');assert(input.value==='/sta','ambiguous tab');
+        input.value='/stat';key('Tab');assert(input.value==='/status ','completion');
+        key('Enter');assert(log.textContent.includes('STATUS'),'status');
+        input.value='draft';key('ArrowUp');assert(input.value==='/status','history');key('ArrowDown');assert(input.value==='draft','draft');
+        el('clear').click();
+        input.value='/statr';key('Enter');await wait(()=>log.textContent.includes('Okänt kommando'));
+        input.value='/omni bana 2 100';key('Enter');
+        assert(log.textContent.includes('Jorden · dag -15300'),'lab orbit');
+        input.value='/omni gaia 3';key('Enter');
+        assert(log.textContent.includes('Gaia DR3'),'omni query');
+        input.value='/hjärna';key('Enter');
+        const brain=document.querySelector('dialog.brain-xyz[open]');
+        assert(brain&&brain.querySelector('canvas')&&brain.textContent.includes('OMNI'),'shared brain');
+        const sample=brain.querySelector('footer strong');
+        [...brain.querySelectorAll('button')].find(b=>b.textContent==='Vatten').click();
+        assert(sample.textContent.includes('Vatten'),'switch source');
+        brain.close();
+        input.value='/vikter deepseek 163 exakt';key('Enter');
+        assert(log.textContent.includes('400 återlästa byte'),'weight page');
+        input.value='/matris qwen';key('Enter');
+        assert(log.textContent.includes('128 × 4096'),'gate projection');
+        input.value='/trit 37+25';key('Enter');
+        assert(log.querySelector('canvas')&&log.textContent.includes('37+25 = 62'),'trit memory');
+        input.value='/trit 105';key('Enter');assert(log.querySelectorAll('canvas').length===1,'retained old page');
+        input.value='@pi 8';key('Enter');await wait(()=>!document.getElementById('geom-context-decimals').hidden);
+        assert(!created,'command reached worker');
+        input.value='@återställ';key('Enter');
+        await wait(()=>document.getElementById('geom-restore').open);
+        el('clear').click();
         await new Promise(r=>setTimeout(r,25));
         assert(created === 0, 'eager start');
         await wait(()=>window.ggRelationCloud.geometricStatus().modelFocus?.student);
@@ -148,7 +192,7 @@ SCRIPT = r"""
         for (const [q,expected] of [['hej','Hej!'],['Tack så mycket','Varsågod!'],['Vad är 37 plus 25?','62']]) {
             input.value = q;
             input.dispatchEvent(new Event('input'));
-            el('send').click();
+            document.getElementById('geom-context-resolve').click();
             assert(!input.readOnly && input.value === '' && created===0,'direct answer should finish in the same event');
             assert(log.lastElementChild.lastElementChild.textContent===expected,'wrong direct answer');
             assert(el('status').textContent.includes('Snabbsvar') && el('time').textContent.includes('ms'),'source and time');
@@ -162,21 +206,23 @@ SCRIPT = r"""
             running.emit('text','<b>test</b>');
             running.emit('done');
         }
-        assert(!log.querySelector('b') && log.childElementCount === 4 && created === 1, 'unsafe output or leak');
+        assert(!log.querySelector('b') && log.childElementCount === 5 && created === 1, 'unsafe output or leak');
         el('clear').click();
         send('New');
         assert(!running.request.history.length, 'history not cleared');
         const first = running;
         el('stop').click();
         first.emit('text','late');
-        assert(first.stopped && log.hidden && input.value === 'New','late callback');
+        assert(first.stopped && !log.textContent.includes('late') && log.textContent.includes('Avbruten'),'late callback');
         send('Retry');
         running.onmessage({data:{type:'error',stage:'load'}});
         assert(running.stopped && !input.readOnly && el('status').textContent.includes('filerna'), 'missing assets');
         send('Collapse');
-        panel.open=false;
-        await wait(()=>running.stopped);
-        panel.open=true;
+        panel.open=true;panel.open=false;
+        input.value='nästa utkast';
+        running.emit('text','fortsätter');running.emit('done');
+        assert(log.textContent.includes('fortsätter')&&input.value==='nästa utkast','draft while streaming');
+        el('clear').click();
         send('Leave');
         window.ggRelationCloud.setActive(false);
         assert(running.stopped && el('stop').disabled && !input.readOnly, 'inactive');

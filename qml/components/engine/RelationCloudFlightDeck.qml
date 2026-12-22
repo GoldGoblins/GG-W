@@ -15,6 +15,10 @@ Item {
     property var world: ({})
     readonly property bool exploring: !!world.active && !full
     readonly property bool outerSky: exploring && !!world.skyMode
+    property bool miningOpen: false
+    property int miningView: 0
+    readonly property bool miningAvailable: outerSky && (world.skyMode==="curve"||world.skyMode==="both")
+    onMiningAvailableChanged: if (!miningAvailable) miningOpen=false
     readonly property int suggested: (exploring ? world.suggested : chart.suggested)??0
     onSuggestedChanged: if (!ownScale && !direction && !ruler.pressed) dial=suggested
     property var clock: ({})
@@ -35,6 +39,10 @@ Item {
     function receive(d) {
         if (d.world) {
             world=d.world
+            if (world.miningView && miningView!==world.miningView) {
+                miningView=world.miningView
+                miningOpen=true
+            }
             if(world.error){ notice=world.error; message.restart() }
         }
         else if (d.clock) clock=d.clock
@@ -425,7 +433,7 @@ Item {
                 }
                 Rail {
                     objectName:"pilotLens"
-                    visible:!deck.host.pose.inspecting&&!deck.exploring
+                    visible:!deck.host.pose.inspecting&&(!deck.exploring||!!deck.world.native)
                     channel:1; height:parent.height
                     value:Math.log(deck.clock.lens||1)/Math.log(6)
                 }
@@ -438,7 +446,7 @@ Item {
         }
         Plate {
             visible:deck.exploring
-            anchors { horizontalCenter:parent.horizontalCenter; bottom:timeBar.top; bottomMargin:8 }
+            anchors { horizontalCenter:parent.horizontalCenter; bottom:deck.miningOpen?parent.bottom:timeBar.top; bottomMargin:8 }
             readonly property real textWidth:(fields.visible?fields.x:history.visible?history.x:leaveWorld.x)-20
             width:history.visible||deck.world.coordinates ? Math.min(stage.width*.67,735) : Math.min(stage.width*.48,620)
             height:deck.world.coordinates ? Math.max(88,coordinateText.contentHeight+54) : 64
@@ -506,7 +514,7 @@ Item {
         // A low-profile time ruler stays clear of the action strip and the globe.
         Plate {
             id: timeBar
-            visible: deck.expanded
+            visible: deck.expanded && !deck.miningOpen
             objectName:"pilotTime"
             height: deck.full?61:54
             width: Math.min(deck.full?970:645,stage.width*(deck.full?.716:.485))
@@ -689,6 +697,19 @@ Item {
             text:microButtons.visible?"Vrid  ·  Högerdra för att flytta  ·  Hjul för zoom":
                 "Dra för att vrida   ·   Högerdra för att flytta   ·   Dubbelklicka för fokus"
         }
+        Loader {
+            id: mining
+            anchors.fill: parent
+            z: 6
+            active: deck.visible && deck.miningOpen && deck.miningAvailable
+            source: "RelationCloudMining.qml"
+            onLoaded: item.deck = deck
+            onStatusChanged: if (status===Loader.Error) {
+                deck.miningOpen=false
+                deck.notice="Starta om Logiklabb för att ladda CPU-minern."
+                message.restart()
+            }
+        }
         // Stay in the left margin of Point View, above the flight controls.
         Plate {
             id: counts
@@ -771,6 +792,16 @@ Item {
                 }
             }
             Key {
+                objectName:"skyMining";label:"₿ Mining";help:"Öppna eller stäng WebGPU-mining i Hyperspace"
+                visible:deck.miningAvailable
+                picked:deck.miningOpen
+                Accessible.checkable:true;Accessible.checked:picked
+                onFire:{
+                    deck.miningOpen=!deck.miningOpen
+                    if(deck.miningOpen)deck.send("world:scale",1)
+                }
+            }
+            Key {
                 objectName:"skyMode_both";label:"Båda";help:"Visa kurvan och universum"
                 picked:deck.world.skyMode==="both"
                 Accessible.checkable:true;Accessible.checked:picked
@@ -802,7 +833,7 @@ Item {
             visible:!deck.full&&!deck.outerSky
             anchors { right:parent.right; rightMargin:14; top:parent.top; topMargin:14 }
             label:deck.armed?"Avbryt":"Prov"
-            enabled:!deck.host.pose.inspecting&&!deck.exploring
+            enabled:!deck.host.pose.inspecting&&(!deck.exploring||!!deck.world.native)
             picked:deck.armed
             help:"Ta ett materialprov ur bilden"
             onFire:{deck.armed=!deck.armed;deck.notice=""}

@@ -70,7 +70,24 @@
 @group(0) @binding(0) var<storage, read> inputWords:array<u32>;
 @group(0) @binding(1) var<storage, read> descriptors:array<u32>;
 @group(0) @binding(2) var<storage, read_write> digests:array<u32>;
-const K=array<u32,64>(
+${sha256WGSL()}
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) id:vec3<u32>){
+    let message=id.x;let count=arrayLength(&descriptors)/2u;if(message>=count){return;}
+    let offset=descriptors[message*2u];let blocks=descriptors[message*2u+1u];
+    var H=initialHash;
+    var W:array<u32,16>;
+    for(var block=0u;block<blocks;block++){
+        for(var t=0u;t<16u;t++){W[t]=inputWords[offset+block*16u+t];}
+        H=compress256(H,W);
+    }
+    for(var t=0u;t<8u;t++){digests[message*8u+t]=H[t];}
+}`;
+    }
+    // Standard SHA-256 compression is shared by the archive and the bounded
+    // Logiklabb block-header kernel. Neither caller skips any digest round.
+    function sha256WGSL(){
+        return `const K=array<u32,64>(
 0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
 0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
 0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
@@ -80,15 +97,13 @@ const K=array<u32,64>(
 0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
 0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u);
 fn rotr(x:u32,n:u32)->u32{return (x>>n)|(x<<(32u-n));}
-@compute @workgroup_size(1)
-fn main(@builtin(global_invocation_id) id:vec3<u32>){
-    let message=id.x;let count=arrayLength(&descriptors)/2u;if(message>=count){return;}
-    let offset=descriptors[message*2u];let blocks=descriptors[message*2u+1u];
-    var H=array<u32,8>(0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,
+    const initialHash=array<u32,8>(0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,
         0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u);
+
+fn compress256(previous:array<u32,8>, words:array<u32,16>)->array<u32,8>{
+    var H=previous;
     var W:array<u32,64>;
-    for(var block=0u;block<blocks;block++){
-        for(var t=0u;t<16u;t++){W[t]=inputWords[offset+block*16u+t];}
+    for(var t=0u;t<16u;t++){W[t]=words[t];}
         for(var t=16u;t<64u;t++){
             let x=W[t-15u];let y=W[t-2u];
             let s0=rotr(x,7u)^rotr(x,18u)^(x>>3u);
@@ -105,11 +120,10 @@ fn main(@builtin(global_invocation_id) id:vec3<u32>){
             h=g;g=f;f=e;e=d+T1;d=c;c=b;b=a;a=T1+T2;
         }
         H[0]+=a;H[1]+=b;H[2]+=c;H[3]+=d;H[4]+=e;H[5]+=f;H[6]+=g;H[7]+=h;
-    }
-    for(var t=0u;t<8u;t++){digests[message*8u+t]=H[t];}
+    return H;
 }`;
     }
-    window.ggCloudGPUHashHelpers=Object.freeze({validateRequest,padMessages,digestHex,littleEndianBytes,shader});
+    window.ggCloudGPUHashHelpers=Object.freeze({validateRequest,padMessages,digestHex,littleEndianBytes,shader,sha256WGSL});
     function disposeHashSession(session){
         if(!session)return;
         try{session.device.destroy();}catch{}

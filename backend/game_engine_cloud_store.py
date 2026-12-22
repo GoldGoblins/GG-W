@@ -363,6 +363,11 @@ def _aquarius_source(slot):
 
 class CloudStore:
     def __init__(self, root=None, *, checkpoint_ready=None):
+        # The portable Logiklabb host constructs its store before its QML engine
+        # and does not import the desktop host. Keep headless stores Qt-free.
+        import sys
+        if "PySide6.QtQml" in sys.modules:
+            from backend import game_engine_mining_qt
         _require(checkpoint_ready is None or callable(checkpoint_ready),'MODEL_CHECKPOINT_CALLBACK_INVALID')
         self.root = Path(root) if root is not None else STATE_ROOT / "relation-clouds"
         self._lock = threading.RLock()

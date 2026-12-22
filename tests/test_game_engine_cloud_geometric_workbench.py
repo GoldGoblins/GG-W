@@ -260,6 +260,46 @@ class RelationCloudGeometricWorkbenchTests(unittest.TestCase):
         self.assertFalse(scratch.path.exists())
         return result.stdout
 
+    def test_auto_practice_starts_saves_resumes_and_stops(self):
+        from backend import game_engine_model_store as store
+        import base64
+        output=self.run_js(r"""
+const lib=name=>import('./qml/components/engine/RelationCloud'+name+'.js');
+const {omni}=await lib('OmniBrain');
+const raw=(await import('node:zlib')).gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+(await lib('Survey')).installSurvey(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength),true);
+const files=await sharedFiles(await sharedSeed()),trainingSources={hyperspace:true};
+const h=await ready({files,trainingSources,now:()=>0});
+const result=await h.wb.api.start({maxPasses:6,liveScene:true,causalLanguage:true});
+const s=h.wb.api.omniProgress();
+assert.equal(result.status,'PASS');
+assert.ok(s.course>=6&&s.savedTrials===s.trials&&s.paired>0&&s.fileRows>0);
+const before=omni.checkpoint();
+const saved=await unpackModel(files.get('geometric-checkpoint').base64);
+assert.equal(saved.practice.course,s.course);
+omni.step();omni.step();
+const fresh=await ready({files,trainingSources,now:()=>0});
+assert.deepEqual(omni.checkpoint(),before);
+assert.equal(fresh.wb.api.omniProgress().course,s.course);
+assert.equal(writes(fresh).length,0);
+const running=fresh.wb.api.start({liveScene:true,causalLanguage:true});
+await until(()=>fresh.wb.api.omniProgress().course>=s.course+2,40);
+fresh.wb.api.pause();await running;
+const last=fresh.wb.api.omniProgress();assert.ok(last.course>s.course);
+assert.equal(last.savedTrials,last.trials);
+await turn();assert.equal(fresh.wb.api.omniProgress().trials,last.trials);
+assert.equal((await unpackModel(files.get('geometric-checkpoint').base64)).practice.course,last.course);
+console.log(files.get('geometric-checkpoint').base64);""",timeout=125)
+        encoded=output.strip().splitlines()[-1]
+        with ArtifactBudget(Path(tempfile.gettempdir()).resolve()) as budget:
+            root=budget.path/'models'
+            response=store.ModelStore(root).request('model-geometric-checkpoint',json.dumps({'file':encoded}))
+            self.assertEqual(response['status'],'PASS',response.get('error'))
+            reread=store.ModelStore(root).request('model-load',store.GEOMETRIC_CHECKPOINT_ID)
+            self.assertTrue(reread['file']==encoded)
+            self.assertTrue(store.validate_model_file(base64.b64decode(encoded))['hasLearningState'])
+            budget.check_budget()
+
     def test_shared_primary_score_worker_uses_real_terms_and_rebuilds_forged_group_metadata(self):
         self.run_js(r"""
 const source=await sharedSeed(),panel=sharedPrimaryScorePanel(source),frozen=plain(source),previousWorker=globalThis.Worker,

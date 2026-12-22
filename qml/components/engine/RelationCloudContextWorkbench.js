@@ -1,3 +1,5 @@
+import {garage,families} from './RelationCloudMotors.js';
+import {isRecoveryCommand,recoveryPanel} from './RelationCloudRecoveryPanel.js';
 import {presetEvent} from './RelationCloudInterception.js';
 import {MAX_BYTES,combine} from './RelationCloudContext.js';
 import {loadSurvey,survey} from './RelationCloudSurvey.js';
@@ -93,7 +95,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     let worker=null,reference=null,busy=false,run=0,loaded=false,retainedBytes=0;
     let staging=null,aquarius=null,lesson='',history=null,adding=false,player=null;
     let scene=null,live=false,rendering=null,revision=0,queued='',booting=false,resolving=false,seconds=0,light=null,weather='';
-    let requestId=0;
+    let requestId=0,stopDecimals=()=>{};
     function stopLab(){
         requestId++;labStop?.();
         const row=document.getElementById('geom-lab-status');
@@ -111,7 +113,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             refresh:refreshCamera,error:()=>put('status','Kunde inte läsa lokalt väder. Visar bakgrundsfältet.')
         });
     }
-    const turns=[];
+    let currentScene=null,nextScene=null;
     function sceneFrame(width,steps=0,parallel=false){
         return worker.request({op:scene.fire?'fire':'field',width,steps,parallel,view:navigation.view,
             seconds,light,wind:scene.wind});
@@ -550,7 +552,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         navigation.set(scene);adventure.paint(true);
         el('motion').hidden=el('nav').hidden=!scene;
         el('back').hidden=el('forward').hidden=!scene?.fire;
-        if(scene)put('nav',scene.ground?'WASD · Högerdra för att styra · Space upp · Ctrl ned'+(scene.island?' · P racer · @båt och E ombord/av · G tredje person · Space hoppa ×2, håll andra för flyg, dubbeltryck för att landa · Shift sprint · Ctrl dyk · E möt vid @torget eller @varg · V byt vargens väg · B −1 s · N +1 s · Klicka på ljus · W flyg · Shift ökar farten · Alt finstyr · F sikta mot solen · @1561 · @städer · @biomer · @rymd':'')+' · R återställer':
+        if(scene)put('nav',scene.ground?'WASD · Högerdra för att styra · Space upp · Ctrl ned'+(scene.island?' · K bil · I ny variant · @fordon · P racer · @båt och E ombord/av · G tredje person · Space hoppa ×2, håll andra för flyg, dubbeltryck för att landa · Shift sprint · Ctrl dyk · E möt vid @torget eller @varg · V byt vargens väg · B −1 s · N +1 s · Klicka på ljus · W flyg · Shift ökar farten · Alt finstyr · F sikta mot solen · @1561 · @städer · @biomer · @rymd':'')+' · R återställer':
             'Dra eller A/D för att rotera · hjul eller W/S för avstånd · R återställer vyn');
     }
     function presentImage({width,height,pixels}={width:320,height:180}){
@@ -619,7 +621,8 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             const gpu=data.gpuMs>0?' · GPU '+data.gpuMs.toFixed(2)+' ms':'';
             const physics=fire?' · '+(steps*1000/elapsed).toFixed(1)+' steg/s · '+
                 (steps*stepMs/elapsed).toFixed(2)+'× realtid · interpolerad':'';
-            put('time',stats+gpu+physics+(data.skipped?' · '+fmt(data.skipped)+' färre katalogpunkter per bild':''));
+            const paint=data.paint?.map(m=>m.before.toFixed(2)+' → '+m.loss.toFixed(2)+' ('+m.steps+')').join(' / ');
+            put('time',stats+gpu+physics+(paint?' · Lack RGB-fel (RMSE) '+paint:'')+(data.skipped?' · '+fmt(data.skipped)+' färre katalogpunkter per bild':''));
             steps=0;from=now;
         }
         try{
@@ -820,10 +823,9 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         el('live').dataset.live=String(active);
         for(const name of ['train','aquarius','file','weights','token'])el(name).disabled=busy||adding;
         for(const name of ['generate','document','check','project'])el(name).disabled=busy||adding||!loaded;
-        el('prompt').disabled=!booting&&!loaded;
+        el('prompt').disabled=false; // Local commands work before the text model starts.
         if(!aquarius)put('rounds',booting?'laddar…':'ej laddad');
         el('guide').hidden=!aquarius&&!booting;
-        el('resolve').disabled=!booting&&(!loaded||adding||busy&&!resolving);
         el('forward').disabled=busy||adding||!!player||!aquarius;
         el('back').disabled=busy||adding||!!player||!history;
         updatePlay();
@@ -836,7 +838,8 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         stopLab();
         cancelOrbit();climateClock.close();
         el('time').classList.remove('live-display');el('time').removeAttribute('title');
-        booting=resolving=false;queued='';turns.length=0;put('turns','');el('log').hidden=true;
+        booting=resolving=false;queued='';
+        clearRequests(message);
         if(player){player.running=false;player.wake?.();player.display?.close();player.painter?.close();player=null;}
         stopReference();
         run++;busy=loaded=false;retainedBytes=0;
@@ -932,8 +935,6 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             }
             const previous=aquarius;
             check();worker?.close();worker=next;staging=null;loaded=true;aquarius=info;
-            if(!plato&&!el('prompt').value)el('prompt').value='hej ';
-            if(plato&&el('prompt').value==='hej ')el('prompt').value='';
             if(plato){info.cursor=filename?previous.cursor:0;put('rounds',fmt(info.rows.length)+' texter');}
             clearAnswer();
             for(const id of ['size','factors','time','score','decoder','output','projection'])put(id,'—');
@@ -954,10 +955,14 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         if(!aquarius.size)aquarius.size=el('size').textContent;
         put('size',aquarius.size+' · '+(bytes/1048576).toFixed(2)+' MiB WASM · JS-objekt tillkommer');
     }
+    function clearRequests(message){
+        for(const request of [currentScene,nextScene])request?.turn.reply(message,'SCEN');
+        currentScene=nextScene=null;
+    }
     function remember(query,reply){
-        turns.unshift('› '+query+'\n'+reply.slice(0,200));
-        turns.length=Math.min(6,turns.length);
-        put('turns',turns.join('\n\n'));el('log').hidden=false;
+        if(!currentScene||currentScene.query!==query)return;
+        currentScene.turn.reply(reply||el('status').textContent,'AQUARIUS');
+        currentScene=null;
     }
     let lastPickByAngle=true;
     function plantMenu(query,form=null){
@@ -976,7 +981,22 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         list.onchange=()=>{if(list.value)resolve(0,'@växt '+list.value);};
         el('output').append(list);
     }
-    async function resolve(move=0,query=move?'@eld':el('prompt').value.trim()){
+    async function resolve(move=0,query='@eld'){
+        // Keep the response attached to its command even when startup defers it.
+        const request=!move&&!booting&&!resolving&&nextScene?.query===query?nextScene:null;
+        if(request){
+            nextScene=null;
+            currentScene=request;
+        }
+        try{return await runScene(move,query);}
+        finally{
+            if(request&&currentScene===request){
+                request.turn.reply(el('status').textContent,'SCEN');
+                currentScene=null;
+            }
+        }
+    }
+    async function runScene(move,query){
         const name=!move&&query.startsWith('@')?query.slice(1).toLowerCase():'';
         const lab=/^(?:hyperspace|softspace)(?: (.+))?$/.exec(name.trim().replace(/\s+/g,' '));
         const action=lab?.[1]??'';
@@ -1031,6 +1051,14 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             }
         }
         const zoom=lab?action:name;
+        if(zoom==='mining'){
+            if(!scene?.island||!player?.display?.pilotVisible){
+                put('status','Öppna @strand och förstora bilden före @mining.');return;
+            }
+            await player.display.chart({key:'world:level',x:6,y:0,mining:true});
+            put('output','Hyperspace · välj antal virtuella miners med ↻ · Aquarius XYZ · WebGPU');
+            put('status','Välj lokalt prov, delad pool eller BTC solo i bildfönstret.');return;
+        }
         if(/^stjärnfält(?:\s|$)/.test(zoom)){
             const args=/^stjärnfält\s+([0-9]{1,78})$/.exec(zoom);
             const {fieldCount}=await import('./RelationCloudCurve.js');
@@ -1518,7 +1546,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
                 space.districtSketch=sketch[1]==='på';refreshCamera();
             }
             const msg=earth?'Stadsskiss i flygvyn '+(space.districtSketch?'på':'av')+
-                ' · @stadskiss på fyller luckor i bebyggelsen med illustrativa kvarter. @stadskiss av visar enbart kartlagda hus.':
+                ' · @stadskiss på fyller luckor med genererade kvarter, trafik och fotgängare. @stadskiss av visar enbart kartlagda hus.':
                 'Välj en plats på @jorden först.';
             put('output',msg);put('status',msg);remember(query,msg);return;
         }
@@ -1584,6 +1612,24 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             refreshCamera();
             const info=spaceDistance(space);
             put('output',info);put('status',info);remember(query,info);return;
+        }
+        if(scene?.island&&name==='fordon'){
+            const msg='K växlar bil · I ny variant · G kliv av\\n'+garage.map(c=>'@'+c.id+'  '+c.name).join(' · ')+
+                '\\n@fordon typ frö  ·  t.ex. @fordon cross 17\\n'+families.join(' · ');
+            put('output',msg);put('status','Fordon · @fordon tuner 42 · @focus · @yaris');return;
+        }
+        const motorCommand=/^(?:fordon\\s+)?([a-zåäö0-9]+)(?:\\s+(\\d{1,32}))?$/.exec(name);
+        if(scene?.island&&motorCommand){
+            const [,type,seed]=motorCommand;
+            const fixed=garage.find(c=>c.id===type);
+            const explicit=name.startsWith('fordon ');
+            const generated=families.includes(type)&&(explicit||['rally','tuner','bil','cross','motorcykel','lastbil'].includes(type));
+            if(fixed||generated){
+                const code=fixed?fixed.id:type+':'+(seed||Math.floor(Math.random()*1e9));
+                const msg=navigation.summon(code);
+                put('status',msg);put('output',msg);refreshCamera();return;
+            }
+            if(explicit){put('status','Skriv @fordon för typer och exempel. Fröet kan ha 1–32 siffror.');return;}
         }
         if(scene?.island&&name==='racer'){
             navigation.input('key',1,0,'p');
@@ -1701,7 +1747,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
                 try{await loadSurvey();}finally{resolving=false;}
             }
             if(direct){
-                const target=space&&survey&&neighbours(navigation.view,lastPickByAngle,Number(direct[1]||1));
+                const target=space&&neighbours(navigation.view,lastPickByAngle,Number(direct[1]||1));
                 const msg=!space?'Öppna @rymd först.':target&&navigation.aim(target)?
                     'Mot '+target.name+' · håll Shift + ↑':'Ingen träff på den raden. Prova @identifiera.';
                 put('status',msg);remember(query,msg);caption?.(msg);return;
@@ -1781,7 +1827,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             }
             const visual=!!result.image||!!result.camera?.island;
             check();if(!move)clearAnswer(visual);put('output',result.answer);
-            if(!move)remember(landmark?'@'+name:query,result.answer+(result.camera?.island?' · @biomer':''));
+            if(!move)remember(query,result.answer+(result.camera?.island?' · @biomer':''));
             if(result.sources?.length){
                 for(const [path,,slot] of result.sources)el('files').add(new Option(path,String(slot)));
                 el('files').hidden=el('import').hidden=false;
@@ -1841,10 +1887,10 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         put('decoder',neural?'Textminne + AI vid steg '+fmt(neural.steps):'Enbart textminne · ingen språkmodell laddad');
         return {neural,pose};
     }
-    function generate(){
-        const input=encode(el('prompt').value);
+    function generate(value){
+        const input=encode(value);
         if(!input.length||!loaded||busy)return;
-        job(async check=>{
+        return job(async check=>{
             const start=performance.now();
             clearAnswer();put('status','Fortsätter texten…');put('output','');
             const {bytes,count}=await worker.request({op:'generate',...await begin(check),prefix:input});
@@ -1868,10 +1914,10 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             put('status','Kontroll klar · '+Math.round(performance.now()-start)+' ms');
         });
     }
-    function scan(){
+    function scan(value){
         if(!loaded||busy)return;
-        const prefix=encode(el('prompt').value);
-        job(async check=>{
+        const prefix=encode(value);
+        return job(async check=>{
             const start=performance.now();
             clearAnswer();put('output','—');put('time','—');
             const {neural}=await begin(check);
@@ -1892,13 +1938,66 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     el('train').addEventListener('click',()=>build(null));
     el('aquarius').addEventListener('click',()=>build(null,true));
     el('import').addEventListener('click',()=>build(null,true,el('files').value));
-    function submit(){
-        if(el('resolve').disabled)return;
-        requestId++;
-        if(aquarius||booting)resolve();else generate();
-        el('prompt').select();
+    async function showNumber(query){
+        stopDecimals();
+        const id=++requestId;
+        const savedRun=run;
+        const current=()=>id===requestId&&savedRun===run;
+        const [key,...arg]=query.slice(1).toLowerCase().split(/\s+/);
+        const output=el('decimals');
+        put('status','Läser decimalregistret …');
+        try{
+            const {showDecimals,stopDecimalCalculation}=await import('./RelationCloudDecimals.js');
+            stopDecimals=stopDecimalCalculation;
+            if(!current())return;
+            const message=await showDecimals(output,key,arg.join(' '),showNumber,current,closeDecimals);
+            if(current())put('status',message);
+        }catch(error){
+            if(current()){
+                put('status','Decimalregistret · '+error.message);
+                output.hidden=true;
+                output.replaceChildren();
+            }
+        }
     }
-    el('resolve').addEventListener('click',submit);
+    function closeDecimals(){
+        stopDecimals();
+        requestId++;
+        const output=el('decimals');
+        if(output){output.hidden=true;output.replaceChildren();}
+        el('prompt').focus();
+    }
+    const recovery=recoveryPanel();
+    const isDecimalCommand=text=>/^@(pi|e)(?:\s|$)/i.test(text);
+    async function send(query,turn,kind='scene'){
+        if(!query||query.length>1030)throw Error('Ange högst 1 030 tecken.');
+        if(kind==='scene'&&isDecimalCommand(query)){
+            turn.reply('Läser decimalregistret…');
+            await showNumber(query);
+            turn.reply(el('status').textContent,'DECIMALER');
+            return;
+        }
+        closeDecimals();
+        if(kind==='scene'&&recovery&&isRecoveryCommand(query)){
+            recovery.show();
+            turn.reply('Filregistret är öppet. Välj fil eller skriv /adress och ett heltal.');
+            return;
+        }
+        if(kind!=='scene'||(!aquarius&&!booting)){
+            if(!loaded)throw Error('Skriv /start för att ladda scenen eller välj en källa i Textminne.');
+            if(busy||adding)throw Error('Textminnet arbetar. Försök igen när det är klart.');
+            if(kind==='scene'&&query.startsWith('@'))throw Error('Välj Ladda Aquarius i Textminne för scenkommandon.');
+            turn.reply('Läser textminnet…');
+            await (kind==='scan'?scan(query):generate(query));
+            turn.reply([el('output').textContent,el('status').textContent].join('\n'),'TEXTMINNE');
+            return;
+        }
+        if(!booting&&(adding||busy&&!resolving))throw Error('Scenen arbetar. Vänta tills den är klar.');
+        nextScene?.turn.reply('Ersatt av ett senare scenkommando.');
+        nextScene={query,turn};
+        turn.reply(booting||resolving?'Kommandot väntar på scenen…':'Öppnar scenen…','SCEN');
+        return resolve(0,query);
+    }
     el('play').addEventListener('click',togglePlayback);
     el('reset').addEventListener('click',()=>navigation.input('reset'));
     el('forward').addEventListener('click',()=>resolve(1));
@@ -1907,10 +2006,6 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     el('file').addEventListener('change',()=>{
         const file=el('file').files[0];el('file').value='';if(file)build(file);
     });
-    el('generate').addEventListener('click',generate);
-    el('prompt').addEventListener('keydown',event=>{
-        if(event.key==='Enter'&&!event.isComposing){event.preventDefault();submit();}
-    });
     el('check').addEventListener('click',evaluate);
     el('project').addEventListener('click',()=>job(async check=>{
         const start=performance.now(),{pose}=await snapshot(check,true);check();
@@ -1918,13 +2013,14 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         put('projection',fmt(nonzero)+' nollskilda matrisvärden · '+fmt(activeRows)+' av 12 000 000 rader ger utslag');
         put('status','Hel matris · '+(performance.now()-start).toFixed(1)+' ms');
     }));
-    el('document').addEventListener('click',scan);
     el('weights').addEventListener('change',()=>{
         const files=Array.from(el('weights').files);el('weights').value='';compareTeacher(files);
     });
     el('stop').addEventListener('click',()=>release());
     el('cancel-reference').addEventListener('click',stopReference);
     function pause(){
+        recovery?.close();
+        clearRequests('Avbruten vid paus.');
         stopLab();
         live=false;queued='';navigation.stop();if(!freezeIsland(true))stopPlayback();
         if(reference)stopReference();
@@ -1932,7 +2028,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         buttons();
     }
     buttons();
-    return {get retainedBytes(){return retainedBytes+(coast?coast.bytes+scene.ground.byteLength:0)+(player?.display?.retainedBytes??0);},
+    return {send,clearRequests,get retainedBytes(){return retainedBytes+(coast?coast.bytes+scene.ground.byteLength:0)+(player?.display?.retainedBytes??0);},
         get teaching(){return !!aquarius?.rows?.length;},
         nextExample(){
             if(!this.teaching)return null;
@@ -1963,6 +2059,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
                     booting=false;buttons();
                     const query=queued;queued='';
                     if(query&&aquarius&&live)resolve(0,query);
+                    else if(query)clearRequests(el('status').textContent);
                 });
             }else{
                 buttons();
@@ -1970,6 +2067,15 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             }
         },
         cameraInput(kind,x,y,key){
+            if(kind==='garage'&&scene?.island){
+                const code=garage.find(c=>c.id===key)?.id||
+                    (families.includes(key)?key+':'+Math.floor(Math.random()*1e9):null);
+                if(code){
+                    const msg=navigation.summon(code);
+                    put('status',msg);caption?.(msg);refreshCamera();
+                }
+                return;
+            }
             if(kind==='dialTime'){dialTime(key,x,y);return;}
             if(kind==='chart'){
                 if(scene?.island&&Number.isFinite(x)&&Number.isFinite(y)&&typeof key==='string'&&key.length<240)
@@ -2014,5 +2120,5 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             if(scene&&play!==(!!player?.running&&!player.frozen))togglePlayback();
         },
         pause,
-        close(){stopLab();live=false;navigation.stop();if(!busy&&scene&&hasPreview?.()){buttons();return;}if(busy||loaded)release();}};
+        close(){recovery?.close();stopDecimals();stopLab();live=false;navigation.stop();if(!busy&&scene&&hasPreview?.()){buttons();return;}if(busy||loaded)release();}};
 }

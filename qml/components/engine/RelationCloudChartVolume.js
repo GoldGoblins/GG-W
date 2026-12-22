@@ -18,6 +18,7 @@ precision highp sampler3D;
 in vec2 screen;
 uniform vec3 origin,axisX,axisY,axisZ;
 uniform vec2 size;
+uniform float inverseEye;
 uniform sampler3D density,flow;
 uniform vec4 radius,refine;
 uniform float growth,amount,steps,model;
@@ -49,9 +50,10 @@ vec2 field(vec3 p,float d){
 void main(){
     // One world unit is the width of the instrument. Clip against the
     // horizon and an isotropic inspection volume around the observer.
-    vec3 p=origin+(screen.x*size.x)*axisX+(screen.y*size.y)*axisY;
-    float h=dot(p,axisZ);
-    vec3 b=p-axisZ*h;
+    vec3 offset=(screen.x*size.x)*axisX+(screen.y*size.y)*axisY;
+    vec3 p=origin+offset,ray=normalize(axisZ-inverseEye*offset);
+    float h=dot(p,ray);
+    vec3 b=p-ray*h;
     float d2=radius.x*radius.x-dot(b,b);
     if(d2<=0.)discard;
     float extent=sqrt(d2),back=max(-.72,-h-extent),front=min(.72,-h+extent);
@@ -62,7 +64,7 @@ void main(){
     for(int i=0;i<192;i++){
         if(float(i)>=steps||acc.a>.993)break;
         float t=front-ds*(float(i)+.5);
-        vec3 q=p+axisZ*t;
+        vec3 q=p+ray*t;
         vec2 s=field(q,length(q));
         float a=s.x/max(.24,growth);
         float rho=max(a-.52,0.);
@@ -91,7 +93,7 @@ export function densityVolume(){
     const m=cosmicField();
     const density=volumeTexture(m.texture,m.width,false),flow=volumeTexture(m.motion,16,true);
     const uniforms={density:{value:density},flow:{value:flow}};
-    for(const k of ['origin','axisX','axisY','axisZ','size','radius','refine','growth','amount','steps','model'])
+    for(const k of ['origin','axisX','axisY','axisZ','size','inverseEye','radius','refine','growth','amount','steps','model'])
         uniforms[k]={value:null};
     const material=new T.ShaderMaterial({glslVersion:T.GLSL3,uniforms,vertexShader,fragmentShader,
         blending:T.NoBlending,depthWrite:false,depthTest:false});
@@ -110,7 +112,7 @@ export function densityVolume(){
         if(canvas.width!==x||canvas.height!==y)renderer.setSize(x,y,false);
         if(last!==q.a){m.at(q.a);flow.needsUpdate=true;last=q.a;}
         const params={
-            origin:eye.map((v,i)=>v/span-offset[i]),size:[W/(2*px),H/(2*px)],
+            origin:eye.map((v,i)=>v/span-offset[i]),size:[W/(2*px),H/(2*px)],inverseEye:f.eye?1/f.eye:0,
             axisX:toICRS(axis[0]),axisY:toICRS(axis[1]),axisZ:toICRS(axis[2]),
             radius:webLevels.map(l=>l.extent/span),
             refine:webLevels.map(l=>ramp(.25,1.35,2*l.extent*px/(span*l.width))),

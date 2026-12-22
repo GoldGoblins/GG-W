@@ -1,10 +1,11 @@
+import {regionalNetwork} from './RelationCloudTraffic.js';
 import * as T from '../../knowledge-cell/vendor/three.module.js';
 import {geoFrame,groundRadius} from './RelationCloudCosmos.js';
 import {nearbyPlaces,loadRoads} from './RelationCloudGeography.js';
 
 // One reusable set of instances follows the camera. The regional roads
 // are polylines. A schematic fill is available by explicit request.
-export function districts(refresh,covered=()=>false){
+export function districts(refresh,covered=()=>false,roadUsers){
     const group=new T.Group(),box=new T.BoxGeometry(),matrix=new T.Object3D();
     const material=new T.MeshLambertMaterial(),color=new T.Color();
     const light={value:new T.Vector3()};
@@ -40,9 +41,9 @@ export function districts(refresh,covered=()=>false){
         }`});
     const blocks=new T.InstancedMesh(box,facade,5400);
     const ways=new T.InstancedMesh(box,material,3800);
-    const traffic=new T.InstancedMesh(box,material,180);
-    const moving=[];
-    for(const m of [blocks,ways,traffic]){
+    const traffic=roadUsers?.(group);
+    let streets=null;
+    for(const m of [blocks,ways]){
         // Three compiles the material even for an empty batch at sea.
         // Allocate the attribute before the first compile.
         m.setColorAt(0,new T.Color(0xffffff));
@@ -66,7 +67,8 @@ export function districts(refresh,covered=()=>false){
         const norm=frame[1];
         const local=(x,z)=>norm.map((a,i)=>a+(x*frame[0][i]+z*frame[2][i])/o.radius);
         const level=(x,z)=>groundRadius(o,local(x,z),space)-o.radius-(x*x+z*z)/(2*o.radius);
-        blocks.count=ways.count=0;moving.length=0;
+        blocks.count=ways.count=0;
+        const moving=[];
         const mapped=(x,z,layer)=>covered(lon+x/east,lat-z/north,layer);
         function road(x,z,a,b,w,real){
             if(mapped(.5*(x+a),.5*(z+b),1))return;
@@ -80,8 +82,8 @@ export function districts(refresh,covered=()=>false){
             if(ways.count>=ways.instanceMatrix.count)return;
             ways.setMatrixAt(ways.count,matrix.matrix);
             ways.setColorAt(ways.count++,color.setHex(real?0x858078:0x505054));
-            if(moving.length<180&&d>=55&&Math.abs(z)+Math.abs(x)<1400)
-                moving.push([x,z,a,b,y,dy,d,yaw]);
+            if(traffic&&Math.abs((x+a)/2)<850+d/2&&Math.abs((z+b)/2)<850+d/2)
+                moving.push([x,z,a,b,y,dy,real?8:9]);
         }
         roads?.(lon,lat,(x,z,a,b)=>{
             x=(x-lon)*east;z=(lat-z)*north;a=(a-lon)*east;b=(lat-b)*north;
@@ -135,12 +137,13 @@ export function districts(refresh,covered=()=>false){
                 }
             }
         }
+        streets=moving.length?regionalNetwork(moving):null;
         for(const m of [blocks,ways]){
             m.instanceMatrix.needsUpdate=true;
             if(m.instanceColor)m.instanceColor.needsUpdate=true;
         }
     }
-    function update(o,space,time,axes,up,sun,version=0){
+    function update(o,space,time,axes,up,sun,version=0,altitude,life){
         v.copy(up).applyMatrix3(axes);
         const lat=Math.asin(T.MathUtils.clamp(v.y,-1,1))*180/Math.PI,lon=Math.atan2(v.z,-v.x)*180/Math.PI;
         const x=Math.round(lon*320)/320,z=Math.round(lat*320)/320;
@@ -150,14 +153,8 @@ export function districts(refresh,covered=()=>false){
         group.position.fromArray(at[1]).multiplyScalar(o.radius).sub(c.fromArray(space.delta));
         group.quaternion.setFromRotationMatrix(basis.makeBasis(...at.map(a=>new T.Vector3(...a))));
         light.value.copy(sun).applyQuaternion(group.quaternion.clone().invert());
-        traffic.count=0;
-        for(const [i,[x,z,a,b,y,dy,d,yaw]] of moving.entries()){
-            const t=T.MathUtils.euclideanModulo((time*(8+i%6)+i*17)/d,1);
-            add(traffic,x+(a-x)*t+1.6*Math.cos(yaw),y+dy*t+1.2,z+(b-z)*t-1.6*Math.sin(yaw),
-                1.8,1.45,4.4,yaw,[0x8c3324,0xcacdd1,0x1d303b][i%3]);
-        }
-        traffic.instanceMatrix.needsUpdate=true;
-        if(traffic.instanceColor)traffic.instanceColor.needsUpdate=true;
+        const local=c.copy(group.position).applyQuaternion(group.quaternion.clone().invert());
+        traffic?.(streets,time,-local.x,-local.z,altitude,life);
     }
     return {group,update};
 }

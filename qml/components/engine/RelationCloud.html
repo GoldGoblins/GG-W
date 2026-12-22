@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' qrc:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>GG · Relationsmoln</title>
   <link rel="stylesheet" href="RelationCloud.css">
+  <link rel="stylesheet" href="RelationCloudStream.css">
   <script src="qrc:///qtwebchannel/qwebchannel.js" defer></script>
   <script src="RelationCloud.js" defer></script>
 </head>
@@ -64,7 +65,7 @@
       <div class="stage" id="stage">
         <canvas id="scene" tabindex="0" aria-label="3D-moln. Dra för att rotera, rulla för att zooma, klicka på en punkt för att redigera."></canvas>
       </div>
-      <div id="scene-frame" aria-hidden="true"></div>
+      <div id="scene-frame" aria-hidden="true"><span id="omni-probe" hidden></span></div>
         <div class="stage-top"><strong id="scene-label">Laddar lokalt…</strong><div class="legend"><span>punkter</span><span>referens</span><span>vald relation</span></div><small id="pair-count"></small><strong id="dynamics-observation" hidden></strong><small id="work-motion-note" hidden></small></div>
 
       <aside class="tools" aria-label="Modell och verktyg">
@@ -194,14 +195,25 @@ fe20c8e3 00100073</textarea>
               </details>
               <div id="geom-summary" class="geometric-facts details-body">
                 <section id="geom-context" class="details-body" aria-label="Scenchatt och textminne">
-                  <div id="scene-composer">
-                    <div class="context-head"><label for="geom-context-prompt">Scenchatt</label><span id="geom-context-live">PAUSAD</span></div>
-                    <div class="context-chat">
-                      <input id="geom-context-prompt" aria-label="Scenchatt" maxlength="512" placeholder="@strand · @sol · @hyperspace" spellcheck="false" disabled>
-                      <button id="geom-context-resolve" type="button" aria-label="Skicka" title="Skicka (Enter)" disabled>↵</button>
+                  <!-- LAB-STREAM -->
+                  <section id="scene-composer" aria-label="Logiklabbs terminal">
+                    <output id="geom-context-decimals" hidden aria-live="polite"></output>
+                    <div class="stream-bar">
+                      <label for="geom-context-prompt">CHATT · LOGIKLABB</label>
+                      <button id="stream-help" title="Visa kommandon">/hjälp</button>
+                      <button id="qwen-stop" hidden>Stoppa</button>
+                      <button id="qwen-clear" title="Rensa samtalet och modellens chatthistorik">Ny</button>
                     </div>
-                    <div id="geom-context-status" role="status">Tryck STARTA och skriv vad du vill se.</div>
-                  </div>
+                    <div id="stream-empty">Fråga GG eller skriv @strand</div>
+                    <div id="qwen-log" role="log" aria-label="Samtal med Logiklabb" aria-live="polite" tabindex="0" hidden></div>
+                    <small id="stream-edit" hidden></small>
+                    <div class="context-chat">
+                      <textarea id="geom-context-prompt" aria-label="Skriv till Logiklabb" rows="1" maxlength="4104" placeholder="Skriv till GG · @scen · /lär" spellcheck="false"></textarea>
+                      <button id="geom-context-resolve" type="button" aria-label="Skicka" title="Enter skickar · Skift + Enter byter rad" disabled>↵</button>
+                    </div>
+                    <div class="stream-state"><span id="geom-context-live">PAUSAD</span><span id="geom-context-status" role="status">Enter skickar · Skift + Enter byter rad</span></div>
+                  </section>
+                  <!-- /LAB-STREAM -->
                     <button id="geom-context-image" type="button" aria-label="Öppna Aquarius-bilden i en egen ruta" hidden></button>
                     <div id="geom-context-motion" hidden>
                       <button id="geom-context-back">BAKÅT</button>
@@ -214,7 +226,6 @@ fe20c8e3 00100073</textarea>
                     <small id="geom-context-coast" hidden></small>
                     <small id="geom-context-prediction" hidden title="Under körning tränas rörelseprognosen på lokala mätningar. Förbättringar prövas på skilda kontrollsteg. Aquarius bidrar automatiskt med rörelseövningar när sådana finns."></small>
                     <output id="geom-context-output" hidden class="geometric-answer">—</output>
-                    <details id="geom-context-log" hidden><summary>Senaste frågor</summary><div id="geom-context-turns"></div></details>
                     <select id="geom-context-files" aria-label="Läsbar källfil från Aquarius" hidden></select>
                     <button id="geom-context-import" hidden>LÄS MED AQUARIUS I NIO KLOT</button>
                     <details id="geom-context-program" hidden>
@@ -224,18 +235,47 @@ fe20c8e3 00100073</textarea>
                     <output id="geom-context-lesson" class="geometric-answer" hidden></output>
                     <button id="geom-context-learn" hidden>LÄGG TILL ÖVNINGEN I GG</button>
                     <span id="geom-context-decoder" hidden>—</span>
+                    <details id="geom-restore" class="tool-details">
+                      <summary>Återställ filer · 512 byte</summary>
+                      <div class="details-body">
+                        <p>Logiklabb läser källan i block, räknar ut restdata och återskapar varje byte i arbetsminnet. Inga filer skrivs över.</p>
+                        <div class="restore-actions">
+                          <button id="restore-bundled">GG:S FILER</button>
+                          <button id="restore-folder">VÄLJ MAPP</button>
+                          <input hidden id="restore-input" type="file" webkitdirectory multiple>
+                          <button id="restore-none">ENBART MODELL</button>
+                        </div>
+                        <output id="restore-source"></output>
+                        <div class="restore-actions">
+                          <button id="restore-all" disabled>ÅTERSTÄLL ALLA</button>
+                          <button id="restore-stop" disabled>AVBRYT</button>
+                        </div>
+                        <progress id="restore-progress" max="1" value="0" aria-label="Kontrollerade byte"></progress>
+                        <output id="restore-state" role="status"></output>
+                        <output id="restore-count"></output>
+                        <output id="restore-model"></output>
+                        <label for="restore-file">Fil i den portabla modellens register</label>
+                        <select id="restore-file" disabled></select>
+                        <div class="restore-actions">
+                          <label for="restore-offset">Byte från 0</label>
+                          <input id="restore-offset" type="number" min="0" step="1" value="0" disabled>
+                          <button id="restore-read" disabled>LÄS BYTE</button>
+                        </div>
+                        <output id="restore-point" role="status"></output>
+                        <details>
+                          <summary>XYZ-adress · 2 048 tritar</summary>
+                          <div class="details-body">
+                            <label for="restore-key">Adress i decimalform för vald källa</label>
+                            <textarea id="restore-key" rows="3" maxlength="978" inputmode="numeric" spellcheck="false"></textarea>
+                            <button id="restore-go" disabled>GÅ TILL ADRESS</button>
+                          </div>
+                        </details>
+                      </div>
+                    </details>
                     <details id="qwen-panel" class="tool-details">
-                      <summary>Fråga GG · Hyperspace och Qwen3</summary>
+                      <summary>Snabbsvar · Hyperspace och Qwen3</summary>
                       <div class="details-body">
                         <p>GG svarar direkt när den lilla modellen eller atlasen kan frågan. Friare svar från Qwen3 kan ta längre tid. Chatten används inte för träning.</p>
-                        <div id="qwen-log" role="log" aria-label="GG, senaste frågor och svar" tabindex="0" hidden></div>
-                        <label for="qwen-prompt">Fråga GG</label>
-                        <textarea id="qwen-prompt" rows="3" maxlength="2048" placeholder="Enter skickar · Skift + Enter byter rad" spellcheck="false"></textarea>
-                        <div class="row">
-                          <button type="button" class="primary" id="qwen-send" disabled>Skicka</button>
-                          <button type="button" id="qwen-stop" disabled>Frigör</button>
-                          <button type="button" id="qwen-clear" disabled>Ny chatt</button>
-                        </div>
                         <span id="qwen-status" role="status">Redo för frågor</span>
                         <div class="qwen-measure"><span>Svarstid</span><strong id="qwen-time" title="Från skickad fråga till första text och färdigt svar i panelen">—</strong></div>
                         <div class="qwen-measure"><span>Merkle · Laser</span><strong id="geom-focus" title="Innehållskontroll av ämnesdelarna, sparad modell och numeriskt 3D-minne när de finns">Väntar</strong></div>
@@ -244,7 +284,7 @@ fe20c8e3 00100073</textarea>
                           <p id="geom-student-sources">Förbereder den lilla modellen…</p>
                           <small>Exemplen tränar avgränsade uppgifter. Merkle kontrollerar modellens innehåll. Ett svar kan ändå vara fel.</small>
                         </details>
-                        <small>Prova ”Hej!”, ”Vad är 37 plus 25?” eller ”Var ligger Göteborg?”. Qwen3 får upp till tre tidigare frågepar. Ny chatt rensar texten.</small>
+                        <small>Qwen3 får upp till tre tidigare frågepar. Ny rensar samtalet. Endast /lär skickar chattens text till träning.</small>
                       </div>
                     </details>
                     <details id="geom-context-options" class="tool-details">
@@ -276,9 +316,12 @@ fe20c8e3 00100073</textarea>
                     </details>
                 </section>
                 <dl class="geometric-overview">
+                  <div class="geometric-fact"><dt title="Automatiska omgångar från Hyperspace sedan första start">Omni · omgångar</dt><dd id="omni-course">—</dd></div>
+                  <div class="geometric-fact"><dt title="Övningspar från katalogerna och indexerade filnamn med exporterade symboler">Universum · filer</dt><dd id="omni-sources">—</dd></div>
+                  <div class="geometric-fact"><dt title="Godkända tillägg i modellfilen och i arbetsminnet">Omni · sparade / nya</dt><dd id="omni-saved">—</dd></div>
                   <div class="geometric-fact"><dt title="Primära neuroner">Primära neuroner</dt><dd id="geom-fact-neurons">—</dd></div>
                   <div class="geometric-fact"><dt title="Pass">Pass</dt><dd id="geom-fact-passes">—</dd></div>
-                  <div class="geometric-fact"><dt title="Validerade och sparade förbättringar i samma tidsfönster sedan arbetsytan laddades">Sparade framsteg</dt><dd id="geom-fact-learning-total">0</dd></div>
+                  <div class="geometric-fact"><dt title="Validerade och sparade förbättringar i samma tidsfönster sedan arbetsytan laddades">Grundmodell · sparade</dt><dd id="geom-fact-learning-total">0</dd></div>
                   <div class="geometric-fact"><dt title="Valideringsfel · före → nu">Valideringsfel</dt><dd id="geom-fact-validation">—</dd></div>
                   <div class="geometric-fact"><dt title="Minskning av kontrollfelet sedan första jämförbara mätningen i passföljden">Felminskning</dt><dd id="geom-fact-progress">—</dd></div>
                   <div class="geometric-fact"><dt title="Godkända pass delat med startade pass i samma körning">Godkända pass</dt><dd id="geom-fact-accepted">—</dd></div>
@@ -292,11 +335,7 @@ fe20c8e3 00100073</textarea>
                   <div class="qwen-measure" title="Korsentropi på separata kontrollfraser före och efter. Lägre är bättre. Antalet rätt inkluderar rätt hänvisning till läraren."><span>Fel · rätt</span><strong id="geom-rsi-result">—</strong></div>
                   <div class="qwen-measure" title="Resultat och godkänd steglängd för den lilla modellen"><span>Prov · steg</span><strong id="geom-rsi-rule">—</strong></div>
                   <div class="qwen-measure" title="Antal generationer i den senast bekräftade modellfilen. Arbetet sparas också när du pausar."><span>RSI · modellfil</span><strong id="geom-rsi-saved">—</strong></div>
-                  <label for="geom-material">Lär modellen</label>
-                  <div class="row">
-                    <textarea id="geom-material" rows="2" maxlength="4096" spellcheck="false" placeholder="Text eller kodad övning" aria-describedby="geom-material-status"></textarea>
-                    <button id="geom-add" class="primary">LÄGG TILL</button>
-                  </div>
+                  <button id="geom-add" class="primary">/lär · Lägg till övning i chatten</button>
                   <details id="geom-domain-progress" class="tool-details">
                     <summary>Kontrollfel per område</summary>
                     <dl class="geometric-overview">
@@ -337,8 +376,7 @@ fe20c8e3 00100073</textarea>
                 <select id="geom-doom-clock" hidden title="Snabb träning används när AI:n spelar. Manuell styrning växlar tillbaka till vanligt spel."><option value="realtime">Vanligt spel</option><option value="training">Snabb träning</option></select>
                 <output id="geom-doom-ai-status" class="vector" role="status"></output>
                 <details class="tool-details geometric-probe"><summary>Prova modellen</summary><div class="details-body">
-                  <label for="geom-probe">Text eller kodad indata</label><input id="geom-probe" maxlength="512" value="hej " spellcheck="false">
-                  <button id="geom-predict">PROVA</button>
+                  <button id="geom-predict">/prov · Prova i chatten</button>
                   <output id="geom-answer" class="geometric-answer" aria-live="polite">Modellens beräknade svar visas här.</output>
                 </div></details>
                 <h3>Mätvärden</h3>

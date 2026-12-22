@@ -46,6 +46,7 @@ _CHECKPOINT_WITNESS_LIMIT=512*1024
 HEADER=32
 DIGEST=32
 META_LIMIT=16384
+PRACTICE_LIMIT=4608
 MAX_LEARNING_STATE_BYTES=8192
 MAGIC=b'GGMDL001'
 MANIFEST='gg.model-file.manifest.v1'
@@ -879,9 +880,42 @@ def _learning_state(value):
     return len(encoded)
 
 
+def _practice(record):
+    """Match the XYZ centre layout before admitting the model to the store."""
+    _keys(record, ('v', 'trials', 'replay', 'centres', 'course', 'turn', 'pairs', 'files'))
+    invalid = 'MODEL_PRACTICE_INVALID'
+    _integer(record['v'], 1, 1)
+    for name in ('course', 'turn', 'pairs', 'files'):
+        _integer(record[name], 0, 10**14)
+    for name in ('trials', 'replay'):
+        _need(type(record[name]) is list and len(record[name]) == 6, invalid)
+        for n in record[name]:
+            _integer(n, 0, 10**14)
+    encoded = record['centres']
+    _need(type(encoded) is str and len(encoded) <= 4060, invalid)
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError) as error:
+        raise ModelStoreError(invalid) from error
+    _need(base64.b64encode(raw).decode('ascii') == encoded and len(raw) % 17 == 0 and len(raw) <= 179*17, invalid)
+    counts, seen = [0]*6, set()
+    for i in range(0, len(raw), 17):
+        lane = sum(raw[i] >= end for end in (2, 5, 7, 9, 11, 13))
+        row = raw[i+1:i+17]
+        _need(lane < 6 and (lane, row) not in seen and all(not (b & (b >> 1) & 85) for b in row), invalid)
+        seen.add((lane, row))
+        counts[lane] += 1
+    _need(all(max(c, r) <= n for c, r, n in zip(counts, record['replay'], record['trials'])), invalid)
+
+
 def _metadata(manifest):
     has_learning_state=type(manifest) is dict and 'learningState' in manifest
-    _keys(manifest,('schema','kind','label','model','sections')+(('learningState',) if has_learning_state else ()))
+    practice = type(manifest) is dict and 'practice' in manifest
+    _keys(manifest, ('schema','kind','label','model','sections') + (('learningState',) if has_learning_state else ())
+          + (('practice',) if practice else ()))
+    if practice:
+        _need(has_learning_state and manifest['kind'] == 'geometric', 'MODEL_PRACTICE_INVALID')
+        _practice(manifest['practice'])
     _need(manifest['schema']==MANIFEST,'MODEL_MANIFEST_VERSION_INVALID')
     label=manifest['label']
     _need(type(label) is str and len(label.encode('utf-16-le'))<=160
@@ -1037,7 +1071,7 @@ def _model_file_envelope(raw):
     _need(raw[:8]==MAGIC and struct.unpack_from('<H',raw,8)[0]==1,'MODEL_FILE_VERSION_INVALID')
     version,header,meta_size,payload_size,section_count,reserved,size,flags=struct.unpack_from('<HHIIHHII',raw,8)
     _need(header==HEADER and reserved==0 and flags==0,'MODEL_HEADER_INVALID')
-    _need(0<meta_size<=META_LIMIT and size==len(raw) and HEADER+meta_size+payload_size+DIGEST==size,'MODEL_FILE_SIZE_INVALID')
+    _need(0<meta_size<=META_LIMIT+PRACTICE_LIMIT and size==len(raw) and HEADER+meta_size+payload_size+DIGEST==size,'MODEL_FILE_SIZE_INVALID')
     digest=hashlib.sha256(memoryview(raw)[:-DIGEST]).digest()
     _need(digest==raw[-DIGEST:],'MODEL_INTEGRITY_MISMATCH')
     encoded=raw[HEADER:HEADER+meta_size]
@@ -1046,6 +1080,10 @@ def _model_file_envelope(raw):
     except (json.JSONDecodeError,UnicodeError,RecursionError) as error:
         raise ModelStoreError('MODEL_METADATA_INVALID') from error
     _need(_canonical(manifest)==encoded,'MODEL_METADATA_NONCANONICAL')
+    if meta_size > META_LIMIT:
+        _need(type(manifest) is dict and 'practice' in manifest and
+              len(_canonical({k: v for k, v in manifest.items() if k != 'practice'})) <= META_LIMIT,
+              'MODEL_FILE_SIZE_INVALID')
     offset,model_bytes,summary=_metadata(manifest)
     _need(len(raw)<=(MAX_GUEST_MODEL_FILE_BYTES if manifest['model']['schema']==GEOMETRIC_GUEST or 'tensor' in manifest['model'] else
                     MAX_FILES_MODEL_FILE_BYTES if 'files' in manifest['model'] else MAX_LEGACY_MODEL_FILE_BYTES),

@@ -1,10 +1,244 @@
 # Logiklabb · Den trettonde klangen
 
-> **GitHub · Desktop 201** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
+> **GitHub · Desktop 215** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
+
+**[Hämta bara Logiklabb.exe för Windows · 8,25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-215/Logiklabb.exe)**. Öppna **Omni** eller skriv `/hjärna` i chatten. Den inbyggda CPU-vyn använder WebView2 och behåller träningen tills du stänger programmet. De fullständiga modellfilerna i GG sparar också framsteg mellan körningar.
 
 **Spela i GG AI Desktop.** Öppna Game Engine → Logiklabb → 3D relationsmoln, använd Aquarius, skriv `@torget` och öppna bildfönstret. Tryck **G**. Merlin ska vara synlig framför kameran. I **C** väljer du en annan dräkt eller tar tillbaka Merlin. Öppna **L** för att besöka ett djur eller en plats. Prova **@barnen** och **E** för en kort spelbar scen.
 
 Det här är arbetsunderlaget för spelet i [den befintliga motorn](qml/components/engine/RelationCloud.js). Filen läses av människor och utvecklingsverktyg. Själva spelreglerna körs i koden. [Spelbilder från 174](docs/LOGIKLABB-174.md) visar invånare, djur och växtlighet. [Merlin i spelmotorn och Cycles](docs/LOGIKLABB-173.md) visar vad 173 ändrar. [Provet för 172](docs/LOGIKLABB-172.md) visar nattvyn och rymdstyrningen. [Underlaget för 171](docs/LOGIKLABB-171.md) tar upp närbilder och väntetider mellan passen.
+
+## Omni i Hyperspace
+
+Tryck **Starta** i **3D relationsmoln**. Omni använder samma 3D-punkter som den geometriska datorn. Ljusstyrkan hos en neuron följer dess värde i den senaste beräkningen. Indata är turkosa, det dolda lagret är gult, projektionerna är lila, inlärda mönster är mintgröna och svaren är korallröda. Klicka på en ljuspunkt för att se dess adress, värde och länkar. Klicka igen eller på en tom yta för att följa beräkningen. **Relationer** visar eller döljer länkarna.
+
+**Punkter och neuroner.** Standardvyn i GG visar 6 624 punkter i nio klot. De 16 ingångarna och 13 svaren finns i mittklotet. De övriga neuronerna har fasta adresser i de åtta yttre kloten. Nya mönster får egna platser. Ett nät med 287 neuroner har till exempel 10 368 tritvikter. Vikterna fördelas över punkterna i turordning och fortsätter på nästa sida när en sida är full. En punkt kan bära flera vikter. Antalet neuroner visas separat och uppdateras när modellen växer.
+
+Öppna **Omni** i Logiklabbs chatt eller skriv `/hjärna` för en större vy. **Moln** visar de gemensamma koordinaterna. **Lager** visar kopplingarna schematiskt. Välj ett ämne och tryck på **Nästa prov** för att följa en enskild övning. **Följ vyn** återgår till pågående beräkningar. I den fristående CPU-vyn öppnas molnet med **Omni** eller `/hjärna`.
+
+| Inmatning | Resultat |
+| --- | --- |
+| `/omni` | Antal neuroner, tritvikter, XYZ-data, försök och godkända tillägg per ämne |
+| `/omni vatten 293 101 0` | Fas vid 293 K, 101 kPa och 0 g/kg salt. Logiklabbs termodynamik ger jämförelsevärdet. |
+| `vind 4 -2` | Vilken vindkomponent som är störst i absolutvärde, med öst och nord i m/s |
+| `/omni smhi 3`, `/omni desi 12` | Ett inbyggt träningsprov, 0–63 per ämne |
+| `/omni här` | Senaste observationen eller lektionsraden i GG |
+| `/omni gaia cell 123`, `/omni desi cell 85` | Jämför cellen med nästa cell i GG:s laddade katalog |
+| `/omni bana 2 100` | Jorden under vecka 100 i GG:s efemeridserie. Planet 0–7, vecka 0–4095. |
+| `/omni fil waterAt` | Slå upp en exporterad funktion när motsvarande fil har indexerats |
+| `//SELFDEV` | 48 extra träningsförsök när modellen körs |
+
+**En gemensam beräkning.** De två trinära projektionerna från Qwen och DeepSeek använder 512 byte. Ytterligare 256 byte beskriver svar från [Phi-4 Minis första MLP-lager](https://huggingface.co/microsoft/Phi-4-mini-instruct). `tools/world/distil_phi.py` tränar den projektionen på 512 riktningar och jämför med 128 andra. Projektionerna är små matematiska approximationer. De innehåller inga kompletta språkmodeller.
+
+Samma 16 ingångar går genom 96 dolda neuroner. De 48 svaren och 16 ingångarna bildar tillsammans underlaget för varje inlärd neuron. Närmaste mönster inom ämnet avgör vilken av 13 svarsklasser som visas. En planetuppgift använder två avstånd och frågar om planeten närmar sig solen. Den ordinarie fysikmotorn räknar fram avstånden. Logiklabbs språkmodell och dess parametrar redovisas separat.
+
+**Träning.** `node tools/world/build_omni_samples.mjs` återskapar 576 exempel från SMHI, vattenmodellen, planetbanor, Gaia DR3, DESI DR1 och räkneövningarna. Per ämne används 64 för träning, 16 för kontroll av nya neuroner och 16 för ett separat regressionstest. Kontroll och test hålls utanför träningskön. Regressionstestet har använts under utveckling.
+
+**Starta** sätter igång Omni i modellhubben. Du kan låta vyn stå öppen utan att skriva i chatten eller öppna en scen. Varje slutfört språkförsök i GG ger Omni ett eget träningstillfälle även när grundmodellen behåller sina gamla vikter. Följ omgångar och kontrollresultat, katalogpar och filindex samt sparade och nya neuroner under **Modell**. `/omni` visar fördelningen per ämne. Grundmodellens räknare visar dess egna godkända ändringar.
+
+GG tar fram omgångar med sex delfrågor och varvar dem med uppgifter från enskilda källor. När det finns plats i språkpasset får modellen också jämföra värden ur de lokala katalogerna och förutsäga tecken i filnamn och exporterade namn. Hela atlasen ger 14 grupper av jämförelser. Under en öppen scen tillkommer observationer från vyn. Antalet möjliga omgångar beskriver hur många kombinationer som kan genereras. Räknaren visar hur många steg Omni har utfört.
+
+`python -B tools/world/build_omni_sources.py` bygger programindexet ur filkatalogens RelationCloud-filer. GitHub-utgåvan av patch 215 har 345 filnamn och 1 697 exporterade namn från den första MiB i respektive JavaScript-fil. Omni bygger upp sitt sökindex och räknar övergångar mellan tecken under träningen. Filkroppar, chattar och privata dokument ingår inte. Programkoden ändras inte av träningen.
+
+GG sparar vikter, räknare och plats i övningsföljden tillsammans med modellen. Efter 256 nya försök eller språklektioner begärs en sparning vid nästa lediga tillfälle. Vanliga modellsparningar kan ta med framstegen tidigare. Tryck **Pausa** och låt sparningen slutföras innan du stänger. Nästa start läser tillbaka den sparade modellen och bygger om filindexet. Obearbetade vyobservationer finns bara i arbetsminnet.
+
+Omni har 173 fasta neuroner och plats för 192 jämförelseneuroner, inklusive 13 startmönster. En ändring måste rätta ett kontrollsvar eller minska avståndet till rätt mönster utan att förlora något tidigare rätt kontrollsvar. När nätet är fullt kan det ersätta ett inlärt mönster som inte avgör något kontrollsvar i samma ämne. Fler försök garanterar ingen förbättring på nya frågor.
+
+Den fristående CPU-vyn (`--portable`) tränar medan den körs med inbyggda exempel, nya vatten- och räkneuppgifter samt ett index över 16 medföljande moduler. Paus stoppar träningen. Den vyn sparar inga träningsdata mellan programstarter.
+
+**Prov för patch 215 med den lokala katalogens 535 filnamn.** Efter 768 träningssteg gav Omni med molnadresser samma svar, projektioner, klasspoäng och sparade mönster som referensen. Testet kontrollerade alla 6 624 adresser, linjernas ändpunkter för en vald neuron och återläsning av modellen. I ett separat pass med 1 025 steg gick nätet från 186 till 268 neuroner och från 81 till 93 rätt av 96 på kontrollprovet. När det fanns plats i språkmodellens träningspass fick den sammanlagt 21 repetitionsuppgifter med facit från övningar där Omni svarade fel.
+
+```text
+python -B -m unittest -v tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_omni_in_place_cloud_compares_every_point_and_reloads tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_omni_cloud_shared_activity_and_visibility tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_omni_continuous_course_and_large_cursor
+```
+
+**Prov för patch 214.** Ett lokalt försök från startvikterna gjorde 1 025 Omni-steg. Nätet växte från 186 till 265 neuroner. Kontrollprovet gick från 81 till 93 av 96 rätt och det separata regressionstestet från 84 till 92 av 96. Underlaget till språkmodellen fick 256 par från 14 grupper och 256 filövningar. Provet mäter Omni och vilka uppgifter som erbjuds språkmodellen. Ett separat gränsfall startar räknaren vid 9 999 999 999 och kör två steg. Kör följande från projektroten.
+
+```text
+python -B -m unittest -v tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_omni_continuous_course_and_large_cursor tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_omni_keeps_learning_at_capacity tests.test_game_engine_cloud_geometric_workbench.RelationCloudGeometricWorkbenchTests.test_auto_practice_starts_saves_resumes_and_stops
+```
+
+### Reproducera provet
+
+Kör från projektroten med Python och Node.js. Det första provet laddar GG:s katalog och jämför svar före och efter 768 försök. Det andra jämför två körningar med samma inbyggda urval, med respektive utan GG:s 3D-minne.
+
+```text
+python -B -m unittest -v tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_omni_live_hyperspace_lessons tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_omni_shared_hyperspace_and_growth
+```
+
+På Windows med Node.js 24.20.0 växte nätet med GG:s lektioner från 186 till 259 neuroner. Kontrollprovet gick från 81 till 94 av 96 och regressionstestet från 84 till 91 av 96. Efter träning fick vind, vatten, banor, Gaia, DESI och räkning i tur och ordning 16, 13, 16, 15, 16 och 15 rätt av 16. Med det inbyggda urvalet blev det 248 neuroner och 91 av 96 rätt på regressionstestet.
+
+## Geometrisk elev på 512 byte
+
+Skriv `/hjärna #0` i Logiklabbs chatt. Dra för att vrida, rulla för att zooma och klicka på en neuron. Välj ett viktnummer från 0 till 2 047 för att se tritens XYZ-koordinat, koppling och bidrag. Positionerna bygger på hur neuronerna reagerar på 16 impulser. De tre huvudriktningarna i de normaliserade svaren bildar en 3D-projektion för varje delnät. Färgerna visar lagren. Ljusstyrkan följer aktiveringen. Talet i XYZ-fältet identifierar den lagrade vikten även när punkter överlappar i vyn.
+
+- `/hjärna hav` gör texten till en numerisk provsignal. Texten tolkas inte som en språkfråga.
+- `/hjärna #max` väljer den sista av 3²⁰⁴⁸ möjliga förskjutningar från elevens vikter. Varje trit förskjuts modulo tre. Motsatt förskjutning ger exakt den inlästa vikten. Bara nollförskjutningen avser den tränade eleven.
+- **Framåt** adderar två nätutgångar i varsitt 32-bitarsregister och blandar dem med indata. **Bakåt** återskapar ingången och räknar om bidragen för att subtrahera dem. Steget kan backas från slutregistren och tritarna. Vikterna från den ursprungliga läraren ingår inte i inversen.
+- `/hjärna fil` läser en egen elevfil för den aktuella vyn. GG och den portabla utgåvan har också en inbyggd elev.
+
+Två nät med vardera 16 ingångar, 32 dolda neuroner och 16 utgångar upptar totalt 2 048 tritar. Varje byte har fyra tvåbitarsfält. Filen innehåller endast dessa vikter. Programmet står för adressering, aktivering, grafik och arbetsregister.
+
+### Hur eleven lärdes upp
+
+Byggverktyget strömmade det framåtkopplade delnätet i lager 0 från [Qwen3-235B-A22B](https://huggingface.co/Qwen/Qwen3-235B-A22B) och [DeepSeek-R1](https://huggingface.co/deepseek-ai/DeepSeek-R1). I Qwen ingår routern och samtliga 128 experter. I DeepSeek används ett tätt nät. Vikterna anpassas med en skala per 128 värden. Varje tillfälligt block om 444 byte innehåller 2 048 tritar, 16 skalor och en kontrollsumma. Qwens router behåller BF16. En skalning av utdata skattas med 16 vektorer och provas med 16 andra.
+
+Eleven får svar på små positiva och negativa variationer kring en fast ingång. Deras differens projiceras på 16 fasta riktningar. Varje elev lär sig från 512 sådana provsignaler och testas på 128 andra. Tabellen visar samlad cosinuslikhet på de 128 proven. Ett värde nära 1 betyder att de samlade vektorerna pekar åt ungefär samma håll. Provet omfattar varken språkförståelse, uppmärksamhetslager eller ett fullständigt modellsvar.
+
+| Lärardel | Cosinuslikhet mot tritlärarens projektion | Relativt fel efter skalning med träningsdata |
+| --- | --- | --- |
+| Qwen | 0,9764 | 21,60 % |
+| DeepSeek | 0,9776 | 21,07 % |
+
+Qwens router aktiverade sammanlagt 20 olika experter för elevens 640 prov. Ett ytterligare prov med 128 nya indata från samma fördelning gav 0,9715 för Qwen och 0,9776 för DeepSeek när den sparade elevfilen lästes tillbaka. Resultaten gäller små variationer kring samma ingång. På de ursprungliga 16 kontrollvektorerna var den relativa skillnaden mellan de större tritnätens utdata och originalens utdata 39,04 % respektive 49,08 %. De två mätningarna använder olika indata och utdata.
+
+För att återskapa försöket krävs Python, NumPy, nätåtkomst till modellfilerna och ett ledigt målnamn. Körningen hämtar ungefär 4,9 GiB vikter. Den bygger två tillfälliga lärare inom en gemensam gräns på 216 GiB med minst 10 GiB ledigt. Den här körningen använde cirka 582 MiB för de två lärarfilerna tillsammans. Efter återläsning städas det tillfälliga utrymmet. Exakt återuppbyggnad av de större delnäten kräver fortfarande modellkällan.
+
+```powershell
+python -B -m tools.world.trit_student ny-elev.ggbrain
+python -B -m unittest tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_brain_xyz_registers_and_trits tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_compact_network_tile_regeneration -v
+```
+
+## Chatt och tritminne
+
+Skriv i chatten nere till vänster i **3D relationsmoln**. Prova `/hjälp`, `/start`, `@strand`, `/status` och `/trit 37+25`. Använd Tab för att fylla i kommandon, piltangenterna för historik och Skift + Enter för ny rad. `/ny` rensar samtalet. Vanliga frågor går till modellens svarsfunktion. I GG skickar `/lär` en övning, `/prov` testar indata och `/stopp` avbryter ett svar. Avancerade verktyg kan öppna sina textfält i chatten för redigering. Enter sparar texten och Esc avbryter. Verktyget behåller sin egen körknapp.
+
+I GG har motorcykel och cross fått förare, fjädring, lutning och ny styrning. Prova `@motorcykel 1`, `@cross 1`, `@focus`, `@yaris` och `@natt`. Fordonen använder 3D-geometri och orienterade färgpunkter. Färgträningen jämför med separata kontrollprover i den aktuella sessionen. Kör `.\Logiklabb.exe --portable` för den inbyggda CPU-vyn med egen chatt, lokal siffermodell och provrigg. Skriv `@fordon`, välj fordon och prova W/S och A/D. Gatukörning och den valfria Qwen3-chatten hör till GG-läget.
+
+### Vad som ligger i XYZ
+
+Varje sida om 512 byte rymmer 2 032 datatritar och 16 kontrolltritar i ett roterbart rutnät på 16 × 16 × 8. `/trit 0` visar siffermodellens viktlager. Sidorna 1–105 innehåller 5 431 unika räkneexempel. En separat kontroll med 166 undanhållna additions- och subtraktionsuppgifter gav 162 rätt och fyra utan svar. Exemplen kommer från träningsdata i `tools/world/build_lab_teachers.py`.
+
+`/vikter` visar katalogen över 118 delar för [Qwen3-235B-A22B](https://huggingface.co/Qwen/Qwen3-235B-A22B) och 163 för [DeepSeek-R1](https://huggingface.co/deepseek-ai/DeepSeek-R1). För varje del finns ett prov med 2 032 ternära vikter och en separat förlustfri post med 400 originalbyte. Prova `/vikter qwen 1` eller `/vikter deepseek 163 exakt`. Ett blocknummer, till exempel `/vikter qwen 1 800`, visar var blocket ligger i fjärrfilen. Chatten hämtar inga modellfiler.
+
+| Lokalt kommando | Viktmatris för expertval | Samma topprad | Relativt fel i utvektorn |
+| --- | --- | --- | --- |
+| `/matris qwen` | Lager 0, 128 × 4 096 | 23/32 | 55,68 % |
+| `/matris deepseek` | Lager 4, 256 × 7 168 | 24/32 | 28,76 % |
+
+Matrisprovet i chatten använder en ternär testsignal. Registret återgår till utgångsläget genom att samma viktade summor subtraheras. Ett valfritt sidnummer efter modellnamnet väljer vilken sida som visas. Tabellen bygger på en separat jämförelse mot originalets BF16-vikter med de första 32 vektorerna i respektive modells inbäddningstabell. Felet är normen av differensen delad med normen av de ursprungliga utvektorerna tillsammans. Provet mäter projektionens precision. Det säger inget om svarskvaliteten i en fullständig språkmodell.
+
+Värdena i XYZ har tre nivåer med en skalfaktor per rad. Omvandlingen tappar precision. Att backa registret återställer bara själva räkneoperationen. Originalfilerna uppgår tillsammans till 1 079,20 GiB. En hypotetisk trit per lagrat värde i det här sidformatet skulle ta cirka 215,80 GiB före radskalor, filformat och övriga modelldata. Den lilla EXE-filen innehåller de angivna matriserna och proven.
+
+### Fler matriser utan lokala originalfiler
+
+Byggverktyget förutsätter Python och NumPy. Kör från GG-roten med nätanslutning. Den här raden väljer 131 rader ur en expert i DeepSeek. Välj ett nytt filnamn vid varje export.
+
+```powershell
+python -B -m tools.world.weight_pages deepseek 2 --tensor model.layers.3.mlp.experts.31.down_proj.weight --first 127 --rows 131 --out expert.ggxyz
+```
+
+Öppna `/matris fil` i Logiklabb och välj resultatet. Verktyget hämtar enbart de berörda intervallen och eventuella FP8-skalor. Det konverterar upp till 262 144 värden per radblock och sparar tritar, radskalor och mätvärden i filen. Programmet läser en del i taget. Utelämna `--first` och `--rows` för hela den valda matrisen. En stor export kräver plats för den färdiga tritfilen. En körning med båda standardmatriserna kan återskapas med `python -B -m tools.world.weight_pages routers`, som ersätter matrisdata i källträdet. Det fristående testet läser lokala prov och behöver ingen nätanslutning.
+
+```powershell
+python -B -m unittest tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_weight_map_lossless_blocks_and_ternary_projection tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_xyz_streaming_fp8_matrix -v
+```
+
+## Strand och 3D-karta
+
+Öppna `@strand` i Logiklabb. I GG flyttar skalreglaget kameran genom strandens 3D-scen. Fart, lins, skala och tidsreglage finns kvar. Tryck **M** för att vrida och zooma den stora kartan i perspektiv. Bara minimappen visar ett avgränsat, isometriskt terrängutsnitt. I Logiklabb-210 döljs DAGoblin så länge spelfönstret är öppet och visas igen när du återgår till modellhubben.
+
+Kör `.\Logiklabb.exe --portable` i Windows med WebView2 för att prova stranden utan GG eller träningsmappen. Den inbyggda CPU-vyn genererar en enklare version av lagunen. Välj **Gå** för att gå med WASD och zooma med mushjulet. **M** visar lagunen ovanifrån med samma terräng och byggnader. Dra för att vrida, rulla för att zooma och använd WASD för att flytta kartan. **M** eller **Esc** återgår till den tidigare spelkameran. **Skift + M** sparar ett bokmärke på stranden.
+
+## Genererade stjärnor i Logiklabb
+
+Skriv `@modellstjärna 1` i scenchatten. Samma adress går att använda i den portabla CPU-vyn. Prova även `@modellstjärna 1000000000000000000000000`. Varje adress beskriver en väg genom grupp, galax, fält och hop till en stjärna. Logiklabb genererar de områden som behövs för vyn. De fem nivåerna ger 10²⁴ möjliga stjärnadresser.
+
+Med rymdkatalogen tillgänglig placerar GG modellområdena kring katalogens objekt. Utan katalog bygger GG och den portabla CPU-vyn samma simulerade områden från 72 värden i modellposten. Stjärnorna är genererade. En vald stjärna behåller sin position om katalogen laddas under flygningen. En ny sökning med katalogen kan ge en annan position.
+
+Kör `node tools/world/train_logiklabb_atlas.mjs` i projektroten för att upprepa träningen. Verktyget läser den lokala rymdkatalogen och reserverar var femte rad för kontroll. Med `--write` uppdaterar det modellposten först efter kontroll av storlek, tidigare vikter och fel mot referensen.
+
+| Prov med katalogen i patch 209 | Träning | Kontroll | Medelposition som referens | Områdets mittpunkt | Genererad position |
+|---|---:|---:|---:|---:|---:|
+| Positionsfel i miljarder ljusår (RMSE) | 134 008 | 33 502 | 13,06 | 7,26 | 10,30 |
+
+Provets referens är medelpositionen för alla träningsrader. Generatorn använder 16 områden i katalogens befintliga ordning och lägger till spridning kring deras mittpunkter. Felet gäller avståndet till respektive katalogposition i samma ordning. För ljusstyrka och temperatur användes dessutom 3 868 träningsexempel och 967 kontrollfall. Dessa värden styr hur stjärnpopulationen ser ut.
+
+I Windows kan du öppna den inbyggda CPU-vyn med `.\Logiklabb.exe --portable` även när GG finns på datorn. Den kräver WebView2. Skriv `@träna` och välj **Träna** med motsvarande `qml/components/engine` för att upprepa fil- och temperaturpasset. I CPU-vyn gäller omträningen under sessionen. En ny profil måste rymmas tillsammans med stjärnmodellen och klara återläsningen innan den börjar användas.
+
+Körningen för patch 209 kontrollerade 11 381 772 721 byte i 525 filer. Filprofilen förutsade 82 064 230 byte rätt (0,721 procent) och ingen hel fil. Med restdata stämde alla 525 filer. Väderprovet omfattade 4 491 GFS-fält. Den regionala säsongsmodellen tränades på 2024–2025. För 185 577 840 rutnätsvärden från 2026 blev det absoluta medelfelet 4,91 °C jämfört med 16,65 °C för träningsperiodens globala medelvärde.
+
+## Återställ filer i Logiklabb
+
+I **Game Engine → Logiklabb → 3D relationsmoln → Modell**, öppna **Återställ filer · 512 byte** eller skriv `@återställ` i scenchatten. Kommandot fungerar även innan textmodellen har startat.
+
+1. **GG:s filer** använder skrivbordsappens lokala källor. **Välj mapp** läser en egen komplett `engine`-mapp med samma 525 filnamn som den portabla versionen. Övriga filer ingår inte. Registret använder aktuella filstorlekar, så ändrade längder kan flytta XYZ-adresser.
+2. **Läs byte** kontrollerar ett block på upp till 512 byte. Byt fil och ange position från noll, eller klistra in en tidigare XYZ-adress för samma register. Adresser mellan två byte avvisas.
+3. **Återställ alla** återskapar filerna i arbetsminnet i block om högst 4 MiB. Varje byte jämförs med den anslutna källan. **Avbryt** stoppar läsningen. Inga kopior eller restdata sparas på disk.
+
+Filordningen kommer från den fristående versionen. Logiklabb läser den tränade profilen från en post på 512 byte i XYZ-minnet. Av 2 048 tritar används 2 032 för data och utfyllnad och 16 för felkontroll. Upprepningar och små skillnader mellan närliggande värden sparar plats. Avkodaren återställer 256 värden för filgrupper, 256 temperaturvärden och 72 värden för stjärnhimlen utan träningsfilerna. Programkod, arbetsminne för vyn och eventuella anslutna kataloger tillkommer.
+
+**Enbart modell** visar förutsägelsen vid en ursprunglig adress. Från och med byte 8 återanvänder profilen samma åtta positioner inom varje filgrupp. Ett byte på position 8 och ett på position 16 kan därför byta plats utan att profilen ändras. Den exakta ordningen finns inte bevarad i vikterna. Vid fullständig filjämförelse läser Logiklabb källan, beräknar restdata, kastar om delblock och vänder sedan stegen. Panelen visar resultat med och utan restdata var för sig.
+
+Kör `python -B -m unittest -v tests.test_game_engine_recovery` från projektroten med Node tillgängligt. För att inkludera hela filkontrollen i Qt WebEngine, sätt `$env:GG_VERIFY_RECOVERY="1"` i PowerShell före körning. Det provet läser hela den lokala datamängden och kräver en komplett installation.
+
+## Bitcoin i Hyperspace
+
+I **Game Engine → Logiklabb → 3D relationsmoln**, öppna Aquarius, skriv `@strand` och förstora bilden. Skriv `@mining` eller `@hyperspace mining`. **₿ Mining** finns även vid den yttersta zoomen i **Kurvan** och **Båda**. Välj läge och starta uttryckligen. Varje pass varar högst två minuter efter hårdvarukontrollen. **Stoppa** eller stäng panelen för att avsluta tidigare. Grafikkortet drar el under arbetet.
+
+* **Lokalt** kör syntetiska testblock utan poolanslutning eller belöning.
+* **Delad pool** använder [DirectPool](https://directpool.io/faq/). Stratum V1 går över okrypterad TCP. Poolen uppger 1 % avgift. PPLNS fördelar belöningen när poolen hittar ett block, utifrån godkända arbetsprov i det aktuella tidsfönstret. Små belopp kan föras vidare. Poolen bestämmer vilka mottagare som ingår i blocket.
+* **BTC solo** använder [SoloPool.eu](https://solopool.eu/btc) över TLS. Logiklabb kräver att varje positiv utgång i jobbets coinbase betalar till den valda adressen. Belöning kräver ett eget giltigt block.
+
+Ange endast en offentlig BTC-adress i poollägena. Poolen får adress och IP. Logiklabb visar skickade, godkända och nekade arbetsprov var för sig. En blockkandidat uppfyller även jobbets nätverksmål och stoppar sökningen. Nätverket avgör om blocket godtas. Varje nytt pass kräver en egen start.
+
+Välj med **↻** före start. Ringen har 10 000 punkter och följer kurvans kamera. Den ljusa markören följer utfört arbete. Grönt markerar senaste träffen.
+
+| Virtuella arbetspositioner | Per punkt i ringen |
+| ---: | ---: |
+| 10 000 | 1 |
+| 100 000 | 10 |
+| 1 000 000 | 100 |
+| 5 000 000 000 000 | 500 000 000 |
+
+I läget **5 biljoner GPU-jobb** har varje logisk enhet en egen adress och 1 000 försök. Ett helt varv motsvarar fem biljarder försök. Logiklabb delar upp adresserna i 1 250 000 sidor med fyra miljoner jobb vardera. Vid byte av sida får pooljobbet ett nytt extranonce2. Om poolen byter jobb fortsätter räknaren vid nästa lediga adress med den nya mallen. En sida skapas när den behövs. **Klara GPU-jobb** räknar bara avslutade intervall på det fysiska grafikkortet.
+
+**GPU-data / omgång** avser den binära nyttolasten över WebGPU-gränsen. Ett gemensamt uppdrag på 128 byte innehåller sidnummer, första jobb, intervall, blockhuvudets prefix och mål. WebGPU fördelar upp till 4 000 jobb per omgång. I svaret på 384 byte ryms räknare, adress, ett stickprov och upp till 80 träffar. Fler träffar avbryter passet med fel. Summan är 512 byte per omgång. Ett helt varv med fulla omgångar kräver 1 250 000 000 sådana utbyten. Styrtrafik, webbläsarens kodning och poolanslutningen tillkommer. Panelen räknar varje slutfört försök en gång.
+
+Aquarius Pbit lagrar startvärde och längd. I det kompakta läget delar alla jobb i omgången ett intervall i XYZ-minnet. De mindre profilerna använder egna rader som Logiklabb ordnar längs en Hilbertkurva. Grafikkortet beräknar [dubbel SHA-256 på 80 byte](https://developer.bitcoin.org/reference/block_chain.html#block-headers). Aquarius kontrollerar ett stickprov per omgång och varje träff. Värdprocessen sköter anslutningen, förbereder jobb och dubbelkontrollerar träffar före sändning. Om hårdvarukontrollen misslyckas avbryts passet.
+
+**Pbit · XYZ ↺** visar antalet kontrollerade återställningar. Programmet återställer Pbit och XYZ-arbetsytan efter varje omgång. Inga tidigare hashresultat återanvänds i sökningen. Aktuellt jobb, räknare och senaste visningsvärden finns kvar i arbetsminnet. WebGPU använder en tillfällig webbläsarprofil som tas bort vid avslut. Hastigheten mäts i slutförda försök per sekund. Kurvan är en visuell referens.
+
+Kör kontrollerna utan poolanslutning med `python -B -m unittest -v tests.test_game_engine_mining tests.test_game_engine_world_scale tests.test_game_engine_cloud_gpu_hash_kernel tests.test_game_engine_cloud_gpu_hash`. Lokalkörningen i Qt kräver de installerade Aquarius-modulerna och WebGPU på fysisk hårdvara.
+
+Jämför rader och kompakt format lokalt med `python -B -c "from tests.test_game_engine_mining import benchmark_packets; benchmark_packets()"`. Provet växlar ordning mellan formaten. Båda använder samma syntetiska blockhuvud och samma 96 intervall med 1 280 000 försök vardera. Det jämför alla träffar. Start och uppvärmning ingår inte i mättiden.
+
+## Garage och trafik
+
+Ladda `@strand` och öppna bildfönstret. Klicka på **Garage** uppe till höger eller tryck **K** för att ta fram första bilen. För en stadstur, skriv `@jorden stockholm` och sedan `@natt`. Prova `@öken` och `@focus` för att känna skillnaden i grepp på sand.
+
+| Styrning | Funktion |
+| --- | --- |
+| **K** | Växla mellan de sex färdiga bilarna |
+| **I** | Skapa en ny variant inom samma fordonsfamilj |
+| **W / S** och **A / D** | Gas och back, styr vänster eller höger |
+| **Space**, **Ctrl** | Bromsa på marken. Stig respektive sjunk i luften |
+| **P** och **G** | Välj den tvåmotoriga racern med P. Lämna fordonet med G |
+| `@fordon` | Visa typer och exempel i scenchatten |
+
+**Sport.** `@focus`, `@ds3`, `@208` och `@yaris` väljer breda rallykarosser inspirerade av Ford Focus RS RX, Citroën DS3 RX, Peugeot 208 WRX och Toyota GR Yaris Rally1. `@natt` och `@volt` väljer turbobilar med ljus under karossen. Spelfysiken tar hänsyn till effekt, vikt, växel, hjulbas, lutning, väta och underlag. Värdena är spelinställningar. Andra familjer delar förenklade modeller för körning, färd på vatten eller flygning.
+
+**Egna varianter.** Skriv exempelvis `@fordon cross 17`, `@fordon tuner 42` eller `@fordon båt 27`. Typen och ett frö med 1–32 siffror ger samma bygge igen. Olika frön kan ge likadana detaljer. Tåg behöver spår på jorden.
+
+| Miljö | Typer för `@fordon` |
+| --- | --- |
+| Sport och mark | rally, tuner, bil, lastbil, truck, motorcykel, cross, cykel, skateboard, inlines, tåg |
+| Vatten | surfbräda, kite, båt, skepp, fartyg |
+| Luft och rymd | svävare, flygplan, glidare, fallskärm, rymdskepp, satellit |
+
+**Invånare och trafik.** Logiklabb simulerar grupper nära kameran med spelklockan. Förare håller avstånd, bromsar när spelaren är i vägen och tar hänsyn till korsande trafik. Fotgängare kan vända sig om och gå åt sidan. Hundar följer sina ägare. Logiklabbs rörelsemodell gör korta prognoser som påverkar reaktionerna hos förare, invånare och djur. Vägnät, rörelsemönster och lokala regler styr vart de kan gå och köra. När tiden hoppar återgår trafiken till ruttens tidsschema.
+
+På jorden kombineras [atlasens lokala data](tools/world/SURVEY-CREDITS.md#local-3d-atlas-and-built-up-areas) med regionala vägar. Trafiken är simulerad. Detaljtäckningen varierar. Vid orter med luckor kan du skriva `@stadskiss på` för att fylla ut med genererade kvarter, trafik och fotgängare. `@stadskiss av` tar bort den kompletteringen. Varje aktivt väglager väljer upp till 72 fordon och 48 fotgängare i närheten. När du förflyttar dig byggs nästa område.
+
+**Kontroll i patch 203.** De fyra proven nedan täcker bland annat alla fordonsfamiljer, styrning och grepp, ett möte med en stillastående lastbil, reaktion på korsande trafik och en tidsförflyttning. Kartprovet använder lokala vägdata för Stockholm, Los Angeles, Tokyo, Sydney, Nairobi och São Paulo. Kairoprovet kontrollerar att genererade kvarter ger synliga instanser och att fotgängarna i det lagret försvinner när funktionen stängs av.
+
+```powershell
+$cases = 'seeded_vehicle_garage_and_ground_control street_traffic_from_real_stockholm_tiles regional_drivers_and_generated_district driver_camera_and_local_population'.Split(' ')
+$tests = foreach ($case in $cases) { "tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_$case" }
+& .\.venv-windows\Scripts\python.exe -X utf8 -B -m unittest -v @tests
+```
+
+**Tekniska referenser.** [Raycast Vehicle](https://github.com/icurtis1/raycast-vehicle), [Eclipse SUMO](https://github.com/eclipse-sumo/sumo) och [Traffic Simulation](https://github.com/movsim/traffic-simulation-de) användes som referenser för fordonsfysik och trafik. GG kör egna rutiner med sin befintliga Three.js-motor. Inga extra paket behövs.
 
 ## Skala i bildfönstret
 
@@ -59,6 +293,77 @@ $env:GG_TEST_AQUARIUS_HD = '1'
 & $python -X utf8 -B -m unittest -v tests.test_game_engine_cloud_ui.RelationCloudUiTests.test_aquarius_hd_projection
 ```
 
+## Decimaler i Logiklabb
+
+Öppna **3D Relationsmoln** och skriv `@pi` eller `@e` i scenchatten. Första
+decimalen står överst. Läs medurs, π ytterst och e innerst. Klicka på en sol
+eller använd vänster och höger pil. Upp och ned byter ring. Mushjulet ändrar
+antalet synliga positioner mellan 12 och 96. En tom ring markerar att det
+saknas en beräknad siffra i vyn. Noll visas med en lysande sol och värdet 0.
+
+| Skriv | Vad som visas |
+| --- | --- |
+| `@pi 977` | 96 decimaler över en sidgräns. |
+| `@e sista` | Sista 96 siffrorna i den medföljande följden för e. |
+| `@pi prov` eller `@e prov` | 977 decimaler beräknade med serier. Öppna den exakta registerstorleken för att se alla 978 siffror i 3²⁰⁴⁸. |
+| `@pi 8193` | Välj **Varv ›** för 20 481 och **‹ Varv** för att återgå. Siffrorna är 1, 2 och 1. |
+| `@pi 56999905` | Ett separat verifierat prov på 96 siffror. Den sista, nummer 57 000 000, är 9. |
+| `@pi 57 septiljoner` eller `@pi 3^2048` | Exakt adress. Den valda decimalen har inte beräknats. |
+
+**Räkna från början** använder heltalsintervall för π och e och ger bara ut en
+siffra när intervallet bestämmer den. **96 ›** går framåt. **‹ 96** inverterar
+beräkningen med hjälp av de utmatade siffrorna och antalet förfiningar.
+**Kör 10 sidor** visar en sida i taget. Beräkningsläget lever i den öppna vyn.
+Minne och tid ökar med antalet beräknade siffror. Varken π eller e har en
+sista decimal. Ett register med 2 048 tritar rymmer ett av 3²⁰⁴⁸ tillstånd.
+Med heltalsdelen inkluderad ryms 976 decimaler av π eller e i en sådan post.
+
+**Beräkna 96 siffror i vald ring** räknar ett nytt fönster från den angivna
+startadressen. Motorn delar upp Chudnovskys serie för π eller fakultetsserien
+för e i block. Logiklabb summerar med ADD/SUB och läser tillbaka resultatet
+via två XYZ-bilder. JavaScript sköter bland annat produkter, divisioner och
+överföring av minnessiffror. Summans register i denna metod har 32 MiB.
+Hela arbetsprocessen kan kräva mer än 1 GiB. Stora körningar kan avbrytas.
+Vid mycket stora adresser finns den stegvisa metoden kvar.
+
+### Vad jämförelsen mäter
+
+På Windows med Node.js 24.20.0 gav båda varianterna exakt samma 96 siffror
+på plats 99 905–100 000. **Jämför vid decimal 100 000** kör samma serie med
+samma precision. Medianen av fem körningar efter uppvärmning var följande.
+Filuppslaget mättes separat i Node med lokal filläsning, avkodning och XYZ.
+
+| Tal | Logiklabb ADD/SUB | BigInt | Läsa sparad sida |
+| --- | ---: | ---: | ---: |
+| π | 392,84 ms | 300,78 ms | 3,13 ms |
+| e | 121,81 ms | 53,76 ms | 1,91 ms |
+
+I det separata π-provet för 56 999 905–57 000 000 tog beräkningen 712,7 s med
+61 641 ADD och 61 640 SUB. Hela Node-processen nådde 900,2 MiB i topp.
+Samtliga 96 siffror överensstämde med oberoende nedåt- och uppåtrundning
+i MPFR. För att upprepa den långa beräkningen, skriv `@pi 56999905` och
+välj **Beräkna 96 siffror i vald ring**. Det ordinarie testet använder kortare
+intervall. `python -B -m unittest -v tests.test_game_engine_decimals` provar
+beräkningarna, felhanteringen och navigeringen i den riktiga Qt-vyn.
+
+I ett separat CPU-prov med upprepade blockbyten tog 8 193 direkta steg
+6,45 s. Att köra en period om 1 024 steg och använda dess permutation
+tog 0,82 s inklusive beräkningen av perioden. Medianen av tre körningar
+avser samma slutvektor med 2 048 tritar. Det upprepade schemat med
+fält (7i, 13i) återgår efter 12 288 steg. Decimalerna följer inte det
+schemat. Adressen behöver både varvnummer och steg inom varvet.
+
+### Filer och mätgränser
+
+Byggverktyget `python tools/world/build_decimal_atlas.py` kräver gmpy2 2.3.2
+och ersätter de två lokala atlasfilerna. Det kontrollerar att riktad avrundning
+åt båda hållen ger samma heltal efter trunkering. Vyn öppnar endast de sidor
+som behövs och kontrollerar typ, sidnummer och CRC. Filerna innehåller
+52 561 623 decimaler för π och 10 000 000 för e i 64 035 sidor. Deras
+sammanlagda storlek är 60 byte under 32 MiB. Provfönstret vid 57 miljoner
+ligger separat i visningsmodulen. Det finns en lucka mellan filens slut
+och detta prov. Alla hastigheter ovan gäller den angivna mätningen.
+
 ## Qwen3 som lärare i Logiklabb
 
 Öppna **3D relationsmoln → Modell** och tryck **Starta**. Under **Gemensam träning** ser du hur många av de fem källorna som bidrog till senaste slutförda språkpasset. Öppna **Exempel per källa** för att se antalet övningar från varje källa.
@@ -79,7 +384,7 @@ Håll pekaren över räknaren för att se hur det går per område under den öp
 
 ## Fråga GG
 
-Öppna **Modell → Fråga GG · Hyperspace och Qwen3**. Skriv **hej** och tryck Enter. Den gröna raden **Svarstid** mäter tiden från skickad fråga tills texten har lagts in i panelen. Bildskärmen visar svaret vid nästa uppdatering. För Qwen3 ser du tiden till första texten och tiden för hela svaret.
+Skriv **hej** i Logiklabbs chatt nere till vänster och tryck Enter. Du kan fortsätta träna samtidigt.
 
 | Källa i panelen | Prova |
 |---|---|

@@ -1171,16 +1171,16 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight,
         scene.userData.resizeSpace=cosmos.resize;
     }
     let seenView,seenLight,seenTime,seenWeather;
-    return (camera,state,now)=>{
+    return (camera,state,now,scaledPose=null)=>{
         const tick=state.frozen?state.freezeTime-state.epoch:now;
         const t=1.25+(state.frozen&&Number.isSafeInteger(state.cursor)?state.cursor/60:state.seconds+(tick-(state.delay||0))*.001);
-        if(state.frozen&&seenView===state.view&&seenLight===state.light&&seenTime===t&&seenWeather===state.weather&&!scene.userData.refreshExhibits)return false;
+        if(!scaledPose&&state.frozen&&seenView===state.view&&seenLight===state.light&&seenTime===t&&seenWeather===state.weather&&!scene.userData.refreshExhibits)return false;
         scene.userData.refreshExhibits=false;
-        seenView=state.view;seenLight=state.light;seenTime=t;
+        seenView=scaledPose??state.view;seenLight=state.light;seenTime=t;
         seenWeather=state.weather;
         uniforms.phase.value.set(state.light?.night??0,state.light?.twilight??0);
         const away=island&&state.view.space;
-        const altitude=away?Math.hypot(...away.delta)-radius:state.view.y-p[33];
+        const altitude=away?Math.hypot(...away.delta)-radius:(scaledPose??state.view).y-p[33];
         if(island){
             const life=uniforms.life,view=state.view;
             scene.userData.worksite?.(view.soil,view.visitId);
@@ -1203,7 +1203,7 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight,
             scene.userData.cosmos=null;
             if(away){
                 scene.userData.cosmos=cosmos;
-                scene.userData.exterior=!cosmos.update(state.view,t);
+                scene.userData.exterior=!cosmos.update(state.view,t,null,null,life);
                 if(scene.userData.exterior){
                     uniforms.clockS.value=t;
                     scene.userData.drawPilot=null;
@@ -1242,7 +1242,7 @@ function landscape(scene,program,island,groundProfile,{createIsland,islandLight,
             const shift=(settings?.shift??0)*.01;
             if(shift)camera.setViewOffset(16,9,0,-9*shift,16,9);
             else if(camera.view?.enabled)camera.clearViewOffset();
-            coastal=locate(camera,followView(state.view,groundProfile,scene.userData.boomBlocked),away?cosmos.camera:null);
+            coastal=locate(camera,scaledPose??followView(state.view,groundProfile,scene.userData.boomBlocked),away?cosmos.camera:null);
             const proj=camera.projectionMatrix.elements;
             uniforms.photoFrame.value.set(1/proj[0],1/proj[5],proj[8],proj[9]);
             const here=uniforms.chartOrigin.value;
@@ -1469,12 +1469,12 @@ function start(canvas,state,archipelago){
     // Both views sample one clock, including when a projection opens mid-scene.
     const origin=state.epoch-performance.timeOrigin;
     let frames=0,count=0,from=performance.now(),next=0,times=[];
-    let changedAt=from,sleeping=false,shownVisit;
+    let changedAt=from,sleeping=false,shownVisit,shownVehicle;
     let world,loadingWorld;
     const worldInputs=[];
-    function centreHit(){
+    function centreHit(x=.5,y=.5){
         if(!light||state.view.space||state.view.diving||shownVisit!==state.view.visitId)return;
-        const hit=light.inspect(renderer,camera,.5,.5);
+        const hit=light.inspect(renderer,camera,x,y);
         if(!hit)return;
         const {chart,offset}=scene.userData.atmosphere;
         const p=new T.Vector3().fromArray(hit.p).add(chart);
@@ -1494,7 +1494,8 @@ function start(canvas,state,archipelago){
             else worldInputs[63]=action;
             loadingWorld??=import('./RelationCloudWorldScale.js').then(({worldScale})=>{
                 world=worldScale(renderer,state,scene.userData.mapScenery,centreHit,
-                    info=>postMessage({world:info}));
+                    info=>postMessage({world:info}),
+                    ()=>followView(state.view,state.coast,scene.userData.boomBlocked));
                 loadingWorld=null;
                 for(const event of worldInputs)world.input(event);
                 worldInputs.length=0;
@@ -1511,7 +1512,6 @@ function start(canvas,state,archipelago){
     const supportsUHD=renderer.capabilities.maxTextureSize>=3840&&gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)>=3840&&
         maxViewport[0]>=3840&&maxViewport[1]>=2160;
     function present(){
-        const space=scene.userData.cosmos;
         if(format){
             const ultra=!world?.active&&supportsUHD&&scene.userData.exterior&&state.view.space?.ultra;
             const w=ultra?3840:format.width,h=ultra?2160:format.height;
@@ -1520,7 +1520,12 @@ function start(canvas,state,archipelago){
                 scene.userData.resizeSpace(w,h);
             }
         }
-        if(world?.active&&world.draw(performance.now()))return;
+        if(world?.active){
+            const now=performance.now();
+            if(world.draw(now))return;
+            draw(camera,state,now-origin,world.pose);
+        }
+        const space=scene.userData.cosmos;
         const motionTime=state.frozen?null:performance.now();
         if(space){
             space.render(renderer,scene.userData.exterior?scene.userData.drawPilot:null);
@@ -1558,7 +1563,7 @@ function start(canvas,state,archipelago){
             if(status===gl.TIMEOUT_EXPIRED)break;
             if(status===gl.WAIT_FAILED)throw Error('FENCE');
             const completed=pending.shift();
-            shownVisit=completed.visitId;
+            shownVisit=completed.visitId;shownVehicle=completed.vehicle;
             gl.deleteSync(completed.fence);
             count++;
             if(++frames===1)postMessage({ready:true,size:[gl.drawingBufferWidth,gl.drawingBufferHeight]});
@@ -1586,7 +1591,8 @@ function start(canvas,state,archipelago){
         const waiting=ext&&queries.length&&!times.length&&now-from<2000&&!state.frozen;
         if(frames&&now-from>=1000&&!waiting){
             times.sort((a,b)=>a-b);
-            postMessage({frames,visitId:shownVisit,size:[gl.drawingBufferWidth,gl.drawingBufferHeight],fps:count*1000/(now-from),gpuMs:times[times.length>>1],p95:times[Math.floor(times.length*.95)],
+            postMessage({frames,visitId:shownVisit,vehicle:shownVehicle,size:[gl.drawingBufferWidth,gl.drawingBufferHeight],fps:count*1000/(now-from),gpuMs:times[times.length>>1],p95:times[Math.floor(times.length*.95)],
+                paint:scene.userData.paintReport?.(),
                 skipped:scene.userData.cosmos?.reduction?.()??0,
                 motion:state.island&&!state.frozen?scene.userData.motion.flush():undefined});
             times=[];from=now;count=0;
@@ -1613,7 +1619,7 @@ function start(canvas,state,archipelago){
             if(q)gl.beginQuery(ext.TIME_ELAPSED_EXT,q);
             present();
             if(q){gl.endQuery(ext.TIME_ELAPSED_EXT);queries.push(q);}
-            pending.push({fence:gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0),visitId:state.view?.visitId});
+            pending.push({fence:gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0),visitId:state.view?.visitId,vehicle:state.view?.actor?.car?.code});
             gl.flush();
         }
         requestAnimationFrame(frame);

@@ -3,7 +3,8 @@
 // source partitions and never participates in optimisation or checkpointing.
 import {surveyLessons} from './RelationCloudSurveyLessons.js';
 import {gaiaCounts} from './RelationCloudGaiaCounts.js';
-import {tutorData} from './RelationCloudTutorData.js';
+import {trainCount,tutorQuiz} from './RelationCloudTutorData.js';
+import {eachTeacher,teacherRow,tritBytes} from './RelationCloudTritMemory.js';
 import {periods,periodSource} from './RelationCloudOrbitPeriods.js';
 import {FIRAS,TT,TE,EE,BB} from './RelationCloudRadiationData.js';
 import {nuclides,ionSteps} from './RelationCloudAtomicData.js';
@@ -20,35 +21,33 @@ const example=(i,input,target)=>({group:groups[i],input:'@x:'+input+'=',target:S
 const fits=(row,context)=>row.input.length+row.target.length+1<=context; // ASCII + BOS
 
 function arithmetic(){
-    const bytes=Uint8Array.from(atob(tutorData),c=>c.charCodeAt(0)),data=new DataView(bytes.buffer);
+    const bytes=Uint8Array.from(atob(tutorQuiz),c=>c.charCodeAt(0)),data=new DataView(bytes.buffer);
     if(bytes.length%9||bytes.length>lessonLimit)throw Error('LAB_TEACHER_DATA');
-    const train=[],quiz=[],sources=[0,0,0,0];
-    const get=i=>{
+    const train={length:trainCount},quiz={length:bytes.length/9};
+    const question=(i,test)=>{
+        if(!test){
+            const {a,b,y,op}=teacherRow(i);
+            return example(0,a+'+-*/'[op]+b,y);
+        }
         const offset=i*9,header=bytes[offset],op=header&3,mask=header>>2,
             a=data.getUint16(offset+1,true),b=data.getUint16(offset+3,true),y=data.getInt32(offset+5,true);
-        if(!a||!b||mask<1||mask>3||[a+b,a-b,a*b,a/b][op]!==y)throw Error('LAB_TEACHER_LABEL');
-        return {a,b,y,op,mask};
-    };
-    for(let i=0;i<bytes.length/9;i++){
-        const {a,b,op,mask}=get(i);
-        // Same operands in either order stay together for each operation.
-        const held=(Math.min(a,b)*43+Math.max(a,b)*19+op*7)%23===0;
-        (held?quiz:train).push(i);
-        if(!held)sources[mask]++;
-    }
-    const question=i=>{
-        const {a,b,y,op}=get(i);
+        if(!a||!b||mask<1||mask>3||[a+b,a-b,a*b,a/b][op]!==y||
+            (Math.min(a,b)*43+Math.max(a,b)*19+op*7)%23!==0)throw Error('LAB_QUIZ_LABEL');
         return example(0,a+'+-*/'[op]+b,y);
     };
-    return {train:Uint32Array.from(train),quiz:Uint32Array.from(quiz),question,sources,bytes:bytes.byteLength};
+    return {train,quiz,question,bytes:bytes.byteLength+tritBytes};
 }
 
-// The student sees the same TRAIN partition as the byte learner. Never expose
-// the sealed arithmetic rows, including commuted versions of a held-out pair.
+// Source isolation also applies to the reversible recall path.
 export function teachArithmetic(accept){
-    const deck=arithmetic();
-    for(const i of deck.train)accept(deck.question(i));
-    return deck.sources.slice(1);
+    const sources=[0,0,0,0];
+    eachTeacher(({a,b,op,mask,y})=>{
+        if(!a||!b||op>3||[a+b,a-b,a*b,a/b][op]!==y||
+            (Math.min(a,b)*43+Math.max(a,b)*19+op*7)%23===0)throw Error('LAB_TEACHER_LABEL');
+        sources[mask]++;
+        accept(example(0,a+'+-*/'[op]+b,y));
+    });
+    return sources.slice(1);
 }
 
 function wind(){
@@ -99,12 +98,15 @@ function phases(){
 
 // Heliocentric range in 1000 km. 4096 weekly intervals on each body,
 // entirely inside the ephemeris. Pluto is reserved, including every epoch.
+export function orbitSample(k,week){
+    const day=week*7-16000;
+    const range=d=>{const [x,y,z]=solarState(bodies[k],d);return Math.round(Math.hypot(x,y,z)/1e6);};
+    const a=range(day),b=range(day+7);
+    return example(4,'r'+k+','+day+','+a+','+b,Math.sign(b-a));
+}
 function orbits(){
     return {train:{length:8*4096},quiz:{length:4096},question:(index,test)=>{
-        const k=test?8:index%8,day=(test?index:Math.floor(index/8))*7-16000;
-        const range=d=>{const [x,y,z]=solarState(bodies[k],d);return Math.round(Math.hypot(x,y,z)/1e6);};
-        const a=range(day),b=range(day+7);
-        return example(4,'r'+k+','+day+','+a+','+b,Math.sign(b-a));
+        return orbitSample(test?8:index%8,test?index:Math.floor(index/8));
     }};
 }
 
@@ -264,8 +266,9 @@ export function createLabLessons(start=0,atlas=null,spatial=null){
             return rows;
         });
     }
+    let sourceCounts;
     function report(){
-        const [,r,q,both]=decks[0].sources;
+        const [r,q,both]=sourceCounts??=teachArithmetic(()=>{});
         return [number(train.reduce((n,t)=>n+t.length,0))+' uppgifter · '+number(bytes)+' B packade lektionsdata',
             'Räkning · enbart DeepSeek R1 '+number(r)+' · enbart Qwen3-235B '+number(q)+' · båda '+number(both),
             'CelesTrak · '+number(periodSource.count)+' poster i '+periods.length+' frekvensgrupper',

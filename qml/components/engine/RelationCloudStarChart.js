@@ -41,9 +41,14 @@ function makeLayer(parent,kind){
 }
 export function instrumentsFrame(sc,opts){
     const {full,W,H,w,pan,pitch,yaw}=opts,px=Math.min(W*.655,H*.805),axis=cameraBasis(yaw,pitch);
+    // At the focal plane a chart unit still spans px pixels. Guides, picking
+    // and the WebGL frustum share the same eye, including after a resize.
+    const eye=full?Math.max(1.8,1.25*H/px,.64*W/px):Infinity;
     function project(p){
         const q=local(axis,vadd(p,pan));
-        return [W/2+q[0]*px,H/2-q[1]*px,q[2]];
+        if(q[2]>=eye-.01)return [-1e6,-1e6,q[2]];
+        const k=px/(1-q[2]/eye);
+        return [W/2+q[0]*k,H/2-q[1]*k,q[2]];
     }
     function line(ctx,v,colour,alpha=1,weight=1){
         if(!v.length||alpha<=0)return;
@@ -57,7 +62,7 @@ export function instrumentsFrame(sc,opts){
         ctx.stroke();ctx.globalAlpha=1;
     }
     const hits=[],labels=[];
-    return {...opts,sc,px,axis,project,line,hits,labels,pixels:p=>project(vmul(p,1/w)),
+    return {...opts,sc,px,axis,eye,project,line,hits,labels,pixels:p=>project(vmul(p,1/w)),
         spin:(x,y)=>global(axis,[x*W/px,-y*H/px,0]),
         dot:(ctx,p,r,colour,a=1)=>{
             if(r<=0||a<=0)return;
@@ -398,7 +403,8 @@ export function starChart(state,send,bookRequest,host=document.body){
             yaw=.59;pitch=.65;swing=true;
         }
         const dip=ramp(.78,2.1,relativeWidth);
-        const angle=swing?pitch+(PI/2-pitch)*dip:pitch;
+        const orbit=swing?pitch+(PI/2-pitch)*dip:pitch;
+        const angle=full&&sc.surface&&relativeWidth<.83?Math.max(orbit,.69):orbit;
         const viewPan=pan.slice();
         if(sc.surface&&dip>0)viewPan[1]+=dip*sc.dist/w;
         sc.scenery=state.scenery;sc.boat=v.boat;

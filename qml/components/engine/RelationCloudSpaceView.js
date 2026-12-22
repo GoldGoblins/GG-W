@@ -9,7 +9,7 @@ import * as T from '../../knowledge-cell/vendor/three.module.js';
 import {projection,splatRenderer,complexes,mediumVolume,resolution} from './RelationCloudSkySplats.js';
 import {survey,loadSurvey} from './RelationCloudSurvey.js';
 import {gaiaCounts} from './RelationCloudGaiaCounts.js';
-import {skyIndex,skyStudy} from './RelationCloudSkyStudy.js';
+import {projectSky,skyStudy} from './RelationCloudSkyStudy.js';
 import {spatialOrder} from './RelationCloudLabNumerics.js';
 import {coronaState} from './RelationCloudFields.js';
 import {discColour,blackbodyColour,illuminant} from './RelationCloudRadiometry.js';
@@ -38,8 +38,7 @@ function gaiaChart(weights,texture){
     }
     texture??=new T.DataTexture(new Uint8Array(4*w*h),w,h);
     const out=new Uint32Array(texture.image.data.buffer);
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++)
-        out[y*w+x]=pixels[skyIndex((x+.5)*360/w,(y+.5)*180/h-90)];
+    projectSky(pixels,out,w,h);
     texture.wrapS=T.RepeatWrapping;
     texture.needsUpdate=true;
     return texture;
@@ -125,7 +124,8 @@ export function densityGrid(data,extent,n=112){
     const full=n===112&&extent===5e9&&data.redshifts?.grid?data.redshifts:null;
     if(full){
         const scale=full.counts[2]/3513017;
-        for(let i=0;i<count;i++)a[i]=scale*Math.expm1(full.grid[i]/24);
+        const bins=Float32Array.from({length:256},(_,i)=>scale*Math.expm1(i/24));
+        for(let i=0;i<count;i++)a[i]=bins[full.grid[i]];
     }
     function deposit(x,y,z,weight){
         if(Math.min(x,y,z)<2||Math.max(x,y,z)>=n-3)return;
@@ -146,6 +146,13 @@ export function densityGrid(data,extent,n=112){
         const {lat,count:population,stride,prefix}=data.dr1;
         const step=Math.PI/lat,cols=lat/2;
         const scale=data.redshifts.counts[2]/(prefix[stride*112]-prefix[0]);
+        // Reuse the DR1 sky directions across shells without quantising
+        // the angles or changing the order of the deposits.
+        const longitude=new Float64Array(2*lat),latitude=new Float64Array(lat);
+        for(let i=0;i<longitude.length;i++)longitude[i]=(i+.5)*step;
+        for(let i=0;i<latitude.length;i++)latitude[i]=(i+.5)*step-Math.PI/2;
+        const cosRA=longitude.map(x=>Math.cos(x)),sinRA=longitude.map(x=>Math.sin(x));
+        const cosDec=latitude.map(x=>Math.cos(x)),sinDec=latitude.map(x=>Math.sin(x));
         for(let t=0;t<112*stride;t++){
             if(prefix[t+1]===prefix[t])continue;
             const shell=Math.floor(t/stride);
@@ -155,10 +162,9 @@ export function densityGrid(data,extent,n=112){
             for(let j=0;j<16;j++){
                 const pop=population(16*t+j);
                 if(!pop)continue;
-                const ra=(t%cols*4+j%4+.5)*step;
-                const dec=(Math.floor(t%stride/cols)*4+Math.floor(j/4)+.5)*step-Math.PI/2;
-                const p=r*Math.cos(dec);
-                deposit(s+p*Math.cos(ra),s+p*Math.sin(ra),s+r*Math.sin(dec),pop*scale);
+                const ra=t%cols*4+j%4,dec=Math.floor(t%stride/cols)*4+Math.floor(j/4);
+                const p=r*cosDec[dec];
+                deposit(s+p*cosRA[ra],s+p*sinRA[ra],s+r*sinDec[dec],pop*scale);
             }
         }
     }
@@ -2531,12 +2537,20 @@ export function spaceView(strata,refresh,format){
             if(isGas&&(!o.address||space.splats))splats.show(o,survey.profile,u,mesh,space.splats);
         }
     }
-    function update(view,t,nearCamera,solarVector){
+    function update(view,t,nearCamera,solarVector,life){
         const {frame}=view;
         const zoom=nearCamera?.zoom??view.photo?.zoom??1;
         if(camera.zoom!==zoom){
             camera.zoom=zoom;
             camera.updateProjectionMatrix();
+        }
+        // On Earth the player stays at the contact point. Shift only the
+        // rendering origin to the chase camera, never the navigation state.
+        if(view.actor?.ride==='car'&&!nearCamera){
+            const a=view.actor,s=view.space,d=a.distance*(1.43+.002*Math.abs(a.velocity));
+            const pitch=view.pitch-.215,back=d*Math.cos(pitch),rise=-d*Math.sin(pitch)-.48;
+            const delta=s.delta.map((v,i)=>v+rise*frame[1][i]+back*(Math.cos(view.yaw)*frame[2][i]-Math.sin(view.yaw)*frame[0][i]));
+            view={...view,pitch,space:{...s,delta}};
         }
         const epoch=epochOf(view.space);
         const space=epoch&&!view.space.band?{...view.space,band:8}:view.space;
@@ -2631,7 +2645,7 @@ export function spaceView(strata,refresh,format){
         const here=current(space);
         const disc=rock.visible&&rock.userData.id===here.index?rock:
             layers.find(m=>m?.userData.id===here.index)??solids.find(e=>e.mesh.userData.id===here.index)?.mesh;
-        const ground=surface.update(space,t,disc?.material.uniforms);
+        const ground=surface.update(space,t,disc?.material.uniforms,life);
         if(ground&&disc)disc.visible=false;
         lens=disc&&compactBody(here)&&!space.band&&(space.captured||
             disc.visible&&Math.hypot(...space.delta)<100*here.radius)?disc:null;

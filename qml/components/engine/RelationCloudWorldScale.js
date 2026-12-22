@@ -5,11 +5,11 @@ import * as T from '../../knowledge-cell/vendor/three.module.js';
 import {bodies,ly,observed} from './RelationCloudCosmos.js';
 import {chartZoomStep,chartClock,instrumentsFrame,initialScale,levels,timeDial} from './RelationCloudStarChart.js';
 import {coastPick,spacePick,sceneAt,lo,hi,spanText,local,global,vmul,vadd,bound,ramp,turn,
-    surfaceSample,cameraBasis,norm} from './RelationCloudChartSpace.js';
+    surfaceSample,cameraBasis,chartFrame,vdot,unit,norm} from './RelationCloudChartSpace.js';
 import {places,siteOffset,planetFrame} from './RelationCloudPlanet.js';
 import {envelope} from './RelationCloudSurface.js';
 import {constellations,curveStart,projectStars} from './RelationCloudChartSky.js';
-import {cartography} from './RelationCloudChartRelief.js';
+import {cartography,chartCamera} from './RelationCloudChartRelief.js';
 import {materialAt,specimen} from './RelationCloudChartSample.js';
 import {stringAt} from './RelationCloudMicro.js';
 import {hydroRevision} from './RelationCloudHydroAtlas.js';
@@ -61,7 +61,7 @@ function particles(n){
     return cloud;
 }
 function models(refresh){
-    const scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,.01,24);
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera(45,1,.01,64);
     const sun=new T.DirectionalLight(0xffefd2,2.4);
     sun.position.set(-3,6,4);
     const grain=batch(new T.IcosahedronGeometry(1,1),1681),atoms=batch(new T.SphereGeometry(1,20,14),14000);
@@ -132,10 +132,7 @@ function models(refresh){
         atoms.count=grain.count=used=0;ring.visible=substrate.visible=false;
         cloud.material=regular;
         if(plant)plant.visible=false;
-        camera.left=-f.W/(2*f.px);camera.right=-camera.left;
-        camera.top=f.H/(2*f.px);camera.bottom=-camera.top;
-        camera.position.set(...vmul(f.axis[2],8));camera.up.set(...f.axis[1]);
-        camera.lookAt(0,0,0);camera.updateProjectionMatrix();camera.updateMatrixWorld();
+        chartCamera(f,camera);
         f.particle=particle;
         f.sphere=(p,r,c)=>put(atoms,p,r,c);
         f.loop=(t,a)=>{
@@ -327,16 +324,44 @@ function tracers(){
         draw(renderer){map.needsUpdate=true;renderer.render(quad,camera);}
     };
 }
-export function worldScale(renderer,state,scenery,centreHit,report){
+// Orbit a real surface hit in the game's spherical coordinate system. The
+// pilot and any vehicle keep their original pose and simulation clock.
+export function scaleCamera(pose,coast,focus,width,home,turnX,turnY,explicit=false){
+    const radius=bodies[0].radius,sea=coast[17],up=pose.frame[1];
+    const origin=vmul(up,radius+pose.y-sea);
+    const back=global(pose.frame,cameraBasis(-pose.yaw,-pose.pitch)[2]);
+    const hit=focus?.up&&vmul(focus.up,radius+(focus.h??0));
+    const range=hit?norm(vadd(origin,hit,-1)):0;
+    const d=range>.01?range:Math.min(home*.5,Math.max(.15,pose.y-sea)/Math.max(.02,-Math.sin(pose.pitch)));
+    const pivot=hit??vadd(origin,back,-d);
+    const basis=chartFrame(unit(pivot),pose.frame[0]);
+    const initial=local(basis,hit&&range>.01?unit(vadd(origin,pivot,-1)):back);
+    const lift=explicit?1:ramp(1,7,width/home);
+    const elevation=Math.asin(bound(initial[1],-1,1));
+    const orbit=.91+.64*ramp(.04,1.8,width/radius);
+    const pitch=bound(elevation+(orbit-elevation)*lift+turnY,-1.559,1.559);
+    const yaw=Math.atan2(initial[0],initial[2])+turnX;
+    const direction=global(basis,cameraBasis(yaw,pitch)[2]);
+    const distance=explicit?width*.91:width<=home?d*width/home:
+        d+(width-home)*Math.max(.91,d/home);
+    const position=vadd(pivot,direction,Math.max(.034,distance));
+    const frame=chartFrame(unit(position),basis[0]);
+    const [x,y,z]=local(frame,direction);
+    return {...pose,frame,x:frame[1][0]*radius,z:frame[1][2]*radius,
+        y:norm(position)-radius+sea,pitch:-Math.asin(bound(y,-1,1)),yaw:Math.atan2(-x,z)};
+}
+
+export function worldScale(renderer,state,scenery,centreHit,report,pilot){
     let active=false,visit,focus,chosen,frame,stamp=0,dirty=false,previous='',waiting=false;
     let scale,goal,velocity=0,yaw=.59,pitch=.72,view,soil;
+    let home,pose=null,explicit=false;
     const refresh=()=>{dirty=true;};
     const atlas=cartography(renderer.domElement,refresh,renderer);
     const sky=constellations(refresh),geometry=models(refresh),layer=tracers();
     // History retains the exact inputs to the deterministic projection.
     // Screen coordinates are lossy. Never infer an original pair from them.
     const past=[],future=[];
-    let turning=false,skyMode='both';
+    let turning=false,skyMode='both',miningView=0;
     function checkpoint(){return {...geometry.starState(),yaw,pitch,goal,skyMode};}
     function remember(){
         if(past.length===128)past.shift();
@@ -353,6 +378,7 @@ export function worldScale(renderer,state,scenery,centreHit,report){
         velocity=0;turning=false;refresh();
     }
     function stop(){
+        pose=null;
         active=false;focus=chosen=frame=null;velocity=0;stamp=0;
         past.length=future.length=0;turning=false;
         previous='';report({active:false});
@@ -365,9 +391,10 @@ export function worldScale(renderer,state,scenery,centreHit,report){
         if(!focus||focus.extract?.kind==='leaf')focus=shootFocus(v,state.coast)??focus;
         active=true;chosen=null;yaw=.59;pitch=.72;skyMode='both';
         scale=goal=initialScale(sceneAt(v,state.coast,focus));
+        home=10**scale;explicit=false;
         stamp=performance.now();velocity=0;
     }
-    function input({key,x=0,y=0,mark,chosen:atom,point,field}){
+    function input({key,x=0,y=0,mark,chosen:atom,point,field,mining}){
         if(!state.view?.frame||!Number.isFinite(x+y))return;
         const cmd=key.slice(6);
         if(cmd==='reset'){if(active)stop();return;}
@@ -395,6 +422,7 @@ export function worldScale(renderer,state,scenery,centreHit,report){
         }
         turning=cmd==='turn';
         if(cmd==='level'&&x===6){
+            if(mining){skyMode='curve';miningView++;}
             if((point||field!=null)&&skyMode==='universe')skyMode='both';
             geometry.setField(field??0n,point);
             // Start nearly face-on, leaving the web visible within the ring.
@@ -406,12 +434,17 @@ export function worldScale(renderer,state,scenery,centreHit,report){
         if(cmd==='field')geometry.stepField(x);
         if(cmd==='focus'){
             const body=mark&&(mark.index<0?observed(-1-mark.index):bodies[mark.index]);
-            focus=body?{...mark,body}:null;chosen=atom;
+            focus=body?{...mark,body}:null;chosen=atom;explicit=!!body;
         }
-        if(target!=null)goal=target;
+        if(target!=null)goal=mining&&cmd==='level'&&x===6?hi:target;
         else if(cmd==='turn'){
             yaw-=x*4.2;pitch=bound(pitch+y*3.1,-1.57,1.57);
         }else if((cmd==='pick'||cmd==='scoop')&&frame){
+            if(pose){
+                const hit=coastPick(state.view,centreHit(x,y));
+                if(hit){focus=hit;explicit=true;chosen=null;refresh();}
+                return;
+            }
             if(geometry.pick(frame,x,y,cmd==='scoop')){
                 if(geometry.liftWidth>frame.w)goal=Math.log10(geometry.liftWidth);
             }else{
@@ -430,6 +463,7 @@ export function worldScale(renderer,state,scenery,centreHit,report){
     }
     function needsFrame(now){
         if(visit!==state.view.visitId){stop();return false;}
+        if(pose&&!state.frozen)return true;
         if(dirty||waiting)return true;
         const animated=frame?.w<1e-6&&!state.frozen&&frame.sc.space.physics?.fine==null;
         return (animated||view!==state.view||soil!==state.view.soil?.revision)&&now-stamp>=42;
@@ -442,6 +476,16 @@ export function worldScale(renderer,state,scenery,centreHit,report){
         scale=step.scale;velocity=step.velocity;waiting=!step.rest;
         const w=10**scale;
         let sc=sceneAt(view,state.coast,focus);
+        pose=null;
+        if(pilot&&!view.space&&sc.body.index===0&&w>=.04&&w<4*sc.body.radius&&!focus?.shoot){
+            pose=scaleCamera(pilot(),state.coast,focus,w,home,yaw-.59,pitch-.72,explicit);
+            frame={w,sc};
+            const info={active:true,scale:(scale-lo)/(hi-lo),range:spanText(w),suggested:timeDial(scale),
+                info:focus?.name||sc.body.name,note:'',native:true};
+            const msg=JSON.stringify(info);
+            if(msg!==previous){report(info);previous=msg;}
+            return false;
+        }
         if(focus&&!focus.up&&w<2.1*sc.body.radius&&sc.body.type<=5&&sc.body.type!==1&&!envelope(sc.body)){
             // Continue a centred planet zoom on the near surface, along
             // the actual camera axis, instead of diving into its centre.
@@ -487,7 +531,8 @@ export function worldScale(renderer,state,scenery,centreHit,report){
             const info={active:true,scale:(scale-lo)/(hi-lo),range:spanText(w),suggested:timeDial(scale),
                 info:reference+(f.info||f.material||sc.body.name),note:f.note||f.description||'',
                 coordinates:f.coordinates,pointAddress:f.pointAddress,grid:f.grid,
-                field:f.field,loadedPoints:f.loadedPoints,skyMode:f.skyMode,
+                field:f.field,loadedPoints:f.loadedPoints,skyMode:f.skyMode,orbit:f.orbit,
+                miningView:f.orbit?miningView:undefined,
                 canUndo:!!past.length,canRedo:!!future.length};
             const msg=JSON.stringify(info);
             if(msg!==previous){report(info);previous=msg;}
@@ -501,5 +546,5 @@ export function worldScale(renderer,state,scenery,centreHit,report){
             renderer.outputColorSpace=space;
         }
     }
-    return {input,needsFrame,draw,get active(){return active;}};
+    return {input,needsFrame,draw,get active(){return active;},get pose(){return pose;}};
 }

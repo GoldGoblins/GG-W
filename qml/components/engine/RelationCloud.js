@@ -67,6 +67,7 @@
             import('./RelationCloudMath.js'), import('./RelationCloudMerkle.js'),
             import('./RelationCloudWorkbench.js'), import('./RelationCloudArchive.js'),
             import('./RelationCloudDashboard.js'),import('./RelationCloudDynamicsWorkbench.js'),import('./RelationCloudDynamicsView.js'),import('./RelationCloudAIWorkbench.js'),import('./RelationCloudMatrixWorkbench.js'),import('./RelationCloudGeometry.js'),import('./RelationCloudClock.js'),import('./RelationCloudNeuralWorkbench.js'),import('./RelationCloudNeuralView.js'),import('./RelationCloudGPUClient.js'),import('./RelationCloudLanguageWorkbench.js'),import('./RelationCloudLanguageView.js'),import('./RelationCloudLanguageScene.js'),import('./RelationCloudRotorWorkbench.js'),import('./RelationCloudRotorGeometry.js'),import('./RelationCloudComputer.js'),import('./RelationCloudComputerView.js'),import('./RelationCloudGeometricWorkbench.js'),import('./RelationCloudGeometricComputer.js'),import('./RelationCloudQwenPanel.js')]);
+        const {cloudMaterial,createCloudLight}=await import('./RelationCloudOmniLight.js');
         let model, snapshot, pointGeometry, pointMesh, referenceGeometry, referenceMesh;
         let shellGeometry, shellMesh, linkGeometry, linkMesh, trailGeometry, trailMesh, selected = 0;
         let cloudRadii = [], linkPairs = [], sceneRadius = 5, maxDistance = 60, pairTarget = 0;
@@ -421,7 +422,7 @@
         function fitGeometryCamera(){
             const state=ensureGeometry();target.set(0,0,0);sceneRadius=1.2;
             for(let c=0;c<model.clouds;c++)sceneRadius=Math.max(sceneRadius,Math.hypot(...state.centers.subarray(c*3,c*3+3))+1.2);
-            maxDistance=Math.max(60,sceneRadius*12);distance=Math.max(6,sceneRadius/Math.sin(camera.fov*Math.PI/360)*1.12);
+            maxDistance=Math.max(60,sceneRadius*12);distance=Math.max(6,sceneRadius/Math.sin(camera.fov*Math.PI/360)*(model.clouds===9?1:1.12));
             camera.far=Math.max(200,maxDistance+sceneRadius*3);camera.updateProjectionMatrix();
         }
         function fitDataCamera(){
@@ -453,16 +454,14 @@
             positive:'#87af87',warning:'#d7d787',negative:'#d78787',blue:'#87afd7',cyan:'#87afaf',
             purple:'#af87d7',orange:'#d7af87',pink:'#d787af',
             clouds:['#87afd7','#87afaf','#af87d7','#d78787','#d7af87','#87af87','#d7d787','#d787af']};
-        let yaw = .62, pitch = .35, distance = 15, lastInspector = 0;
+        let yaw = .51, pitch = .135, distance = 15, lastInspector = 0;
         const canvas = $('scene'), stage = $('stage');
         const viewport=$('cloud-view'),sceneFrame=$('scene-frame'),composer=$('scene-composer');
         const dockChat=matchMedia('(max-width:680px), (max-height:400px)');
-        let showChat=false;
         function placeComposer(){
-            const separate=showChat&&!dockChat.matches&&!stage.classList.contains('guest-active');
-            const parent=separate?stage.parentElement:$('geom-context');
-            if(composer.parentElement===parent)return;
-            if(separate)parent.appendChild(composer);else parent.prepend(composer);
+            const narrow=dockChat.matches;
+            const parent=narrow?document.querySelector('.tools'):stage.parentElement;
+            if(composer.parentElement!==parent)parent.appendChild(composer);
         }
         dockChat.addEventListener('change',placeComposer);
         function focusScene(on){
@@ -472,6 +471,7 @@
             button.textContent=on?'VISA ALLT':'FOKUS';
             button.title=on?'Visa paneler och mätare (Esc)':'Dölj paneler och mätare';
         }
+        document.addEventListener('omni-signal',()=>{if(isGeometricView()&&light.changed())invalidate();});
         $('scene-focus').addEventListener('click',()=>focusScene(!viewport.classList.contains('focus-scene')));
         document.addEventListener('keydown',event=>{
             if(event.key==='Escape'&&!event.defaultPrevented&&event.target!==guestScreen)focusScene(false);
@@ -489,6 +489,7 @@
         renderer.setClearColor(0x000000, 0);
         const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(42, 1, .05, 200);
         const cloudGroup = new THREE.Group(); scene.add(cloudGroup);
+        const light=createCloudLight(THREE,cloudGroup,$('omni-probe'));
         const guestPointGeometry=new THREE.BufferGeometry();guestPointGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(0),3));
         function geometricMemoryMaterial(){
             const material=new THREE.PointsMaterial({color:0xffffff,size:13,sizeAttenuation:false,vertexColors:true,
@@ -563,6 +564,7 @@
                 for(let i=0;i<model.count;i++)color.set(cloudColor(Math.floor(i/model.pointsPerCloud))).toArray(colors,i*3);
                 pointGeometry.attributes.color.needsUpdate=true;
             }
+            light.refreshColours();
             if(referenceMesh)referenceMesh.material.color.set(theme.warning);
             if(shellMesh)shellMesh.material.color.set(theme.blue);
             if(linkMesh)linkMesh.material.color.set(theme.cyan);
@@ -636,7 +638,7 @@
                 for (const a of Object.values(g.attributes)) bytes+=a.array.byteLength;
                 if (g.index) bytes+=g.index.array.byteLength;
             }
-            return bytes+dynamicsView.renderBytes()+neuralView.renderBytes()+languageView.renderBytes()+(!guestScreen||guestScreen.hidden?0:guestScreen.width*guestScreen.height*4);
+            return bytes+light.bytes+dynamicsView.renderBytes()+neuralView.renderBytes()+languageView.renderBytes()+(!guestScreen||guestScreen.hidden?0:guestScreen.width*guestScreen.height*4);
         }
         function activeSample(){return dynamicsSample&&((aiVisible&&aiKind==='legacy16'&&dynamicsSample.request.mode==='ai')
             ||(dynamicsVisible&&dynamicsSample.request.mode!=='ai'))?dynamicsSample:null;}
@@ -798,6 +800,11 @@
             const legend=document.querySelectorAll('.legend span'),labels=isLanguageView()?['neuroner','indata / utdata','aktivering']:['punkter','referens','vald relation'];
             legend.forEach((node,i)=>{if(node.textContent!==labels[i])node.textContent=labels[i];});
             metricText['scene-label']=(model.clouds===9?'8 + 1 MITTKLOT':model.clouds+' KLOT')+' · '+model.count.toLocaleString('sv-SE')+' GEMENSAMMA PUNKTER';
+            const network=isGeometricView()&&light.status();
+            if(network){
+                metricText['scene-label']='OMNI · '+model.count.toLocaleString('sv-SE')+' PUNKTER · '+network.neurons+' NEURONER';
+                titles['scene-label']='8 klot + mittklot · '+network.trits.toLocaleString('sv-SE')+' tritvikter · '+network.links.toLocaleString('sv-SE')+' länkar';
+            }
             metricText['pair-count']=(model.count*(model.count-1)/2).toLocaleString('sv-SE')+' punktpar · en geometri för data, rörelse, matris och AI';
             const graphicsBytes=renderBytes();
             metricText['resident']=formatBytes(residentBytes);
@@ -834,10 +841,10 @@
             if(computerView){computerView.activateLegacyTool(key);return;}
             applyInspector({section:'advanced',tool:key});
         }
-        const qwen = qwenModule.createQwenPanel(() => active && !document.hidden && aiVisible && aiKind === 'geometric',
-            prompt=>geometric?.api.askLab(prompt));
+        const qwen=qwenModule.createQwenPanel(()=>active&&!document.hidden,
+            prompt=>geometric?.api.askLab(prompt),()=>active&&!document.hidden&&aiVisible&&aiKind==='geometric');
         function syncAdmissions(){
-            if (!aiVisible || aiKind !== 'geometric') qwen.suspend();
+            if (!aiVisible || aiKind !== 'geometric') qwen.tutor.stop();
             const task=computer?.status().task||'rotor',managed=inspectorSection!=='advanced';
             const wanted={dynamics:dynamicsVisible,ai:aiVisible&&aiKind==='legacy16',
                 neural:aiVisible&&aiKind==='scalable'||managed&&task==='neural'||!!computer?.owns('neural'),
@@ -853,7 +860,6 @@
         }
         function applyInspector({section,tool:key,task}){
             inspectorSection=section;inspectorTool=key;
-            showChat=section==='work'&&task==='geometric';
             placeComposer();
             if(section==='work'){
                 if(task==='rotor')dynamicsKind='rotor';
@@ -961,20 +967,21 @@
                 color.toArray(colors,i*3);
             }
             pointGeometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
-            pointMesh=new THREE.Points(pointGeometry,new THREE.PointsMaterial({size:2.6,
-                sizeAttenuation:false,vertexColors:true,transparent:true,opacity:.58,depthWrite:false}));
-            pointMesh.material.onBeforeCompile=shader=>{
-                shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-                    float pointRadius=length(gl_PointCoord-vec2(0.5))*2.0;
-                    if(pointRadius>=1.0)discard;
-                    diffuseColor.a*=1.0-smoothstep(0.65,1.0,pointRadius);`);
-            };
-            pointMesh.material.customProgramCacheKey=()=> 'gg-geometric-cloud-dots-v1';
+            light.setPoints(pointGeometry);
+            pointMesh=new THREE.Points(pointGeometry,cloudMaterial(THREE));
             cloudGroup.add(pointMesh);
             referenceGeometry=new THREE.BufferGeometry();
             referenceGeometry.setAttribute('position',new THREE.BufferAttribute(snapshot.references,3).setUsage(THREE.DynamicDrawUsage));
-            referenceMesh=new THREE.Points(referenceGeometry,new THREE.PointsMaterial({size:6,
-                sizeAttenuation:false,color:theme.warning})); cloudGroup.add(referenceMesh);
+            referenceMesh=new THREE.Points(referenceGeometry,new THREE.PointsMaterial({size:9,
+                sizeAttenuation:false,color:theme.warning,transparent:true,opacity:.86,depthWrite:false}));
+            referenceMesh.material.onBeforeCompile=shader=>{
+                shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+                    vec2 p=abs(gl_PointCoord-.5)*2.;
+                    float r=p.x+p.y;
+                    if(r>1.)discard;
+                    diffuseColor.a*=.16+.84*(1.-smoothstep(.06,.32,abs(r-.6)));`);
+            };
+            cloudGroup.add(referenceMesh);
             shellGeometry=new THREE.BufferGeometry();
             shellGeometry.setAttribute('position',new THREE.BufferAttribute(boundsLines(),3).setUsage(THREE.DynamicDrawUsage));
             shellMesh=new THREE.LineSegments(shellGeometry,new THREE.LineBasicMaterial({color:theme.blue,
@@ -1063,7 +1070,7 @@
                 relativeRate:model.rates[index],phaseRadians:model.phases[index],
                 carrierRate:model.carrierRates[c]};
         }
-        function select(index) { inspect(index);selected=index;updateInspector();invalidate();return inspect(); }
+        function select(index) { inspect(index);light.select(index);selected=index;updateInspector();invalidate();return inspect(); }
         function updateInspector() {
             if(!model)return;
             const p=inspect();
@@ -1274,6 +1281,7 @@
             if(languagePresented)languageView.updateShared?.();
             pointGeometry.attributes.position.needsUpdate=true;
             referenceGeometry.attributes.position.needsUpdate=true;
+            light.update(renderState,isGeometricView(),$('links').checked,cloudColor);
             boundsLines(shellGeometry.attributes.position.array);shellGeometry.attributes.position.needsUpdate=true;
             let linkOffset=0;
             for(const pair of linkPairs)for(const c of pair) {
@@ -1352,7 +1360,7 @@
                 changed=true;
             }
             lastTick=stamp;
-            const dataChanged=changed,workActive=dynamicsView.hasWorkMotion(stamp);
+            const dataChanged=changed||light.changed(),workActive=dynamicsView.hasWorkMotion(stamp);
             if(dataChanged||workActive) {
                 const frameStart=performance.now();
                 if(dataChanged){updateCamera();updateGeometry();}else motionOnlyFrames++;
@@ -1396,7 +1404,7 @@
             syncPlay();if(active){if(isLanguageView())language?.setVisible(true);if(isGeometricView())geometric?.setVisible(true);invalidate();if(ready&&bridge)resumeWhenConnected();}return active;
         }
         function status() {
-            return {ready,active,frames,selected,pointCount:model?.count||0,clouds:model?.clouds||0,
+            return {ready,active,frames,selected,omniCloud:light.status(),pointCount:model?.count||0,clouds:model?.clouds||0,
                 phaseBits:model?.phaseBits||0,playing,time,busy,targetHz,selection:model?inspect():null,
                 pairCount:model?model.count*(model.count-1)/2:0,
                 viewBounds:{cloudRadii:[...cloudRadii],radius:sceneRadius,center:target.toArray()},
@@ -1497,7 +1505,8 @@
                 cursor.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);
                 raycaster.setFromCamera(cursor,camera);
                 const dynamic=!!activeSample(),mesh=isLanguageView()?languageView.mesh():isNeuralView()?neuralView.mesh():dynamic?dynamicsView.mesh():pointMesh;
-                const hits=mesh?raycaster.intersectObject(mesh):[];
+                const neuron=mesh===pointMesh&&isGeometricView()?light.pick(cursor,camera,rect):-1;
+                const hits=neuron>=0?[{index:neuron}]:mesh?raycaster.intersectObject(mesh):[];
                 if(hits.length){
                     if(isLanguageView())languageView.select(hits[0].index);
                     else if(isNeuralView())neuralView.select(hits[0].index);
@@ -1509,7 +1518,7 @@
                         }
                     }
                     invalidate();
-                }
+                }else if(isGeometricView()){light.select(-1);invalidate();}
             }
             drag=null;
         });
@@ -1806,7 +1815,7 @@
                         :{pass:s.service?.passes||0,steg:s.steps||0,neuroner:s.hidden||16,sparat:s.service?.checkpoints||0},
                     error:s=>s.error||null,
                     continuousActions:['doom'],
-                    actions:{generate:()=>geometric.api.predict($('geom-probe').value),program:()=>geometric.api.runProgram(),
+                    actions:{generate:()=>geometric.api.predict($('geom-context-prompt').value),program:()=>geometric.api.runProgram(),
                         doom:(_engine,{budgetSeconds})=>geometric.api.start({budgetSeconds,guestMode:true})}},
                 rotor:{engines:['cpu','gpu'],count:()=>model.count,
                     prepare({budgetSeconds}){$('rotor-budget').value=String(budgetSeconds);if(!rotor.status().bound)rotor.api.captureRotor();},
@@ -1839,6 +1848,7 @@
                 const cleaned=await computer.cancel();if(cleaned.cleanupBlocked)throw new Error('GPU-frigöring är ännu inte verifierad.');
                 await Promise.all([rotor.cancel(),neural.cancel(),matrix.cancel(),dynamics.cancel(),ai.cancel(),workbench.api.cancelGpu()]);
                 computerView.refresh();}});
+        qwenModule.connectLab({computer,computerView,model:geometric.api,qwen});
         $('ai-kind').addEventListener('change',safely(()=>selectAIKind($('ai-kind').value)));
         $('dynamics-kind').addEventListener('change',safely(()=>selectDynamicsKind($('dynamics-kind').value)));
         selectAIKind(aiKind);

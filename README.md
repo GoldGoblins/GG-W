@@ -1,12 +1,18 @@
 # GG-W — GG AI Desktop for Windows
 
+**[Download Logiklabb.exe for Windows · 8.25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-215/Logiklabb.exe)**
+
+Desktop 215 · One file for the standalone Logiklabb model. You can run it without cloning the repository or installing GG AI Desktop. The portable view uses Microsoft Edge WebView2.
+
+Open **Omni** or type `/hjärna` to see the live 3D cloud. To use the built-in CPU view even on a computer with GG installed, run `.\Logiklabb.exe --portable`. Training in this mode lasts for the current session. [Explore the model](GAME.md#omni-i-hyperspace) · [Release notes](https://github.com/GoldGoblins/GG-W/releases/tag/logiklabb-215)
+
 ![GG AI Desktop](docs/gg-ai-desktop.png)
 
 Windows repo: [github.com/GoldGoblins/GG-W](https://github.com/GoldGoblins/GG-W)
 
 ## Explore the islands in Logiklabb
 
-**Desktop 201** · [Try continuous learning and quick replies](GAME.md#löpande-inlärning-i-logiklabb) or [run the six CPU regression tests](#logiklabb-cpu-regression-test).
+**Desktop 215** · [Explore Omni in the live 3D cloud](GAME.md#omni-i-hyperspace) · [Try continuous learning and quick replies](GAME.md#löpande-inlärning-i-logiklabb) or [run the six CPU regression tests](#logiklabb-cpu-regression-test).
 
 In Desktop 195, enter `@zoom universum` in Logiklabb and choose **Punktvy**. Each point in the current field gets its own square. Select one and use **Kopiera adress** to return to it later.
 
@@ -353,6 +359,29 @@ zoom and navigation use no model calls. A raster is not a physical simulation;
 alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
+
+## Patch notes · 2026-12-22 · Desktop 215
+
+In **3D relationsmoln**, press **Starta** to follow Omni as it learns. Select a glowing point to inspect its value and connections. Select it again to follow the current computation. The standard cloud has 6,624 points. Omni reports its current neuron count separately.
+
+**[Download Logiklabb.exe for Windows · 8.25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-215/Logiklabb.exe)** · [Guide](GAME.md#omni-i-hyperspace)
+
+| Desktop | Changes since 201 |
+|---|---|
+| 215 | [Omni in Hyperspace](GAME.md#omni-i-hyperspace) now lights up its neurons in the live 3D cloud. Select a point to inspect its value and links. Use `/hjärna` to switch between the shared coordinates and a layer diagram. |
+| 214 | Start [Omni in Hyperspace](GAME.md#omni-i-hyperspace) to train continuously on local exercises, catalogue comparisons and module names. Track progress in the model panel. GG checkpoints the learned patterns and exercise position during training and on pause. The portable CPU view learns for the current session. |
+| 213 | [Omni in Hyperspace](GAME.md#omni-i-hyperspace) shares ternary features across six tasks. Use `/hjärna` for the live graph, `/omni` for growth and `/hjärna #0` for the original student. GG also reuses sky directions when building Gaia and DESI layers. |
+| 212 | [Logiklabb](GAME.md#geometrisk-elev-på-512-byte) opens a 512-byte ternary student with `/hjärna`. Inspect the two learned response networks in 3D, jump between weight states and reverse register steps in either edition. |
+| 211 | [Logiklabb](GAME.md#chatt-och-tritminne) unifies chat and commands, adds a ternary arithmetic student, two local expert routing projections and streamed matrix import, and updates vehicles and the standalone CPU studio. |
+| 210 | [Logiklabb](GAME.md#strand-och-3d-karta) zooms the game camera in perspective. M opens a 3D map and only the minimap keeps the isometric tile. The standalone launcher keeps DAGoblin in the hub and supports an offline beach map. |
+| 209 | [Logiklabb](GAME.md#genererade-stjärnor-i-logiklabb) generates star fields without the survey. The 512-byte record preserves the file and weather weights and adds 72 learned sky values. |
+| 208 | [Logiklabb](GAME.md#återställ-filer-i-logiklabb) restores all 512 learned values from 2,048 trits in XYZ memory without the training files. Exact file reconstruction still requires source data. |
+| 207 | [Logiklabb file recovery](GAME.md#återställ-filer-i-logiklabb) adds `@återställ`. Inspect one XYZ address or reconstruct 525 files in memory from the local source and compare the results with the 512-byte profile alone. |
+| 206 | [Bitcoin in Hyperspace](GAME.md#bitcoin-i-hyperspace) schedules five trillion logical jobs of 1,000 attempts each. Up to 4,000 jobs share a 128-byte WebGPU command and a 384-byte reply. The panel counts completed jobs. A local benchmark compares both formats on identical inputs. |
+| 205 | [Bitcoin in Hyperspace](GAME.md#bitcoin-i-hyperspace) uses WebGPU with verified Aquarius Pbit and XYZ memory resets. Opt-in two-minute sessions now include shared DirectPool mining over unencrypted TCP. The panel reports average throughput, share responses and block candidates separately. |
+| 204 | [Bitcoin in Hyperspace](GAME.md#bitcoin-i-hyperspace) adds local trials and opt-in two-minute BTC solo sessions. Up to eight CPU workers share one job across up to five trillion virtual lanes. The panel shows actual attempts, pool shares and block candidates. |
+| 203 | [Garage and traffic](GAME.md#garage-och-trafik) adds 22 vehicle families, rally and street cars, a rebuilt racer, drivers on local and regional roads, and reactions from pedestrians and animals. |
+| 202 | [Decimal atlas](GAME.md#decimaler-i-logiklabb) adds rings for π and e, reversible digit steps, a verified window at 57 million and a side-by-side arithmetic test. |
 
 ## Patch notes · 2026-12-21 · Desktop 201
 

@@ -12,6 +12,7 @@ Rectangle {
     property bool workspaceNavigation: false
     property string experiment: "cloud"
     property bool panelsOpen: false
+    readonly property bool gameOpen: !!cloudLoader.item && cloudLoader.item.gameOpen
     signal surfaceReleased()
     signal backRequested()
     Component.onDestruction: root.surfaceReleased()

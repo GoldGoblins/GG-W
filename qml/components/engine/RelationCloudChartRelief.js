@@ -91,7 +91,7 @@ function geometry(points,fields,faces,tints=null){
     g.setAttribute('landTint',new T.Float32BufferAttribute(tints??new Float32Array(points.length),3));
     g.setIndex(faces);return g;
 }
-function plate(scene,w,style,n){
+function plate(scene,w,style,n,extent){
     const {body:o}=scene,f=surfaceSample(scene),data=[],points=[],fields=[],faces=[],tints=[],k=n+1;
     const fine=ramp(.046,.005,w);
     const mat=fine?materialAt(scene,scene.focus?.extract):null;
@@ -124,16 +124,58 @@ function plate(scene,w,style,n){
     }
     const relief=Math.max(.0000001*w,top-bottom);
     const mid=data[n/2*k+n/2][2];
-    const amp=style===1?1:1+Math.min(11,Math.max(0,.204*w/relief-1))*ramp(.0004,.026,relief/w);
+    const amp=extent||style===1?1:1+Math.min(11,Math.max(0,.204*w/relief-1))*ramp(.0004,.026,relief/w);
     const step=chartStep(Math.max(.004*w,relief),n>70?26:15),floor=Math.min((bottom-mid)*amp/w-.036,-.052);
     const curvature=(x,z)=>-w*(x*x+z*z)/(2*o.radius);
+    function vertex(x,z,h){
+        const height=(h-mid)*amp/w;
+        if(!extent){points.push(x,height+curvature(x,z),z);return;}
+        const angle=Math.hypot(x,z)*w/o.radius;
+        const factor=(angle?Math.sin(angle)/angle:1)*(1+h/o.radius);
+        points.push(x*factor,height-2*Math.sin(angle/2)**2*(o.radius+h)/w,z*factor);
+    }
     for(const [x,z,h,kind] of data){
-        points.push(x,(h-mid)*amp/w+curvature(x,z),z);
+        vertex(x,z,h);
         fields.push((h-bottom)/relief,(h-mid)/step+(mid%step)/step,kind);
     }
     for(let i=0;i<n;i++)for(let j=0;j<n;j++){
         const b=i*k+j;
         faces.push(b,b+k,b+1,b+1,b+k,b+k+1);
+    }
+    const group=new T.Group();
+    group.userData={mid,amp,step,floor,data,n,w,source:scene,grain:!!sampled};
+    if(extent){
+        // Continue the central regular grid with coarser rings. The first
+        // strip shares its indices with the grid used by buildings and roads.
+        // Sample along great circles out to the far side of the visible cap.
+        const edge=[];
+        for(let i=0;i<n;i++)edge.push(i);
+        for(let i=0;i<n;i++)edge.push(i*k+n);
+        for(let i=0;i<n;i++)edge.push(n*k+n-i);
+        for(let i=0;i<n;i++)edge.push((n-i)*k);
+        let last=edge;
+        const far=Math.min(extent,2.1*o.radius/w);
+        for(let ring=1;ring<=18;ring++){
+            const next=[],t=(ring/18)**2;
+            for(const index of edge){
+                const [a,b]=data[index],d=Math.hypot(a,b);
+                const r=1+(far/d-1)*t,x=a*r,z=b*r;
+                const u=surfacePoint(scene,x*w,z*w);
+                const h=profile(u,x,z);
+                next.push(points.length/3);
+                vertex(x,z,h);
+                if(tints.length)addTint(tints,scene,u,w>125000);
+                fields.push((h-bottom)/relief,(h-mid)/step+(mid%step)/step,
+                    sampled?(water?-1:0):info.water?-1:o.index===0||o.name==='jorden'?0:2);
+            }
+            for(let i=0;i<edge.length;i++){
+                const j=(i+1)%edge.length;
+                faces.push(last[i],last[j],next[i],next[i],last[j],next[j]);
+            }
+            last=next;
+        }
+        group.add(surveyMesh(geometry(points,fields,faces,tints.length?tints:null),0,style,false,o.colour));
+        return group;
     }
     const walls=[],wallFields=[],edges=[];
     for(let i=0;i<n;i++)for(const [a,b] of [[i,i+1],[n*k+i,n*k+i+1],[k*i,k*(i+1)],[k*i+n,k*(i+1)+n]]){
@@ -148,10 +190,8 @@ function plate(scene,w,style,n){
         }
         edges.push(start,start+2,start+1,start+1,start+2,start+3);
     }
-    const group=new T.Group();
     group.add(surveyMesh(geometry(walls,wallFields,edges),1,style,false,o.colour),
         surveyMesh(geometry(points,fields,faces,tints.length?tints:null),0,style,false,o.colour));
-    group.userData={mid,amp,step,floor,data,n,w,source:scene,grain:!!sampled};
     return group;
 }
 
@@ -315,10 +355,27 @@ function dispose(root){
     });
     root?.removeFromParent();
 }
+export function chartCamera(frame,perspective,orthographic){
+    const {W,H,px,axis,eye}=frame;
+    const camera=frame.full?perspective:orthographic;
+    if(frame.full){
+        camera.aspect=W/H;
+        camera.fov=2*Math.atan(H/(2*px*eye))*180/Math.PI;
+    }else{
+        const sx=W/(2*px),sy=H/(2*px);
+        Object.assign(camera,{left:-sx,right:sx,top:sy,bottom:-sy});
+    }
+    camera.position.set(...vmul(axis[2],frame.full?eye:8));camera.up.set(...axis[1]);
+    camera.lookAt(0,0,0);camera.updateProjectionMatrix();camera.updateMatrixWorld();
+    return camera;
+}
+
 export function cartography(canvas,refresh=()=>{},sharedRenderer=null){
     const town=townChart(refresh),cover=coverWindow(refresh),leaf=leafView();
     const renderer=sharedRenderer??new T.WebGLRenderer({canvas,alpha:true,antialias:true,preserveDrawingBuffer:true});
-    const camera=new T.OrthographicCamera(-1,1,1,-1,.1,18),world=new T.Scene();
+    const mini=new T.OrthographicCamera(-1,1,1,-1,.1,18),world=new T.Scene();
+    const perspective=new T.PerspectiveCamera(45,1,.01,64);
+    let camera;
     const key=new T.DirectionalLight(0xfff7ea,2.4);
     key.position.set(-2,4,3);
     world.add(key,new T.HemisphereLight(0xfff8ec,0x56514a,1.65));
@@ -357,18 +414,16 @@ export function cartography(canvas,refresh=()=>{},sharedRenderer=null){
             if(!sharedRenderer)canvas.hidden=hidden;
             if(hidden){town.clear();return;}
             if(canvas.width!==W||canvas.height!==H)renderer.setSize(W,H,false);
-            const sx=W/(2*px),sy=H/(2*px);
-            Object.assign(camera,{left:-sx,right:sx,top:sy,bottom:-sy});
-            camera.position.set(...vmul(axis[2],8));camera.up.set(...axis[1]);
-            camera.lookAt(0,0,0);camera.updateProjectionMatrix();camera.updateMatrixWorld();
+            camera=chartCamera(frame,perspective,mini);
+            const extent=full?Math.max(5,2*W/px,2*H/px):0;
             frame.townRevision=town.prepare(frame);
-            const signature=[o.index,style,full,revision,sc.cover?.revision,frame.townRevision,sc.focus?.extract?.kind,sc.scenery?.length,sc.soil?.revision,
+            const signature=[o.index,style,full,extent,revision,sc.cover?.revision,frame.townRevision,sc.focus?.extract?.kind,sc.scenery?.length,sc.soil?.revision,
                 sc.boat?.x,sc.boat?.z,sc.boat?.yaw].join('/');
             const drifted=(g,tol)=>!g||norm(vadd(sc.up,g.userData.source.up,-1))*o.radius>tol;
             if(plateWeight){
                 if(lastKey!==signature||drifted(tile,w*.0003)||Math.abs(tile.userData.w/w-1)>.0005){
                     dispose(tile);
-                    tile=plate(sc,w,style,full?108:56);models(tile,style);
+                    tile=plate(sc,w,style,full?108:56,extent);models(tile,style);
                     world.add(tile);lastKey=signature;
                 }
                 const d=tile.userData;
@@ -410,7 +465,8 @@ export function cartography(canvas,refresh=()=>{},sharedRenderer=null){
             const hit=city&&(!ground||city.distance<=ground.distance)?city:ground;
             if(!hit)return;
             const p=group.worldToLocal(hit.point);
-            const u=group===tile?surfacePoint(sc,p.x*frame.w,p.z*frame.w):unit(global(sc.localAxes,p.toArray()));
+            if(group===tile&&frame.full)p.y+=(sc.body.radius+tile.userData.mid)/frame.w;
+            const u=group===tile&&!frame.full?surfacePoint(sc,p.x*frame.w,p.z*frame.w):unit(global(sc.localAxes,p.toArray()));
             const h=surfaceSample(sc)(u,Math.max(.0001,frame.w/100));
             const building=!!hit.building||hit.object.isInstancedMesh;
             const travel=surfaceTarget(sc.body,u);

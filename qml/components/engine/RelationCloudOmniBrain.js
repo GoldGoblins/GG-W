@@ -1,0 +1,440 @@
+// Shared feed-forward graph for the desktop and portable view.
+// All three sets of learned coefficients receive the same 16 inputs.
+// Each plastic neuron uses all 48 projected features, plus the 16 inputs.
+import {programRows} from './RelationCloudProgramData.js';
+import {waterAt} from './RelationCloudThermodynamics.js';
+import {phi256} from './RelationCloudPhiData.js';
+import {omniSamples} from './RelationCloudOmniSamples.js';
+import {student512} from './RelationCloudBrainData.js';
+import {position} from './RelationCloudTritMemory.js';
+
+export const topics=['SMHI','Vatten','Banor','Gaia DR3','DESI DR1','Räkning'];
+const planets=['Merkurius','Venus','Jorden','Mars','Jupiter','Saturnus','Uranus','Neptunus'];
+const classNames=[['Öst–väst','Nord–syd'],['Is','Flytande vatten','Vattenånga'],['Närmare solen','Längre från solen'],
+    ['Första himmelscellen','Andra himmelscellen'],['Första DESI-cellen','Andra DESI-cellen'],['Under 100','Minst 100']];
+const labels=classNames.flat(),base=[0,2,5,7,9,11];
+function unroll(){
+    const book=atob(student512)+atob(phi256);
+    if(book.length!==768)throw Error('Fel på grundvikter.');
+    const w=new Int8Array(3072);
+    for(let i=0;i<3072;i++){
+        const j=i<2048?position(i,0):2048+position(i-2048,0)%1024;
+        w[i]=((book.charCodeAt(j>>2)>>(2*(j&3)))&3)-1;
+        if(w[i]>1)throw Error('Fel på trit.');
+    }
+    return w;
+}
+const fixed=unroll();
+const clamp=x=>Math.round(Math.max(-3,Math.min(3,x)));
+function encode(lane,row){
+    const x=new Int8Array(16);
+    x[lane]=3;
+    const [u,a,b,c]=row;
+    let r,s;
+    if(lane===1){
+        r=(a-315)/42;s=(b-100)/60;
+        x[10]=clamp((c-20)/12);
+        x[11]=clamp((a-273)/5);x[12]=clamp((a-373)/8);
+    }else if(lane===5){
+        r=(a-50)/20;s=(b-50)/20;
+        x[11]=clamp((r+s)*3);
+    }else{
+        const l=lane===0?Math.abs(a):lane===2?b:a;
+        const h=lane===0?Math.abs(b):lane===2?c:b;
+        const m=Math.max(1,l,h);
+        r=3*l/m;s=3*h/m;
+        x[10]=lane===2?clamp(Math.sign(l-h)*Math.log2(1+Math.abs(l-h))):clamp((l-h)/m*14);
+        x[11]=clamp(Math.log10(m)-3);
+    }
+    x[6]=clamp(r);x[7]=clamp(s);x[8]=clamp(r+s);x[9]=clamp(r-s);
+    x[13]=clamp(r*2);x[14]=clamp(s*2);x[15]=1;
+    return x;
+}
+function truth(lane,[id,a,b,c]){
+    return base[lane]+(lane===0?+(Math.abs(b)>Math.abs(a)):lane===1?id:lane===2?+(c>b):
+        lane===5?+(a+b>=100):+(b>a));
+}
+// The volume machine interleaves one point from each cloud, then
+// advances the local index. Trit pages use precisely that address order.
+// Activations occupy a separate channel so a query never edits payload XYZ.
+function pointField(g){
+    const {count,clouds,pointsPerCloud:size,centerCloud:centre}=g;
+    if(clouds!==9||!Number.isInteger(size)||size<42||count!==9*size||count>8192||centre<0||centre>=9||!Number.isInteger(centre))return null;
+    const ids=new Uint32Array(365),values=new Int16Array(count);
+    // Fixed slots keep every point stable across growth and checkpoint reload.
+    // 16 inputs + 13 answers in the centre, 12 + 6 + 24 in each outer cloud.
+    for(let i=0;i<365;i++){
+        const central=i<16||i>=352,k=central?(i<16?i:i-336):i-16;
+        const c=central?centre:(centre+1+k%8)%9;
+        ids[i]=c*size+Math.floor(((central?k:Math.floor(k/8))+.5)*size/(central?29:42));
+    }
+    const trits=new Int8Array(3072+192*64);
+    trits.set(fixed);
+    return {count,size,centre,ids,values,trits,
+        bytes:ids.byteLength+values.byteLength+trits.byteLength,
+        point(k){const q=k%count;return q%9*size+Math.floor(q/9);},
+        slot(point){return point%size*9+Math.floor(point/size);}};
+}
+export function fusion(input,field=null){
+    const h=new Int16Array(96),response=new Int16Array(48);
+    const v=field?.values,ids=field?.ids,w=field?.trits??fixed;
+    if(field)for(let i=0;i<16;i++)v[ids[i]]=input[i];
+    for(let j=0;j<96;j++){
+        const offset=(j>>5)*1024+(j&31);
+        let sum=0;
+        for(let i=0;i<16;i++)sum+=(field?v[ids[i]]:input[i])*w[offset+32*i];
+        h[j]=Math.max(-16,Math.min(16,sum));
+        if(field)v[ids[16+j]]=h[j];
+    }
+    for(let j=0;j<96;j++){
+        const p=(j>>5)*1024+512+(j&31)*16;
+        const value=field?v[ids[16+j]]:h[j];
+        for(let i=0;i<16;i++)response[(j>>5)*16+i]+=value*w[p+i];
+    }
+    const feature=new Int8Array(64);
+    for(let i=0;i<16;i++)feature[i]=Math.sign(field?v[ids[i]]:input[i]);
+    for(let i=0;i<48;i++){
+        const value=field?(v[ids[112+i]]=response[i]):response[i];
+        feature[16+i]=Math.abs(value)>=6?Math.sign(value):0;
+    }
+    return {input,h,response,feature};
+}
+function distance(unit,probe){
+    let d=0;
+    for(let i=0;i<64;i++)d+=Math.abs(unit.w[i]-probe.feature[i]);
+    return d;
+}
+export function summarize(lane,[id,a,b,c]){
+    return [()=>(id<0?'Vind':'SMHI')+' · öst '+a/100+' m/s · nord '+b/100+' m/s',
+        ()=>'Vatten · '+a+' K · '+b+' kPa · '+c+' g/kg',
+        ()=>planets[id]+' · dag '+a+' från J2000 · '+b+' → '+c+' tusen km på 7 dygn',
+        ()=>'Gaia DR3 · cell '+id+' / '+(id+1)+' · '+a+' / '+b+' källor',
+        ()=>'DESI DR1 · cell '+id+' / '+(id+1)+' · '+a+' / '+b+' poster',
+        ()=>a+' + '+b+' = '+(a+b)][lane]();
+}
+export function createOmni(){
+    const units=[],guards=[],queue=[],views=new Map();
+    const replay=new Float64Array(6);
+    const trials=new Float64Array(6),gains=new Uint32Array(6);
+    let cursor=0,last=null,recent=null,playing=false,version=0,revision=0,clock=0;
+    // The program index is rebuilt from the cursor. Only public exported
+    // names and module names enter it, never file bodies or chat messages.
+    const symbols=new Map(),alphabet='abcdefghijklmnopqrstuvwxyz0123456789._-',width=alphabet.length;
+    const counts=new Uint16Array(width*width),best=new Int16Array(width).fill(-1);
+    let transitions=0,hits=0,prior=null;
+    function studyFile(i){
+        const index=i%programRows.length,row=programRows[index];
+        if(i&&index===0){
+            hits=transitions=0;
+            if(!prior)prior={counts:counts.slice(),best:best.slice()};
+            else{counts.set(prior.counts);best.set(prior.best);}
+        }
+        if(i<programRows.length)for(const word of row){
+            const name=word.toLowerCase();
+            if(!symbols.has(name))symbols.set(name,[]);
+            symbols.get(name).push(index);
+        }
+        let a=-1;
+        for(const c of row.join(' ').toLowerCase()){
+            const b=alphabet.indexOf(c);
+            if(a>=0&&b>=0){
+                const k=a*width;
+                if(best[a]===b)hits++;
+                transitions++;
+                if(counts[k+b]===65535)for(let j=0;j<width;j++)counts[k+j]>>=1;
+                if(++counts[k+b]>(best[a]<0?0:counts[k+best[a]]))best[a]=b;
+            }
+            a=b;
+        }
+    }
+    function fileAnswer(text){
+        const name=text.trim().toLowerCase().replace(/^relationcloud/,'');
+        const found=symbols.get(name);
+        if(found)return found.slice(0,8).map(i=>'RelationCloud'+programRows[i][0]+' · '+
+            (programRows[i].slice(1,7).join(' · ')||'filnamn')).join('\n');
+        return 'Ingen inläst träff ännu · '+Math.min(cursor,programRows.length)+' av '+programRows.length+' filer';
+    }
+    let field=null,signal=null;
+    function bind(g){
+        if(!g||g.clouds!==9||g.pointsPerCloud<42||g.count!==g.pointsPerCloud*9)return null;
+        if(!field||field.count!==g.count||field.size!==g.pointsPerCloud||field.centre!==g.centerCloud){
+            field=pointField(g);
+            if(field){
+                indexWeights(units);
+                if(signal)trace(signal.lane,signal.row);
+            }
+        }
+        return field;
+    }
+    function indexWeights(list){
+        if(!field)return;
+        // Decoded views on the same trit pages used for inference, training,
+        // inspection and saving. No separate set of display weights.
+        for(let j=0;j<list.length;j++){
+            const start=3072+j*64;
+            field.trits.set(list[j].w,start);
+            list[j].w=field.trits.subarray(start,start+64);
+        }
+    }
+    function trace(lane,row){
+        const result=evaluate(lane,row);
+        signal={...result,revision};
+        return result;
+    }
+    function links(visit){
+        const w=field?.trits??fixed;
+        for(let j=0;j<96;j++){
+            const start=(j>>5)*1024;
+            for(let k=0;k<16;k++){
+                const a=start+k*32+(j&31),b=start+512+(j&31)*16+k;
+                if(w[a])visit(k,16+j,w[a],a);
+                if(w[b])visit(16+j,112+(j>>5)*16+k,w[b],b);
+            }
+        }
+        for(let j=0;j<units.length;j++){
+            const u=units[j];
+            for(let k=0;k<64;k++)if(u.w[k])visit(k<16?k:96+k,160+j,u.w[k],3072+64*j+k);
+            visit(160+j,352+u.label,1,-1);
+        }
+    }
+    function evaluate(lane,row){
+        const net=fusion(encode(lane,row),field);
+        const values=new Int16Array(units.length);
+        const scores=new Int16Array(labels.length);
+        let win=-1,best=0;
+        for(const [j,u] of units.entries()){
+            const v=Math.max(0,129-distance(u,net));
+            values[j]=field?(field.values[field.ids[160+j]]=v):v;
+            // Each task admits only its own labels. All share the same features.
+            if(u.lane!==lane)continue;
+            const value=field?field.values[field.ids[160+j]]:v;
+            scores[u.label]=Math.max(scores[u.label],value);
+            if(value>best){best=value;win=j;}
+        }
+        if(field)for(let k=0;k<scores.length;k++)field.values[field.ids[352+k]]=scores[k];
+        return {...net,values,scores,win,lane,row,pred:units[win]?.label,ref:truth(lane,row)};
+    }
+    function candidate(lane,row,idx){
+        return {lane,label:truth(lane,row),w:fusion(encode(lane,row),field).feature,idx};
+    }
+    function guard(lane,row){
+        const {feature,scores,pred,ref,win}=evaluate(lane,row);
+        return {feature,scores,pred,ref,win};
+    }
+    for(let l=0;l<6;l++){
+        const deck=omniSamples[l];
+        for(let i=0;i<64;i++){
+            const unit=candidate(l,deck[i],i);
+            if(!units.some(u=>u.label===unit.label))units.push(unit);
+        }
+        guards[l]=deck.slice(64,80).map(row=>guard(l,row));
+    }
+    // 32 distance units per XYZ page, 64 ternary weights each. One
+    // extra byte per neuron selects its output. The portable shell reads
+    // the same layout without the desktop's floating point cloud store.
+    let store=null,pages=null;
+    function publish(list=units,bank=store){
+        const count=list.length,offset=Math.ceil(count/32)*512;
+        let bytes=new Uint8Array(offset+count);
+        const address=(i,k)=>2048*(i>>5)+position((i&31)*64+k,2+(i>>5));
+        list.forEach((unit,i)=>{
+            bytes[offset+i]=unit.label;
+            for(let k=0;k<64;k++){
+                const at=address(i,k);
+                bytes[at>>2]|=(unit.w[k]+1)<<((at&3)*2);
+            }
+        });
+        if(bank){
+            bank.put(bytes);
+            const observed=bank.read();
+            if(observed.length!==bytes.length||observed.some((v,i)=>bytes[i]!==v))
+                throw Error('Omni · fel vid återläsning av XYZ.');
+            bytes=observed;
+        }
+        list.forEach((unit,i)=>{
+            for(let k=0;k<64;k++){
+                const at=address(i,k);
+                unit.w[k]=((bytes[at>>2]>>((at&3)*2))&3)-1;
+            }
+            unit.label=bytes[offset+i];
+        });
+        indexWeights(list);
+        pages=bytes;store=bank;
+    }
+    publish();
+    function attach(memory,shared=false){
+        if(!shared){publish(units,memory);return;}
+        const prefix=memory.read().length;
+        if(!prefix)throw Error('OMNI_EMPTY_TEACHER');
+        publish(units,{
+            put(bytes){
+                const previous=memory.read().subarray(0,prefix);
+                const next=new Uint8Array(prefix+bytes.length);
+                next.set(previous);next.set(bytes,prefix);
+                memory.put(next);
+                const observed=memory.read();
+                if(previous.some((v,i)=>observed[i]!==v))throw Error('OMNI_TEACHER_MISMATCH');
+            },
+            read:()=>memory.read().slice(prefix),
+            stats:()=>memory.stats()
+        });
+    }
+    const valid=()=>guards.flat().filter(g=>g.pred===g.ref).length;
+    const initial=valid(),seeds=units.slice();
+    // Compact the learned centres only. Source text, chat and observations
+    // are never copied into this model section. Six counters can exceed 2^32.
+    function checkpoint(){
+        const raw=new Uint8Array((units.length-seeds.length)*17);
+        units.slice(seeds.length).forEach(({label,w},i)=>{
+            const k=i*17;raw[k]=label;
+            for(let j=0;j<64;j++)raw[k+1+(j>>2)]|=(w[j]+1)<<((j&3)*2);
+        });
+        return {v:1,trials:[...trials],replay:[...replay],centres:btoa(String.fromCharCode(...raw))};
+    }
+    function restore(record){
+        const raw=atob(record.centres),next=seeds.slice(),added=new Uint32Array(6);
+        if(record.v!==1||raw.length%17||next.length+raw.length/17>192||
+            ![record.trials,record.replay].every(list=>Array.isArray(list)&&list.length===6&&
+                list.every(x=>Number.isSafeInteger(x)&&x>=0&&x<=1e14))||
+            record.replay.some((v,i)=>v>record.trials[i]))throw Error('OMNI_STATE');
+        for(let i=0;i<raw.length;i+=17){
+            const label=raw.charCodeAt(i),lane=base.findLastIndex(start=>label>=start);
+            const w=Int8Array.from({length:64},(_,k)=>(raw.charCodeAt(i+1+(k>>2))>>((k&3)*2)&3)-1);
+            if(label>=labels.length||w.includes(2)||++added[lane]>record.trials[lane]||
+               next.some(u=>u.lane===lane&&!distance(u,{feature:w})))throw Error('OMNI_STATE');
+            next.push({lane,label,w,idx:-1});
+        }
+        publish(next);
+        units.splice(0,units.length,...next);
+        trials.set(record.trials);replay.set(record.replay);gains.set(added);
+        cursor=trials.reduce((sum,n)=>sum+n,0);version=units.length-seeds.length;revision++;
+        symbols.clear();prior=null;counts.fill(0);best.fill(-1);hits=transitions=0;
+        // Recreate one full pass and the partial pass with bounded work.
+        for(let i=0,n=cursor<=programRows.length?cursor:programRows.length+1+(cursor-1)%programRows.length;i<n;i++)studyFile(i);
+        signal=last=recent=null;views.clear();queue.length=0;clock=0;playing=false;
+        for(let i=0;i<6;i++)guards[i]=omniSamples[i].slice(64,80).map(r=>guard(i,r));
+    }
+    function learn(lane,idx,row=omniSamples[lane][idx]){
+        const unit=candidate(lane,row,idx);
+        trials[lane]++;
+        if(units.some(u=>u.lane===lane&&distance(u,{feature:unit.w})===0))return false;
+        // A new centre must improve a validation error or the distance to
+        // a correct neighbour without losing a single correct guard case.
+        // At capacity recycle only a learned centre that wins no guard.
+        // Ties are settled by array order, including for a replacement.
+        const index=units.length<192?units.length:units.findIndex((u,j)=>
+            j>=seeds.length&&u.lane===lane&&!guards[lane].some(g=>g.win===j));
+        if(index<0)return false;
+        let improves=false;
+        for(const g of guards[lane]){
+            const d=distance(unit,g);
+            const best=129-g.scores[g.pred];
+            if(d>best||d===best&&index>g.win)continue;
+            if(g.pred===g.ref&&unit.label!==g.ref)return false;
+            if(unit.label===g.ref&&(d<best||g.pred!==g.ref))improves=true;
+        }
+        if(!improves)return false;
+        const next=units.slice();next[index]=unit;
+        publish(next);
+        if(index===units.length){gains[lane]++;version++;}
+        units[index]=unit;revision++;
+        guards[lane]=omniSamples[lane].slice(64,80).map(r=>guard(lane,r));
+        return true;
+    }
+    function step(){
+        // Half of the slots are reserved for all six source decks.
+        const n=cursor++;
+        studyFile(n);
+        const live=queue.length&&n%2,lane=live?queue.shift():Math.floor(n/2)%6;
+        const idx=live?-1:replay[lane]++%64,row=live?views.get(lane):omniSamples[lane][idx];
+        const accepted=learn(lane,idx,row);
+        // Trace the retained decision for this row, never a validation row.
+        trace(lane,row);
+        return accepted;
+    }
+    function observe(lane,row){
+        if(!Number.isInteger(lane)||lane<0||lane>=6||!Array.isArray(row)||
+           row.length!==omniSamples[lane][0].length||!row.every(Number.isSafeInteger))return false;
+        // Hold out physical samples even when their catalogue IDs differ.
+        if(omniSamples[lane].some((r,i)=>i>=64&&r.every((v,k)=>!k||v===row[k])))return false;
+        if(lane===0&&Math.abs(row[1])===Math.abs(row[2])||lane===1&&(row[0]<0||row[0]>2)||
+           lane===2&&(row[0]<0||row[0]>=8||row[2]===row[3])||(lane===3||lane===4)&&row[1]===row[2])return false;
+        views.set(lane,row.slice());recent=lane;
+        if(!queue.includes(lane))queue.push(lane);
+        return true;
+    }
+    function train(enabled,now=performance.now()){
+        playing=!!enabled;
+        if(!playing||now<clock)return;
+        clock=now+320;
+        // The small shell can generate fresh phase and arithmetic examples
+        // locally even without the full survey. Holdouts stay excluded.
+        if(cursor%4===1){
+            const i=(Math.floor(cursor/4)*7919)%(321*41*182);
+            const t=150+i%321,s=Math.floor(i/321)%41,k=Math.floor(i/(321*41)),p=5+k+Math.floor(k/13);
+            const state=waterAt(t,p*1000,s);
+            observe(1,[state.ice?0:state.vapour?2:1,t,p,s]);
+        }else if(cursor%4===3){
+            const i=Math.floor(cursor/4)*37%9801,a=1+i%99,b=1+Math.floor(i/99);
+            if((Math.min(a,b)*43+Math.max(a,b)*19)%23!==0)observe(5,[-1,a,b]);
+        }
+        step();
+    }
+    function bytes(){
+        const g=guards[0][0],vectors=96*(g.feature.byteLength+g.scores.byteLength);
+        return (field?.bytes??0)+(prior?2:1)*(counts.byteLength+best.byteLength)+(store?.stats().bytes??0)+pages.byteLength+(field?0:units.length*64)+fixed.byteLength+vectors+
+            gains.byteLength+trials.byteLength+replay.byteLength;
+    }
+    function stats(){
+        return {neurons:160+units.length+labels.length,trits:3072+units.length*64,
+            xyzBytes:pages.byteLength,cloudBytes:store?.stats().bytes??0,
+            files:Math.min(cursor,programRows.length),fileCount:programRows.length,fileHits:hits,transitions,
+            version,revision,initial,correct:valid(),total:96,trials:cursor,playing,recent,
+            domains:topics.map((name,i)=>({name,added:gains[i],trials:trials[i]}))};
+    }
+    function forecast(lane,row,description){
+        last={lane,row};
+        const g=trace(lane,row);
+        return (description||summarize(lane,row))+'\n'+
+            (g.pred===g.ref?'Omni · '+labels[g.pred]+' ✓':'Omni · '+labels[g.pred]+' · referens '+labels[g.ref]);
+    }
+    function query(text){
+        const t=text.toLowerCase().trim().replace(/\s+/g,' ').replace(/[?]$/,'');
+        if(t.startsWith('fil '))return fileAnswer(t.slice(4));
+        const water=/^vatten (\d{3}) (\d{1,3}) (\d{1,2})$/.exec(t);
+        if(water){
+            const [temp,p,s]=water.slice(1).map(Number);
+            if(temp<150||temp>470||p<5||p>200||s>40)throw RangeError('Välj 150–470 K, 5–200 kPa och 0–40 g/kg.');
+            const phase=waterAt(temp,p*1000,s);
+            return forecast(1,[phase.ice?0:phase.vapour?2:1,temp,p,s]);
+        }
+        const wind=/^(?:vind|wind) (-?\d{1,3}(?:[.,]\d{1,2})?) (-?\d{1,3}(?:[.,]\d{1,2})?)$/.exec(t);
+        if(wind){
+            const [a,b]=wind.slice(1).map(s=>Math.round(Number(s.replace(',','.'))*100));
+            if(Math.abs(a)===Math.abs(b))return 'Vind · komponenterna är lika stora.';
+            return forecast(0,[-1,a,b],'Vind · öst '+a/100+' m/s · nord '+b/100+' m/s');
+        }
+        const ex=/^(smhi|vatten|banor|planet|gaia|desi|räkning)(?: prov)?(?: (\d{1,2}))?$/.exec(t);
+        if(!ex)return null;
+        const lane=['smhi','vatten','banor','gaia','desi','räkning'].indexOf(ex[1]==='planet'?'banor':ex[1]);
+        const i=Number(ex[2]??0);
+        if(i>=64)throw RangeError('Välj ett träningsprov från 0 till 63.');
+        return forecast(lane,omniSamples[lane][i]);
+    }
+    function answer(text){
+        return /^(?:vind |wind |(?:smhi|vatten|banor|planet|gaia|desi|räkning) prov\b)/i.test(text)?query(text):null;
+    }
+    function current(lane=last?.lane??recent??0){
+        return evaluate(lane,last?.lane===lane?last.row:views.get(lane)??omniSamples[lane][0]);
+    }
+    function report(){
+        const s=stats();
+        return 'En hjärna · '+s.neurons+' neuroner · '+s.trits+' tritvikter\n'+
+            'XYZ · '+s.xyzBytes+' byte för inlärda neuroner'+(s.cloudBytes?' · 3D-minne':' · tritsidor')+'\n'+
+            'Tillväxt +'+version+' · '+cursor+' försök · kontroll '+initial+' → '+s.correct+'/96\n'+
+            'Program · '+s.files+'/'+s.fileCount+' filer · nästa tecken '+hits+'/'+transitions+'\n'+
+            s.domains.map(d=>d.name+' +'+d.added).join(' · ');
+    }
+    return {bind,links,get revision(){return revision;},get signal(){return signal;},get field(){return field;},stats,step,play(value){playing=!!value;},bytes,answer,attach,checkpoint,restore,train,observe,evaluate,query,forecast,current,report,units,views,fixed,labels};
+}
+export const omni=createOmni();

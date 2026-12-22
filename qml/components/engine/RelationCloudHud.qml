@@ -157,14 +157,99 @@ Item {
         visible: hud.panel===""||hud.panel==="m"
         z: 5
     }
+    // The garage stays inside the same projection, including the portable shell.
+    property bool garageOpen: false
+    property int garageTab: 0
+    readonly property var bay: [
+        [["Focus RS RX","focus"],["DS3 RX","ds3"],["208 WRX","208"],["GR Yaris Rally1","yaris"],
+         ["Nattfalk GT","natt"],["Volt S","volt"],["Ny rallybil","rally"],["Ny tuner","tuner"]],
+        [["Personbil","bil"],["Lastbil","lastbil"],["Truck","truck"],["Tåg","tåg"],
+         ["Motorcykel","motorcykel"],["Cross","cross"],["Cykel","cykel"],["Skateboard","skateboard"],["Inlines","inlines"]],
+        [["Surfbräda","surfbräda"],["Kite","kite"],["Motorbåt","båt"],["Segelskepp","skepp"],["Fartyg","fartyg"]],
+        [["Svävare","svävare"],["Flygplan","flygplan"],["Glidare","glidare"],["Fallskärm","fallskärm"],
+         ["Rymdskepp","rymdskepp"],["Satellit","satellit"]]
+    ]
+    Chip {
+        id: garageSwitch
+        z: 7
+        visible: hud.panel==="" && !hud.starFieldActive && hud.width>500
+        anchors {right:parent.right;top:parent.top;rightMargin:16;topMargin:60}
+        label: hud.garageOpen?"Stäng garage  ×":"Garage  ·  K"
+        picked: hud.garageOpen
+        onFired: {
+            hud.garageOpen=!hud.garageOpen
+            if(hud.garageOpen)hud.pilot("stop",0,0,"")
+        }
+        onVisibleChanged: if(!visible)hud.garageOpen=false
+    }
+    Rectangle {
+        z: 7
+        visible: garageSwitch.visible && hud.garageOpen
+        anchors {right:garageSwitch.right;top:garageSwitch.bottom;topMargin:5}
+        width: 336
+        height: bayColumn.implicitHeight+26
+        color: hud.oak
+        border.color: hud.gilt
+        radius: 7
+        transformOrigin: Item.TopRight
+        scale: Math.min(1,(hud.height-105)/height)
+        MouseArea { anchors.fill: parent }
+        Column {
+            id: bayColumn
+            anchors {left:parent.left;top:parent.top;margins:13}
+            spacing: 9
+            Text {
+                width: 310;elide: Text.ElideRight
+                font {family:"Georgia";pixelSize:17}
+                color: hud.gilt
+                text: hud.pose.riding?hud.pose.mode:"Välj fordon"
+            }
+            Row {
+                spacing: 4
+                Repeater {
+                    model: ["Sport","Mark","Vatten","Luft"]
+                    Chip {
+                        required property int index
+                        required property string modelData
+                        label: modelData
+                        width: 74
+                        picked: hud.garageTab===index
+                        onFired: hud.garageTab=index
+                    }
+                }
+            }
+            Grid {
+                columns: 2;spacing: 5
+                Repeater {
+                    model: hud.bay[hud.garageTab]
+                    Chip {
+                        required property var modelData
+                        width: 152
+                        label: modelData[0]
+                        onFired: {
+                            hud.command("garage",1,modelData[1])
+                            hud.garageOpen=false
+                        }
+                    }
+                }
+            }
+            Text {
+                color: hud.cream; width: 310;wrapMode: Text.Wrap
+                font {family:"Georgia";pixelSize:13}
+                text: (hud.garageTab===1?"Tåg kräver spår på jorden.  ":"")+
+                      (hud.garageTab===3?"Space / Ctrl ändrar höjd.":"WASD kör. Space bromsar.")+
+                      "  I ger en ny variant. G kliver av."
+            }
+        }
+    }
     Rectangle {
         visible:hud.inGame&&hud.pose.riding===true
         anchors {left:parent.left;bottom:parent.bottom;margins:17}
-        width:122;height:hud.pose.altitude?56:40;radius:5;color:"#d0222222";border.color:hud.pose.boost?"#ffb44d":"#a98149"
+        width:hud.pose.motor?154:122;height:hud.pose.altitude||hud.pose.motor?56:40;radius:5;color:"#d0222222";border.color:hud.pose.boost?"#ffb44d":"#a98149"
         Column {
             anchors.centerIn:parent
             Text {anchors.horizontalCenter:parent.horizontalCenter;font.pixelSize:16;font.family:"Georgia";color:hud.pose.boost?"#ffe4a0":hud.cream;text:hud.pose.speedText||((hud.pose.kmh||0)+" km/h")}
-            Text {anchors.horizontalCenter:parent.horizontalCenter;visible:!!hud.pose.altitude;font.pixelSize:12;color:hud.cream;text:"Höjd "+(hud.pose.altitude||"")}
+            Text {anchors.horizontalCenter:parent.horizontalCenter;visible:!!hud.pose.altitude||!!hud.pose.motor;font.pixelSize:12;color:hud.cream;text:hud.pose.motor||("Höjd "+(hud.pose.altitude||""))}
         }
     }
     Rectangle {
@@ -176,7 +261,7 @@ Item {
         Row {
             id:bar;anchors.centerIn:parent;spacing:5
             Repeater {
-                model:[["e","Använd"],["space","Hopp / stig"],["p","Svävare"],["m","Karta"],["j","Journal"],["l","Fältbok"],["c","Figur"],["h","Sällskap"],["g","Kamera"]]
+                model:[["e","Använd"],["space","Hopp / stig"],["p","Svävare"],["k","Byt bil"],["i","Ny variant"],["m","Karta"],["j","Journal"],["l","Fältbok"],["c","Figur"],["h","Sällskap"],["g","Kamera"]]
                 Rectangle {
                     id:slot
                     required property var modelData

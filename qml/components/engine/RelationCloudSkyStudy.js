@@ -23,6 +23,21 @@ export function skyIndex(lonDeg,latDeg){
     return nested(((lonDeg%360+360)%360)/90,Math.sin(rad*latDeg));
 }
 
+// The atlas is a regular grid. Evaluate longitude per column and
+// sin(declination) per row, retaining skyIndex's exact rounding order.
+export function projectSky(pixels,out,w,h){
+    const lon=new Float64Array(w);
+    for(let x=0;x<w;x++){
+        const a=(x+.5)*360/w;
+        lon[x]=((a%360+360)%360)/90;
+    }
+    for(let y=0;y<h;y++){
+        const z=Math.sin(rad*((y+.5)*180/h-90));
+        for(let x=0;x<w;x++)out[y*w+x]=pixels[nested(lon[x],z)];
+    }
+    return out;
+}
+
 // Continue the stencil through lower face edges. South-cap neighbours
 // rotate a quarter turn. There is no diagonal at a three-face vertex.
 function around(f,x,y){

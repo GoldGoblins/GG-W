@@ -26,7 +26,7 @@ import {data as hyg} from './RelationCloudStarData.js';
 import {modelAddress,modelFields,resolveModel,dr1Fields,dr1Object} from './RelationCloudModelStars.js';
 import {hostGalaxy,stellarField,profiles} from './RelationCloudStellarFields.js';
 import {forming,cloudCores,flowSpeed,sightline,neighbourhood,cloudAxes,orionEnvironment,omcAngle} from './RelationCloudNebula.js';
-import {survey,compact,labels} from './RelationCloudSurvey.js';
+import {survey,surveyStatus,compact,labels} from './RelationCloudSurvey.js';
 
 // Metres, ICRS axes, J2000 snapshot. The imaginary archipelago remains a
 // separate world, 1.8 million km from Earth. No global float32 coordinates.
@@ -223,13 +223,13 @@ export function geologyLabel(space,arg){
     const description=current(space)===earthBody?geologicalReport(lon,lat):current(space).name+' · '+material.name+' · modell';
     return description+'\nTyngdacceleration ≈ '+gravity.toPrecision(4)+' m/s² · '+(measured?'GM och medelradie':'antagen medeldensitet');
 }
-export function groundRadius(o,direction,space){
+export function groundRadius(o,direction,space,area){
     const length0=length(direction);
     const r=surfaceRadius(o,direction,space);
     if(!length0||o.type<2||o.type>5||envelope(o))return r;
     const v=scale(direction,1/length0),frame=bodyFrame(o,space);
     const q=frame?frame.map(axis=>dot(v,axis)):v;
-    return r+terrain(o,space)(...q)+(space?.soil?.body===o.name?surfaceEdit(space.soil,...q):0);
+    return r+terrain(o,space,area)(...q)+(space?.soil?.body===o.name?surfaceEdit(space.soil,...q):0);
 }
 export function ridingRadius(o,direction,space){
     const r=groundRadius(o,direction,space);
@@ -667,7 +667,10 @@ export function lookup(name){
     name=name.trim().toLowerCase();
     name=name.replace(/^s\/?(\d{4})[ _]*([jsun])[ _]*(\d+)$/,'s/$1 $2 $3');
     const address=modelAddress(name);
-    if(address)return resolveModel(address,survey,observed,ly,world,sources,observationFrame);
+    // Let the workbench finish its pending catalogue read before choosing a
+    // position. An unavailable survey can still serve simulated addresses.
+    if(address)return !survey&&surveyStatus==='loading'?null:
+        resolveModel(address,survey,observed,ly,world,sources,observationFrame);
     if(survey&&/^lggs j0[01]/.test(name)){
         const key=name.startsWith('lggs j00')?'andromeda':'triangeln';
         return population(byName.get(key)).find?.(name)??null;
@@ -710,7 +713,7 @@ export function moonList(name){
 }
 export function catalogue(query){
     if(query==='månar')return moonList();
-    if(!survey)return 'Rymdkatalogen kunde inte öppnas.';
+    if(!survey)return 'Rymdkatalogen saknas. 512-byteprofilen genererar modellområden · @modellstjärna 1 · @modell';
     const count=survey.n.toLocaleString('sv-SE');
     if(query==='kalender')return 'ESA/Hubble & Webb 2027 · '+calendar.map((name,i)=>
         (i===0?'Omslag':i===13?'Baksida':i)+' @'+name).join(' · ');
@@ -772,11 +775,11 @@ export function screenRay(view,x=0,y=0){
         frame[2],-cos(yaw)*f+h*sin(yaw)));
 }
 export function pickLight(view,x,y){
-    if(!view?.space||view.space.band||!survey||!Number.isFinite(x+y)||Math.max(Math.abs(x),Math.abs(y))>1)return null;
+    if(!view?.space||view.space.band||!Number.isFinite(x+y)||Math.max(Math.abs(x),Math.abs(y))>1)return null;
     return neighbours(view,true,1,screenRay(view,x,y));
 }
 export function neighbours(view,angular,selection=0,pick=null,aperture=pick?.00012:.00122,automatic=false){
-    if(!view?.space||!survey)return 'Öppna @rymd och vänta tills katalogen laddats.';
+    if(!view?.space)return 'Öppna @rymd först.';
     // The survey maps are angular measurements from the Solar System.
     const space=angular&&view.space.band?{anchor:1,delta:[0,0,0]}:view.space;
     const eye=surveyEye(space);
@@ -823,14 +826,14 @@ export function neighbours(view,angular,selection=0,pick=null,aperture=pick?.000
         picks.sort((x,y)=>x.score-y.score);
         if(picks.length>6)picks.pop();
     }
-    const f=survey.f;
+    const f=survey?.f;
     // At stellar radii subtracting the distant, rounded survey eye
     // would lose the entire local offset. Use the anchor's metre frame.
     const host=current(space).host??current(space);
     // Reject directions outside the sight before entering the mixed
     // catalogue / local-field code. The mouse can be moving continuously.
     const cone=1-aperture-1e-12;
-    for(let i=0,k=0;i<survey.n;i++,k+=7){
+    for(let i=0,k=0;i<(survey?.n??0);i++,k+=7){
         const x=f[k]-eye[0],y=f[k+1]-eye[1],z=f[k+2]-eye[2];
         if(angular){
             const along=a*x+b*y+c*z;
@@ -892,7 +895,7 @@ function holdCosine(space){
 }
 export function guide(view){
     const space=view.space;
-    if(!survey||!space||space.band||(!space.steering&&!distantFlight(space)))return;
+    if(!space||space.band||(!space.steering&&!distantFlight(space)))return;
     if(space.course){
         const aim=relative(space.course,space);
         if(dot(aim,view.frame[2])<-.99999999*length(aim)&&!view.yaw&&!view.pitch)return;
@@ -917,7 +920,7 @@ export function onBearing(view,target){
 // its mathematical centre. Follow a resolved member on the incoming ray.
 // Only use the selected parent's own buffer, even in overlapping fields.
 export function resolveApproach(space,target){
-    if(!survey||target.type<6)return;
+    if(target.type<6)return;
     // A distant transient can be the only visible point of its host.
     // Aiming again from inside the galaxy reaches the event or nucleus.
     const host=modelHost(target);

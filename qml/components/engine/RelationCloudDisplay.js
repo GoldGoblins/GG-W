@@ -89,10 +89,10 @@ export function liveDisplay(button,state,hasPreview,report,fail){
     try{channel=new BroadcastChannel(name);}catch{return {ready:Promise.resolve(false),close(){}};}
     let resolve,local,started=false,closed=false,inFlight=false,popup=false,changes=null;
     let last=performance.now(),watch,parked=false,observer,hidden=false;
-    let visit=state.view?.visitId,loadingSite=false;
+    let visit=state.view?.visitId,vehicle=state.view?.actor?.car?.code,loadingSite=false;
     function progress(data){
         last=performance.now();
-        if(data.visitId===visit)loadingSite=false;
+        if(data.visitId===visit&&data.vehicle===vehicle)loadingSite=false;
     }
     // The archipelago compiles shadow, reflection and coast programs on a
     // cold driver. Give only the first frame extra time in either view.
@@ -266,7 +266,9 @@ export function liveDisplay(button,state,hasPreview,report,fail){
         // A landmark jump may link new vegetation, animal and city shaders.
         // Allow one cold-start window until the new visit is actually shown.
         // Continuing input cannot extend it indefinitely.
-        if(state.island&&change.view&&change.view.visitId!==visit){
+        // First use of a generated body can also link new shader variants.
+        if(state.island&&change.view&&(change.view.visitId!==visit||change.view.actor?.car?.code!==vehicle)){
+            vehicle=change.view.actor?.car?.code;
             visit=change.view.visitId;
             if(!loadingSite)last=performance.now();
             loadingSite=true;

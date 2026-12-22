@@ -2,7 +2,7 @@
 // so its readers share a local module worker while there are active reads.
 // Qt's file loader accepts Range but can answer 200 and omit Content-Range.
 // Check the actual length. A HEAD would load the whole asset in this host.
-const atlasLayers=new Set(['Lakes','Finland','Rivers','Observed','FinStreams','Widths','Landsat','Metar','MonthlyAir','WeatherMaps','WeatherRuns','StationIndex','Dust','LakeTemperature','Herbarium']);
+const atlasLayers=new Set(['DecimalPi','DecimalE','Lakes','Finland','Rivers','Observed','FinStreams','Widths','Landsat','Metar','MonthlyAir','WeatherMaps','WeatherRuns','StationIndex','Dust','LakeTemperature','Herbarium']);
 const tiledSource=layer=>atlasLayers.has(layer)||/^Habitat[0-8]?$/.test(layer)||layer==='Vegetation'||/^Synoptic202[456]\d{4}$/.test(layer)||/^Satellite202[456]\d{5}$/.test(layer)||/^(Towns|Streets|CityWater|CityParks)[0-7]$/.test(layer)||/^Weather202[456]_\d{2}$/.test(layer)||/^Analysis202[456](0[1-9]|1[012])$/.test(layer);
 function readAtlas(layer,start,end,tail){
     const tiled=tiledSource(layer),sub=end!==undefined;

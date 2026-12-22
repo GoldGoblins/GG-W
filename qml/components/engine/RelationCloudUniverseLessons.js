@@ -42,7 +42,10 @@ export function universeLessons(atlas){
             }
             return {i,j,axis,a,b,x,y,field:fields[axis],answer:Math.sign(a-b)};
         }
-        decks.push({id,name,count,tests:fields.length*test,at,group,next(){
+        decks.push({id,name,count,tests:fields.length*test,at,group,
+            // Reproducible position, independently of camera movement.
+            trainAt(k){return at(Number(BigInt(k)*BigInt(stride)%BigInt(count)));},
+            next(){
             const row=at(cursor);cursor=(cursor+stride)%count;return row;
         }});
     }

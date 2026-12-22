@@ -781,6 +781,757 @@ for(const [title,rows] of guide.fieldGuide){
 assert.equal(labels.size,120);
 """)
 
+    def test_omni_shared_hyperspace_and_growth(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const {createOmni,fusion}=await gg('OmniBrain'),{omniSamples:decks}=await gg('OmniSamples');
+const {studentPage,studentResponse}=await gg('Brain');
+const {labMemory}=await gg('LabMemory');
+const model=C.createModel(installation(128),vocab,{hidden:5,seed:42}),copy=structuredClone(model);
+const store=labMemory(model);
+const net=createOmni(),portable=createOmni(),x=Int8Array.from({length:16},(_,i)=>i%7-3),g=fusion(x);
+assert.deepEqual(studentPage(),net.fixed.slice(0,2048));
+for(let i=0;i<3;i++){
+ const y=studentResponse(net.fixed.subarray(1024*i),0,x);
+ assert.deepEqual([...g.response.slice(i*16,i*16+16)],[...y.out]);
+ assert.ok(y.out.some(v=>v!==0));
+}
+for(const [i,d] of decks.entries()){
+ assert.equal(d.length,96);assert.equal(new Set(d.map(row=>row.slice(1).join())).size,96);
+ for(const row of d.slice(64))assert.equal(net.observe(i,row),false);
+}
+function held(){
+ return decks.map((d,i)=>d.slice(80).filter(row=>{const y=net.evaluate(i,row);return y.pred===y.ref;}).length);
+}
+const before=held(),initial=net.stats();
+net.attach(store);
+net.train(false,0);assert.equal(net.stats().trials,0);
+let best=initial.correct;
+for(let i=0;i<768;i++){
+ const accepted=net.step();
+ assert.equal(accepted,portable.step());
+ if(!accepted)continue;
+ const s=net.stats();
+ assert.ok(s.correct>=best);best=s.correct;
+ assert.ok(s.xyzBytes<=32768&&s.cloudBytes>0);
+ assert.deepEqual(net.units,portable.units);
+}
+assert.deepEqual(model,copy);
+const after=held(),sum=list=>list.reduce((a,b)=>a+b,0);
+assert.ok(sum(after)>sum(before)&&best>initial.correct);
+assert.ok(net.stats().neurons>initial.neurons&&net.stats().domains.every(d=>d.added));
+assert.equal(store.stats().writes,net.stats().version+1);
+const result=store.read();assert.ok(store.undo());assert.notDeepEqual(store.read(),result);
+assert.equal(net.observe(0,[0,NaN,15]),false);
+assert.equal(net.observe(0,[-1,4217,2901]),true);
+net.train(true,1);net.train(true,330);net.train(false,660);
+assert.equal(net.stats().trials,770);assert.equal(net.stats().playing,false);
+assert.match(net.query('vind 4 -2'),/Öst–väst/);assert.equal(net.query('vad är klockan'),null);
+assert.match(net.query('vatten 293 101 0'),/Flytande vatten/);
+assert.throws(()=>net.query('vatten 293 0 0'),RangeError);
+const studio=(await gg('LabStudio')).createLabStudio({head:()=>model,enabled:()=>({checked:true}),fileSize:()=>0,active:()=>true});
+assert.match(studio.catalogueQuestion('gaia cell 123'),/123 \/ 124/);
+assert.match(studio.catalogueQuestion('bana 2 100'),/Jorden · dag -15300/);
+assert.match(studio.catalogueQuestion('bana 0 4096'),/4095/);
+assert.match(studio.quick('vind 4 -2').answer,/Öst–väst/);
+assert.match(await studio.command('omni vatten 293 101 0'),/Vatten/);
+console.log('OMNI',before,after,best);
+}
+""")
+
+    def test_omni_in_place_cloud_compares_every_point_and_reloads(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const THREE=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {omni,createOmni}=await gg('OmniBrain'),reference=createOmni();
+const {createCloudLight}=await gg('OmniLight'),scene=installation(736),g=scene.geometry;
+const {positions}= (await gg('Geometry')).observeGeometry(g,scene.time);
+const original=positions.slice(),group=new THREE.Group(),caption={};
+const points=new THREE.BufferGeometry(),view=createCloudLight(THREE,group,caption);
+points.setAttribute('position',new THREE.BufferAttribute(positions,3));
+points.setAttribute('color',new THREE.BufferAttribute(new Float32Array(positions.length),3));
+view.setPoints(points);
+const update=(on=true,links=true)=>view.update(g,on,links,()=>0xffffff);
+update();
+const field=omni.field,ids=field.ids;
+assert.equal(new Set(ids).size,365);
+assert.equal(field.positions,positions);
+assert.equal(view.status().points,6624);
+for(let i=0;i<6624;i++)assert.equal(field.point(field.slot(i)),i);
+for(let i=0;i<16;i++)assert.equal(Math.floor(ids[i]/736),g.centerCloud);
+const seed=omni.checkpoint();
+const bank=(await gg('LabMemory')).labMemory({scene});
+const prefix=Uint8Array.of(11,22,33,44);
+bank.put(prefix);omni.attach(bank,true);
+for(let r=0;r<768;r++){
+    assert.equal(omni.step(),reference.step());
+    const a=omni.signal,b=reference.signal;
+    assert.equal(a.pred,b.pred);
+    assert.deepEqual(a.response,b.response);
+    assert.deepEqual(a.scores,b.scores);
+    for(let i=0;i<a.values.length;i++)assert.equal(field.values[ids[160+i]],a.values[i]);
+    if(r%8===0)update();
+}
+update();
+assert.deepEqual(omni.checkpoint(),reference.checkpoint());
+assert.deepEqual(bank.read().slice(0,prefix.length),prefix);
+const trained=omni.checkpoint(),stats=omni.stats(),light=points.attributes.neuron;
+assert.ok(stats.trits>6624);
+let neurons=0;
+for(let i=0;i<6624;i++)neurons+=+(light.getX(i)>0);
+assert.equal(neurons,stats.neurons);
+assert.equal(view.status().trits,stats.trits);
+const expected=new Set(),cells=new Set();
+for(let i=0;i<stats.trits;i++){
+ const index=field.point(i);
+ assert.equal(i,field.slot(index)+Math.floor(i/g.count)*g.count);
+ cells.add(index);
+}
+assert.equal(cells.size,6624);
+omni.links((a,b,w,slot)=>{
+ assert.ok(ids[a]!==ids[b]&&ids[b]<6624);
+ if(slot>=0)assert.equal(field.trits[slot],w);
+ if(a===160||b===160)expected.add(ids[a===160?b:a]);
+});
+view.select(ids[160]);update();
+assert.equal(view.status().connections,expected.size);
+assert.equal(view.status().drawnLinks,expected.size);
+assert.ok(caption.textContent.includes('N160'));
+const vertices=group.children[0].geometry.attributes.position;
+const ends=new Set([...expected].map(i=>positions.slice(i*3,i*3+3).join()));
+for(let i=0;i<expected.size;i++){
+ const pair=[0,1].map(k=>vertices.array.slice(i*6+k*3,i*6+k*3+3).join());
+ assert.ok(pair.includes(positions.slice(ids[160]*3,ids[160]*3+3).join()));
+ assert.ok(pair.some(x=>ends.delete(x)));
+}
+assert.equal(ends.size,0);
+update(true,false);assert.equal(view.status().drawnLinks,0);
+omni.restore(seed);update();assert.equal(view.status().neurons,186);
+omni.restore(trained);assert.ok(view.changed());update();
+assert.equal(view.status().neurons,stats.neurons);
+assert.ok([...light.array].every(Number.isFinite));
+assert.equal(view.status().trits,stats.trits);
+assert.deepEqual(positions,original);
+update(false);assert.equal(view.status(),null);
+assert.ok(caption.hidden);
+}
+""")
+
+    def test_omni_keeps_learning_at_capacity(self):
+        self.run_js(r"""
+{
+const {createOmni}=await import('./qml/components/engine/RelationCloudOmniBrain.js');
+const {omniSamples}=await import('./qml/components/engine/RelationCloudOmniSamples.js');
+const net=createOmni(),raw=new Uint8Array(179*17);
+for(let i=0;i<179;i++){
+ raw[i*17]=[0,2,5,7,9,11][i%6];
+ let n=i+1;
+ for(let j=0;j<6;j++){raw[17*i+1+(j>>2)]|=(n%3)<<((j&3)*2);n=Math.floor(n/3);}
+}
+const full={v:1,trials:Array(6).fill(30),replay:Array(6).fill(0),centres:btoa(String.fromCharCode(...raw))};
+net.restore(full);
+const start=net.stats();
+const guards=()=>omniSamples.flatMap((rows,i)=>rows.slice(64,80).map(r=>{
+ const y=net.evaluate(i,r);return y.pred===y.ref;
+}));
+let kept=guards();
+for(let i=0;i<768;i++){
+ if(!net.step())continue;
+ const next=guards();assert.ok(next.every((v,k)=>v||!kept[k]));kept=next;
+}
+assert.equal(net.units.length,192);
+assert.equal(net.stats().version,start.version);
+assert.ok(net.stats().revision>start.revision);
+assert.notEqual(net.checkpoint().centres,full.centres);
+const copy=createOmni();copy.restore(net.checkpoint());
+assert.deepEqual(copy.checkpoint(),net.checkpoint());
+assert.equal(copy.stats().correct,net.stats().correct);
+}
+""")
+
+    def run_live_omni(self, experiment):
+        result=self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const bytes=(await import('node:zlib')).gunzipSync(await readFile('./qml/components/engine/RelationCloudSurvey.bin'));
+const atlas=(await gg('Survey')).installSurvey(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),true);
+const scene=installation(736),O=await gg('Omni'),P=await gg('TrainingPolicy');
+const model=(await C.enableCausalLanguageAsync(C.createModel(scene,vocab,{hidden:5,seed:42}),
+ {width:16,layers:2,heads:2,ffn:42,context:32,factorRank:16,seed:42})).model;
+const studio=(await gg('LabStudio')).createLabStudio({head:()=>model,
+ enabled:()=>({checked:true}),fileSize:()=>0,active:()=>true});
+const {omni}=await gg('OmniBrain'),{omniSamples:d}=await gg('OmniSamples');
+const session=O.initSession();
+const final=()=>d.map((rows,i)=>rows.slice(80).filter(row=>{const y=omni.evaluate(i,row);return y.pred===y.ref}).length);
+const initial=final();
+assert.equal(await studio.warmStudent(),true);
+assert.ok(studio.fits());
+"""+experiment+r"""
+}
+""",timeout=145)
+        print(result.strip())
+
+    def test_omni_live_hyperspace_lessons(self):
+        self.run_live_omni(r"""
+let work=0,max=0;
+for(let round=0;round<768;round++){
+ const batch=O.causalKnowledgeDataset(session,{round,context:32,examplesPerDomain:4,validationPerDomain:4,trainingSelection:'spread',anchorValidation:true});
+ const finish=studio.include(batch,32);
+ const t=performance.now();omni.step();const ms=performance.now()-t; work+=ms;max=Math.max(ms,max);
+ finish?.(null,false);
+}
+assert.ok(studio.fits());
+const end=final(),total=a=>a.reduce((n,x)=>n+x,0);
+assert.ok(total(end)>total(initial));
+console.log(JSON.stringify({initial,end,stats:omni.stats(),trainingMs:work,maxMs:max}));
+assert.match(studio.catalogueQuestion('desi cell 85'),/DESI|Båda/);
+assert.equal(omni.views.size,6);
+assert.ok(omni.stats().cloudBytes>0);
+""")
+
+    def test_omni_continuous_course_and_large_cursor(self):
+        self.run_live_omni(r"""
+const rounds=studio.trainingRounds();
+assert.ok(rounds.count>10_000_000_000n);
+studio.begin();
+let previous=studio.progressState();const sources=new Set();
+for(let round=0;round<1024;round++){
+ const context=round<512?16:32;
+ const batch=O.causalKnowledgeDataset(session,{round,context:32,examplesPerDomain:4,validationPerDomain:4,trainingSelection:'spread',anchorValidation:true});
+ const finish=studio.include(batch,context);
+ finish?.(null,false);
+ studio.practice();
+ assert.ok(batch.train.length<=32);
+ for(const row of batch.train){
+    const pair=/^@u:(-?\d+),(-?\d+)=$/.exec(row.input);
+    if(pair)assert.equal(Math.sign(Number(pair[1])-Number(pair[2])),Number(row.target));
+    if(pair||row.input.startsWith('@f:'))assert.ok(row.input.length+row.target.length+1<=context);
+ }
+ const info=studio.progressState();
+ if(info.paired>previous.paired)sources.add(info.lastSource);
+ assert.ok(info.correct>=previous.correct);previous=info;
+ if(round===254)assert.ok(info.due);
+}
+const info=studio.progressState();
+assert.equal(info.trials,1025);
+assert.equal(info.course,1025);
+assert.ok(info.domains.every(d=>d.trials>0));
+assert.equal(sources.size,14);
+assert.ok(info.rehearsed>0);
+assert.equal(info.fileCount,info.files);
+assert.ok(info.fileHits>0&&info.paired>0&&info.fileRows>0);
+assert.match(omni.query('fil waterAt'),/Thermodynamics/);
+assert.ok(studio.fits());
+const snap=studio.snapshot(),end=final();
+studio.remember(snap);assert.ok(!studio.progressState().dirty);
+studio.practice();studio.resume(snap);
+assert.deepEqual(studio.snapshot(),snap);
+assert.deepEqual(final(),end);
+assert.ok(end.reduce((a,b)=>a+b)>initial.reduce((a,b)=>a+b));
+assert.equal(studio.progressState().fileHits,info.fileHits);
+assert.equal(studio.progressState().correct,info.correct);
+assert.match(omni.query('fil waterAt'),/Thermodynamics/);
+// Boundary fixture only. We did not execute ten billion iterations.
+studio.resume({...snap,course:9999999999,turn:40000000000});
+studio.practice();studio.practice();
+assert.equal(studio.progressState().course,10000000001);
+studio.end();studio.practice();assert.equal(studio.progressState().course,10000000001);
+console.log(JSON.stringify({initial,end,info,sources:sources.size}));
+""")
+
+    def test_omni_gaia_texture_sample_parity(self):
+        self.run_js(r"""
+{
+const {skyIndex,projectSky}=await import('./qml/components/engine/RelationCloudSkyStudy.js');
+const {gaiaCounts}=await import('./qml/components/engine/RelationCloudGaiaCounts.js');
+const pixels=Uint32Array.from(gaiaCounts,(_,i)=>i);
+for(const [w,h] of [[1152,576],[17,9]]){
+ const out=projectSky(pixels,new Uint32Array(w*h),w,h);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+    assert.equal(out[y*w+x],skyIndex((x+.5)*360/w,(y+.5)*180/h-90));
+}
+}
+""")
+
+    def test_brain_xyz_registers_and_trits(self):
+        import base64
+        import json
+        from tools.world import trit_student as S
+        import numpy as np
+        import re
+        from pathlib import Path
+        data=Path('qml/components/engine/RelationCloudBrainData.js').read_text('utf-8')
+        raw=base64.b64decode(re.search(r"student512='([A-Za-z0-9+/=]+)'",data).group(1),validate=True)
+        weights=S.unpack(raw)
+        self.assertEqual(len(raw),512)
+        self.assertEqual(S.pack(weights),raw)
+        probes=np.random.default_rng(42).integers(-3,4,(8,16),dtype=np.int32)
+        refs=[S.channels(probes,a,b).tolist() for a,b in weights]
+        self.run_js(r"""
+const {studentPage,stepBrain,laneInfo,shiftPage,studentResponse}=await import('./qml/components/engine/RelationCloudBrain.js');
+const {logical}=await import('./qml/components/engine/RelationCloudTritMemory.js');
+const w=studentPage(),end=3n**2048n;
+const [probes,refs]="""+json.dumps([probes.tolist(),refs])+r""";
+for(let side=0;side<2;side++)for(const [i,x] of probes.entries())
+    assert.deepEqual([...studentResponse(w,side,x).out],refs[side][i]);
+const positions=new Set();
+for(let i=0;i<2048;i++){
+    const {xyz,from,to,at}=laneInfo(i);
+    assert.equal(xyz[0]+16*xyz[1]+256*xyz[2],at);
+    assert.equal(logical(at,0),i);
+    assert.ok(from>=0&&from<to&&to<128);
+    positions.add(at);
+}
+assert.equal(positions.size,2048);
+for(const offset of [0n,1n,10n**93n,end-1n]){
+    const v=shiftPage(w,offset);
+    assert.deepEqual(shiftPage(v,offset,-1),w);
+    if(offset)assert.notDeepEqual(v,w);
+    const regs=Int32Array.from({length:48},(_,i)=>(i+1)*2147483647);
+    const before=regs.slice();
+    for(let i=0;i<250;i++)stepBrain(v,regs,1);
+    assert.notDeepEqual(regs,before);
+    const restored=regs.slice();
+    for(let i=0;i<250;i++)stepBrain(v,restored,-1);
+    assert.deepEqual(restored,before);
+}
+assert.throws(()=>shiftPage(w,end));
+assert.throws(()=>studentPage(btoa('\xff'.repeat(512))));
+assert.throws(()=>laneInfo(2048));
+""")
+
+    def test_compact_network_tile_regeneration(self):
+        from tools.world import trit_network as N
+        from tools.world import trit_student as S
+        import numpy as np
+        import io
+        rng=np.random.default_rng(42)
+        tensor=rng.normal(size=(128,256)).astype('f4')
+        x=rng.normal(size=(4,256)).astype('f4')
+        raw,restored=N.fit_tiles(tensor)
+        self.assertEqual(len(raw),16*N.PAGE)
+        self.assertLess(float(np.linalg.norm(tensor-restored)),.5*float(np.linalg.norm(tensor)))
+        np.testing.assert_allclose(S.project(io.BytesIO(raw),x,128),x@restored.T,atol=1e-4)
+        altered=bytearray(raw)
+        altered[42]^=1
+        self.assertRaises(ValueError,N.unpack_tiles,altered)
+        self.assertRaises(ValueError,S.project,io.BytesIO(raw[:-1]),x,128)
+        self.assertRaises(ValueError,S.unpack,b'\xff'*512)
+
+    def test_xyz_streaming_fp8_matrix(self):
+        import json
+        import struct
+        from unittest.mock import patch
+        from tools.world import weight_pages as P
+        n=129
+        name='model.layers.0.proj.weight'
+        # Constant FP8 1.0, four independently scaled tiles on both sides
+        # of the 128-row and 128-column boundaries.
+        header={name:{'shape':[n,n],'dtype':'F8_E4M3','data_offsets':[0,n*n]},
+                name+'_scale_inv':{'shape':[2,2],'dtype':'F32','data_offsets':[n*n,n*n+16]}}
+        payload=bytes([56])*(n*n)+struct.pack('<4f',1.,2.,3.,4.)
+        def source(url,size,offset,total):
+            if offset==8:
+                return json.dumps(header).encode().ljust(size)
+            start=offset-(total-len(payload))
+            return payload[start:start+size]
+        book={'deepseek':{'revision':'a'*40,'rows':[[1032+len(payload),1032]]}}
+        with patch.object(P,'OUT') as out,patch.object(P,'fetch',side_effect=source):
+            out.read_text.return_value='export const weights='+json.dumps(book)+';'
+            head,chunk=P.matrix_chunks('deepseek',1,name,127,2)
+            self.assertEqual(head['first'],127)
+            self.assertAlmostEqual(chunk['scales'][0],1+1/n)
+            self.assertAlmostEqual(chunk['scales'][1],3+1/n)
+            self.assertRaises(ValueError,list,P.matrix_chunks('deepseek',1,name,128,2))
+            del header[name+'_scale_inv']
+            self.assertRaises(ValueError,list,P.matrix_chunks('deepseek',1,name,0,1))
+        self.run_js(r"""
+const {inspectMatrix}=await import('./qml/components/engine/RelationCloudWeightView.js');
+const [header,part]="""+json.dumps([head,chunk])+r""";
+const file=(...lines)=>new Blob(lines.map(v=>JSON.stringify(v)+'\n'));
+const r=await inspectMatrix(file(header,part));
+assert.equal(r.rows,2);assert.equal(r.width,129);assert.equal(r.top,127);
+await assert.rejects(inspectMatrix(file(header)));
+await assert.rejects(inspectMatrix(file(header,{...part,first:0})));
+await assert.rejects(inspectMatrix(file(header,{...part,pages:['bad']})));
+await assert.rejects(inspectMatrix(file(header,part,part)));
+""")
+
+    def test_weight_map_lossless_blocks_and_ternary_projection(self):
+        self.run_js(r"""
+const mod=n=>import('./qml/components/engine/RelationCloud'+n+'.js');
+const {weights}=await mod('WeightPages');
+const {locateBlock,unpackWeightPage,runProjection}=await mod('WeightView');
+const {checkPage}=await mod('TritMemory');
+const {gates}=await mod('GateData');
+const {applyGate}=await mod('WeightView');
+for(const [key,h,w] of [['deepseek',256,7168],['qwen',128,4096]]){
+    const g=gates[key];assert.equal(g.height,h);assert.equal(g.width,w);
+    assert.equal(g.scales.length,h);assert.equal(g.pages.length,Math.ceil(h*w/2032));
+    g.pages.forEach((s,i)=>checkPage(i,s));
+    const input=Int8Array.from({length:w},(_,i)=>(i%3)-1),out=new Int32Array(h).fill(83);
+    applyGate(g,input,out,1);
+    assert.ok(out.some(x=>x!==83));
+    applyGate(g,input,out,-1);assert.ok(out.every(x=>x===83));
+}
+const input=Int8Array.from({length:2032},(_,i)=>(i%3)-1);
+for(const [model,expected] of [['qwen',118],['deepseek',163]]){
+    const rows=weights[model].rows;
+    assert.equal(rows.length,expected);
+    for(let i=0;i<rows.length;i++){
+        const [total,begin,start,name,dtype,original,fit,scale,error,sizes]=rows[i];
+        assert.ok(start>=0&&start+400<=total-begin&&name.endsWith('.weight'));
+        assert.equal(begin+(sizes.F8_E4M3??0)+2*(sizes.BF16??0)+4*(sizes.F32??0),total);
+        assert.equal(locateBlock(model,i+1,0).offset,begin);
+        const count=Math.ceil((total-begin)/400),last=locateBlock(model,i+1,count-1);
+        assert.equal(last.offset+last.length,total);
+        assert.throws(()=>locateBlock(model,i+1,count));
+        assert.equal(unpackWeightPage(original,i+1).length,400);
+        checkPage(i+1,fit);
+        assert.ok(scale>0&&error>0&&error<1);
+        const value=runProjection(rows[i],i+1,input,19,1);
+        assert.equal(runProjection(rows[i],i+1,input,value,-1),19);
+    }
+}
+""")
+
+    def test_xyz_teachers_roundtrip_and_digit_network(self):
+        self.run_js(r"""
+const mod=n=>import('./qml/components/engine/RelationCloud'+n+'.js');
+const {tritPages,trainCount,tutorQuiz}=await mod('TutorData');
+const {position,logical,applyCell,tritBytes,eachTeacher,tritAnswer,predictDigits,checkPage}=await mod('TritMemory');
+assert.equal(trainCount,5431);assert.equal(tritBytes,106*512);
+for(let p=0;p<tritPages.length;p++){
+    for(let i=0;i<2048;i++)assert.equal(logical(position(i,p),p),i);
+    checkPage(p);
+}
+const corrupt=atob(tritPages[1]);
+assert.throws(()=>checkPage(1,btoa(String.fromCharCode(corrupt.charCodeAt(0)^1)+corrupt.slice(1))));
+let active=0,net=0,all=0;
+const w=atob(tritPages[0]),read=i=>{const k=position(i,0);return w.charCodeAt(k>>2)>>((k&3)*2)&3;};
+for(let i=0;i<400;i++){
+    const r=Uint8Array.of(2,0,1);
+    if(applyCell(read,i,r,1)){
+        active++;
+        assert.ok(applyCell(read,i,r,-1));
+    }
+    assert.deepEqual([...r],[2,0,1]);
+}
+assert.equal(active,385);
+const held=(a,b,op)=>(Math.min(a,b)*43+Math.max(a,b)*19+op*7)%23===0;
+eachTeacher(({a,b,op,y,mask},i)=>{
+    assert.ok(!held(a,b,op)&&mask>=1&&mask<=3);
+    const match=tritAnswer(a+'+-*/'[op]+b);
+    assert.equal(match.page,1+Math.floor(i/52));
+    assert.equal(+match.answer,y);assert.equal([a+b,a-b,a*b,a/b][op],y);
+    if(op<2){assert.equal(predictDigits(a,op,b),y);net++;}
+    all++;
+});
+assert.equal(all,trainCount);assert.equal(net,2937);
+const bytes=new DataView(Uint8Array.from(atob(tutorQuiz),c=>c.charCodeAt(0)).buffer);
+let solved=0,unknown=0;
+for(let i=0;i<bytes.byteLength;i+=9){
+    const op=bytes.getUint8(i)&3,a=bytes.getUint16(i+1,true),b=bytes.getUint16(i+3,true);
+    assert.ok(held(a,b,op));
+    const reply=tritAnswer(a+'+-*/'[op]+b);
+    assert.ok(!reply||reply.page===0);
+    if(op>=2)continue;
+    if(!reply){unknown++;continue;}
+    assert.equal(+reply.answer,bytes.getInt32(i+5,true));solved++;
+}
+assert.deepEqual([solved,unknown],[162,4]);
+assert.equal(tritAnswer('1/0'),null);assert.equal(tritAnswer('0-12').answer,'-12');
+""")
+
+    def test_vehicle_finishes_and_bike_control(self):
+        self.run_js(r"""
+const mod=n=>import('./qml/components/engine/RelationCloud'+n+'.js');
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const {vehicleFilm,fitPanel}=await mod('VehicleFinish');
+const {panels}=await mod('PaintSamples');
+const {vehicle,gearbox}=await mod('Motors');
+const {model}=await mod('BiomeModels');
+for(const [id,p] of Object.entries(panels)){
+    const m=fitPanel(p);
+    for(let i=0;i<80;i++){
+        const old=m.report().loss;
+        if(!m.learn())break;
+        assert.ok(m.report().loss<old);
+    }
+    const {steps,loss,before,done}=m.report();
+    assert.ok(done&&steps>0&&loss<before,id);
+}
+const scene=new T.Scene(),camera=new T.PerspectiveCamera(),pose=new T.Object3D();
+const film=vehicleFilm(scene);
+camera.position.z=5;
+for(const code of ['focus','yaris','rally:19','tuner:83','motorcykel:1','cross:17']){
+    const c=vehicle(code),uniforms={life:{frozen:true}};
+    const step=t=>film.update(c,pose,camera,uniforms,t);
+    step(0);step(1);
+    assert.ok(film.report().every(m=>m.steps===0));
+    const mesh=scene.children[0];
+    assert.equal(scene.children.length,1);
+    const color=mesh.geometry.attributes.rgba.data;
+    const before=color.array.slice();
+    assert.ok(before.every(Number.isFinite));
+    uniforms.life.frozen=false;step(2);
+    assert.ok(film.report().every(m=>m.steps===1));
+    assert.notDeepEqual(before,color.array);
+    pose.position.x+=.1;pose.rotateY(.21);step(3);
+    assert.ok(mesh.position.equals(pose.position)&&mesh.quaternion.equals(pose.quaternion));
+    camera.position.z=50;step(4);assert.ok(!mesh.visible);
+    camera.position.z=5;
+}
+film.update(vehicle('lastbil:2'),pose,camera,{},0);
+assert.equal(scene.children.length,0);
+film.update(vehicle('focus'),pose,camera,{},0);
+assert.ok(film.report()[0].steps>0);
+film.release();assert.equal(scene.children.length,0);
+for(const type of ['motorcykel','cross']){
+    const c=vehicle(type+':1'),a={velocity:0,steer:0,bank:0,stride:0,trim:0,slip:0,gear:1,cut:0,turbo:0};
+    const run=(turn,gas,brake,frames)=>{
+        for(let i=0;i<frames;i++)gearbox(a,c,1/180,turn,gas,brake,'asfalt',0);
+    };
+    run(0,1,false,760);assert.ok(a.velocity>10&&a.gear>1);
+    run(.72,0,false,150);
+    assert.ok(a.bank>.1&&a.bank<=1.01&&a.spin>0&&Math.abs(a.stride)<2*Math.PI);
+    run(0,0,true,1800);
+    assert.ok(a.velocity===0&&Math.abs(a.bank)<.001);
+    const g=model('motor-'+c.code);
+    assert.ok(g.attributes.motionType.array.some(v=>v===60));
+    g.dispose();
+}
+""")
+
+    def test_seeded_vehicle_garage_and_ground_control(self):
+        self.run_js(r"""
+const mod=n=>import('./qml/components/engine/RelationCloud'+n+'.js');
+const {garage,families,vehicle,gearbox}=await mod('Motors');
+const {model}=await mod('BiomeModels');
+const {openAquarius}=await mod('Aquarius');
+const {sceneNavigation}=await mod('SceneCamera');
+const {camera}=await (await openAquarius()).resolve('@strand',items=>items[0]);
+globalThis.window={addEventListener(){}};
+let now=5000,frame;
+Object.defineProperty(performance,'now',{value:()=>now});
+globalThis.requestAnimationFrame=f=>{frame=f;return 1;};
+globalThis.cancelAnimationFrame=()=>{frame=null;};
+const nav=sceneNavigation({addEventListener(){}},()=>null,()=>{});
+nav.set(camera);
+const key=(name,v=1)=>nav.input('key',v,0,name);
+const tap=name=>{key(name);key(name,0);};
+function run(n){for(let i=0;i<n;i++){now+=40;const f=frame;frame=null;f?.(now);}}
+const codes=garage.map(c=>c.id);
+for(const type of families){
+    const c=vehicle(type+':781');
+    assert.deepEqual(c,vehicle(c.code));
+    assert.notEqual(c.paint,vehicle(type+':782').paint);
+    codes.push(c.code);
+}
+for(const code of codes){
+    const g=model('motor-'+code);
+    assert.ok(g.index.count>60,code);
+    for(const a of Object.values(g.attributes))assert.ok(a.array.every(Number.isFinite),code);
+    assert.ok(g.index.array.every(v=>v<g.attributes.position.count));
+    g.dispose();
+}
+const attributes=seed=>model('motor-tuner:'+seed).attributes.position.array;
+assert.deepEqual(attributes(72),attributes(72));
+assert.notDeepEqual(attributes(72),attributes(73));
+function launch(surface){
+    const car=vehicle('focus'),a={velocity:0,steer:0,spin:0,slip:0,trim:0,bank:0,stride:0,gear:1,cut:0,turbo:0};
+    for(let i=0;i<320;i++)gearbox(a,car,.01,0,1,false,surface,0);
+    return a.velocity;
+}
+assert.ok(launch('asfalt')>launch('sand'));
+assert.ok(nav.visit('öken'));
+tap('k');
+assert.equal(nav.view.actor.car.code,'focus');
+const before=nav.view.frame[1].slice();
+key('w');run(34);
+assert.ok(nav.view.actor.velocity>1);
+assert.notDeepEqual(nav.view.frame[1],before);
+const yaw=nav.view.actor.yaw;
+key('a');run(5);key('a',0);
+assert.notEqual(nav.view.actor.yaw,yaw);
+key('w',0);key('space');run(48);key('space',0);
+assert.equal(nav.view.actor.velocity,0);
+tap('k');assert.equal(nav.view.actor.car.code,'ds3');
+tap('i');assert.equal(nav.view.actor.car.kind,'rally');
+tap('p');assert.equal(nav.view.actor.ride,'racer');
+tap('g');assert.ok(!nav.view.actor);
+nav.summon('motorcykel:84');assert.equal(nav.view.actor.car.kind,'motorcykel');
+nav.summon('glidare:54');assert.equal(nav.view.actor.ride,'racer');
+tap('g');
+// Serve only the packaged map byte ranges, including the end-of-file check.
+const {open}=await import('node:fs/promises');
+globalThis.XMLHttpRequest=class{
+    open(method,url){this.url=new URL(url);}
+    setRequestHeader(_,v){this.range=v.slice(6).split('-').map(Number);}
+    async send(){
+        if(!/RelationCloud(Towns|Streets|CityWater|CityParks)[0-7]\.bin$/.test(this.url.pathname)){
+            this.onerror();return;
+        }
+        const file=await open(this.url,'r');
+        try{
+            const [a,b]=this.range,buf=Buffer.alloc(b-a+1);
+            const {bytesRead}=await file.read(buf,0,buf.length,a);
+            this.response=new Blob([buf.subarray(0,bytesRead)]);this.status=206;this.onload();
+        }finally{await file.close();}
+    }
+};
+assert.ok(nav.visit('jorden stockholm'));
+nav.summon('focus');
+for(let i=0;i<200&&nav.view.actor.pendingRoad;i++)await new Promise(r=>setTimeout(r,25));
+assert.equal(nav.view.actor.pendingRoad,false);
+const origin=nav.view.space.delta.slice();
+key('w');run(10);key('w',0);
+assert.equal(nav.view.actor.surface,'asfalt');
+assert.ok(nav.view.actor.velocity>0);
+assert.notDeepEqual(nav.view.space.delta,origin);
+tap('g');assert.ok(!nav.view.actor);
+""")
+
+    def test_street_traffic_from_real_stockholm_tiles(self):
+        self.run_js(r"""
+const {unpackCity,latTile,localTown}=await import('./qml/components/engine/RelationCloudBuiltAtlas.js');
+const {network,rides,pedestrians}=await import('./qml/components/engine/RelationCloudTraffic.js');
+const {gunzipSync}=await import('node:zlib');
+for(const [city,lat,lon] of [['Stockholm',59.33,18.06],['Los Angeles',34.05,-118.24],
+    ['Tokyo',35.68,139.69],['Sydney',-33.87,151.21],['Nairobi',-1.29,36.82],['São Paulo',-23.55,-46.63]]){
+const n=16384,b=lat*Math.PI/180,a=lon*Math.PI/180;
+const frame=localTown([-Math.cos(b)*Math.cos(a),Math.sin(b),Math.cos(b)*Math.sin(a)],6371000);
+const tx=Math.floor((lon+180)/360*n),ty=Math.floor(latTile(lat,n)),tiles=[];
+const bytes=await readFile('./qml/components/engine/RelationCloudStreets'+Math.floor(tx/2048)+'.bin');
+for(let i=0;i<bytes.readUInt32LE(8);i++){
+    const k=12+12*i,id=bytes.readUInt32LE(k),x=id%n,y=Math.floor(id/n);
+    if(Math.abs(x-tx)>1||Math.abs(y-ty)>1)continue;
+    const pos=bytes.readUInt32LE(k+4);
+    const raw=gunzipSync(bytes.subarray(pos,pos+bytes.readUInt32LE(k+8)));
+    tiles.push({n,x,y,layer:1,...unpackCity(raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength))});
+}
+assert.ok(tiles.length);
+const {lines,contact,walks}=network(tiles,frame,1050);
+if(city==='Stockholm')assert.ok(lines.some(l=>l.k===12));
+const traffic=t=>{const cars=[];rides(lines,t,0,0,c=>cars.push(c));return cars;};
+const cars=traffic(5);
+assert.ok(cars.length>3&&cars.length<=72,city);
+const walkers=[];
+pedestrians(walks,5,0,0,cars,null,p=>walkers.push(p));
+assert.ok(walkers.length>0&&walkers.length<=48,city);
+assert.deepEqual(traffic(5),cars);
+assert.notDeepEqual(traffic(6),cars);
+for(const c of cars){
+    if(c.fleet!==4)assert.ok(contact(c.x,c.z,c.fleet===3).on,city);
+    assert.equal(c.fleet===3,c.e.k===12);
+}
+}
+""")
+
+    def test_regional_drivers_and_generated_district(self):
+        self.run_js(r"""
+{
+const {regionalNetwork,deckHeight,rides,pedestrians}=await import('./qml/components/engine/RelationCloudTraffic.js');
+const {districts}=await import('./qml/components/engine/RelationCloudDistricts.js');
+const C=await import('./qml/components/engine/RelationCloudCosmos.js');
+const T=await import('./qml/knowledge-cell/vendor/three.module.js');
+const route=regionalNetwork([[0,0,100,0,10,5,8],[100,0,200,0,15,5,8]]);
+assert.equal(route.lines.length,1);
+assert.equal(route.walks.length,0);
+for(const c of rides(route.lines,4,0,0,()=>{})){
+    assert.ok(Math.abs(deckHeight(c.e,c.x,c.z)-(10.45+c.x*.05))<1e-8);
+}
+const {space}=C.approach('jorden kairo');
+const o=C.current(space),frame=C.geoFrame(o,space,31.23,30.04);
+const up=new T.Vector3(...frame[1]),axes=new T.Matrix3().set(...C.bodyFrame(o,space).flat());
+space.delta=frame[1].map(x=>(o.radius+4)*x);
+let cars=[],people=[];
+const {roadUsers}=await import('./qml/components/engine/RelationCloudCityView.js');
+const layer=new T.Group(),draw=roadUsers(layer);
+const view=districts(()=>{},()=>false,()=> (g,t,x,z)=>{
+    draw(g,t,x,z,4,null);
+    people=[];
+    cars=g?rides(g.lines,t,x,z,()=>{}):[];
+    if(g)pedestrians(g.walks,t,x,z,cars,null,p=>people.push(p));
+});
+space.districtSketch=true;
+view.update(o,space,5,axes,up,up,0,4);
+assert.ok(cars.length>0&&people.length>0);
+assert.ok(layer.children.filter(m=>m.visible).length>=2);
+for(const mesh of layer.children){
+    assert.ok(mesh.count<=mesh.instanceMatrix.count);
+    assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
+}
+space.districtSketch=false;
+view.update(o,space,5,axes,up,up,0,4);
+assert.equal(people.length,0);
+}
+""")
+
+    def test_driver_camera_and_local_population(self):
+        self.run_js(r"""
+const mod=n=>import('./qml/components/engine/RelationCloud'+n+'.js');
+const {pedestrians,attend,rides,townRoutes,townContact,dispatch}=await mod('Traffic');
+const {motionSampler}=await mod('Motion');
+const {followView}=await mod('SceneCamera');
+const {openAquarius}=await mod('Aquarius');
+const {planetFrame}=await mod('Planet');
+const {model}=await mod('BiomeModels');
+const {camera}=await (await openAquarius()).resolve('@strand',items=>items[0]);
+const view={...camera.home,actor:{ride:'car',car:{},velocity:0,distance:4.65},pitch:-.105};
+view.frame=planetFrame(view.x,view.z);
+const result=followView(view,camera.ground,()=>true);
+assert.ok(result.y>view.y+3,'view outside body when a palm is in the way');
+const plan={links:[{a:[0,0],b:[160,0],main:true}],lots:[{x:12,z:25,size:1,angle:0}]};
+assert.ok(townContact(plan,12,25).blocked);
+assert.ok(townContact(plan,12,0).street);
+const all=rides(townRoutes(plan),12,5,0,()=>{});
+assert.ok(all.length>=1);
+const service=dispatch(),routes=townRoutes(plan);
+const parked={fleet:0,x:24,z:2.07};
+const ahead=t=>service(routes,t,0,0,parked,()=>{}).find(c=>c.index===0);
+let held=ahead(0);
+for(let n=1;n<=60;n++){
+    held=ahead(n/10);
+    assert.ok(held&&held.x<21,'stopped truck stays in its own lane during oncoming traffic');
+}
+assert.ok(held.x<21&&held.speed<.5);
+assert.equal(ahead(0).x,0);
+function approach(value){
+    const traffic=dispatch(),policy=Array(15).fill(value);
+    const crossing={fleet:0,x:20,z:17.07,vx:0,vz:-10};
+    traffic(routes,0,0,0,crossing,()=>{},policy);
+    return traffic(routes,.1,0,0,crossing,()=>{},policy)[0].speed;
+}
+assert.ok(approach(2)<approach(0),'driver anticipates a crossing from the right');
+for(const label of ['bil','tuner','lastbil']){
+    const g=model('commuter-'+label+':1');
+    assert.ok(g.index.count>60);
+    assert.ok(g.attributes.position.array.every(Number.isFinite));
+    g.dispose();
+}
+const policy=Array(15).fill(2),samples=motionSampler();
+const paths=[{id:'east',k:11,x:0,z:0,dx:1,dz:0,d:22}];
+function people(t,traffic=[]){
+    const group=[];
+    pedestrians(paths,t,0,0,traffic,{policy,samples},p=>group.push(p));
+    return group;
+}
+for(let t=0;t<3;t+=.2)assert.equal(people(t).length,1);
+assert.ok(samples.flush()[13*12+5]>0);
+const p=people(3)[0];
+const veh=[{fleet:1,x:p.x-12,z:p.z+.3,vx:12,vz:0}];
+const alert=people(3,veh)[0];
+assert.ok(alert.attention>.8&&alert.z!==p.z);
+policy[13]=0;
+assert.equal(people(3,veh)[0].attention,0);
+const resident={yaw:0,x:0,z:0,speed:1};
+attend(resident,[{x:0,z:1,vx:0,vz:0}],policy);
+assert.ok(resident.wave>0&&resident.yaw<0&&resident.speed<1);
+""")
+
     def test_planet_walk_ride_and_thirteenth_bell(self):
         self.run_js(r"""
 const {openAquarius}=await import('./qml/components/engine/RelationCloudAquarius.js');

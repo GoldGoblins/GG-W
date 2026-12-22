@@ -2220,6 +2220,10 @@
     "qml/components/engine/RelationCloudHerbarium.bin",
     "qml/components/engine/RelationCloudRoads.bin",
     "docs/LOGIKLABB-194-kurvan.png",
-    "docs/LOGIKLABB-195-kurvan.png"
+    "docs/LOGIKLABB-195-kurvan.png",
+    "qml/components/engine/RelationCloudDecimalE.bin",
+    "qml/components/engine/RelationCloudDecimalPi.bin",
+    "qml/components/engine/RelationCloudStream.css",
+    "tools/world/vehicle_reference.png"
   ]
 }

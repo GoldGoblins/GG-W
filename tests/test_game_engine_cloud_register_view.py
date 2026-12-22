@@ -39,7 +39,7 @@ function renderEnvironment(){
   geometricPreviewFrames:0,lastGeometryState:null,geometryTime:primary.time,sharedOwner:'geometric',languagePresented:false,
   invalidations:0,cancellations:0,restoreCalls:0,lastTick:0,raf:1,ready:false,bridge:null,
   framePacer:{reset(){}},syncPlay(){},cancelAnimationFrame(){},resumeWhenConnected(){},
-  computer:null,workbench:null,dynamics:null,ai:null,neural:null,language:null,matrix:null,rotor:null,
+  computer:null,workbench:null,qwen:{suspend(){}},dynamics:null,ai:null,neural:null,language:null,matrix:null,rotor:null,
   dashboard:{setActive(){}},languageView:{setVisible(){}},dynamicsView:{cancelWorkMotion(){}},
   guestPointMesh:{visible:false,material:{size:8,opacity:.86}},pointMesh:{material:{opacity:.88}},
   theme:{orange:'#d7af87'},cloudColor:cloud=>['#eeeeee','#87afaf','#af87d7','#d78787','#d7af87','#87af87','#d7d787','#d787af','#87afd7'][cloud],

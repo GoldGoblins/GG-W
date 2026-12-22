@@ -181,9 +181,9 @@ export function packedVolume(data,surface=null,span=1){
     if(opaque)return mesh;
     const previous=new T.Vector3(),forward=new T.Vector3(),inverse=new T.Quaternion();
     const counts=new Int32Array(4096),bins=new Uint16Array(count);
-    mesh.userData.sort=camera=>{
+    mesh.userData.sort=(camera,force=false)=>{
         camera.getWorldDirection(forward).applyQuaternion(inverse.copy(mesh.quaternion).invert());
-        if(forward.dot(previous)>.99998)return;
+        if(!force&&forward.dot(previous)>.99998)return;
         previous.copy(forward);counts.fill(0);
         const {x,y,z}=forward;
         for(let i=0,k=0;i<count;i++,k+=14){

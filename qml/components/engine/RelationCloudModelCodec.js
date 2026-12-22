@@ -148,9 +148,47 @@ function sceneSpecs(scene,h,k,v,geometric=false,volume=false,extraWords=0){
     }else need(h<=Math.min(1024,n-k*v-v),'MODEL_SCENE_CAPACITY_INVALID');
     return SCENE_ARRAYS.map((name,i)=>['scene.'+name,'f32le',i<2?n*3:name==='frames'?c*9:c*3]);
 }
+// The previous 16 KiB manifest and 8 KiB rehearsal limits remain
+// independent. Only geometric models can carry a bounded practice record.
+const PRACTICE_LIMIT=4608;
+function checkPractice(p){
+    keys(p,['v','trials','replay','centres','course','turn','pairs','files']);
+    need(p.v===1&&typeof p.centres==='string'&&p.centres.length<=4060,'MODEL_PRACTICE_INVALID');
+    for(const n of [p.course,p.turn,p.pairs,p.files])integer(n,0,1e14);
+    for(const a of [p.trials,p.replay]){
+        need(Array.isArray(a)&&a.length===6,'MODEL_PRACTICE_INVALID');
+        for(const n of a)integer(n,0,1e14);
+    }
+    let raw;
+    try{raw=atob(p.centres);}catch{throw Error('MODEL_PRACTICE_INVALID');}
+    const seen=new Set(),counts=[0,0,0,0,0,0];
+    need(btoa(raw)===p.centres&&raw.length%17===0&&raw.length<=179*17,'MODEL_PRACTICE_INVALID');
+    for(let i=0;i<raw.length;i+=17){
+        const label=raw.charCodeAt(i),lane=[2,5,7,9,11,13].findIndex(x=>label<x);
+        const key=lane+raw.slice(i+1,i+17);
+        need(lane>=0&&!seen.has(key),'MODEL_PRACTICE_INVALID');
+        counts[lane]++;seen.add(key);
+        for(let j=1;j<=16;j++){
+            const b=raw.charCodeAt(i+j);
+            need(!(b&(b>>1)&85),'MODEL_PRACTICE_INVALID');
+        }
+    }
+    need(p.trials.every((n,i)=>n>=p.replay[i]&&n>=counts[i]),'MODEL_PRACTICE_INVALID');
+}
+function metaFits(manifest,size){
+    if(size<=META_LIMIT)return;
+    const {practice,...original}=manifest??{};
+    need((practice&&size<=META_LIMIT+PRACTICE_LIMIT&&
+        encoder.encode(canonical(original)).length<=META_LIMIT),'MODEL_METADATA_TOO_LARGE');
+}
 function metadataShape(manifest){
     const hasLearningState=!!manifest&&Object.hasOwn(manifest,'learningState');
-    keys(manifest,['schema','kind','label','model','sections',...(hasLearningState?['learningState']:[])]);
+    const practice=!!manifest&&Object.hasOwn(manifest,'practice');
+    keys(manifest,['schema','kind','label','model','sections',...(hasLearningState?['learningState']:[]),...(practice?['practice']:[])]);
+    if(practice){
+        need(hasLearningState&&manifest.kind==='geometric','MODEL_PRACTICE_INVALID');
+        checkPractice(manifest.practice);
+    }
     need(manifest.schema===MODEL_FILE_SCHEMA,'MODEL_MANIFEST_VERSION_INVALID');labelValue(manifest.label);
     if(hasLearningState){need(manifest.kind==='language'||manifest.kind==='geometric','MODEL_LEARNING_STATE_KIND_INVALID');learningStateValue(manifest.learningState);}
     const m=manifest.model;let specs;
@@ -299,13 +337,14 @@ async function base64ToBytesAsync(text,task){
 async function hash(bytes){need(globalThis.crypto?.subtle,'MODEL_CRYPTO_UNAVAILABLE');return new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));}
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 
-export async function packModel(model,{label='',learningState=undefined,shouldCancel}={}){
+export async function packModel(model,{label='',learningState=undefined,practice=undefined,shouldCancel}={}){
     const task=codecTask(shouldCancel);
     try{
     task.check();
     need(model&&typeof model==='object','MODEL_KIND_INVALID');
     // Take ownership before the first async model validation/hash, just as we
     // do for parameter and scene arrays. A caller may edit material meanwhile.
+    const study=practice===undefined?null:structuredClone(practice);
     const replay=learningState===undefined?undefined:cloneSession(learningStateValue(learningState));
     if(model.schema===TERNARY)validateNeural(model);
     const snapshot={...model},limit=fileLimit(model);let copied=0;const buffers=new Set();
@@ -395,8 +434,8 @@ export async function packModel(model,{label='',learningState=undefined,shouldCa
         const values=arrayFor(name),encoding=kind==='ternary'?'trit2':name==='tensor.memory.pageCells'?'u32le':'f32le',bytes=encoding==='trit2'?Math.ceil(values.length/4):values.length*4;
         const descriptor={name,encoding,count:values.length,offset,bytes};offset+=bytes;return descriptor;
     });
-    const manifest={schema:MODEL_FILE_SCHEMA,kind,label,model:metadata,sections,...(replay===undefined?{}:{learningState:replay})},shape=metadataShape(manifest);
-    const meta=encoder.encode(canonical(manifest));need(meta.length<=META_LIMIT,'MODEL_METADATA_TOO_LARGE');
+    const manifest={schema:MODEL_FILE_SCHEMA,kind,label,model:metadata,sections,...(replay===undefined?{}:{learningState:replay}),...(study?{practice:study}:{})},shape=metadataShape(manifest);
+    const meta=encoder.encode(canonical(manifest));metaFits(manifest,meta.length);
     const size=HEADER+meta.length+offset+DIGEST;need(size<=limit,'MODEL_FILE_TOO_LARGE');
     const bytes=new Uint8Array(size),view=new DataView(bytes.buffer);bytes.set(encoder.encode(MAGIC));
     view.setUint16(8,1,true);view.setUint16(10,HEADER,true);view.setUint32(12,meta.length,true);
@@ -434,7 +473,7 @@ export async function unpackModel(source,{shouldCancel}={}){
     need(decoder.decode(bytes.subarray(0,8))===MAGIC&&view.getUint16(8,true)===1,'MODEL_FILE_VERSION_INVALID');
     need(view.getUint16(10,true)===HEADER&&view.getUint16(22,true)===0&&view.getUint32(28,true)===0,'MODEL_HEADER_INVALID');
     const metaBytes=view.getUint32(12,true),payloadBytes=view.getUint32(16,true),size=view.getUint32(24,true);
-    need(metaBytes>0&&metaBytes<=META_LIMIT&&size===bytes.length&&HEADER+metaBytes+payloadBytes+DIGEST===size,'MODEL_FILE_SIZE_INVALID');
+    need(metaBytes>0&&metaBytes<=META_LIMIT+PRACTICE_LIMIT&&size===bytes.length&&HEADER+metaBytes+payloadBytes+DIGEST===size,'MODEL_FILE_SIZE_INVALID');
     const digest=await hash(bytes.subarray(0,size-DIGEST)),expected=bytes.subarray(size-DIGEST);task.check();
     need(digest.every((b,i)=>b===expected[i]),'MODEL_INTEGRITY_MISMATCH');
     const text=decoder.decode(bytes.subarray(HEADER,HEADER+metaBytes));let manifest;
@@ -443,6 +482,7 @@ export async function unpackModel(source,{shouldCancel}={}){
     // unaccounted fields and whitespace in externally supplied metadata.
     const canonicalBytes=encoder.encode(canonical(manifest));
     need(canonicalBytes.length===metaBytes&&canonicalBytes.every((b,i)=>b===bytes[HEADER+i]),'MODEL_METADATA_NONCANONICAL');
+    metaFits(manifest,metaBytes);
     const shape=metadataShape(manifest);need(size<=fileLimit(manifest.model),'MODEL_FILE_SIZE_INVALID');
     need(shape.payloadBytes===payloadBytes&&view.getUint16(20,true)===manifest.sections.length,'MODEL_SECTIONS_INVALID');
     let model={...manifest.model};const start=HEADER+metaBytes;
@@ -494,6 +534,7 @@ export async function unpackModel(source,{shouldCancel}={}){
     model=await validate(model,shouldCancel);task.check();
     const base64=await bytesToBase64Async(bytes,task);task.check();
     return {model,bytes:bytes.slice(),base64,id:hex(digest),byteLength:size,modelBytes:shape.modelBytes,kind:manifest.kind,label:manifest.label,
+        ...(manifest.practice?{practice:manifest.practice}:{}),
         ...(Object.hasOwn(manifest,'learningState')?{learningState:cloneSession(manifest.learningState),
             learningStateBytes:encoder.encode(canonical(manifest.learningState)).byteLength}:{})};
     }finally{task.close();}

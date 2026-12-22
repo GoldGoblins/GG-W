@@ -19,6 +19,7 @@ Rectangle {
     readonly property var shellWindow: root.Window.window
     readonly property Item panelLayer: shellWindow ? (shellWindow.floatingPanelLayer || shellWindow.contentItem) : null
     readonly property bool modelFloating: modelPanel.opened
+    readonly property bool gameOpen: imagePanel.opened
     readonly property bool panelsOpen: modelFloating || imagePanel.opened
     readonly property bool sceneActive: (modelFloating || (paneLive && visible)) && ready && !failed
     color: RuntimeTheme.GGTheme.canvas
@@ -50,7 +51,7 @@ Rectangle {
         compass: bridge.islandScene ? overlay : null
         objectName: "cloudImagePanel"
         parent: root.panelLayer
-        title: bridge.fireAvailable ? (bridge.fireScene ? "GG · ELD · WASD · DRA · R" : "GG · WASD · SPACE ↑ CTRL ↓" + (bridge.islandScene ? " · G SPELARE · P RACER · SHIFT · E UTFORSKA · B/N " + (overlay.starFieldActive ? "ÅNGRA/GÖR OM" : "TID") + " · @1561" : "") + " · HÖGERDRA") : "AQUARIUS"
+        title: bridge.fireAvailable ? (bridge.fireScene ? "GG · ELD · WASD · DRA · R" : "GG · WASD · SPACE ↑ CTRL ↓" + (bridge.islandScene ? " · G SPELARE · K BIL · I NY · P RACER · SHIFT · E UTFORSKA · B/N " + (overlay.starFieldActive ? "ÅNGRA/GÖR OM" : "TID") + " · @1561" : "") + " · HÖGERDRA") : "AQUARIUS"
         actionLabel: bridge.fireAvailable && !root.failed ? (bridge.firePlaying ? "Ⅱ PAUSA" : "▶ SPELA") : ""
         actionEnabled: bridge.fireEnabled
         onActionRequested: bridge.fireRequested(!bridge.firePlaying)
@@ -130,8 +131,8 @@ Rectangle {
                 event.accepted = true
                 return
             }
-            if (!/^([wasdrfebnvgp]|space|control|shift|alt)$/.test(name)) return
-            if (/^[ebnvgp]$/.test(name) && (!bridge.islandScene || (event.modifiers & Qt.ControlModifier))) return
+            if (!/^([wasdrfebnvgpki]|space|control|shift|alt)$/.test(name)) return
+            if (/^[ebnvgpki]$/.test(name) && (!bridge.islandScene || (event.modifiers & Qt.ControlModifier))) return
             if (name === "f" && (!bridge.islandScene || (event.modifiers & Qt.ControlModifier))) return
             if (bridge.fireScene && (name === "space" || name === "control" || name === "shift")) return
             event.accepted = true

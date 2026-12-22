@@ -242,6 +242,16 @@ export function projectStars(f,curve,repaint,render){
     // stars into each pass so a field does not require 40+ full redraws.
     if(curve.extend(f.primary?384:96))repaint();
     const centre=vadd(relative(bodies[1],f.sc.space),drift(f.sc.space),-1);
+    if(f.primary){
+        // The native overlay uses the same orthographic camera as the stars.
+        // Send just the projected origin and two basis vectors, in viewport units.
+        const origin=f.project(vmul(local(f.sc.basis,centre),1/f.w));
+        function axis(d){
+            const end=f.project(vmul(local(f.sc.basis,vadd(centre,d,horizon)),1/f.w));
+            return [(end[0]-origin[0])/f.W,(end[1]-origin[1])/f.H];
+        }
+        f.orbit=[origin[0]/f.W,origin[1]/f.H,...axis([1,0,0]),...axis([0,1,0])];
+    }
     const fade=f.skyMode==='curve'?1:ramp(curveStart,2.05*horizon,f.w);
     for(let i=0;i<curve.points.length;i++){
         const s=curve.points[i],p=vmul(local(f.sc.basis,vadd(centre,s.p,horizon)),1/f.w);

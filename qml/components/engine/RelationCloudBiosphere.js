@@ -1,8 +1,11 @@
+import {vehicleFilm} from './RelationCloudVehicleFinish.js';
+import {dispatch,townRoutes,attend} from './RelationCloudTraffic.js';
+import {lead} from './RelationCloudMotion.js';
 import {plantView} from './RelationCloudPlantView.js';
 import {community,fieldNoise,herbarium} from './RelationCloudFlora.js';
 import {castSprites} from './RelationCloudSprite.js';
 import * as T from '../../knowledge-cell/vendor/three.module.js';
-import {eyeM,chase} from './RelationCloudSceneCamera.js';
+import {eyeM,chase,pier} from './RelationCloudSceneCamera.js';
 import {deckFrame} from './RelationCloudSurf.js';
 import {resident,guide,lanterns} from './RelationCloudEncounters.js';
 import {townPlan,urban,cityBlocks,neighbourhood} from './RelationCloudCities.js';
@@ -69,6 +72,7 @@ const vertexShader=wingMotion+gaitMotion+leafWind+deckFrame+`
     uniform vec3 localObserver,hullPose,hullAnchor;
     uniform mat3 hullBasis;
     uniform vec2 pilotAttitude;
+    uniform vec4 drivetrain;
     attribute vec3 paint;
     attribute float botanical;
     varying float specimen;
@@ -145,7 +149,20 @@ const vertexShader=wingMotion+gaitMotion+leafWind+deckFrame+`
         #ifdef USE_INSTANCING_COLOR
         // Per-instance locomotion: accumulated stride, longitudinal slope
         // and cross slope. Foot correction is strongest at ground contact.
-        if(motionType==46.||motionType==47.){
+        if(motionType>=55.){
+            if(motionType==60.||motionType==62.){
+                vec3 pivot=vec3(sign(p.x)*drivetrain.x,drivetrain.w,sign(p.z)*drivetrain.y);
+                float r=motionType==60.?instanceColor.x:0.,a=p.x>0.?-instanceColor.y:0.;
+                mat2 spin=mat2(cos(r),sin(r),-sin(r),cos(r));
+                mat2 turn=mat2(cos(a),-sin(a),sin(a),cos(a));
+                p-=pivot;
+                p.xy=spin*p.xy;localN.xy=spin*localN.xy;
+                p.xz=turn*p.xz;localN.xz=turn*localN.xz;
+                p+=pivot;
+                p.y-=pivot.x*instanceColor.z;
+            }
+            if(motionType==59.)cluster.z=drivetrain.z>0.?58.:59.;
+        }else if(motionType==46.||motionType==47.){
             p.y+=.04*sin(3.*clockS);
         }else if(motionType>=40.){
             float id=float(gl_InstanceID),stride=instanceColor.x;
@@ -430,6 +447,7 @@ export const groundContact=`
     }
 `;
 export function biosphere(scene,uniforms,sea,optics){
+    uniforms.drivetrain={value:new T.Vector4()};
     uniforms.pilotAttitude={value:new T.Vector2()};
     const group=new T.Scene(),staticWorld=new T.Scene(),animals=new T.Group(),rows=new T.Group();
     const probe=localRadiance(uniforms,staticWorld);
@@ -621,7 +639,8 @@ export function biosphere(scene,uniforms,sea,optics){
                 bool grape=cluster.z==30.,dew=cluster.z==31.,vineLeaf=cluster.z==32.;
                 bool fruit=grape||cluster.z==28.,metal=cluster.z==27.||cluster.z==46.||cluster.z==51.;
                 vec3 V=normalize(cameraPosition-location);
-                if(leaf>.5&&dot(n,V)<0.)n=-n;
+                if((leaf>.5||cluster.z>=55.)&&dot(n,V)<0.)n=-n;
+                if(cluster.z==56.||cluster.z==57.)grainScale=1.+.024*patina.r+.017*fleck;
                 float ageAA=fwidth(age);
                 float rough=clamp(.77-.31*leaf+.14*fleck+.21*ageAA,.37,.96);
                 if(fur||plume)rough=fur?.81:.61;
@@ -630,6 +649,8 @@ export function biosphere(scene,uniforms,sea,optics){
                 if(cluster.z==26.)rough=.91;
                 if(metal)rough=clamp(.26+.23*pore.x+.21*patina.g,.19,.56);
                 if(cluster.z==29.)rough=.63;
+                if(cluster.z==56.)rough=.24;
+                if(cluster.z==57.)rough=.14;
                 vec3 base=paintLight(pigment*grainScale);
                 if(cluster.z==54.||cluster.z==53.){
                     vec2 st=cluster.z==54.?cluster.xy:vec2(cluster.y,cluster.x);
@@ -813,6 +834,8 @@ export function biosphere(scene,uniforms,sea,optics){
                 if(dyeTint.x<0.)c=c*vec3(.39,.94,.46)+vec3(.043,.31,.103)*(.83+.17*sin(clockS*3.));
                 if(cluster.z==23.)c*=contactLight(location-vec3(0.,seaLevel,0.),length(cameraPosition-location));
                 if(cluster.z==52.)c=base*3.1;
+                if(cluster.z==58.||cluster.z==61.)c=base*4.6;
+                if(cluster.z==59.)c+=base*.52;
                 if(cluster.z==47.)c=base*(3.3+.33*sin(31.*clockS));
                 if(metal)c*=.04;
                 float exposed=(leaf>.5?wetLayer.x:wetLayer.y)*skyVisibility;
@@ -840,6 +863,11 @@ export function biosphere(scene,uniforms,sea,optics){
                             +mix(core,env,fresnel)+sun*(flash*6.+.48*back*pow(1.-NV,2.));
                     }else{
                         c+=specEnergy*open*environmentSpec(env,f0,NV,rough);
+                        if(cluster.z==56.||cluster.z==57.){
+                            float edge=pow(clamp(1.-NV,0.,1.),5.);
+                            float coat=cluster.z==57.?.17+.57*edge:.038+.15*edge;
+                            c=mix(c,env,open*coat);
+                        }
                         if(fruit){
                             float top=smoothstep(.08,.38,dot(R,up));
                             float rim=pow(1.-NV,3.);
@@ -1384,6 +1412,7 @@ export function biosphere(scene,uniforms,sea,optics){
         flockBirds=ice?null:flock(74,2,214,{speed:.35});
         bugs=ice||kind==='desert'?null:flock(48,0,83,{speed:.73});
     }
+    const localDrivers=dispatch();
     function wildlife(t,up,clearance){
         const life=uniforms.life;
         const [eyeX,eyeZ]=localXZ(habitat,up.toArray());
@@ -1488,7 +1517,16 @@ export function biosphere(scene,uniforms,sea,optics){
                 const cycle={fox:10,lynx:17,fennec:7,jaguar:13}[animal];
                 const pace=(t/cycle)%1,move=Math.min(1,pace/(animal==='lynx'?.55:.78));
                 const a=2*Math.PI*move,r=animal==='fennec'?.83:1.55;
-                const x=5+r*Math.cos(a),z=-121+.54*r*Math.sin(a);
+                let x=5+r*Math.cos(a),z=-121+.54*r*Math.sin(a);
+                const actor=life?.player?.actor;
+                if(actor?.car){
+                    const look=lead(life.policy,0)*.39*(actor.velocity||0);
+                    const [ax,az]=localXZ(habitat,life.player.frame[1]);
+                    const dx=x-ax-look*Math.sin(actor.yaw),dz=z-az+look*Math.cos(actor.yaw);
+                    const distance=Math.max(.1,Math.hypot(dx,dz));
+                    const escape=Math.max(0,1-distance/12)*3/distance;
+                    x+=dx*escape;z+=dz*escape;
+                }
                 const dir=siteOffset(habitat,x,z),h=remoteGround(dir);
                 const yaw=Math.atan2(-.54*Math.cos(a),-Math.sin(a));
                 const step=animal==='fox'?Math.max(0,1-Math.abs(10*pace-5))**2:0;
@@ -1513,8 +1551,31 @@ export function biosphere(scene,uniforms,sea,optics){
             }
         }
         if(habitat.city){
+            const traffic=[];
+            if(clearance<125){
+                const plan=townPlan(habitat.city);
+                const actor=life?.player?.actor;
+                let player=null;
+                if(actor?.car){
+                    const [x,z]=localXZ(habitat,life.player.frame[1]);
+                    const v=actor.velocity||0;
+                    player={x,z,vx:v*Math.sin(actor.yaw),vz:-v*Math.cos(actor.yaw)};
+                }
+                localDrivers(townRoutes(plan),t,eyeX,eyeZ,player,car=>{
+                    if(car.dist>140**2)return;
+                    traffic.push(car);
+                    const {x,z,angle,id,fleet,fade}=car;
+                    const dir=siteOffset(habitat,x,z);
+                    const type=fleet===2?'lastbil':fleet===1?'tuner':'bil';
+                    const model='commuter-'+type+':'+(id%3+1);
+                    stamp(model,dir,habitat.east,11.06,fade,angle,true);
+                    if(car.dist<26**2)footprint(dir,11.06,1.43);
+                },life?.policy);
+                if(player)traffic.push(player);
+            }
             const visitor=['lyshamn','sändebud'].includes(habitat.name);
             neighbourhood(habitat,eyeX,eyeZ,t,life?.encounter,p=>{
+                if(traffic.length&&p.activity!=='samtalar')attend(p,traffic,life?.policy);
                 const dir=siteOffset(habitat,p.x,p.z),scale=.946+p.id%4*.026;
                 if(life?.player&&p.activity!=='samtalar'&&!p.speed){
                     const [x,z]=localXZ(habitat,life.player.frame[1]);
@@ -1558,10 +1619,27 @@ export function biosphere(scene,uniforms,sea,optics){
         animate(flockBirds,'bird','hawk',0,-8,24,16,14,7,.97);
         animate(bugs,'insect',null,-4,10,3.8,3,1.12,.91,.37);
     }
-    function walker(view){
+    const paintFilm=vehicleFilm(scene);
+    scene.userData.paintReport=paintFilm.report;
+    let lastMotor='';
+    function walker(view,camera){
         const a=view.actor;
         uniforms.pilotAttitude.value.set((a.bank||0)*.40,a.trim||0);
-        if(a.ride==='racer')stamp('racer',view.frame[1],view.frame[0],view.y-sea-1.84,1,Math.PI/2-a.yaw,true,[0,a.bank,0]);
+        if(a.ride&&a.car){
+            const car=a.car,name='motor-'+car.code;
+            // Keep at most one generated player mesh, even after thousands of rolls.
+            if(lastMotor&&lastMotor!==name){
+                const m=cache.get(lastMotor);
+                if(m){animals.remove(m);m.geometry.dispose();m.dispose();cache.delete(lastMotor);}
+            }
+            lastMotor=name;
+            const flying=a.ride==='racer',hover=car.kind==='svävare';
+            uniforms.drivetrain.value.set(car.axle*.5,car.track,Number(!!a.brake),car.tyreRadius||.337);
+            stamp(name,view.frame[1],view.frame[0],view.y-sea-(flying?1.84:eyeM),1,Math.PI/2-a.yaw,
+                true,[a.stride||0,a.steer||0,car.tyreRadius?a.trim-a.slope:0],hover?0:a.trim||0,1,hover?0:a.bank*(flying?.43:1));
+            if(!airborne)paintFilm.update(car,transform,camera,uniforms,performance.now()*.001);
+            if(!hover)return;
+        }else if(a.ride==='racer')stamp('racer',view.frame[1],view.frame[0],view.y-sea-1.84,1,Math.PI/2-a.yaw,true,[0,a.bank,0]);
         const worn=kind=>stamp(kind,view.frame[1],view.frame[0],view.y-sea-eyeM,1,Math.PI/2-a.yaw,true,
             [a.stride,a.speed,a.ride==='racer'?-4:a.ride==='boat'?-3:view.space?-6:a.flight?-1:a.jumps?-.76:0,(a.outfit??5)+72*(a.tint??0)]);
         if(a.merlin){
@@ -1592,6 +1670,22 @@ export function biosphere(scene,uniforms,sea,optics){
     }));
     const islanders=crew.map(q=>({...q,frame:planetFrame(q.x,q.z)}));
     function shipping(x,z,t){
+        if(Math.hypot(x,z)<38){
+            // The pier is a dry path even while the tide advances.
+            const life=uniforms.life;
+            const phase=t*.293,dx=3.67*Math.sin(phase),u=-1.52+dx;
+            const dir=planetFrame(u,pier.z-.21);
+            const person={x:u,z:pier.z-.21,yaw:Math.cos(phase)>0?0:Math.PI,
+                speed:Math.abs(Math.cos(phase)),wave:0};
+            const actor=life?.player?.actor;
+            if(actor){
+                const v=actor.velocity||0;
+                attend(person,[{x:life.player.x,z:life.player.z,vx:v*Math.sin(actor.yaw),vz:-v*Math.cos(actor.yaw)}],life.policy);
+            }
+            stamp('citizen',dir[1],dir[0],pier.height,.977,person.yaw,true,
+                [dx*5.2,person.speed,person.wave,6+72*2]);
+            life?.samples?.observe(13,t,u,pier.height,person.z,'pier');
+        }
         for(const b of flotilla){
             if((x-b.x)**2+(z-b.z)**2>82**2)continue;
             if(uniforms.sampleKeel&&b.sample!==uniforms.sampleKeel){
@@ -1637,6 +1731,7 @@ export function biosphere(scene,uniforms,sea,optics){
         canopy.mist=canopy.haze=0;
         const player=uniforms.life?.player;
         airborne=player&&!active&&clearance>650?player:null;
+        if(!player?.actor?.ride||!player.actor.car||airborne)paintFilm.release();
         scene.userData.drawPilot=airborne?drawPilot:null;
         figures.begin(airborne?lens:camera,!!airborne,!uniforms.life?.frozen);
         if(airborne){
@@ -1660,7 +1755,7 @@ export function biosphere(scene,uniforms,sea,optics){
                 animals.visible=true;
                 for(const m of animals.children)m.count=0;
                 if(harbourView)shipping(up.x*radius,up.z*radius,t);
-                if(player)walker(player);
+                if(player)walker(player,camera);
                 finish(animals);
             }
             return;
@@ -1706,7 +1801,7 @@ export function biosphere(scene,uniforms,sea,optics){
         if(animals.visible){
             if(clearance<155)wildlife(t,up,clearance);
             else for(const m of animals.children)m.count=0;
-            if(player)walker(player);
+            if(player)walker(player,camera);
             finish(animals);
             showWolves(cache.get('wolf'),camera);
             coats(animals,camera);

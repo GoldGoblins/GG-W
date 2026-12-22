@@ -1,3 +1,4 @@
+import {coachwork} from './RelationCloudCoachwork.js';
 // Mesh families are built once per active biome and shared by instances.
 // Baked paint stays in the display worker's linear display palette.
 import * as T from '../../knowledge-cell/vendor/three.module.js';
@@ -588,42 +589,10 @@ export function model(kind){
             }
         }
         geo.computeVertexNormals();part(geo,colour,0,0,0);
-    }else if(kind==='racer'){
-        // A low saddle behind two independent ducted fans. +X is the nose.
-        const steel=0x51606b,ceramic=0xf5ebcf,copper=0xc47a36,teal=0x13666b;
-        role=46;
-        oval(teal,0,.81,0,.94,.33,.46,28);
-        oval(steel,-.22,.954,0,.71,.24,.374,22);
-        oval(0x291e1a,-.06,1.066,0,.56,.14,.27,20);
-        oval(ceramic,.51,.968,0,.58,.235,.355,22);
-        for(const s of [-1,1]){
-            oval(copper,0,.84,s*.412,.78,.073,.064,16);
-            branch(steel,[-.39,.93,.27*s],[-.54,1.36,.32*s],.074,.042);
-            branch(copper,[.41,1.09,.21*s],[.25,1.27,.19*s],.035,.023);
-            const z=1.48*s;
-            for(const h of [.72,1.02]){
-                branch(steel,[.51,h,.26*s],[2.7,h+.13,z],.086,.053);
-                branch(copper,[.51,h+.08,.26*s],[2.74,h+.19,z],.022,.025);
-            }
-            const duct=(x,r,tip,l,c)=>tube(c,x,1.04,z,r,tip,l,32,0,0,-Math.PI/2);
-            duct(3.21,.405,.49,1.93,teal);
-            duct(2.23,.32,.418,.46,steel);
-            duct(3.64,.498,.51,.59,ceramic);
-            duct(4.21,.516,.46,.25,copper);
-            for(const x of [2.04,2.38,2.63,3.37,3.94,4.27]){
-                const r=x<2.2?.36:x<3?.452:.514;
-                duct(x,r,r,.062,steel);
-            }
-            for(let i=0;i<12;i++){
-                const a=i*Math.PI/6;
-                box(i%3?steel:copper,2.59,1.04+.43*Math.cos(a),z+.43*Math.sin(a),.58,.072,.049,a);
-            }
-            role=47;duct(1.989,.307,.294,.06,0x55efff);
-            role=46;duct(1.952,.164,.164,.047,steel);
-            role=47;duct(1.926,.103,.106,.022,0xffddb5);
-            role=46;
-            box(teal,3.06,1.42,z+.29*s,.91,.46,.069,s*.66,0,.26);
-        }
+    }else if(kind.startsWith('commuter-')){
+        coachwork(kind.slice(9),{T,box,tube,branch,oval,part,material:r=>role=r},true);
+    }else if(kind==='racer'||kind.startsWith('motor-')){
+        coachwork(kind==='racer'?'svävare:1':kind.slice(6),{T,box,tube,branch,oval,part,material:r=>role=r});
     }else if(kind==='mount'){
         astronomer(true,{part,branch,tube,oval,random,material:r=>role=r,seat:v=>recline=v},true);
     }else if(kind==='citizen'||kind==='merlin'||kind==='broom'){
