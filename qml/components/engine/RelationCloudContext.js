@@ -5,6 +5,7 @@
 import * as P from './RelationCloudPagedGeometry.js';
 import * as F from './RelationCloudFactorizedGeometry.js';
 
+export const coastPrompt=/^@(strand|lagun|atoll|ny ö|ö [0-9]{1,6})$/i;
 export const MAX_BYTES=4_000_000;
 export const ROWS=4_000_000, WIDTHS=[4_166_667,4_166_667,4_166_666];
 const rowOrders=[1,3,8],columnOrders=[2,5,12];

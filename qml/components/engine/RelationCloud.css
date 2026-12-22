@@ -218,6 +218,9 @@ body.is-advanced .primary-only { display: none !important; }
 .legend span::before { content: '●'; color: var(--cyan); margin-right: 4px; }
 .legend span:nth-child(2)::before { color: var(--warning); }
 .legend span:nth-child(3)::before { color: var(--orange); }
+.legend.pulse-legend span:first-child::before { color: #5ff5ec; text-shadow: 0 0 5px #45dacf; }
+.legend.pulse-legend span:nth-child(2)::before { content: '◇'; }
+.legend.pulse-legend span:last-child::before { color: #ba9eff; text-shadow: 0 0 5px #a887f8; }
 .hint { font-size: 9px; color: var(--muted); pointer-events: none; text-shadow: 0 1px 3px var(--canvas); }
 .section-tabs, .tool-tabs { display: grid; gap: 0; flex: 0 0 29px; border-bottom: 1px solid var(--line); }
 .section-tabs { grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); }

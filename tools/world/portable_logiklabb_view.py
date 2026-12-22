@@ -130,7 +130,7 @@ def terminal_view(html, engine):
     block('<input id="cmd"', '<button id="mark"', '<button id="terminal" aria-expanded="true">Chatt</button>')
     block('<div id="panel" hidden>', '<div id="tools">', markup + '''
     <div hidden><input id="query" type="hidden"><p id="answer"></p></div>''')
-    html = _once(html, 'PORTABEL &nbsp; / &nbsp; 210', 'PORTABEL &nbsp; / &nbsp; 215')
+    html = _once(html, 'PORTABEL &nbsp; / &nbsp; 210', 'PORTABEL &nbsp; / &nbsp; 217')
     html = _once(html, '</style>\n</head>', source('Stream.css') + '''
 #scene-composer{
  --text:#e9e9eb;--bright:#fff;--line:#777165;--accent:#aed7f9;--purple:#ccafff;
@@ -183,6 +183,9 @@ function panel(){
              for row in table if row[0].removesuffix('.js') in modules]
     memory += '\nconst programRows='+json.dumps(names, separators=(',', ':'))+';'
     memory += '\n'+source('OmniBrain.js').split("from './RelationCloudTritMemory.js';")[1]
+    # Include the same pulse timing as the main graph, without the WebGL renderer.
+    flow = source('OmniLight.js')
+    memory += '\n' + flow[flow.index('export function createPulseFlow'):flow.index('export function cloudMaterial')]
     memory += '\n'+source('Brain.js').split("from './RelationCloudBrainData.js';")[1]
     # Whitespace in these modules is not data. Keep newlines for JS ASI.
     if chr(96) not in memory:
@@ -191,8 +194,69 @@ function panel(){
                '\nomni.bind(space.scene.geometry).positions=geometryGG.observeGeometry(space.scene.geometry,space.scene.time).positions;return {showTrits,tritAnswer,showWeights,runGate,showBrain,attachOmni};})();\n')
     html = _studio_view(html, engine)
     html = _once(html, 'create();makeWorld();makeIsland(1);resize();choose(10);', script + PORTABLE_CHAT +
-                 '\ncreate();makeWorld();makeIsland(1);resize();choose(10);')
+                 '\nresize();choose(10);')
+    # The initial lagoon has its own terrain. Defer the other generators
+    # until their first draw, retaining the original seed and order.
+    html = _once(html, '  stars();\n  switch(mode){',
+                 '  if(!sky.length)create();\n  stars();\n  switch(mode){')
+    html = _once(html, 'tex=new Uint32Array(1024*512);', 'tex=null;')
+    html = _once(html, 'function makeWorld(){',
+                 'function makeWorld(){\n tex??=new Uint32Array(1024*512);')
+    html = _once(html, ' if(provingGround.active)provingGround.draw();else if(mode===10)lagoon();',
+                 ' if((mode===3||mode===4)&&!tex)makeWorld();\n'
+                 ' if(mode===8&&!pieces.length)makeIsland(island);\n'
+                 ' if(provingGround.active)provingGround.draw();else if(mode===10)lagoon();')
+    # Clip long spans to the triangle. Both renderers use the same opaque
+    # ImageData on little-endian Windows. Reuse its backing buffer.
+    start = html.index('function raster(ax,ay,az,bx,by,bz,cx,cy,cz,col){')
+    end = html.index('let beachMap=null;', start)
+    html = html[:start] + RASTER + html[end:]
+    html = _once(html, 'F=c.createImageData(W,H);buf=F.data;',
+                 'F=c.createImageData(W,H);buf=F.data;rgba=new Uint32Array(buf.buffer);')
+    html = _once(html, 'P[r+2],tone);', 'P[r+2],tone,depth,rgba,W,H);')
+    html = _once(html, 'zz[2],faces[i+9])', 'zz[2],faces[i+9],depth,rgba,W,H)')
+    html = _once(html, ' let xx=new Float64Array(3),yy=new Float64Array(3),zz=new Float64Array(3);',
+                 ' renderTriangles(faces,seaX,seaZ,X,Y,W,H,depth,rgba);\n'
+                 ' function renderTriangles(faces,seaX,seaZ,X,Y,W,H,depth,rgba){\n'
+                 ' let xx=new Float64Array(3),yy=new Float64Array(3),zz=new Float64Array(3);')
+    html = _once(html, ' c.putImageData(F,0,0);\n const fade=', ' }\n c.putImageData(F,0,0);\n const fade=')
+    html = _once(html, '  const horizon=Y-lagoonLens()*Math.tan(tilt);', '')
+    html = _once(html, ' let background=new Uint32Array(buf.buffer);',
+                 ' const background=new Uint32Array(buf.buffer),horizon=Y-lagoonLens()*Math.tan(tilt);')
     return html
+
+
+RASTER = r"""
+let rgba;
+function raster(ax,ay,az,bx,by,bz,cx,cy,cz,col,depth,pixels,W,H){
+ const {max,min,ceil,floor}=Math;
+ const x0=max(0,ceil(min(ax,bx,cx))),x1=min(W-1,floor(max(ax,bx,cx)));
+ const y0=max(0,ceil(min(ay,by,cy))),y1=min(H-1,floor(max(ay,by,cy)));
+ if(x0>x1||y0>y1)return;
+ const dx=bx-ax,dy=by-ay,ex=cx-ax,ey=cy-ay,det=dx*ey-dy*ex;
+ if(Math.abs(det)<.001)return;
+ const u=ey/det,v=-ex/det,m=-dy/det,n=dx/det,l=bz-az,k=cz-az;
+ const packed=0xff000000|((col&255)<<16)|(col&65280)|(col>>16);
+ const wide=x1-x0>6,um=1/u,mm=1/m,sm=1/(u+m);
+ for(let y=y0;y<=y1;y++){
+   let r=(x0-ax)*u+(y-ay)*v,s=(x0-ax)*m+(y-ay)*n,o=y*W+x0;
+   let lo=0,hi=x1-x0;
+   if(wide){
+    if(u>0)lo=max(lo,(-.00001-r)*um);else if(u<0)hi=min(hi,(-.00001-r)*um);
+    if(m>0)lo=max(lo,(-.00001-s)*mm);else if(m<0)hi=min(hi,(-.00001-s)*mm);
+    if(u+m>0)hi=min(hi,(1.00001-r-s)*sm);else if(u+m<0)lo=max(lo,(1.00001-r-s)*sm);
+    lo=floor(lo);hi=ceil(hi);
+    if(lo>hi)continue;
+    r+=lo*u;s+=lo*m;o+=lo;
+   }
+   for(let x=lo;x<=hi;x++,r+=u,s+=m,o++){
+    if(r<-.00001||s<-.00001||r+s>1.00001)continue;
+    const z=az+r*l+s*k;
+    if(z>depth[o]){depth[o]=z;pixels[o]=packed}
+   }
+ }
+}
+"""
 
 
 PORTABLE_CHAT = r"""

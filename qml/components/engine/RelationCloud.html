@@ -7,6 +7,13 @@
   <title>GG · Relationsmoln</title>
   <link rel="stylesheet" href="RelationCloud.css">
   <link rel="stylesheet" href="RelationCloudStream.css">
+  <link rel="modulepreload" href="RelationCloudGeometricWorkbench.js">
+  <link rel="modulepreload" href="RelationCloudLabStudio.js">
+  <link rel="modulepreload" href="RelationCloudContextWorkbench.js">
+  <link rel="modulepreload" href="RelationCloudCosmos.js">
+  <link rel="modulepreload" href="RelationCloudSwedenData.js">
+  <link rel="modulepreload" href="RelationCloudReliefData.js">
+  <link rel="modulepreload" href="RelationCloudHydrography.js">
   <script src="qrc:///qtwebchannel/qwebchannel.js" defer></script>
   <script src="RelationCloud.js" defer></script>
 </head>
@@ -44,7 +51,7 @@
       <div class="control-cluster display-controls">
         <label class="check"><input type="checkbox" id="links" checked>Relationer</label>
         <label class="check"><input type="checkbox" id="trails" checked>Bågar</label>
-        <label class="check" title="Kort visning av beräknade lägesändringar. Ändrar inte modellen eller beräkningen."><input type="checkbox" id="work-motion" checked>Arbetsrörelse</label>
+        <label class="check" title="Visa ljuspulser längs Omnis länkar och beräknade lägesändringar. Du kan pausa rörelsen medan träningen fortsätter."><input type="checkbox" id="work-motion" checked>Arbetsrörelse</label>
         <button id="data-focus" class="expert-action" title="Öppna datareglagen utan att dölja molnvyn">DATA &amp; PROGRAM</button>
       </div>
     </div>

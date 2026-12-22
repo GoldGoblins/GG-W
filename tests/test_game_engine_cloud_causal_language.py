@@ -840,6 +840,26 @@ console.log('OMNI',before,after,best);
 }
 """)
 
+    def test_text_workers_start_without_terrain_and_camera(self):
+        # Follow static relative imports only. Loading a scene later is allowed.
+        import re
+        from pathlib import Path
+        engine = Path(__file__).resolve().parents[1] / "qml/components/engine"
+        pending = [engine / ("RelationCloud" + name + ".js") for name in ("ContextWorker", "Aquarius")]
+        loaded = set()
+        imports = re.compile(r"""^\s*(?:import|export)\s+(?:(?:[^;'"\x60]*?)\bfrom\s*)?['"](\.[^'"]+)['"]""", re.M)
+        while pending:
+            module = pending.pop()
+            if module in loaded:
+                continue
+            loaded.add(module)
+            self.assertNotIn(module.name, {"RelationCloudSceneCamera.js", "RelationCloudCoast.js",
+                                           "RelationCloudSwedenData.js", "RelationCloudReliefData.js"})
+            if module.is_file():
+                text = module.read_text(encoding="utf-8")
+                pending.extend((module.parent / name).resolve() for name in imports.findall(text))
+        self.assertIn(engine / "RelationCloudContext.js", loaded)
+
     def test_omni_in_place_cloud_compares_every_point_and_reloads(self):
         self.run_js(r"""
 {
@@ -899,7 +919,12 @@ view.select(ids[160]);update();
 assert.equal(view.status().connections,expected.size);
 assert.equal(view.status().drawnLinks,expected.size);
 assert.ok(caption.textContent.includes('N160'));
-const vertices=group.children[0].geometry.attributes.position;
+const ribbons=group.children[0];
+assert.ok(ribbons.isMesh&&ribbons.geometry.isInstancedBufferGeometry);
+assert.equal(ribbons.geometry.instanceCount,expected.size);
+const vertices=ribbons.geometry.attributes.sourcePos.data;
+assert.equal(ribbons.geometry.attributes.targetPos.data,vertices);
+assert.equal(ribbons.geometry.attributes.targetPos.offset,3);
 const ends=new Set([...expected].map(i=>positions.slice(i*3,i*3+3).join()));
 for(let i=0;i<expected.size;i++){
  const pair=[0,1].map(k=>vertices.array.slice(i*6+k*3,i*6+k*3+3).join());
@@ -907,6 +932,30 @@ for(let i=0;i<expected.size;i++){
  assert.ok(pair.some(x=>ends.delete(x)));
 }
 assert.equal(ends.size,0);
+const pulse=ribbons.geometry.attributes.pulse,staticEnds=vertices.array.slice(),endpointVersion=vertices.version;
+view.advance(1000,true);
+const t=pulse.getX(0),arc=pulse.getY(0);
+assert.ok(Math.abs(arc)>.09&&Math.abs(arc)<.30);
+view.advance(1050,true);
+assert.notEqual(pulse.getX(0),t);
+assert.equal(pulse.getY(0),arc);
+assert.deepEqual(vertices.array,staticEnds);
+assert.equal(vertices.version,endpointVersion);
+const held=pulse.getX(0);
+view.advance(1070,false);view.advance(9900,false);
+assert.equal(pulse.getX(0),held);
+view.advance(12000,true);assert.equal(pulse.getX(0),held);
+assert.deepEqual(omni.checkpoint(),trained);
+const flow=(await gg('OmniLight')).createPulseFlow();
+let path=new Map();
+const sample=t=>{path.clear();flow.frame(t,true,(a,b,phase,bend,power)=>path.set(a,{b,phase,bend,power}));};
+flow.begin();flow.add(11,21,1,.8);flow.finish();sample(0);
+flow.begin();flow.add(12,22,-1,.6);flow.finish();sample(95);
+assert.equal(path.get(11).b,21);assert.equal(path.get(12).b,22);
+assert.ok(path.get(11).power>0&&path.get(11).power<.8);
+assert.ok(path.get(12).power<0&&path.get(12).power>-.6);
+for(let t=195;t<=495;t+=100)sample(t);
+assert.equal(path.size,1);assert.equal(path.get(12).power,-.6);
 update(true,false);assert.equal(view.status().drawnLinks,0);
 omni.restore(seed);update();assert.equal(view.status().neurons,186);
 omni.restore(trained);assert.ok(view.changed());update();

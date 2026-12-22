@@ -3,7 +3,7 @@
 // The active landscape is immutable. A new scene takes the latest policy.
 import {islandHeight,reefPoint,walkHeight,beaconPoint} from './RelationCloudSceneCamera.js';
 
-export const coastPrompt=/^@(strand|lagun|atoll|ny ö|ö [0-9]{1,6})$/i;
+export {coastPrompt} from './RelationCloudContext.js';
 export const coastSeed=(base,serial)=>(base[31]+serial*2.39996323)%(2*Math.PI);
 export const reefArrival=id=>id?1.18:1.93;
 export function coastSerial(query,edition){

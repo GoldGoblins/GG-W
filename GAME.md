@@ -1,8 +1,12 @@
 # Logiklabb · Den trettonde klangen
 
-> **GitHub · Desktop 215** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
+> **GitHub · Desktop 217** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
 
-**[Hämta bara Logiklabb.exe för Windows · 8,25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-215/Logiklabb.exe)**. Öppna **Omni** eller skriv `/hjärna` i chatten. Den inbyggda CPU-vyn använder WebView2 och behåller träningen tills du stänger programmet. De fullständiga modellfilerna i GG sparar också framsteg mellan körningar.
+**[Hämta bara Logiklabb.exe för Windows · 8,25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-217/Logiklabb.exe)**. Öppna **Omni** eller skriv `/hjärna` i chatten. Den inbyggda CPU-vyn använder WebView2 och behåller träningen tills du stänger programmet. De fullständiga modellfilerna i GG sparar också framsteg mellan körningar.
+
+**Start i patch 217.** GG läser in kartor och kamera i textminnets arbetstråd när den första bildscenen behöver dem. De två hjälptrådarna för text slipper läsa in dem. I den fristående CPU-vyn öppnas stranden direkt och programmet skapar stjärnfält och planetkarta när du går till respektive vy. Tiden vid ”9/9 klot redo” gäller bygget av textminnet efter **Starta**. Bildtid i GG mäter JavaScript och WebGL-anrop. Tiden mellan två visade bilder kan vara längre.
+
+**Ljuspulser i patch 216.** I molnet följer pulserna riktningen mellan neuroner som är kopplade till varandra. Turkos visar en positiv länk och violett en negativ. Ljusstyrkan beror på aktiviteten i neuronen som skickar signalen. När fokus ändras tonar tidigare spår ut. Banornas form och pulsernas hastighet gör riktningen lättare att läsa. De visar ingen uppmätt överföringstid. Slå av **Arbetsrörelse** för att stoppa pulserna medan träningen fortsätter. **Pausa** stoppar även träningen.
 
 **Spela i GG AI Desktop.** Öppna Game Engine → Logiklabb → 3D relationsmoln, använd Aquarius, skriv `@torget` och öppna bildfönstret. Tryck **G**. Merlin ska vara synlig framför kameran. I **C** väljer du en annan dräkt eller tar tillbaka Merlin. Öppna **L** för att besöka ett djur eller en plats. Prova **@barnen** och **E** för en kort spelbar scen.
 
@@ -38,7 +42,7 @@ Samma 16 ingångar går genom 96 dolda neuroner. De 48 svaren och 16 ingångarna
 
 GG tar fram omgångar med sex delfrågor och varvar dem med uppgifter från enskilda källor. När det finns plats i språkpasset får modellen också jämföra värden ur de lokala katalogerna och förutsäga tecken i filnamn och exporterade namn. Hela atlasen ger 14 grupper av jämförelser. Under en öppen scen tillkommer observationer från vyn. Antalet möjliga omgångar beskriver hur många kombinationer som kan genereras. Räknaren visar hur många steg Omni har utfört.
 
-`python -B tools/world/build_omni_sources.py` bygger programindexet ur filkatalogens RelationCloud-filer. GitHub-utgåvan av patch 215 har 345 filnamn och 1 697 exporterade namn från den första MiB i respektive JavaScript-fil. Omni bygger upp sitt sökindex och räknar övergångar mellan tecken under träningen. Filkroppar, chattar och privata dokument ingår inte. Programkoden ändras inte av träningen.
+`python -B tools/world/build_omni_sources.py` bygger programindexet ur filkatalogens RelationCloud-filer. GitHub-utgåvan av patch 217 har 345 filnamn och 1 698 exporterade namn från den första MiB i respektive JavaScript-fil. Omni bygger upp sitt sökindex och räknar övergångar mellan tecken under träningen. Filkroppar, chattar och privata dokument ingår inte. Programkoden ändras inte av träningen.
 
 GG sparar vikter, räknare och plats i övningsföljden tillsammans med modellen. Efter 256 nya försök eller språklektioner begärs en sparning vid nästa lediga tillfälle. Vanliga modellsparningar kan ta med framstegen tidigare. Tryck **Pausa** och låt sparningen slutföras innan du stänger. Nästa start läser tillbaka den sparade modellen och bygger om filindexet. Obearbetade vyobservationer finns bara i arbetsminnet.
 

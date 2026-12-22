@@ -2337,9 +2337,39 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
             assert first['points']==status()['pointCount'] and first['neurons']==186,first
             assert first['links']>first['drawnLinks']>0,first
             browser_json("(document.getElementById('computer-start').click(),true)")
+            browser_json('window.ggRelationCloud.setWorkMotionEnabled(true)')
             wait_for(lambda:status()['omniCloud']['neurons']>186,'No visible new neurons',20)
+            wait_for(lambda:status()['omniCloud']['pulseTime']>.1,'Pulse clock stalled')
+            browser_json('window.ggRelationCloud.setWorkMotionEnabled(false)')
+            frozen=status()['omniCloud']['pulseTime']
+            mark=status()['frames']
+            wait_for(lambda:status()['frames']>mark+2,'No new computations')
+            assert status()['omniCloud']['pulseTime']==frozen
+            browser_json('window.ggRelationCloud.setWorkMotionEnabled(true)')
+            wait_for(lambda:status()['omniCloud']['pulseTime']>frozen,'No pulse on resume')
+            wait_for(lambda:browser_json("document.querySelector('.legend.pulse-legend')!==null"),
+                     'Missing signed pulse legend')
+            motion=browser_async('''(async()=>{
+                const input=document.getElementById('geom-context-prompt');
+                input.value='/hjärna';
+                input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+                const dialog=document.querySelector('dialog[open]');
+                try {
+                    const [nodes,film]=dialog.querySelectorAll('canvas');
+                    if(!nodes||!film||film.style.pointerEvents!=='none')return false;
+                    const image=()=>film.getContext('2d').getImageData(0,0,film.width,film.height).data;
+                    const pixels=image();
+                    await new Promise(resolve=>setTimeout(resolve,240));
+                    const next=image();
+                    return pixels.some(c=>c>0)&&next.some((c,i)=>c!==pixels[i]);
+                }finally{dialog.close();}
+            })()''')
+            assert motion['ok'] and motion['value'],motion
             browser_json("(document.getElementById('computer-pause').click(),true)")
             wait_for(lambda:not status()['computer']['active'],'Pause not settled',20)
+            frozen=status()['omniCloud']['pulseTime']
+            QTest.qWait(175)
+            assert status()['omniCloud']['pulseTime']==frozen
             browser_json("window.ggRelationCloud.configure({clouds:9,pointsPerCloud:736,phaseBits:6,layout:'central',distribution:'volume'})")
             wait_for(lambda: (status().get('omniCloud') or {}).get('points')==6624,'No full field')
             view_data=status()['omniCloud']

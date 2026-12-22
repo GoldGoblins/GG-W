@@ -38,6 +38,7 @@ function renderEnvironment(){
   model:{count:primary.geometry.count,clouds:9,pointsPerCloud:16},geometricPreview:null,geometricPreviewHold:null,geometricTrail:[],
   geometricPreviewFrames:0,lastGeometryState:null,geometryTime:primary.time,sharedOwner:'geometric',languagePresented:false,
   invalidations:0,cancellations:0,restoreCalls:0,lastTick:0,raf:1,ready:false,bridge:null,
+  light:{held:false,hold(){this.held=true;}},
   framePacer:{reset(){}},syncPlay(){},cancelAnimationFrame(){},resumeWhenConnected(){},
   computer:null,workbench:null,qwen:{suspend(){}},dynamics:null,ai:null,neural:null,language:null,matrix:null,rotor:null,
   dashboard:{setActive(){}},languageView:{setVisible(){}},dynamicsView:{cancelWorkMotion(){}},
@@ -107,7 +108,8 @@ for(const clear of [h=>h.api.showGeometricPhase(null),h=>h.api.showGeometricPhas
  h=>{h.env.document.hidden=true;h.env.document.listeners.get('visibilitychange')();},h=>h.api.setActive(false),
  h=>{h.env.geoVisible=false;h.api.showGeometricPhase(observedEvent(memory()));}]){
  const h=renderEnvironment();h.api.showGeometricPhase(observedEvent(memory()));assert.equal(h.env.guestPointMesh.visible,true);
- clear(h);assert.equal(h.env.guestPointMesh.visible,false);assert.equal(h.env.guestPointGeometry.drawRange.count,0);
+ clear(h);assert.equal(h.env.light.held,!h.env.active||h.env.document.hidden);
+ assert.equal(h.env.guestPointMesh.visible,false);assert.equal(h.env.guestPointGeometry.drawRange.count,0);
  assert.ok(h.env.guestPointGeometry.attributes.position.array.every(value=>value===0));assert.equal(h.api.geometricMemoryDetails(),null);
  const before=h.env.geometricPreviewFrames;
  if(!h.env.active||h.env.document.hidden||!h.env.geoVisible){h.api.showGeometricPhase(observedEvent(memory()));assert.equal(h.env.geometricPreviewFrames,before);}

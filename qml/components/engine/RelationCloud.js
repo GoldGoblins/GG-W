@@ -62,14 +62,13 @@
             if (ready || failure) announce();if(ready&&!failure)resumeWhenConnected();
         });
     try {
-        const [THREE, math, merkle, workbenchModule, archive, dashboardModule,dynamicsModule,dynamicsViewModule,aiModule,matrixModule,geometryModule,clockModule,neuralModule,neuralViewModule,gpuClientModule,languageModule,languageViewModule,sceneModule,rotorModule,rotorGeometry,computerModule,computerViewModule,geometricModule,geometricCore,qwenModule] = await Promise.all([
+        const [THREE, math, merkle, workbenchModule, archive, dashboardModule,dynamicsModule,dynamicsViewModule,aiModule,matrixModule,geometryModule,clockModule,neuralModule,neuralViewModule,gpuClientModule,languageModule,languageViewModule,sceneModule,rotorModule,rotorGeometry,computerModule,computerViewModule,geometricModule,geometricCore,qwenModule,{cloudMaterial,createCloudLight}] = await Promise.all([
             import('../../knowledge-cell/vendor/three.module.js'),
             import('./RelationCloudMath.js'), import('./RelationCloudMerkle.js'),
             import('./RelationCloudWorkbench.js'), import('./RelationCloudArchive.js'),
-            import('./RelationCloudDashboard.js'),import('./RelationCloudDynamicsWorkbench.js'),import('./RelationCloudDynamicsView.js'),import('./RelationCloudAIWorkbench.js'),import('./RelationCloudMatrixWorkbench.js'),import('./RelationCloudGeometry.js'),import('./RelationCloudClock.js'),import('./RelationCloudNeuralWorkbench.js'),import('./RelationCloudNeuralView.js'),import('./RelationCloudGPUClient.js'),import('./RelationCloudLanguageWorkbench.js'),import('./RelationCloudLanguageView.js'),import('./RelationCloudLanguageScene.js'),import('./RelationCloudRotorWorkbench.js'),import('./RelationCloudRotorGeometry.js'),import('./RelationCloudComputer.js'),import('./RelationCloudComputerView.js'),import('./RelationCloudGeometricWorkbench.js'),import('./RelationCloudGeometricComputer.js'),import('./RelationCloudQwenPanel.js')]);
-        const {cloudMaterial,createCloudLight}=await import('./RelationCloudOmniLight.js');
+            import('./RelationCloudDashboard.js'),import('./RelationCloudDynamicsWorkbench.js'),import('./RelationCloudDynamicsView.js'),import('./RelationCloudAIWorkbench.js'),import('./RelationCloudMatrixWorkbench.js'),import('./RelationCloudGeometry.js'),import('./RelationCloudClock.js'),import('./RelationCloudNeuralWorkbench.js'),import('./RelationCloudNeuralView.js'),import('./RelationCloudGPUClient.js'),import('./RelationCloudLanguageWorkbench.js'),import('./RelationCloudLanguageView.js'),import('./RelationCloudLanguageScene.js'),import('./RelationCloudRotorWorkbench.js'),import('./RelationCloudRotorGeometry.js'),import('./RelationCloudComputer.js'),import('./RelationCloudComputerView.js'),import('./RelationCloudGeometricWorkbench.js'),import('./RelationCloudGeometricComputer.js'),import('./RelationCloudQwenPanel.js'),import('./RelationCloudOmniLight.js')]);
         let model, snapshot, pointGeometry, pointMesh, referenceGeometry, referenceMesh;
-        let shellGeometry, shellMesh, linkGeometry, linkMesh, trailGeometry, trailMesh, selected = 0;
+        let shellGeometry, shellMesh, linkGeometry, linkMesh, trailGeometry, trailMesh, trailPoints, selected = 0;
         let cloudRadii = [], linkPairs = [], sceneRadius = 5, maxDistance = 60, pairTarget = 0;
         let trailPoses = [], viewDistribution = 'volume';
         let time = 0, playing = false, lastTick = 0, raf = 0, frames = 0;
@@ -471,7 +470,7 @@
             button.textContent=on?'VISA ALLT':'FOKUS';
             button.title=on?'Visa paneler och mätare (Esc)':'Dölj paneler och mätare';
         }
-        document.addEventListener('omni-signal',()=>{if(isGeometricView()&&light.changed())invalidate();});
+        document.addEventListener('omni-signal',()=>{if(isGeometricView()&&light.changed())schedule();});
         $('scene-focus').addEventListener('click',()=>focusScene(!viewport.classList.contains('focus-scene')));
         document.addEventListener('keydown',event=>{
             if(event.key==='Escape'&&!event.defaultPrevented&&event.target!==guestScreen)focusScene(false);
@@ -602,6 +601,7 @@
             // Shift the perspective into the unobstructed area. Picking and
             // drawing use the same camera and the entire canvas rectangle.
             const cx=area.left-bounds.left+area.width/2,cy=area.top-bounds.top+area.height/2;
+            light.resize(w,h);
             const scale=renderer.getPixelRatio();
             if(canvas.width!==Math.floor(w*scale)||canvas.height!==Math.floor(h*scale))renderer.setSize(w,h,false);
             camera.zoom=Math.max(1,Math.min(area.width,area.height))/h;
@@ -797,10 +797,13 @@
                 metricText['packed-scope']='Uint32-register; samma punkters kvantiserade lägen';
                 observationHidden=false;observationText='Gemensam geometri '+geometryTime.toFixed(3)+' s · fasprogram '+(r.lastReceipt?.status??'REDO');
             }
-            const legend=document.querySelectorAll('.legend span'),labels=isLanguageView()?['neuroner','indata / utdata','aktivering']:['punkter','referens','vald relation'];
+            const network=isGeometricView()&&light.status();
+            const legend=document.querySelectorAll('.legend span');
+            const labels=network?['positiv länk','referens','negativ länk']:
+                isLanguageView()?['neuroner','indata / utdata','aktivering']:['punkter','referens','vald relation'];
+            legend[0].parentNode.classList.toggle('pulse-legend',!!network);
             legend.forEach((node,i)=>{if(node.textContent!==labels[i])node.textContent=labels[i];});
             metricText['scene-label']=(model.clouds===9?'8 + 1 MITTKLOT':model.clouds+' KLOT')+' · '+model.count.toLocaleString('sv-SE')+' GEMENSAMMA PUNKTER';
-            const network=isGeometricView()&&light.status();
             if(network){
                 metricText['scene-label']='OMNI · '+model.count.toLocaleString('sv-SE')+' PUNKTER · '+network.neurons+' NEURONER';
                 titles['scene-label']='8 klot + mittklot · '+network.trits.toLocaleString('sv-SE')+' tritvikter · '+network.links.toLocaleString('sv-SE')+' länkar';
@@ -823,15 +826,23 @@
             if(observation.textContent!==observationText)observation.textContent=observationText;
             if(observation.style.color!==observationColor)observation.style.color=observationColor;
         }
+        function syncGuides(){
+            const useLines=$('links').checked&&!light.active;
+            if(linkMesh)linkMesh.visible=useLines;
+            selectionLines.visible=couplingLines.visible=useLines;
+            selectedMesh.visible=!light.active;
+            if(trailMesh)trailMesh.visible=$('trails').checked&&!light.active;
+            if(trailPoints)trailPoints.visible=$('trails').checked&&light.active;
+        }
+        function runningPulses(){
+            return liveComputers.has('geometric')&&$('work-motion').checked;
+        }
         function syncSceneSource(redraw=true){
             if(!isGeometricView())showGeometricPhase(null);
             const enabled=!!activeSample(),learned=isNeuralView()||isLanguageView();
             if(pointMesh)pointMesh.visible=true;
             if(referenceMesh)referenceMesh.visible=true;
-            if(linkMesh)linkMesh.visible=$('links').checked;
-            if(trailMesh)trailMesh.visible=$('trails').checked;
-            selectionLines.visible=$('links').checked;selectedMesh.visible=true;
-            couplingLines.visible=$('links').checked;
+            syncGuides();
             dynamicsView.setVisible(enabled);neuralView.setVisible(isNeuralView());languageView.setVisible(isLanguageView()&&languagePresented);
             if(shellMesh)shellMesh.visible=true;$('play').disabled=busy||geometryClock.status().running;
             $('play').title='Gemensam geometriklocka. Träning och beräkningsjobb använder märkta, frysta fångster.';
@@ -930,7 +941,7 @@
         function rebuildGeometry() {
             releaseNode(pointMesh,pointGeometry); releaseNode(referenceMesh,referenceGeometry);
             releaseNode(shellMesh,shellGeometry); releaseNode(linkMesh,linkGeometry);
-            releaseNode(trailMesh,trailGeometry);
+            releaseNode(trailPoints,null);releaseNode(trailMesh,trailGeometry);
             cloudRadii = [];
             const box = new THREE.Box3();let orbitEnvelope=0;
             const anchor=model.motion?new THREE.Vector3().fromArray(model.centers,model.motion.centerCloud*3):null;
@@ -1009,6 +1020,15 @@
             trailGeometry.boundingSphere=new THREE.Sphere(target.clone(),sceneRadius);
             trailMesh=new THREE.LineSegments(trailGeometry,new THREE.LineBasicMaterial({color:theme.info,
                 transparent:true,opacity:.22,depthWrite:false}));trailMesh.frustumCulled=false;cloudGroup.add(trailMesh);
+            // Discrete observations stay at the sampled XYZ, even across a jump.
+            const history=new THREE.PointsMaterial({color:0x9fe5ff,size:6,sizeAttenuation:false,
+                transparent:true,depthWrite:false,opacity:.5});
+            history.onBeforeCompile=shader=>{
+                shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',
+                    'diffuseColor.a*=exp(-18.*dot(gl_PointCoord-.5,gl_PointCoord-.5));');
+            };
+            trailPoints=new THREE.Points(trailGeometry,history);
+            trailPoints.frustumCulled=false;cloudGroup.add(trailPoints);
             selected=Math.min(selected,model.count-1);
             pairTarget=Math.min(pairTarget,model.count-1);$('pair-target').max=model.count-1;
             $('selection').max=model.count-1;
@@ -1258,7 +1278,7 @@
             if(busy&&!canAnimate&&raf){cancelAnimationFrame(raf);raf=0;}
             if(!busy||canAnimate)invalidate();
         }
-        function updateGeometry() {
+        function updateGeometry(stamp=performance.now()) {
             geometryUpdates++;
             const preview=isGeometricView()?geometricPreview:null;
             const renderState=preview?.scene.geometry??ensureGeometry(),renderTime=preview?.time??geometryTime;
@@ -1267,6 +1287,9 @@
                 if(state!==lastGeometryState||geometryRevision!==lastGeometryRevision||renderTime!==lastGeometryTime||snapshotRevision!==modelRevision){
                     sharedSnapshot(renderTime,snapshot,state,model,preview?.admittedObservation??null);
                     pointGeometry.computeBoundingSphere();referenceGeometry.computeBoundingSphere();
+                    pointGeometry.attributes.position.needsUpdate=true;
+                    referenceGeometry.attributes.position.needsUpdate=true;
+                    boundsLines(shellGeometry.attributes.position.array);shellGeometry.attributes.position.needsUpdate=true;
                     lastGeometryState=state;lastGeometryRevision=geometryRevision;lastGeometryTime=renderTime;
                 }
             }
@@ -1279,50 +1302,49 @@
             if(dynamicsView.status().visible)dynamicsView.updateShared?.();
             if(neuralView.status().visible)neuralView.updateShared?.();
             if(languagePresented)languageView.updateShared?.();
-            pointGeometry.attributes.position.needsUpdate=true;
-            referenceGeometry.attributes.position.needsUpdate=true;
-            light.update(renderState,isGeometricView(),$('links').checked,cloudColor);
-            boundsLines(shellGeometry.attributes.position.array);shellGeometry.attributes.position.needsUpdate=true;
-            let linkOffset=0;
-            for(const pair of linkPairs)for(const c of pair) {
-                linkGeometry.attributes.position.array.set(snapshot.references.subarray(c*9,c*9+3),linkOffset);linkOffset+=3;
-            }
-            linkGeometry.attributes.position.needsUpdate=true;
-            const cloud=Math.floor(selected/model.pointsPerCloud),a=selected*3,r=cloud*9;
-            selectedMesh.position.fromArray(snapshot.positions,a);
-            const pos=selectionGeometry.attributes.position.array;
-            pos.set(snapshot.references.subarray(r,r+3),0);pos.set(snapshot.positions.subarray(a,a+3),3);
-            pos.set(snapshot.references.subarray(r,r+3),6);pos.set(snapshot.references.subarray(r+3,r+6),9);
-            pos.set(snapshot.references.subarray(r+3,r+6),12);pos.set(snapshot.positions.subarray(a,a+3),15);
-            pos.set(snapshot.positions.subarray(a,a+3),18);
-            const point=new THREE.Vector3().fromArray(snapshot.positions,a);
-            const center=new THREE.Vector3().fromArray(snapshot.references,r);
-            const normal=new THREE.Vector3().fromArray(snapshot.references,r+6).sub(center).normalize();
-            const tangent=new THREE.Vector3().fromArray(isGeometricView()?(geometricTrail.at(-2)??snapshot.positions.subarray(a,a+3))
-                :geometryModule.observePoint(renderState,selected,renderTime+1/120,geometryTrailPoint))
-                .sub(point).normalize().multiplyScalar(isGeometricView()?-.5:.5);
-            point.add(tangent).toArray(pos,21);
-            pos.set(snapshot.positions.subarray(a,a+3),24);
-            pos.set(snapshot.positions.subarray(pairTarget*3,pairTarget*3+3),27);
-            selectionGeometry.attributes.position.needsUpdate=true;
-            selectionLines.visible=$('links').checked;
-            selectionGeometry.computeBoundingSphere();
-            const edges=workbench?.couplings()||[], edgePositions=couplingGeometry.attributes.position.array;
-            let edgeOffset=0;
-            for(const edge of edges)for(let j=0;j<Math.min(model.pointsPerCloud,4);j++) {
-                const local=Math.floor(j*model.pointsPerCloud/Math.min(model.pointsPerCloud,4));
-                for(const c of [edge.source,edge.target]) {
-                    const start=(c*model.pointsPerCloud+local)*3;
-                    edgePositions.set(snapshot.positions.subarray(start,start+3),edgeOffset);edgeOffset+=3;
+            light.update(renderState,isGeometricView(),$('links').checked,cloudColor,stamp,runningPulses());
+            syncGuides();
+            if(!light.active){
+                let linkOffset=0;
+                for(const pair of linkPairs)for(const c of pair) {
+                    linkGeometry.attributes.position.array.set(snapshot.references.subarray(c*9,c*9+3),linkOffset);linkOffset+=3;
                 }
+                linkGeometry.attributes.position.needsUpdate=true;
+                const cloud=Math.floor(selected/model.pointsPerCloud),a=selected*3,r=cloud*9;
+                selectedMesh.position.fromArray(snapshot.positions,a);
+                const pos=selectionGeometry.attributes.position.array;
+                pos.set(snapshot.references.subarray(r,r+3),0);pos.set(snapshot.positions.subarray(a,a+3),3);
+                pos.set(snapshot.references.subarray(r,r+3),6);pos.set(snapshot.references.subarray(r+3,r+6),9);
+                pos.set(snapshot.references.subarray(r+3,r+6),12);pos.set(snapshot.positions.subarray(a,a+3),15);
+                pos.set(snapshot.positions.subarray(a,a+3),18);
+                const point=new THREE.Vector3().fromArray(snapshot.positions,a);
+                const center=new THREE.Vector3().fromArray(snapshot.references,r);
+                const normal=new THREE.Vector3().fromArray(snapshot.references,r+6).sub(center).normalize();
+                const tangent=new THREE.Vector3().fromArray(isGeometricView()?(geometricTrail.at(-2)??snapshot.positions.subarray(a,a+3))
+                    :geometryModule.observePoint(renderState,selected,renderTime+1/120,geometryTrailPoint))
+                    .sub(point).normalize().multiplyScalar(isGeometricView()?-.5:.5);
+                point.add(tangent).toArray(pos,21);
+                pos.set(snapshot.positions.subarray(a,a+3),24);
+                pos.set(snapshot.positions.subarray(pairTarget*3,pairTarget*3+3),27);
+                selectionGeometry.attributes.position.needsUpdate=true;
+                selectionGeometry.computeBoundingSphere();
+                const edges=workbench?.couplings()||[], edgePositions=couplingGeometry.attributes.position.array;
+                let edgeOffset=0;
+                for(const edge of edges)for(let j=0;j<Math.min(model.pointsPerCloud,4);j++) {
+                    const local=Math.floor(j*model.pointsPerCloud/Math.min(model.pointsPerCloud,4));
+                    for(const c of [edge.source,edge.target]) {
+                        const start=(c*model.pointsPerCloud+local)*3;
+                        edgePositions.set(snapshot.positions.subarray(start,start+3),edgeOffset);edgeOffset+=3;
+                    }
+                }
+                couplingGeometry.setDrawRange(0,edgeOffset/3);couplingGeometry.attributes.position.needsUpdate=true;
             }
-            couplingGeometry.setDrawRange(0,edgeOffset/3);couplingGeometry.attributes.position.needsUpdate=true;
-            couplingLines.visible=$('links').checked;
-            trailMesh.visible=$('trails').checked;
             {
-                if(trailMesh.visible){
+                if(trailMesh.visible||trailPoints.visible){
                     const data=trailGeometry.attributes.position.array;let offset=0;
-                    if(isGeometricView()){
+                    if(trailPoints.visible){
+                        for(const sample of geometricTrail){data.set(sample,offset);offset+=3;}
+                    }else if(isGeometricView()){
                         // Sampled observed transitions, without interpolation
                         // or extrapolated orbit/time animation.
                         for(let segment=0;segment<geometricTrail.length-1;segment++)for(const endpoint of [segment,segment+1]){
@@ -1342,7 +1364,8 @@
             // Move telemetry's time axis on the existing display callback,
             // including held model frames. Only actual draws record work.
             dashboard?.tick(performance.now());
-            const fresh=changed||playing||isMotionView()&&geometryClock.status().running,
+            const pulsing=light.visible&&runningPulses();
+            const fresh=changed||playing||pulsing||isMotionView()&&geometryClock.status().running,
                 workLimit=dynamicsView.workMotionStatus().kind==='working'?12:30,
                 frameHz=fresh?targetHz:Math.min(targetHz,workLimit);
             if(!framePacer.due(stamp,frameHz)){schedule();return;}
@@ -1360,10 +1383,14 @@
                 changed=true;
             }
             lastTick=stamp;
-            const dataChanged=changed||light.changed(),workActive=dynamicsView.hasWorkMotion(stamp);
-            if(dataChanged||workActive) {
+            const dataChanged=changed,signalChanged=light.changed(),workActive=dynamicsView.hasWorkMotion(stamp);
+            if(dataChanged||signalChanged||workActive||pulsing) {
                 const frameStart=performance.now();
-                if(dataChanged){updateCamera();updateGeometry();}else motionOnlyFrames++;
+                if(dataChanged){updateCamera();updateGeometry(stamp);}
+                else if(signalChanged){
+                    // The neuron values changed, but the geometry and camera did not.
+                    light.update(lastGeometryState,isGeometricView(),$('links').checked,cloudColor,stamp,runningPulses());
+                }else {motionOnlyFrames++;if(pulsing)light.advance(stamp,true);}
                 dynamicsView.advanceWorkMotion(stamp);workMotionNote();
                 renderer.render(scene,camera);frames++;if(geometryFrame)geometryMotionFrames++;changed=false;
                 if(geometricPreview&&lastDrawnGeometricPhase!==geometricPreviewFrames){
@@ -1375,7 +1402,7 @@
             }
             // Keep the next presentation slot reserved while the geometric
             // worker runs. An arriving result then need not wait an extra
-            // vblank merely to register rAF. Unchanged state is still not drawn.
+            // vblank merely to register rAF. Pulse-only frames reuse the snapshot.
             if(playing||liveComputers.has('geometric')||dynamicsView.hasWorkMotion()||(isMotionView()&&geometryClock.status().running))schedule();
         }
         function schedule() {if(active&&!document.hidden&&!raf&&!failure&&(!busy||liveComputers.size||geometryClock.status().running||dynamicsView.hasWorkMotion()))raf=requestAnimationFrame(frame);}
@@ -1387,7 +1414,7 @@
         }
         function setActive(value) {
             active=!!value;lastTick=0;framePacer.reset();
-            if(!active)showGeometricPhase(null);
+            if(!active){light.hold();showGeometricPhase(null);}
             if(!active)computer?.cancel('INACTIVE');
             dashboard?.setActive(active&&!document.hidden);
             if(!active)workbench?.cancel();
@@ -1460,7 +1487,7 @@
             lastTick=0;updateRelationInfo();invalidate();return time;
         }
         $('reset-time').addEventListener('click',safely(()=>setSceneTime(0)));
-        $('links').addEventListener('change',()=>{linkMesh.visible=$('links').checked;invalidate();});
+        $('links').addEventListener('change',invalidate);
         $('trails').addEventListener('change',invalidate);
         function setWorkMotionEnabled(value){$('work-motion').checked=!!value;dynamicsView.setWorkMotionEnabled(!!value);
             workMotionNote();invalidate();return !!value;}
@@ -1525,7 +1552,7 @@
         canvas.addEventListener('pointercancel',()=>{drag=null;});
         canvas.addEventListener('wheel',event=>{event.preventDefault();distance=Math.max(3,Math.min(maxDistance,distance*Math.exp(event.deltaY*.001)));invalidate();},{passive:false});
         canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();failure='WebGL-kontexten förlorades. Öppna LOGIKLABB igen.';setActive(false);notice(failure);announce();});
-        document.addEventListener('visibilitychange',()=>{lastTick=0;framePacer.reset();dashboard?.setActive(active&&!document.hidden);if(document.hidden){showGeometricPhase(null);computer?.cancel('HIDDEN');workbench?.cancel();dynamics?.cancel();ai?.cancel();neural?.cancel();language?.cancel();geometric?.cancel();languagePresented=false;languageView.setVisible(false);matrix?.cancel();rotor?.cancel();dynamicsView.cancelWorkMotion();if(raf)cancelAnimationFrame(raf);raf=0;}else{if(isLanguageView())language?.setVisible(true);if(isGeometricView())geometric?.setVisible(true);invalidate();if(ready&&bridge)resumeWhenConnected();}});
+        document.addEventListener('visibilitychange',()=>{lastTick=0;framePacer.reset();dashboard?.setActive(active&&!document.hidden);if(document.hidden){light.hold();showGeometricPhase(null);computer?.cancel('HIDDEN');workbench?.cancel();dynamics?.cancel();ai?.cancel();neural?.cancel();language?.cancel();geometric?.cancel();languagePresented=false;languageView.setVisible(false);matrix?.cancel();rotor?.cancel();dynamicsView.cancelWorkMotion();if(raf)cancelAnimationFrame(raf);raf=0;}else{if(isLanguageView())language?.setVisible(true);if(isGeometricView())geometric?.setVisible(true);invalidate();if(ready&&bridge)resumeWhenConnected();}});
         const observer=new ResizeObserver(resize);observer.observe(stage);observer.observe(sceneFrame);
         window.addEventListener('pagehide',()=>{setActive(false);dynamicsView.dispose();neuralView.dispose();languageView.dispose();dashboard?.dispose();observer.disconnect();renderer.dispose();});
         configure();

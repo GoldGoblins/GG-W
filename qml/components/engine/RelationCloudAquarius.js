@@ -8,8 +8,7 @@ import {initSoftspaceLawsWasmSync,lawHeapBytes} from '../../../.runtime/aquarius
 import {loadSoftspaceCoreWasmSync} from '../../../.runtime/aquarius-v5/softspaceCoreWasm.js';
 import {files,operators,release} from '../../../.runtime/aquarius-v5/catalog.js';
 import components from '../../../.runtime/aquarius-v5/components.js';
-import {fieldCamera,walkHeight} from './RelationCloudSceneCamera.js';
-import {coastPrompt} from './RelationCloudCoast.js';
+import {coastPrompt} from './RelationCloudContext.js';
 
 const encode=s=>new TextEncoder().encode(s);
 const check=ok=>{if(!ok)throw Error('AQUARIUS_INVALID');};
@@ -18,7 +17,7 @@ const fireStepMs=44; // Two original 22 ms intervals, within World’s 45 ms lim
 import {unpack,wasm} from './RelationCloudKernels.js';
 export {unpack,wasm};
 const sizes=[320,256,192,160,128];
-function render(ex,program,{width:w=320,view,seconds=0,light,cameraOnly=false}={}){
+function render(fieldCamera,ex,program,{width:w=320,view,seconds=0,light,cameraOnly=false}={}){
     check(program.length===96&&program.every(Number.isFinite)&&sizes.includes(w)&&Number.isFinite(seconds));
     const h=w*9/16;
     const ptr=ex.ss_opt_rgba_ptr(frameBytes);check(ptr);
@@ -195,7 +194,7 @@ export async function openAquarius(){
     for(const p of valid)rows.push(p.name+' · '+p.dynamicsLaw+' · '+p.concepts.join(', '));
     rows.push(...components);
     const bytes=encode(rows.join('\n'));
-    let optics,world,layout,history=0,fieldProgram;
+    let optics,world,layout,history=0,fieldProgram,scene;
     const memory=()=>core.memory.buffer.byteLength+lawHeapBytes()+
         (optics?.memory.buffer.byteLength??0)+(world?.memory.buffer.byteLength??0);
     const info={operators,release,fireStepMs,wave:await waveProfile(),files:files.length,verified:index.execVerifiedCount,rows:[...new Set(rows)],
@@ -213,7 +212,7 @@ export async function openAquarius(){
     }
     function fieldTick(options){
         check(optics&&fieldProgram);
-        return render(optics,fieldProgram,options);
+        return render(scene.fieldCamera,optics,fieldProgram,options);
     }
     async function resolve(query,choose,move=0,view,live=false){
         check(typeof query==='string'&&query.length<=512);
@@ -260,6 +259,9 @@ export async function openAquarius(){
         if(field){
             // Analytic solids supply the same optical program without invoking Sphere144.
             check(manufacturable||sphere144?.wasmLawsExecuted&&sphere144.wasmPortCalls>0);
+            // Load the world only for the first optical field. Subsequent
+            // field ticks stay synchronous, including the island camera.
+            scene??=await import('./RelationCloudSceneCamera.js');
             optics??=await wasm('optics');
             fieldProgram=Float32Array.from(field.program96);
             // The live renderer consumes the same verified optical program.
@@ -271,7 +273,7 @@ export async function openAquarius(){
             if(camera.ground&&supported)camera.program=fieldProgram.slice();
             if(island){
                 camera.island=true;
-                camera.home={x:.25,y:walkHeight(camera,.25,7.6)+1.52,z:7.6,yaw:-.065,pitch:-.135};
+                camera.home={x:.25,y:scene.walkHeight(camera,.25,7.6)+1.52,z:7.6,yaw:-.065,pitch:-.135};
             }
         }
         let answer=result.replyText.replace(/ · seal [a-f0-9]+\./gi,'.');

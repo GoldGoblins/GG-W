@@ -1,10 +1,10 @@
 # GG-W — GG AI Desktop for Windows
 
-**[Download Logiklabb.exe for Windows · 8.25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-215/Logiklabb.exe)**
+**[Download Logiklabb.exe for Windows · 8.25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-217/Logiklabb.exe)**
 
-Desktop 215 · One file for the standalone Logiklabb model. You can run it without cloning the repository or installing GG AI Desktop. The portable view uses Microsoft Edge WebView2.
+Desktop 217 · One file for the standalone Logiklabb model. You can run it without cloning the repository or installing GG AI Desktop. The portable view uses Microsoft Edge WebView2.
 
-Open **Omni** or type `/hjärna` to see the live 3D cloud. To use the built-in CPU view even on a computer with GG installed, run `.\Logiklabb.exe --portable`. Training in this mode lasts for the current session. [Explore the model](GAME.md#omni-i-hyperspace) · [Release notes](https://github.com/GoldGoblins/GG-W/releases/tag/logiklabb-215)
+Open **Omni** or type `/hjärna` to see the live 3D cloud. To use the built-in CPU view even on a computer with GG installed, run `.\Logiklabb.exe --portable`. Training in this mode lasts for the current session. [Explore the model](GAME.md#omni-i-hyperspace) · [Release notes](https://github.com/GoldGoblins/GG-W/releases/tag/logiklabb-217)
 
 ![GG AI Desktop](docs/gg-ai-desktop.png)
 
@@ -12,7 +12,7 @@ Windows repo: [github.com/GoldGoblins/GG-W](https://github.com/GoldGoblins/GG-W)
 
 ## Explore the islands in Logiklabb
 
-**Desktop 215** · [Explore Omni in the live 3D cloud](GAME.md#omni-i-hyperspace) · [Try continuous learning and quick replies](GAME.md#löpande-inlärning-i-logiklabb) or [run the six CPU regression tests](#logiklabb-cpu-regression-test).
+**Desktop 217** · [Explore Omni in the live 3D cloud](GAME.md#omni-i-hyperspace) · [Try continuous learning and quick replies](GAME.md#löpande-inlärning-i-logiklabb) or [run the six CPU regression tests](#logiklabb-cpu-regression-test).
 
 In Desktop 195, enter `@zoom universum` in Logiklabb and choose **Punktvy**. Each point in the current field gets its own square. Select one and use **Kopiera adress** to return to it later.
 
@@ -359,6 +359,15 @@ zoom and navigation use no model calls. A raster is not a physical simulation;
 alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
+
+## Patch notes · 2026-12-22 · Desktop 217
+
+**[Download Logiklabb.exe for Windows · 8.25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-217/Logiklabb.exe)** · [Guide](GAME.md#omni-i-hyperspace)
+
+| Patch | Changes |
+| --- | --- |
+| 217 | Text workers load terrain and camera data on demand. The standalone app opens the lagoon before generating the star field and planet map. |
+| 216 | Curved pulses connect active neurons in the live cloud and `/hjärna`. Teal marks positive connections and violet marks negative ones. Turn off **Arbetsrörelse** to hold the pulses. |
 
 ## Patch notes · 2026-12-22 · Desktop 215
 

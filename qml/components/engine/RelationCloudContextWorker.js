@@ -1,6 +1,5 @@
 import {buildBlock,openBlock,combine,projectAll,MAX_BYTES} from './RelationCloudContext.js';
 import * as C from './RelationCloudCausalLanguage.js';
-import {coastGround,coastProfile,coastSeed,rankRidges,transferCoast} from './RelationCloudCoast.js';
 
 let source,blocks,aquarius,painter;
 const report=progress=>postMessage({progress});
@@ -57,7 +56,7 @@ function infer({op,pose,neural,prefix,data}){
             if(distribution)return joint.distribution;
             return {joint:joint.token,base:logits?combine([],logits).token:null};
         };
-        if(op==='coast')return rankRidges(read(prefix,true));
+        if(op==='coast')return read(prefix,true);
         if(op==='lesson'){
             // Teacher proposes real operators. Rank a bounded shortlist with the
             // checkpoint and all nine clouds, never by rewriting the physical law.
@@ -142,12 +141,14 @@ self.onmessage=async({data})=>{
             const choose=ops=>infer({...data,op:'lesson',prefix:new TextEncoder().encode(data.query+' '),data:ops});
             const value=await aquarius.resolve(data.query,choose,data.move,data.view,data.live);
             if(value.camera?.island&&data.coast){
+                // Text-only workers never load camera, traffic or planet data.
+                const {coastGround,coastProfile,coastSeed,rankRidges,transferCoast}=await import('./RelationCloudCoast.js');
                 const g=value.camera.ground;
                 const seed=coastSeed(g,data.coast.serial);
                 value.camera.initialCoast=transferCoast(g,seed,data.coast.memory);
                 const terrain=coastGround(g,value.camera.initialCoast,seed);
                 const prefix=new TextEncoder().encode('@r:'+coastProfile(terrain));
-                value.camera.priority=infer({...data,op:'coast',prefix});
+                value.camera.priority=rankRidges(infer({...data,op:'coast',prefix}));
             }
             postMessage({value},value.image?[value.image.pixels.buffer]:[]);return;
         }

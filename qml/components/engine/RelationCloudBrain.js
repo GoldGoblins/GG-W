@@ -1,6 +1,7 @@
 import {omni,topics,summarize} from './RelationCloudOmniBrain.js';
 import {omniSamples} from './RelationCloudOmniSamples.js';
 import {position,logical} from './RelationCloudTritMemory.js';
+import {createPulseFlow} from './RelationCloudOmniLight.js';
 import {student512} from './RelationCloudBrainData.js';
 
 // Physical position is a bijection on the 16 x 16 x 8 page. A different
@@ -286,7 +287,57 @@ function omniView(){
     });
     const colours=['#69e7ff','#f2c989','#ceadff','#96f1ca','#ff9984'];
     const names=['Indata','Dolt lager','Projektion','Inlärt','Svar'];
-    const nodes=new Map(),edges=[];
+    const nodes=new Map(),edges=[],flow=createPulseFlow();
+    // Keep the 6,624 points and labels on their existing canvas. Repaint only
+    // short luminous wakes in the transparent layer underneath.
+    const film=el(box,'canvas'),ink=film.getContext('2d');
+    film.style.pointerEvents='none';film.setAttribute('aria-hidden','true');canvas.style.zIndex='1';
+    const reduce=window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const motion=document.getElementById('work-motion');
+    let raf=0,lastPaint=-1;
+    // A small fixed palette, reused for every projected neuron on every drag.
+    const halos=colours.map(col=>{
+        const tile=document.createElement('canvas');tile.width=tile.height=96;
+        const c=tile.getContext('2d'),g=c.createRadialGradient(48,48,0,48,48,48);
+        g.addColorStop(0,col+'ba');g.addColorStop(1,col+'00');
+        c.fillStyle=g;c.fillRect(0,0,96,96);return tile;
+    });
+    const sprites=['95,245,236','186,158,255'].map(col=>{
+        const tile=document.createElement('canvas');tile.width=tile.height=48;
+        const c=tile.getContext('2d'),g=c.createRadialGradient(24,24,0,24,24,24);
+        g.addColorStop(0,'white');g.addColorStop(.14,'rgb('+col+')');
+        g.addColorStop(.38,'rgba('+col+',.32)');g.addColorStop(1,'rgba('+col+',0)');
+        c.fillStyle=g;c.fillRect(0,0,48,48);return tile;
+    });
+    function beam(a,b,t,bend,power){
+        const u=nodes.get(a),v=nodes.get(b);
+        if(!u||!v||!power)return;
+        const dx=v.X-u.X,dy=v.Y-u.Y,span=Math.hypot(dx,dy);
+        if(span<2)return;
+        const tile=sprites[power>0?0:1],k=4*bend*Math.min(1,330/span);
+        for(let i=0;i<15;i++){
+            const q=t-i*1.85/span;
+            if(q<0)break;
+            const y=k*q*(1-q),r=i?4.7-i*.2:7.5;
+            ink.globalAlpha=Math.abs(power)*Math.min(1,q*14,(1-q)*14)*(i ? .51*(1-i/15):1);
+            ink.drawImage(tile,u.X+dx*q-dy*y-r,u.Y+dy*q+dx*y-r,2*r,2*r);
+        }
+    }
+    function animate(stamp=performance.now(),force=false){
+        if(!modal.open||document.hidden){flow.hold();return;}
+        const move=previous?.running&&!reduce?.matches&&(motion?.checked??true);
+        if(force||stamp-lastPaint>=1000/60-.5||!move){
+            lastPaint=stamp;
+            ink.clearRect(0,0,film.width,film.height);
+            ink.globalCompositeOperation='lighter';
+            flow.frame(stamp,!!move,beam);
+        }
+        if(move&&!raf)raf=requestAnimationFrame(now=>{raf=0;animate(now);});
+    }
+    function visibility(){animate(performance.now(),true);}
+    document.addEventListener('visibilitychange',visibility);
+    reduce?.addEventListener?.('change',visibility);
+
     function point(i,t,k,count,value){
         // Spherical shells in a common coordinate system. Keep previously
         // learned neurons still by using a fixed golden-angle sequence.
@@ -350,24 +401,33 @@ function omniView(){
         }
         const focus=selected??160+previous.win,seen=new Set([focus]);
         for(const l of edges)if(l.a.i===focus||l.b.i===focus)seen.add(l.a.i===focus?l.b.i:l.a.i);
-        for(const active of [false,true])for(const sign of [-1,1]){
+        if(film.width!==canvas.width||film.height!==canvas.height){
+            film.width=canvas.width;film.height=canvas.height;
+        }
+        ink.setTransform(d,0,0,d,0,0);
+        flow.begin();
+        for(const l of edges){
+            if(l.a.i!==focus&&l.b.i!==focus)continue;
+            const strength=Math.min(1,Math.abs(l.a.value)/[3,16,48,129][l.a.t]);
+            flow.add(l.a.i,l.b.i,l.w,strength ? .51+.49*Math.sqrt(strength) : 0);
+        }
+        flow.finish();
+        animate(performance.now(),true);
+        // Only the schematic layer view retains the full wiring diagram.
+        if(!field)for(const sign of [-1,1]){
             ctx.beginPath();
             for(const l of edges){
-                if(l.w!==sign||(l.a.i===focus||l.b.i===focus)!==active)continue;
+                if(l.w!==sign||l.a.i===focus||l.b.i===focus)continue;
                 ctx.moveTo(l.a.X,l.a.Y);ctx.lineTo(l.b.X,l.b.Y);
             }
-            ctx.globalAlpha=field&&!active ? .12 : 1;
-            ctx.lineWidth=active?1.1:.6;
-            ctx.strokeStyle=active?(sign>0?'#ffe5aeab':'#81dcffaa'):(sign>0?'#92dbff0c':'#b09afe0b');
-            ctx.stroke();
+            ctx.lineWidth=.6;ctx.strokeStyle=sign>0?'#92dbff0c':'#b09afe0b';ctx.stroke();
         }
         for(const n of [...nodes.values()].sort((u,v)=>u.depth-v.depth)){
             const x=n.X,y=n.Y,col=colours[n.t],lit=seen.has(n.i),picked=n.i===focus;
             const v=Math.min(1,Math.abs(n.value)/[3,12,35,129,129][n.t]);
             const r=(2.3+2*v+1.15*n.depth+(lit?1.8:0))*(picked?1.5:1)*(field ? .73 : 1);
-            const glow=ctx.createRadialGradient(x,y,0,x,y,5*r);
-            glow.addColorStop(0,col+'ba');glow.addColorStop(1,col+'00');
-            ctx.globalAlpha=lit?1:.45+.35*v;ctx.fillStyle=glow;ctx.fillRect(x-5*r,y-5*r,r*10,r*10);
+            ctx.globalAlpha=lit?1:.45+.35*v;
+            ctx.drawImage(halos[n.t],x-5*r,y-5*r,r*10,r*10);
             ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();
             if(lit){ctx.fillStyle='#fffeef';ctx.beginPath();ctx.arc(x,y,.62*r,0,7);ctx.fill();}
             if(picked){ctx.lineWidth=1.6;ctx.strokeStyle='#fff3c8';ctx.beginPath();ctx.arc(x,y,r+5,0,7);ctx.stroke();}
@@ -402,7 +462,7 @@ function omniView(){
     next.onclick=()=>{follow=false;probe=omniSamples[lane][++example%64];selected=null;update(true);};
     live.onclick=()=>{follow=!follow;probe=null;selected=null;update(true);};
     switchView.onclick=()=>{
-        spatial=!spatial;switchView.textContent=spatial?'Lager':'Moln';
+        flow.reset();spatial=!spatial;switchView.textContent=spatial?'Lager':'Moln';
         yaw=pitch=0;zoom=1;update(true);
     };
     reset.onclick=()=>{yaw=pitch=0;zoom=1;selected=null;draw();};
@@ -418,11 +478,15 @@ function omniView(){
         const rect=canvas.getBoundingClientRect();
         const dist=n=>Math.hypot(n.X-e.clientX+rect.left,n.Y-e.clientY+rect.top);
         const n=[...nodes.values()].sort((a,b)=>dist(a)-dist(b))[0];
-        selected=n&&dist(n)<22?n.i:null;draw();
+        flow.reset();selected=n&&dist(n)<22&&selected!==n.i?n.i:null;draw();
     };
     const observer=new ResizeObserver(draw),timer=setInterval(()=>update(),400);
     modal.onkeydown=e=>e.stopPropagation();
-    modal.onclose=()=>{clearInterval(timer);observer.disconnect();modal.remove();};
+    modal.onclose=()=>{
+        clearInterval(timer);cancelAnimationFrame(raf);observer.disconnect();
+        document.removeEventListener('visibilitychange',visibility);
+        reduce?.removeEventListener?.('change',visibility);modal.remove();
+    };
     document.body.append(modal);modal.showModal();observer.observe(box);update(true);
 }
 export function attachOmni(running,catalogue=null,progress=null){
