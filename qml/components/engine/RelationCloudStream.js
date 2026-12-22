@@ -62,6 +62,7 @@ export function createLabStream({commands, ask, scene, reset, stop, intro}) {
     }
     function clearLog(){
         reset();
+        root.dispatchEvent(new Event('lab-clear'));
         if(editing)closeEdit();
         history.length=cursor=0;draft='';
         log.replaceChildren();log.hidden=true;empty.hidden=false;
@@ -106,6 +107,9 @@ export function createLabStream({commands, ask, scene, reset, stop, intro}) {
         input.focus();
     }
     send.addEventListener('click',submit);
+    byId('work-summary').addEventListener('click',()=>{
+        commands.sammanfatta[1]('',turn('/sammanfatta'));
+    });
     clear.addEventListener('click',clearLog);
     byId('qwen-stop').addEventListener('click',stop);
     byId('stream-help').addEventListener('click',()=>{turn('/hjälp').reply(help(),'KOMMANDON');input.focus();});

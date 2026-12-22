@@ -489,6 +489,204 @@ function omniView(){
     };
     document.body.append(modal);modal.showModal();observer.observe(box);update(true);
 }
+// Observe the existing clock. Never re-run a trial for the transcript.
+function createWorkLog(){
+    const el=id=>document.getElementById(id);
+    const panel=el('stream-work'),log=el('work-log'),toggle=el('work-toggle'),follow=el('work-follow');
+    const count=el('work-count'),fmt=n=>n.toLocaleString('sv-SE');
+    const decisions={
+        duplicate:'Det mönstret fanns redan. Jag behöll vikterna.',
+        capacity:'Jag hittade ingen ledig neuron som kunde ersättas säkert.',
+        protected:'Jag förkastade ändringen. Ett tidigare rätt kontrollsvar skulle bli fel.',
+        unchanged:'Jag behöll vikterna. Förslaget gav ingen förbättring på kontrollproven.',
+        added:'Jag lade till en neuron. Den förbättrade ett svar eller avståndet till rätt mönster.',
+        replaced:'Jag ersatte en inlärd neuron efter en förbättring på kontrollproven.'
+    };
+    const reasons={DOMAIN_REGRESSION:'ett delprov försämrades',ANCHOR_REGRESSION:'ett äldre delprov försämrades',
+        NO_TRAIN_GAIN:'träningsfelet minskade inte',VALIDATION_REGRESSION:'kontrollfelet ökade',
+        ACCEPTED:'förbättring sparad',SAVING:'väntar på sparning',SAVE_FAILED:'sparning ej bekräftad'};
+    let beat=0,first=null,last=null,batch=null,report=null,lastBeat=0,lastReport=0,pinned=true;
+    function bottom(){
+        log.scrollTop=log.scrollHeight;pinned=true;follow.hidden=true;
+    }
+    log.addEventListener('scroll',()=>{
+        if(log.hidden)return;
+        pinned=log.scrollHeight-log.scrollTop-log.clientHeight<16;
+        follow.hidden=pinned;
+    });
+    follow.onclick=bottom;
+    const resize=new ResizeObserver(()=>{if(pinned&&!log.hidden)bottom();});
+    resize.observe(log);
+    window.addEventListener('pagehide',()=>resize.disconnect(),{once:true});
+    function expand(open){
+        log.hidden=!open;follow.hidden=true;
+        toggle.setAttribute('aria-expanded',String(open));
+        toggle.textContent=open?'▾ Arbete':'▸ Arbete';
+        if(open)bottom();
+    }
+    toggle.onclick=()=>expand(log.hidden);
+    el('scene-composer').addEventListener('lab-clear',()=>{
+        omni.clearReviews();log.replaceChildren();panel.hidden=true;pinned=true;follow.hidden=true;
+    });
+    function entry(title,text,kind='',extra='',source=''){
+        const row=document.createElement('div'),time=document.createElement('time'),b=document.createElement('b');
+        row.className=kind;
+        time.textContent=new Date().toTimeString().slice(0,8);b.textContent=title;
+        row.append(time,b,document.createTextNode('\n'+text));
+        if(source){
+            const name=document.createElement('small');name.textContent=source;row.append(name);
+        }
+        if(extra){
+            const details=document.createElement('details'),head=document.createElement('summary');
+            head.textContent='Visa underlag';
+            details.append(head,document.createTextNode(extra));row.append(details);
+        }
+        panel.hidden=false;
+        if(log.childElementCount>=64)log.firstElementChild.remove();
+        log.append(row);
+        if(pinned&&!log.hidden)bottom();
+    }
+    function storage(s){
+        if(!('writes' in s))return 'Portabel träning i arbetsminnet. Passet försvinner när du stänger.';
+        if(s.uncertain)return 'Sparningen är osäker. Kontrollera modellfilen.';
+        if(s.writing)return 'Väntar på svar från modellagringen.';
+        return 'Modellfil · '+fmt(s.savedTrials)+' bekräftade försök · '+fmt(Math.max(0,s.trials-s.savedTrials))+' nya i minnet.';
+    }
+    const tasks=['Vind · starkaste axel','Vatten · fas','Banor · ändrat solavstånd','Gaia · flest källor',
+        'DESI · flest poster','Summa · minst 100'];
+    const tracks=['Flock','Fåglar','Fiskar','Insekter','Delfin','Rocka','Båt','Vågor','Vind','Gång','Simning','Flyg','Bana','Invånare','Varg'];
+    const pictures=['Harmoni','Kaotiska former','Scen','WeedsJS','Stad och vatten','Skepp'];
+    const number=x=>x.toLocaleString('sv-SE',{maximumSignificantDigits:5});
+    function pair(p){
+        const near=p.answer&&number(p.a)===number(p.b);
+        const value=x=>near?String(x).replace('.',','):number(x);
+        return p.name+' · '+p.field+'\n'+value(p.a)+' '+(p.answer<0?'<':p.answer>0?'>':'=')+' '+value(p.b);
+    }
+    function areas(s){
+        const groups=s.domains.map((d,i)=>tasks[i]+' · '+d.correct+'/'+d.total+' rätt');
+        if(s.coverage?.length)groups.push('Parövningar sedan inläsning · antal och senaste facit',
+            ...s.coverage.map(p=>fmt(p.count)+' × '+pair(p)));
+        groups.push(...measurements(s,{}));
+        return groups.join('\n');
+    }
+    function measurements(s,from){
+        const rows=[];
+        const c=s.coastline;
+        if(c?.attempts&&(c.name!==from.coastline?.name||c.attempts!==from.coastline?.attempts))
+            rows.push(c.name+' · fel för höjd och lutning '+number(c.start)+' → '+number(c.loss)+' · '+c.accepted+'/'+c.attempts+' ändringar.');
+        s.motion?.forEach((m,i)=>{
+            if(m&&m!==from.motion?.[i])rows.push(tracks[i]+' · rörelsefel² relativt fart² · '+number(m.before)+' → '+number(m.after)+' på '+m.count+' intervall.');
+        });
+        const f=s.frameStats;
+        if(f&&f!==from.frameStats){
+            rows.push('Scen · '+f.size+' · '+number(f.fps)+' bilder/s'+(f.gpu>0?' · GPU '+number(f.gpu)+' ms':''));
+            if(f.paint)rows.push('Fordonslack · RGB-fel (RMSE) '+f.paint);
+        }
+        s.art?.forEach(([n,k,a,b],i)=>{
+            if(n&&n!==from.art?.[i]?.[0]&&Number.isFinite(a)&&Number.isFinite(b))
+                rows.push(pictures[i]+' · bildfel '+number(a)+' → '+number(b)+' · '+k+'/'+n+' godkända.');
+        });
+        const t=s.skyTrial;
+        if(t&&t!==from.skyTrial)rows.push('Gaia · fel på '+fmt(t.count)+' träningsceller · '+number(t.before)+' → '+number(t.after)+' dex.');
+        return rows;
+    }
+    function describe(s,from){
+        const groups=s.domains.flatMap((d,i)=>{
+            const n=d.trials-from.domains[i].trials;
+            return n>0?[tasks[i]+' · '+from.domains[i].correct+' → '+d.correct+'/'+d.total+' · '+fmt(n)+' försök']:[];
+        });
+        const n=s.trials-from.trials,changed=s.revision-from.revision;
+        const changes=changed?'Godkända ändringar · '+fmt(changed)+' ('+fmt(s.neurons-from.neurons)+' nya neuroner).':'Jag behöll alla tidigare vikter i Omni.';
+        const words=[n?'Jag gjorde '+fmt(n)+' försök. '+changes:'Inga nya avslutade försök.',
+            'Kontroll · '+from.correct+' → '+s.correct+' rätt av '+s.total+'.',
+            groups.join('\n'),'Programindex · '+s.files+'/'+s.fileCount+' filer.'];
+        if(n>0)words.push('Omni · '+number((s.elapsed-from.elapsed)/n)+' ms/försök i snitt · inlärda tritvikter med etiketter '+fmt(from.xyzBytes)+' → '+fmt(s.xyzBytes)+' byte.');
+        if(s.reviewed>from.reviewed)words.push('Jag kontrollerade '+fmt(s.reviewed-from.reviewed)+' egna provsvar. '+fmt(s.misses-from.misses)+' avvek från facit.');
+        if(s.pendingAnswers)words.push('Provsvar i kö · '+s.pendingAnswers);
+        if(s.paired!=null)words.push('Övningar · '+fmt(s.paired-from.paired)+' datapar och '+fmt(s.fileRows-from.fileRows)+' filövningar.');
+        if(s.passes)words.push('Grundmodell · '+fmt(s.accepted)+' godkända av '+fmt(s.passes)+' pass sedan start.');
+        if(s.rsiAttempts)words.push('Snabbsvar · '+s.rsiAccepted+' av '+s.rsiAttempts+' förslag godkända.');
+        if(s.rehearsed>from.rehearsed)words.push('Fel som gick tillbaka till språkmodellen med facit · '+fmt(s.rehearsed-from.rehearsed)+'.');
+        if(s.lesson?.attempts)words.push('Språkövning · '+s.lesson.last+' · '+s.lesson.saved+'/'+s.lesson.attempts+' pass sparade totalt.');
+        if(Number.isFinite(s.loss))words.push('Grundmodell · senaste valideringsfel '+number(s.loss)+'.');
+        if(s.accepted>from.accepted&&s.comparison)words.push(...s.comparison);
+        if(s.quick?.total)words.push('Snabbsvar · '+s.quick.initialCorrect+' → '+s.quick.correct+' rätt av '+s.quick.total+'.');
+        if(s.pairSample&&s.paired>from.paired)words.push('Senaste jämförelse · '+pair(s.pairSample));
+        words.push(...measurements(s,from),storage(s));
+        return words.filter(Boolean).join('\n');
+    }
+    function example(s){
+        const a=omni.activity;
+        if(!a||s.trials===batch.trials)return;
+        const d=s.domains[a.lane],old=first.domains[a.lane];
+        const text=summarize(a.lane,a.row)+'\n'+a.pred+(a.pred===a.ref?' ✓':' · facit '+a.ref)+' · '+old.correct+' → '+d.correct+'/'+d.total+' rätt\n'+decisions[a.outcome];
+        const facts=['Svar efter provet · '+a.pred+' / facit · '+a.ref,
+            'Filer · '+s.files+'/'+s.fileCount+' · filnamn och exporter'];
+        if(s.accepted>batch.accepted&&s.comparison)facts.push(...s.comparison);
+        if(s.passes&&reasons[s.reason])facts.push('Grundmodell · '+reasons[s.reason]+
+            (s.protectedAreas.length?' ('+s.protectedAreas.join(', ')+')':''));
+        if(s.rehearsed)facts.push('Repetitioner · '+fmt(s.rehearsed));
+        const delta=s.revision-batch.revision;
+        facts.push('Sedan förra raden · '+fmt(s.trials-batch.trials)+' försök, '+delta+' ändringar.');
+        const rows=[[tasks[a.lane]+' · '+fmt(s.trials),text,
+            a.outcome==='added'||a.outcome==='replaced'?'ok':'',facts.join('\n'),'Index · '+a.file]];
+        if(s.paired>batch.paired&&s.pairSample)
+            rows.push(['Jag jämför värden · par '+fmt(s.paired),pair(s.pairSample),'','Jag tränar på att avgöra om det första värdet är större, mindre eller lika stort.']);
+        const changes=measurements(s,batch);
+        if(changes.length){
+            const [lead]=changes.splice(beat%changes.length,1);
+            rows.push(['Mätningar · senaste prov',lead,'',changes.join('\n')]);
+        }
+        // Rotate which part remains visible even in the compact chat.
+        const lead=rows.splice(beat++%rows.length,1)[0];
+        for(const row of rows)entry(...row);
+        entry(...lead);
+        batch=s;
+    }
+    function observe(s,now,force=false){
+        const began=s.playing&&!last?.playing,stopped=!s.playing&&last?.playing;
+        // A restored checkpoint is a baseline, never a new improvement.
+        if(last&&s.savedTrials>last.savedTrials&&s.writes===last.writes)last=first=report=batch=s;
+        if(began||!first||s.trials<last.trials){
+            first=report=batch=began&&last&&s.trials>=last.trials?last:s;
+            lastBeat=lastReport=now;beat=0;
+            if(began)entry('Start · Omni',s.savedTrials?'Jag fortsätter från den inlästa modellen.':'Jag prövar mönster mot '+s.total+' kontrollfall.');
+        }
+        if(last&&s.writes>last.writes)
+            entry('Sparat · modellfil','Bekräftat av GG · '+fmt(s.savedTrials)+' försök · '+(s.writeBytes/1024).toFixed(1)+' KiB.','ok');
+        if(last&&(s.writeErrors>last.writeErrors||s.uncertain&&!last.uncertain))
+            entry('Sparning','Jag fick ingen bekräftelse på att modellfilen sparades.','note');
+        if(s.lastReview&&last&&s.reviewed>last.reviewed){
+            if(s.playing)example(s);
+            lastBeat=now;
+            const r=s.lastReview;
+            entry('Eget svar · '+tasks[r.lane],r.before+' → '+r.after+' · facit '+r.ref+'\n'+decisions[r.outcome],
+                r.after===r.ref?'ok':'note','Jag använder det kontrollerade facit som träningsmål.');
+        }
+        if(s.playing||stopped){
+            if(force||stopped||began||now-lastBeat>=3000){
+                example(s);lastBeat=now;
+            }
+            if(stopped||now-lastReport>=30000&&s.trials!==report.trials){
+                const from=stopped?first:report;
+                const change=s.domains.find((d,i)=>d.correct!==from.domains[i].correct);
+                const i=s.domains.indexOf(change);
+                const note=change?tasks[i]+' · '+from.domains[i].correct+' → '+change.correct+'/'+change.total:
+                    'Kontrollen ligger kvar på '+s.correct+'/'+s.total+' rätt.';
+                entry(stopped?'Paus · sedan start':'Summering · sedan sist',
+                    fmt(s.trials-from.trials)+' försök · '+fmt(s.revision-from.revision)+' ändringar.\n'+note,'note',describe(s,from));
+                report=s;lastReport=now;lastBeat=now+3500;
+            }
+        }
+        if(!panel.hidden){
+            const label=(s.playing?'':'Paus · ')+fmt(s.trials)+' · '+s.correct+'/'+s.total;
+            if(count.textContent!==label)count.textContent=label;
+        }
+        last=s;
+    }
+    return {observe,areas:()=>areas(last),summary:()=>first?describe(last,first):'Väntar på modellen.'};
+}
+
 export function attachOmni(running,catalogue=null,progress=null){
     const button=document.createElement('button');
     button.title='Öppna Omni i 3D · /hjärna';button.onclick=omniView;
@@ -496,18 +694,24 @@ export function attachOmni(running,catalogue=null,progress=null){
     // GG owns the training clock. The portable shell follows its own
     // Run/Pause state even when WebView2 throttles a minimised window.
     const active=()=>running()&&(!progress||!document.hidden);
-    function refresh(){
+    const work=createWorkLog();
+    work.observe(progress?progress():omni.stats(),performance.now());
+    function refresh(force=false){
         const enabled=active();
+        let s;
         if(progress){
             omni.play(enabled);
             document.dispatchEvent(new Event('omni-signal'));
-            const p=progress(),format=n=>n.toLocaleString('sv-SE');
+            const p=s=progress(),format=n=>n.toLocaleString('sv-SE');
             const display=(id,text)=>{const el=document.getElementById(id);if(el&&el.textContent!==text)el.textContent=text;};
             display('omni-course',format(p.course)+' · '+p.correct+'/96');
             display('omni-sources',format(p.paired)+' par · '+p.files+'/'+p.fileCount);
             display('omni-saved',p.savedVersion+' / +'+(p.version-p.savedVersion));
         }else omni.train(enabled);
-        const s=omni.stats(),name='Omni · '+s.neurons;
+        s??=omni.stats();
+        s.art=window.visualLab?.stats;
+        work.observe(s,performance.now(),force);
+        const name='Omni · '+s.neurons;
         if(button.textContent!==name)button.textContent=name;
         button.style.color=s.playing?'#ace0b7':'#deb978';
     }
@@ -523,7 +727,7 @@ export function attachOmni(running,catalogue=null,progress=null){
     function manual(value,turn){
         if(!active())throw Error('Starta modellen för att träna.');
         for(let i=0;i<48;i++)omni.step();
-        refresh();turn.reply(summary(),'OMNI');
+        refresh(true);turn.reply(summary(),'OMNI');
     }
     const commands={
         hjärna:['Omni i 3D · #0 öppnar elevvikterna',showBrain],
@@ -532,17 +736,20 @@ export function attachOmni(running,catalogue=null,progress=null){
             if(q==='träna')return manual('',turn);
             if(q==='här'){
                 const lane=omni.stats().recent;
-                return turn.reply(lane==null?'Väntar på en observation.':omni.forecast(lane,omni.views.get(lane)),'OMNI');
+                return turn.reply(lane==null?'Väntar på en observation.':omni.forecast(lane,omni.views.get(lane),null,active()),'OMNI');
             }
-            const result=omni.query(q)??catalogue?.(q);
+            const result=omni.query(q,active())??catalogue?.(q);
             turn.reply(result??summary()+'\n/omni vatten 293 101 0 · vind 4 -2 · fil waterAt\n/omni smhi · vatten · banor · gaia · desi · räkning (0–63) · /hjärna'+
                 (catalogue?'\n/omni gaia cell 123 · desi cell 85 · bana 2 100':''),'OMNI');
         }],
+        områden:['Kontroller, datakällor och senaste mätningar',(_,turn)=>turn.reply(work.areas(),'ARBETE')],
+        sammanfatta:['Summera det senaste arbetspasset',(_,turn)=>turn.reply(work.summary(),'ARBETE')],
+        sök:['Sök i filnamn och exporter · /sök waterAt',(value,turn)=>turn.reply(omni.findProgram(value),'PROGRAMINDEX')],
         '/selfdev':['48 lokala träningsförsök',manual]
     };
     function ask(fallback){
         return (q,t)=>{
-            const a=omni.answer(q);
+            const a=omni.answer(q,active());
             return a?t.reply(a,'OMNI'):fallback(q,t);
         };
     }

@@ -13,11 +13,11 @@ class AppPatch:
 # One number per completed, coherent update. Keep the README patch ledger in
 # sync before refreshing FILE-CATALOG.json. Existing processes keep their copy.
 LOADED_PATCH = AppPatch(
-    number=217,
+    number=218,
     changes=(
-        'Textminnet startar utan att varje hjälptråd läser in världskartan och kameran.',
-        'Molnet återanvänder positionerna när enbart ljuspulsernas aktivitet ändras.',
-        'Den fristående strandvyn ritar kortare pixelrader och väntar med att skapa stjärnor och planetkarta.',
+        'Logiklabb visar prov, beslut, bekräftade sparningar och summeringar i chatten.',
+        'Omni kan repetera sifferprov med facit och visar utvecklingen per uppgift.',
+        'Åtta nya grupper av mätvärden ger jämförelser från kvarkar till stjärnstrålning.',
     ),
 )
 

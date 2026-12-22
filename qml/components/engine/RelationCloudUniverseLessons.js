@@ -9,6 +9,9 @@ import {asteroids,comets,bodies,positionAt} from './RelationCloudCosmos.js';
 import {localSurvey} from './RelationCloudCosmicWeb.js';
 import {spatialOrder} from './RelationCloudLabNumerics.js';
 import {desiTileHeld} from './RelationCloudSurveyLessons.js';
+import {water,wave,parcel,radiation,gasSpeed2,thermalWind} from './RelationCloudMatter.js';
+import {hydrostatic} from './RelationCloudThermodynamics.js';
+import {bjorken,scales,packed} from './RelationCloudQuarkData.js';
 import {meteorTrack} from './RelationCloudClimate.js';
 
 const fmt=n=>n.toLocaleString('sv-SE');
@@ -120,6 +123,40 @@ export function universeLessons(atlas){
         add(id,id==='smhi'?'SMHI · stationstimmar':id.toUpperCase()+' · modellväder',
             ['luft (K)','tryck (Pa)','östvind (m/s)','nordvind (m/s)'],air.length/4,(i,k)=>air[4*i+k],'state');
     }
+    // On-demand scalar comparisons. The target is the ordering of two
+    // values from the same model and quantity, not a new physical law.
+    const model=(id,name,fields,get)=>add(id,name,fields,256,get,'science');
+    model('stjarna','Stjärnmodell · svartkropp',['ytflöde (W/m²)','toppvåglängd (m)'],(i,k)=>{
+        const s=radiation(2200+110*i);
+        return k?s.peak:s.flux;
+    });
+    model('moln','Molnmodell · luftpaket',['kondensat (kg/kg)','temperatur (K)','densitet (kg/m³)'],(i,k)=>{
+        const s=parcel(255+40*(i%16)/15,60000+2500*(i>>4),.012);
+        return [s.condensed,s.T,s.density][k];
+    });
+    model('hav','Havsvatten · modell',['densitet (kg/m³)','viskositet (Pa·s)','ytspänning (N/m)'],(i,k)=>{
+        const s=water(35*(i%16)/15,40*(i>>4)/15);
+        return [s.density,s.viscosity,s.tension][k];
+    });
+    model('vag','Vågmodell · ytvågor',['vinkelfrekvens (rad/s)','dämpning (1/s)'],(i,k)=>{
+        const s=wave(2*Math.PI/(.1+i*.25),12,water(15,35));
+        return k?s.decay:s.omega;
+    });
+    model('tryck','Tryckmodell · vattendjup',['tryck (Pa)'],i=>hydrostatic(101325,1025,i*.5));
+    model('gas','Gasmodell · molekyler',['RT/M (m²/s²)'],i=>gasSpeed2(200+3*(i%64),[.002016,.028014,.031998,.04401][i>>6]));
+    model('drag','Vindmodell · friktion och rotation',['längs (m/s)','tvärs (m/s)'],(i,k)=>{
+        const s=thermalWind(280,1+i%16/4,(i>>4)/15);
+        return k?s.across:s.along;
+    });
+    // CT18LO stores eleven little-endian float32s per (x,Q). Decode
+    // just the requested entry without allocating another full PDF grid.
+    model('parton','CT18LO · kvarkar och gluoner',['x·u','x·d','x·g'],(i,k)=>{
+        const x=Math.floor((1+i%16)*bjorken.length/17),q=Math.floor((i>>4)*scales.length/16);
+        const offset=((x*scales.length+q)*11+[6,5,10][k])*4;
+        const start=Math.floor(offset/3)*4;
+        const data=Uint8Array.from(atob(packed.slice(start,start+8)),c=>c.charCodeAt(0));
+        return new DataView(data.buffer).getFloat32(offset%3,true);
+    });
     function advance(order){
         if(!Number.isFinite(order))return;
         const start=performance.now();

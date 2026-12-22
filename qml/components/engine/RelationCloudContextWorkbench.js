@@ -143,7 +143,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         })();
     }
     let coast=null,edition=0,coastName='',coastLesson=0,round=0,lastLesson='',ramOnly=false;
-    let predictor=null,encounter=null,ramMotion=false;
+    let predictor=null,encounter=null,ramMotion=false,frameStats=null;
     // This is the displayed scene's epoch, including freeze/restore time.
     // Time travel is only defined on analytic actors and timed effects.
     function sceneTick(){
@@ -532,6 +532,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
         coast=null;round=0;lastLesson='';ramOnly=false;
         el('coast').hidden=true;
         encounter=null;
+        frameStats=null;
         predictor=camera?.island?motionLearner(motionPolicy?.()):null;
         ramMotion=false;
         if(el('prediction'))el('prediction').hidden=true;
@@ -622,6 +623,7 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
             const physics=fire?' · '+(steps*1000/elapsed).toFixed(1)+' steg/s · '+
                 (steps*stepMs/elapsed).toFixed(2)+'× realtid · interpolerad':'';
             const paint=data.paint?.map(m=>m.before.toFixed(2)+' → '+m.loss.toFixed(2)+' ('+m.steps+')').join(' / ');
+            frameStats={size,fps:data.fps,gpu:data.gpuMs,paint};
             put('time',stats+gpu+physics+(paint?' · Lack RGB-fel (RMSE) '+paint:'')+(data.skipped?' · '+fmt(data.skipped)+' färre katalogpunkter per bild':''));
             steps=0;from=now;
         }
@@ -2029,6 +2031,12 @@ export function createContextWorkbench({ready,snapshot,corpus,learn,readSource,p
     }
     buttons();
     return {send,clearRequests,get retainedBytes(){return retainedBytes+(coast?coast.bytes+scene.ground.byteLength:0)+(player?.display?.retainedBytes??0);},
+        get activity(){
+            const c=coast?.stats;
+            return {frameStats,motion:predictor?.checks,
+                coastline:c?{name:coastName,attempts:c.attempts,start:c.start.loss,
+                    loss:c.control.loss,accepted:c.accepted}:null};
+        },
         get teaching(){return !!aquarius?.rows?.length;},
         nextExample(){
             if(!this.teaching)return null;

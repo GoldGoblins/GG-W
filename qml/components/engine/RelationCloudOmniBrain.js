@@ -122,6 +122,25 @@ export function createOmni(){
     const symbols=new Map(),alphabet='abcdefghijklmnopqrstuvwxyz0123456789._-',width=alphabet.length;
     const counts=new Uint16Array(width*width),best=new Int16Array(width).fill(-1);
     let transitions=0,hits=0,prior=null;
+    // Session diagnostics stay outside the weights and the checkpoint.
+    // Only the most recent training example, never a question or a guard.
+    let activity=null,elapsed=0,reviewed=0,misses=0,lastReview=null;
+    const reviews=[];
+    function clearReviews(){
+        reviews.length=0;lastReview=null;
+    }
+    function findProgram(term){
+        const q=term.trim().toLowerCase().replace(/^relationcloud/,'');
+        if(!q)return 'Skriv ett filnamn eller en funktion, till exempel /sök waterAt.';
+        const matches=[];
+        for(const row of programRows){
+            const words=row.filter(word=>word.toLowerCase().includes(q));
+            if(words.length)matches.push('RelationCloud'+row[0]+
+                (words[0]===row[0]?'':' · '+words.slice(0,3).join(' · ')));
+        }
+        return [matches.length+' av '+programRows.length+' filer i programindexet',...matches.slice(0,10),
+            ...(matches.length>10?['Precisera sökningen för fler träffar.']:[])].join('\n');
+    }
     function studyFile(i){
         const index=i%programRows.length,row=programRows[index];
         if(i&&index===0){
@@ -311,54 +330,69 @@ export function createOmni(){
         symbols.clear();prior=null;counts.fill(0);best.fill(-1);hits=transitions=0;
         // Recreate one full pass and the partial pass with bounded work.
         for(let i=0,n=cursor<=programRows.length?cursor:programRows.length+1+(cursor-1)%programRows.length;i<n;i++)studyFile(i);
-        signal=last=recent=null;views.clear();queue.length=0;clock=0;playing=false;
+        activity=null;elapsed=reviewed=misses=0;clearReviews();signal=last=recent=null;views.clear();queue.length=0;clock=0;playing=false;
         for(let i=0;i<6;i++)guards[i]=omniSamples[i].slice(64,80).map(r=>guard(i,r));
     }
     function learn(lane,idx,row=omniSamples[lane][idx]){
         const unit=candidate(lane,row,idx);
         trials[lane]++;
-        if(units.some(u=>u.lane===lane&&distance(u,{feature:unit.w})===0))return false;
+        if(units.some(u=>u.lane===lane&&distance(u,{feature:unit.w})===0))return 'duplicate';
         // A new centre must improve a validation error or the distance to
         // a correct neighbour without losing a single correct guard case.
         // At capacity recycle only a learned centre that wins no guard.
         // Ties are settled by array order, including for a replacement.
         const index=units.length<192?units.length:units.findIndex((u,j)=>
             j>=seeds.length&&u.lane===lane&&!guards[lane].some(g=>g.win===j));
-        if(index<0)return false;
+        if(index<0)return 'capacity';
         let improves=false;
         for(const g of guards[lane]){
             const d=distance(unit,g);
             const best=129-g.scores[g.pred];
             if(d>best||d===best&&index>g.win)continue;
-            if(g.pred===g.ref&&unit.label!==g.ref)return false;
+            if(g.pred===g.ref&&unit.label!==g.ref)return 'protected';
             if(unit.label===g.ref&&(d<best||g.pred!==g.ref))improves=true;
         }
-        if(!improves)return false;
+        if(!improves)return 'unchanged';
         const next=units.slice();next[index]=unit;
         publish(next);
-        if(index===units.length){gains[lane]++;version++;}
+        const added=index===units.length;
+        if(added){gains[lane]++;version++;}
         units[index]=unit;revision++;
         guards[lane]=omniSamples[lane].slice(64,80).map(r=>guard(lane,r));
-        return true;
+        return added?'added':'replaced';
     }
     function step(){
         // Half of the slots are reserved for all six source decks.
-        const n=cursor++;
+        const begin=performance.now(),n=cursor++;
         studyFile(n);
-        const live=queue.length&&n%2,lane=live?queue.shift():Math.floor(n/2)%6;
-        const idx=live?-1:replay[lane]++%64,row=live?views.get(lane):omniSamples[lane][idx];
-        const accepted=learn(lane,idx,row);
+        const review=n%4===3?reviews.shift():null;
+        const live=queue.length&&n%2,lane=review?.lane??(live?queue.shift():Math.floor(n/2)%6);
+        const idx=review||live?-1:replay[lane]++%64;
+        const row=review?.row??(live?views.get(lane):omniSamples[lane][idx]);
+        const outcome=learn(lane,idx,row);
         // Trace the retained decision for this row, never a validation row.
-        trace(lane,row);
-        return accepted;
+        const {pred,ref}=trace(lane,row);
+        if(review){
+            reviewed++;
+            if(review.pred!==ref)misses++;
+            lastReview={lane,before:labels[review.pred],after:labels[pred],ref:labels[ref],outcome};
+        }
+        elapsed+=performance.now()-begin;
+        activity={lane,row,outcome,pred:labels[pred],ref:labels[ref],
+            file:'RelationCloud'+programRows[n%programRows.length][0]};
+        return outcome==='added'||outcome==='replaced';
     }
-    function observe(lane,row){
+    function admissible(lane,row){
         if(!Number.isInteger(lane)||lane<0||lane>=6||!Array.isArray(row)||
            row.length!==omniSamples[lane][0].length||!row.every(Number.isSafeInteger))return false;
         // Hold out physical samples even when their catalogue IDs differ.
         if(omniSamples[lane].some((r,i)=>i>=64&&r.every((v,k)=>!k||v===row[k])))return false;
         if(lane===0&&Math.abs(row[1])===Math.abs(row[2])||lane===1&&(row[0]<0||row[0]>2)||
            lane===2&&(row[0]<0||row[0]>=8||row[2]===row[3])||(lane===3||lane===4)&&row[1]===row[2])return false;
+        return true;
+    }
+    function observe(lane,row){
+        if(!admissible(lane,row))return false;
         views.set(lane,row.slice());recent=lane;
         if(!queue.includes(lane))queue.push(lane);
         return true;
@@ -386,19 +420,25 @@ export function createOmni(){
             gains.byteLength+trials.byteLength+replay.byteLength;
     }
     function stats(){
+        const domains=topics.map((name,i)=>({name,added:gains[i],trials:trials[i],
+            correct:guards[i].reduce((n,g)=>n+Number(g.pred===g.ref),0),total:guards[i].length}));
         return {neurons:160+units.length+labels.length,trits:3072+units.length*64,
             xyzBytes:pages.byteLength,cloudBytes:store?.stats().bytes??0,
             files:Math.min(cursor,programRows.length),fileCount:programRows.length,fileHits:hits,transitions,
-            version,revision,initial,correct:valid(),total:96,trials:cursor,playing,recent,
-            domains:topics.map((name,i)=>({name,added:gains[i],trials:trials[i]}))};
+            version,revision,initial,correct:domains.reduce((n,d)=>n+d.correct,0),total:96,trials:cursor,playing,recent,
+            domains,elapsed,reviewed,misses,lastReview,pendingAnswers:reviews.length};
     }
-    function forecast(lane,row,description){
+    function forecast(lane,row,description,feedback=false){
         last={lane,row};
         const g=trace(lane,row);
+        // Keep only verified numeric inputs, never a free-text answer as a label.
+        if(feedback&&admissible(lane,row)&&reviews.length<8&&
+            !reviews.some(r=>r.lane===lane&&r.row.every((v,i)=>v===row[i])))
+            reviews.push({lane,row:row.slice(),pred:g.pred});
         return (description||summarize(lane,row))+'\n'+
             (g.pred===g.ref?'Omni · '+labels[g.pred]+' ✓':'Omni · '+labels[g.pred]+' · referens '+labels[g.ref]);
     }
-    function query(text){
+    function query(text,feedback=false){
         const t=text.toLowerCase().trim().replace(/\s+/g,' ').replace(/[?]$/,'');
         if(t.startsWith('fil '))return fileAnswer(t.slice(4));
         const water=/^vatten (\d{3}) (\d{1,3}) (\d{1,2})$/.exec(t);
@@ -406,23 +446,23 @@ export function createOmni(){
             const [temp,p,s]=water.slice(1).map(Number);
             if(temp<150||temp>470||p<5||p>200||s>40)throw RangeError('Välj 150–470 K, 5–200 kPa och 0–40 g/kg.');
             const phase=waterAt(temp,p*1000,s);
-            return forecast(1,[phase.ice?0:phase.vapour?2:1,temp,p,s]);
+            return forecast(1,[phase.ice?0:phase.vapour?2:1,temp,p,s],null,feedback);
         }
         const wind=/^(?:vind|wind) (-?\d{1,3}(?:[.,]\d{1,2})?) (-?\d{1,3}(?:[.,]\d{1,2})?)$/.exec(t);
         if(wind){
             const [a,b]=wind.slice(1).map(s=>Math.round(Number(s.replace(',','.'))*100));
             if(Math.abs(a)===Math.abs(b))return 'Vind · komponenterna är lika stora.';
-            return forecast(0,[-1,a,b],'Vind · öst '+a/100+' m/s · nord '+b/100+' m/s');
+            return forecast(0,[-1,a,b],'Vind · öst '+a/100+' m/s · nord '+b/100+' m/s',feedback);
         }
         const ex=/^(smhi|vatten|banor|planet|gaia|desi|räkning)(?: prov)?(?: (\d{1,2}))?$/.exec(t);
         if(!ex)return null;
         const lane=['smhi','vatten','banor','gaia','desi','räkning'].indexOf(ex[1]==='planet'?'banor':ex[1]);
         const i=Number(ex[2]??0);
         if(i>=64)throw RangeError('Välj ett träningsprov från 0 till 63.');
-        return forecast(lane,omniSamples[lane][i]);
+        return forecast(lane,omniSamples[lane][i],null,feedback);
     }
-    function answer(text){
-        return /^(?:vind |wind |(?:smhi|vatten|banor|planet|gaia|desi|räkning) prov\b)/i.test(text)?query(text):null;
+    function answer(text,feedback=false){
+        return /^(?:vind |wind |(?:smhi|vatten|banor|planet|gaia|desi|räkning) prov\b)/i.test(text)?query(text,feedback):null;
     }
     function current(lane=last?.lane??recent??0){
         return evaluate(lane,last?.lane===lane?last.row:views.get(lane)??omniSamples[lane][0]);
@@ -435,6 +475,6 @@ export function createOmni(){
             'Program · '+s.files+'/'+s.fileCount+' filer · nästa tecken '+hits+'/'+transitions+'\n'+
             s.domains.map(d=>d.name+' +'+d.added).join(' · ');
     }
-    return {bind,links,get revision(){return revision;},get signal(){return signal;},get field(){return field;},stats,step,play(value){playing=!!value;},bytes,answer,attach,checkpoint,restore,train,observe,evaluate,query,forecast,current,report,units,views,fixed,labels};
+    return {bind,links,clearReviews,findProgram,get activity(){return activity;},get revision(){return revision;},get signal(){return signal;},get field(){return field;},stats,step,play(value){playing=!!value;},bytes,answer,attach,checkpoint,restore,train,observe,evaluate,query,forecast,current,report,units,views,fixed,labels};
 }
 export const omni=createOmni();

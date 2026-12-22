@@ -130,7 +130,7 @@ def terminal_view(html, engine):
     block('<input id="cmd"', '<button id="mark"', '<button id="terminal" aria-expanded="true">Chatt</button>')
     block('<div id="panel" hidden>', '<div id="tools">', markup + '''
     <div hidden><input id="query" type="hidden"><p id="answer"></p></div>''')
-    html = _once(html, 'PORTABEL &nbsp; / &nbsp; 210', 'PORTABEL &nbsp; / &nbsp; 217')
+    html = _once(html, 'PORTABEL &nbsp; / &nbsp; 210', 'PORTABEL &nbsp; / &nbsp; 218')
     html = _once(html, '</style>\n</head>', source('Stream.css') + '''
 #scene-composer{
  --text:#e9e9eb;--bright:#fff;--line:#777165;--accent:#aed7f9;--purple:#ccafff;
@@ -223,6 +223,13 @@ function panel(){
     html = _once(html, '  const horizon=Y-lagoonLens()*Math.tan(tilt);', '')
     html = _once(html, ' let background=new Uint32Array(buf.buffer);',
                  ' const background=new Uint32Array(buf.buffer),horizon=Y-lagoonLens()*Math.tan(tilt);')
+    # The Windows host caps decompressed HTML at 12 MiB. Keep line breaks
+    # and remove indentation only from the plain, single-line-literal XYZ script.
+    start = html.index('<script id="xyz">')
+    end = html.index('</script>', start)
+    xyz = html[start:end]
+    if chr(96) not in xyz and '\\\n' not in xyz:
+        html = html[:start] + '\n'.join(line.lstrip(' \t') for line in xyz.split('\n')) + html[end:]
     return html
 
 
@@ -345,8 +352,13 @@ def _studio_view(html, engine):
     motor = source('Motors') + '\n' + source('Coachwork').split("from './RelationCloudMotors.js';")[1]
     coating = source('PaintSamples') + '\n' + source('VehicleFinish').split("from './RelationCloudPaintSamples.js';")[1].split('export function vehicleFilm')[0]
     studio = Path(__file__).with_name('vehicle_studio.js').read_text(encoding='utf-8')
+    # Leave literals, module boundaries and automatic semicolon insertion
+    # intact. These generated functions use no multiline strings.
+    vehicle = (motor + '\n' + coating).replace('export ', '') + '\n' + studio
+    if chr(96) not in vehicle and '\\\n' not in vehicle:
+        vehicle = '\n'.join(line.lstrip() for line in vehicle.split('\n'))
     package = ('const provingGround=(()=>{\nconst T=(()=>{\n' + geometry + '\n})();\n'
-               + (motor + '\n' + coating).replace('export ', '') + '\n' + studio
+               + vehicle
                + '\nreturn studio(T,coachwork,vehicle,garage,gearbox,{references,fitPanel,panels,project});})();\n')
     assert '</script' not in package.lower()
     html = _once(html, 'function toggleBeachMap(){', package + 'function toggleBeachMap(){\n if(provingGround.active)return;')

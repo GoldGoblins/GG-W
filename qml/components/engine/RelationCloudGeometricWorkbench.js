@@ -850,6 +850,19 @@ export function createGeometricWorkbench(hooks){
             },error=>{if(write&&invoked)uncertain=true;finish(error);});
         });
     }
+    // Only the verified receipt advances the write count. Reading a prior
+    // checkpoint, or accepting a candidate in RAM, does not count as a save.
+    let writes=0,writeErrors=0,writing=false,writeBytes=0;
+    function omniProgress(){
+        const base=service?.kind==='knowledge'?service:null;
+        const d=base?.lastLanguageDecision;
+        return {...studio.progressState(),writes,writeErrors,writing,writeBytes,uncertain,
+            passes:base?.passes??0,accepted:base?.acceptedPasses??0,
+            reason:d?.reason,protectedAreas:(d?.rejectedGroups??[]).map(domainName),
+            rsiAttempts:rsi.attempts,rsiAccepted:rsi.accepted,quick:{...rsi},
+            loss:base?.validationLoss,comparison:base?.lastSavedComparison,
+            ...textMemory?.activity};
+    }
     async function persist(candidate,replay,token,deadline=Infinity,mayWrite=null){
         need(!uncertain,'GEOMETRIC_SAVE_UNCERTAIN_RELOAD_REQUIRED');
         // The codec independently admits every file page cooperatively. The
@@ -864,8 +877,15 @@ export function createGeometricWorkbench(hooks){
         const packed=await packModel(candidate,{label,learningState:replay,practice,
             shouldCancel:()=>token!==generation||!visible||!hooks.isActive()});active(token);
         if(Number.isFinite(deadline)&&clock()>=deadline||mayWrite&&!mayWrite())return null;
-        const result=await transport('model-geometric-checkpoint',JSON.stringify({file:packed.base64}),token,true,mayWrite);active(token);
+        let result;
+        writing=true;
+        try{
+            result=await transport('model-geometric-checkpoint',JSON.stringify({file:packed.base64}),token,true,mayWrite);
+            active(token);
+        }catch(error){writeErrors++;throw error;}
+        finally{writing=false;}
         if(result.status!=='PASS'){
+            writeErrors++;
             // This exact native acknowledgement is a quota preflight rejection:
             // no checkpoint was replaced. Unknown errors, lost replies and
             // invalid success receipts remain uncertain and stop the machine.
@@ -874,9 +894,10 @@ export function createGeometricWorkbench(hooks){
         }
         if(!(result.kind==='geometric'&&result.id===SLOT&&result.checkpoint===true&&result.contentId===packed.id
             &&result.bytes===packed.byteLength&&result.modelBytes===packed.modelBytes)){
-            uncertain=true;throw new Error('GEOMETRIC_SAVE_UNVERIFIED');
+            writeErrors++;uncertain=true;throw new Error('GEOMETRIC_SAVE_UNVERIFIED');
         }
         studio.remember(practice);
+        writes++;writeBytes=result.bytes;
         return {id:SLOT,kind:'geometric',checkpoint:true,contentId:result.contentId,bytes:result.bytes,modelBytes:result.modelBytes,
             label:result.label,matchesModel:true,learningState:true,schema:candidate.schema};
     }
@@ -2953,6 +2974,15 @@ export function createGeometricWorkbench(hooks){
             decision.reason=saved?'ACCEPTED':'INTERRUPTED';
             if(saved){
                 service.languageValidationLoss=selectedScore.loss;
+                // The selected model and the baseline used the same batch.
+                // Compare only after acknowledgement of that exact checkpoint.
+                const loss=x=>x.toFixed(5).replace('.',',');
+                service.lastSavedComparison=['Senast sparade prov · valideringsfel '+loss(before.loss)+' → '+loss(selectedScore.loss)];
+                for(const [name,old] of Object.entries(before.groups??{})){
+                    const next=selectedScore.groups?.[name];
+                    if(Number.isFinite(old?.loss)&&Number.isFinite(next?.loss))
+                        service.lastSavedComparison.push(domainName(name)+' · '+loss(old.loss)+' → '+loss(next.loss));
+                }
                 service.languageGroupedMetrics=copyGroups(selectedScore.groups);
             }
         }
@@ -3089,6 +3119,6 @@ export function createGeometricWorkbench(hooks){
         const local=studio.quick(prompt,session.rsi);
         return local?.then?local.then(resolve):resolve(local);
     }
-    const api={omniProgress:studio.progressState,omniQuestion:studio.catalogueQuestion,omniActive:()=>!!liveControl?.study&&!liveControl.stopRequested&&!liveControl.cancelled&&viewPractice.checked&&ready()&&studio.fits(),sendScene:(...args)=>textMemory?.send(...args),clearScene:()=>textMemory?.clearRequests(),prepare,start,pause,cancel,askLab,addMaterial,predict,reserveMatrix,enableFactorLearning,enableLanguage,readPoint,readRelation,readRelations,movePoint,runProgram,loadDoom,unloadDoom,runGuest,inputGuest,toggleDoomAI,setDoomClockMode,status,model:()=>model?G.cloneModel(model):null,session:()=>O.cloneSession(session)};
+    const api={omniProgress,omniQuestion:studio.catalogueQuestion,omniActive:()=>!!liveControl?.study&&!liveControl.stopRequested&&!liveControl.cancelled&&viewPractice.checked&&ready()&&studio.fits(),sendScene:(...args)=>textMemory?.send(...args),clearScene:()=>textMemory?.clearRequests(),prepare,start,pause,cancel,askLab,addMaterial,predict,reserveMatrix,enableFactorLearning,enableLanguage,readPoint,readRelation,readRelations,movePoint,runProgram,loadDoom,unloadDoom,runGuest,inputGuest,toggleDoomAI,setDoomClockMode,status,model:()=>model?G.cloneModel(model):null,session:()=>O.cloneSession(session)};
     return {api,status,setVisible,cancel};
 }

@@ -44,6 +44,7 @@ export function motionLearner(saved){
     const policy=validMotion(saved)?saved.slice():Array(n).fill(2);
     const scores=new Float64Array(n*12),examples=Array(n);
     let trials=0,accepted=0,intervals=0,cursor=0;
+    const checks=Array(n).fill(null);
     function learn(batch){
         if(!(batch instanceof Float64Array)||batch.length!==scores.length)return false;
         for(let i=0;i<batch.length;i+=6){
@@ -69,11 +70,15 @@ export function motionLearner(saved){
             // 200 ms lead bin, never a partial word or a held-out position.
             if(best===policy[i]&&scores[k+6+best]<=scores[k+8])
                 examples[i]='move '+String(i).padStart(2,'0')+'='+best;
+            // Compare both policies on exactly the same control intervals.
+            const count=scores[k+11];
+            checks[i]={track:tracks[i],count,before:scores[k+6+current]/count,
+                after:scores[k+6+policy[i]]/count,changed:policy[i]!==current};
             scores.fill(0,k,k+12);
         }
         return accepted>before;
     }
-    return {learn,get memory(){return policy.slice();},get stats(){return {trials,accepted,intervals};},
+    return {learn,get checks(){return checks.slice();},get memory(){return policy.slice();},get stats(){return {trials,accepted,intervals};},
         lesson(){
             for(let j=0;j<n;j++){
                 const i=cursor++%n;

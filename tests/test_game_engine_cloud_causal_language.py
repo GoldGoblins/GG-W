@@ -805,6 +805,38 @@ function held(){
  return decks.map((d,i)=>d.slice(80).filter(row=>{const y=net.evaluate(i,row);return y.pred===y.ref;}).length);
 }
 const before=held(),initial=net.stats();
+const check=createOmni(),start=check.checkpoint();
+assert.match(check.findProgram('waterAt'),/Thermodynamics/);
+assert.match(check.findProgram('WATERAT'),/Thermodynamics/);
+assert.equal(check.findProgram('missing_api_xyz').split(' ')[0],'0');
+check.query('vind 4 -2');
+check.answer('fri text',true);
+assert.equal(check.stats().pendingAnswers,0);
+const hidden=decks[0][65];
+check.query('vind '+(hidden[1]/100)+' '+(hidden[2]/100),true);
+assert.equal(check.stats().pendingAnswers,0);
+for(let n=0;n<3;n++)check.answer('vind 4 -2',true);
+assert.equal(check.stats().pendingAnswers,1);
+assert.deepEqual(check.checkpoint(),start);
+for(let n=0;n<4;n++){
+ const changed=check.step(),a=check.activity;
+ assert.equal(['added','replaced'].includes(a.outcome),changed);
+ assert.ok(a.file.startsWith('RelationCloud'));
+}
+const score=check.stats();
+assert.equal(score.pendingAnswers,0);
+assert.equal(score.reviewed,1);
+assert.equal(score.lastReview.ref,'Öst–väst');
+assert.ok(score.elapsed>=0);
+assert.equal(score.domains.reduce((n,d)=>n+d.correct,0),score.correct);
+assert.ok(score.domains.every(d=>d.total===16));
+for(let i=0;i<32;i++)check.query('gaia prov '+i,true);
+assert.equal(check.stats().pendingAnswers,8);
+check.clearReviews();
+assert.equal(check.stats().pendingAnswers,0);
+check.restore(start);
+assert.equal(check.stats().reviewed,0);
+assert.equal(check.activity,null);
 net.attach(store);
 net.train(false,0);assert.equal(net.stats().trials,0);
 let best=initial.correct;
@@ -1067,7 +1099,10 @@ const info=studio.progressState();
 assert.equal(info.trials,1025);
 assert.equal(info.course,1025);
 assert.ok(info.domains.every(d=>d.trials>0));
-assert.equal(sources.size,14);
+assert.equal(sources.size,22);
+assert.equal(info.coverage.length,sources.size);
+assert.equal(info.coverage.reduce((n,d)=>n+d.count,0),info.paired);
+assert.ok(info.coverage.every(d=>Math.sign(d.a-d.b)===d.answer));
 assert.ok(info.rehearsed>0);
 assert.equal(info.fileCount,info.files);
 assert.ok(info.fileHits>0&&info.paired>0&&info.fileRows>0);
@@ -1741,6 +1776,9 @@ const opposed=evidence.slice();
 opposed.set([8,2,0,2,8],6);
 assert.ok(learner.learn(opposed));
 assert.equal(learner.memory[0],2); // control disagrees
+assert.equal(learner.checks[0].before,learner.checks[0].after);
+assert.equal(learner.checks[7].track,'waves');
+assert.ok(learner.checks[7].before>learner.checks[7].after);
 assert.equal(learner.memory[1],1);
 assert.ok(learner.learn(evidence));
 assert.ok(learner.memory.every(n=>n===1));
@@ -5190,9 +5228,19 @@ for(const deck of pairs.decks){
   assert.throws(()=>deck.at(n,held),RangeError);
  }
 }
-assert.equal(pairs.decks.length,14);
-assert.equal(pairs.decks.reduce((n,d)=>n+d.count,0),1117436624603);
-assert.match(pairs.probe(a.order),/3584\/3584/);
+assert.equal(pairs.decks.length,22);
+assert.equal(pairs.decks.slice(0,14).reduce((n,d)=>n+d.count,0),1117436624603);
+assert.equal(pairs.decks.slice(14).reduce((n,d)=>n+d.count,0),17*30720);
+assert.match(pairs.probe(a.order),/5632\/5632/);
+const {bjorken,scales}=await gg('QuarkData'),{proton}=await gg('Quarks');
+const parton=pairs.decks.find(d=>d.id==='parton');
+for(let j=0;j<768;j+=7){
+ const r=parton.trainAt(j);
+ const check=proton(bjorken[Math.floor((1+r.i%16)*bjorken.length/17)],scales[Math.floor((r.i>>4)*scales.length/16)]);
+ assert.ok(Math.abs(r.a-[check.u,check.d,check.g][r.axis])<1e-6);
+}
+assert.match(pairs.show('par moln 1',a.order),/kondensat/);
+assert.match(pairs.show('par vag 2',a.order),/dämpning/);
 assert.match(pairs.show('par dr1 1',a.order),/källor per befolkad cell/);
 assert.match(pairs.show('par meteor 3',a.order),/fart/);
 assert.match(pairs.show('par icon 1',a.order),/modellväder/);

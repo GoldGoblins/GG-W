@@ -2365,8 +2365,35 @@ process.stdout.write((await packModel(retained,{label:`Owned${hidden}-neuron cad
                 }finally{dialog.close();}
             })()''')
             assert motion['ok'] and motion['value'],motion
+            result=browser_json('''(()=>{
+                const el=id=>document.getElementById(id),input=el('geom-context-prompt');
+                function send(q){
+                    input.value=q;
+                    input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+                }
+                send('/sök waterAt');
+                send('/omni vind 4 -2');
+                send('//SELFDEV');
+                send('/områden');
+                input.value='behåll utkast';
+                el('work-summary').click();
+                const chat=el('qwen-log').textContent,log=el('work-log');
+                return [chat.includes('Thermodynamics'),chat.includes('rätt av 96'),
+                    chat.includes('starkaste axel'),input.value==='behåll utkast',
+                    log.textContent.includes('Index · RelationCloud'),!!log.querySelector('details'),
+                    log.textContent.includes('Eget svar'),log.clientHeight>0,
+                    el('qwen-log').clientHeight>0,el('stream-work').offsetHeight>0];
+            })()''')
+            assert all(result),result
             browser_json("(document.getElementById('computer-pause').click(),true)")
             wait_for(lambda:not status()['computer']['active'],'Pause not settled',20)
+            wait_for(lambda: browser_json("document.getElementById('work-log').textContent.includes('Paus · sedan start')"),
+                     'No pause summary')
+            assert browser_json('''(()=>{
+                document.getElementById('qwen-clear').click();
+                return document.getElementById('stream-work').hidden&&
+                    !document.getElementById('work-log').childElementCount;
+            })()''')
             frozen=status()['omniCloud']['pulseTime']
             QTest.qWait(175)
             assert status()['omniCloud']['pulseTime']==frozen

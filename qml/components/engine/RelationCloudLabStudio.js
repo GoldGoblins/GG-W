@@ -131,6 +131,8 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
     // Link a generated training observation to its original exercise only
     // while it is a candidate. Never use a prompt or a guard as rehearsal.
     let origin=new WeakMap(),retry=null,rehearsed=0;
+    const coverage=new Map();
+    let pairSample=null,skyTrial=null;
     function remember(record){
         if(!record)return;
         savedTrials=record.trials.reduce((n,x)=>n+x,0);savedTurn=record.turn;
@@ -138,6 +140,7 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
     }
     function resume(record){
         if(!record)return;
+        coverage.clear();pairSample=skyTrial=null;lastSource='';
         omni.restore(record);origin=new WeakMap();retry=null;rehearsed=0;
         turn=record.turn;course=record.course;paired=record.pairs;fileRows=record.files;
         remember(record);
@@ -149,6 +152,7 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
     function progressState(){
         const info=omni.stats();
         return {...info,course,paired,fileRows,rehearsed,turn,savedTrials,savedVersion,lastSource,
+            pairSample,skyTrial,coverage:Array.from(coverage.values()),lesson:book?.stats(),
             dirty:studying&&(info.trials!==savedTrials||turn!==savedTurn),
             due:studying&&(info.trials-savedTrials>=256||turn-savedTurn>=256)};
     }
@@ -188,7 +192,8 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
             }
             const input='@u:'+x+','+y+'=',target=String(row.answer);
             if(input.length+target.length+1>context)return null;
-            return {group:deck.group,input,target,source:deck.name};
+            return {group:deck.group,input,target,source:deck.name,
+                sample:{name:deck.name,field:row.field,a:row.a,b:row.b,answer:row.answer}};
         }
         if(r%4===2){
             const index=fileRows%programRows.length,names=programRows[index];
@@ -215,9 +220,13 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
         const bonus=slot<32&&context>=16?nextExtra(context,turn):null;
         let finish=bonus&&slot===31?null:dataBook.include(data,context,view,pairs);
         if(bonus&&data.train.length<32&&!data.train.some(row=>row.input===bonus.input)){
-            const {source,...exercise}=bonus;
+            const {source,sample,...exercise}=bonus;
             data.train.push(exercise);
-            if(exercise.input.startsWith('@u:'))paired++;else fileRows++;
+            if(sample){
+                paired++;
+                pairSample=sample;
+                coverage.set(source,{...sample,count:(coverage.get(source)?.count??0)+1});
+            }else fileRows++;
             lastSource=source;
             finish??=()=>{};
         }
@@ -303,7 +312,7 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
             const count=gaia?k=>gaiaCounts[k]:dr.count;
             if(i+1>=(gaia?gaiaCounts.length:(dr.prefix.length-1)*16))return 'Cellen är utanför katalogen.';
             const a=count(i),b=count(i+1);
-            return a===b?'Båda cellerna har '+a+' poster.':omni.forecast(gaia?3:4,[i,a,b]);
+            return a===b?'Båda cellerna har '+a+' poster.':omni.forecast(gaia?3:4,[i,a,b],null,studying&&active());
         }
         const orbit=/^bana ([0-7]) (\d{1,4})$/.exec(action);
         if(orbit){
@@ -311,7 +320,7 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
             if(week>=4096)return 'Välj vecka 0–4095.';
             const row=orbitSample(Number(orbit[1]),week);
             const values=row.input.slice(4,-1).split(',').map(Number);
-            return values[2]===values[3]?'Oförändrat avstånd vid den här upplösningen.':omni.forecast(2,values);
+            return values[2]===values[3]?'Oförändrat avstånd vid den här upplösningen.':omni.forecast(2,values,null,studying&&active());
         }
         return null;
     }
@@ -381,6 +390,7 @@ export function createLabStudio({head,enabled,fileSize,active,live=()=>{},progre
             }});
             if(cancel())throw Error('LAB_CANCELLED');
             if(result.history.length||result.improved)publish(bank,original.exportState(result.weights,result.policy));
+            skyTrial={before:result.before,after:result.loss,steps:result.history.length,count:result.counts[2]};
             const text='Gaia · '+result.history.length+' godkända ändringar av träningsregeln · '+
                 result.before.toFixed(6)+' → '+result.loss.toFixed(6)+' dex vid 16 steg';
             const message=text+'\n'+(result.improved?'Nya himmelsvikter i 3D-minnet.':'Tidigare himmelsvikter behålls.')+

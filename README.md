@@ -1,10 +1,10 @@
 # GG-W — GG AI Desktop for Windows
 
-**[Download Logiklabb.exe for Windows · 8.25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-217/Logiklabb.exe)**
+**[Download Logiklabb.exe for Windows · 8.26 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-218/Logiklabb.exe)**
 
-Desktop 217 · One file for the standalone Logiklabb model. You can run it without cloning the repository or installing GG AI Desktop. The portable view uses Microsoft Edge WebView2.
+Desktop 218 · One file for the standalone Logiklabb model. You can run it without cloning the repository or installing GG AI Desktop. The portable view uses Microsoft Edge WebView2.
 
-Open **Omni** or type `/hjärna` to see the live 3D cloud. To use the built-in CPU view even on a computer with GG installed, run `.\Logiklabb.exe --portable`. Training in this mode lasts for the current session. [Explore the model](GAME.md#omni-i-hyperspace) · [Release notes](https://github.com/GoldGoblins/GG-W/releases/tag/logiklabb-217)
+Follow **Arbete** in chat or type /sammanfatta for a summary. Open **Omni** or type `/hjärna` to see the live 3D cloud. To use the built-in CPU view even on a computer with GG installed, run `.\Logiklabb.exe --portable`. Training in this mode lasts for the current session. [Explore the model](GAME.md#omni-i-hyperspace) · [Release notes](https://github.com/GoldGoblins/GG-W/releases/tag/logiklabb-218)
 
 ![GG AI Desktop](docs/gg-ai-desktop.png)
 
@@ -12,7 +12,7 @@ Windows repo: [github.com/GoldGoblins/GG-W](https://github.com/GoldGoblins/GG-W)
 
 ## Explore the islands in Logiklabb
 
-**Desktop 217** · [Explore Omni in the live 3D cloud](GAME.md#omni-i-hyperspace) · [Try continuous learning and quick replies](GAME.md#löpande-inlärning-i-logiklabb) or [run the six CPU regression tests](#logiklabb-cpu-regression-test).
+**Desktop 218** · [Explore Omni in the live 3D cloud](GAME.md#omni-i-hyperspace) · [Try continuous learning and quick replies](GAME.md#löpande-inlärning-i-logiklabb) or [run the six CPU regression tests](#logiklabb-cpu-regression-test).
 
 In Desktop 195, enter `@zoom universum` in Logiklabb and choose **Punktvy**. Each point in the current field gets its own square. Select one and use **Kopiera adress** to return to it later.
 
@@ -360,12 +360,13 @@ alternate object angles require additional authored images.
 
 Restart the desktop after installing the backend update.
 
-## Patch notes · 2026-12-22 · Desktop 217
+## Patch notes · 2026-12-22 · Desktop 218
 
-**[Download Logiklabb.exe for Windows · 8.25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-217/Logiklabb.exe)** · [Guide](GAME.md#omni-i-hyperspace)
+**[Download Logiklabb.exe for Windows · 8.26 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-218/Logiklabb.exe)** · [Guide](GAME.md#omni-i-hyperspace)
 
 | Patch | Changes |
 | --- | --- |
+| 218 | [Logiklabb](GAME.md#omni-i-hyperspace) reports training decisions, checked answers and periodic summaries in chat. Desktop adds eight groups of physics comparisons. |
 | 217 | Text workers load terrain and camera data on demand. The standalone app opens the lagoon before generating the star field and planet map. |
 | 216 | Curved pulses connect active neurons in the live cloud and `/hjärna`. Teal marks positive connections and violet marks negative ones. Turn off **Arbetsrörelse** to hold the pulses. |
 
@@ -373,7 +374,7 @@ Restart the desktop after installing the backend update.
 
 In **3D relationsmoln**, press **Starta** to follow Omni as it learns. Select a glowing point to inspect its value and connections. Select it again to follow the current computation. The standard cloud has 6,624 points. Omni reports its current neuron count separately.
 
-**[Download Logiklabb.exe for Windows · 8.25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-215/Logiklabb.exe)** · [Guide](GAME.md#omni-i-hyperspace)
+**[Download Logiklabb.exe for Windows · 8.26 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-215/Logiklabb.exe)** · [Guide](GAME.md#omni-i-hyperspace)
 
 | Desktop | Changes since 201 |
 |---|---|

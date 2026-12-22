@@ -11,7 +11,7 @@
   width: min(40%, 350px); min-width: min(38%, 220px);
   max-height: max(106px, calc(100% - 138px)); padding: 0;
 }
-.workspace:has(#qwen-log:not([hidden])) #scene-frame { margin-left: min(36%, 322px); }
+.workspace:has(:is(#qwen-log,#stream-work):not([hidden])) #scene-frame { margin-left: min(36%, 322px); }
 #scene-composer .stream-bar, #scene-composer .stream-state, #scene-composer .context-chat {
   display: flex; align-items: center; gap: 6px; flex: none;
 }
@@ -32,6 +32,31 @@
   min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   white-space: pre-wrap; user-select: text; color: var(--bright); line-height: 1.48;
 }
+#stream-work {
+  display:flex; flex-direction:column; min-height:0; flex:0 1 auto;
+  border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums;
+}
+#stream-work .work-head { display:flex; align-items:center; gap:4px; flex:none; }
+#stream-work #work-toggle { color:var(--positive); }
+#work-count { flex:1; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#work-log {
+  min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin;
+  max-height:clamp(98px,26vh,260px); white-space:pre-wrap; user-select:text; line-height:1.42;
+}
+#scene-composer:has(#qwen-log:not([hidden])) #work-log { max-height:clamp(63px,17vh,155px); }
+@media (min-height: 700px) {
+  #scene-composer:has(#qwen-log:not([hidden])) #stream-work { flex-shrink: 0; max-height: 34%; }
+}
+#scene-composer:has(#stream-work:not([hidden])) #stream-empty { display:none; }
+#work-log > div { padding:3px 5px 6px 0; color:var(--bright); }
+#work-log time { color:var(--muted); margin-right:8px; font-size:.92em; }
+#work-log b { color:var(--accent); font-weight:normal; }
+#work-log .ok b { color:var(--positive); }
+#work-log .note b { color:var(--stream-gold); }
+#work-log small { display:block; color:var(--muted); font:inherit; font-size:.92em; }
+#work-log details { margin-top:1px; color:var(--muted); }
+#work-log summary { cursor:pointer; color:var(--accent); }
+#work-log summary:hover { color:var(--bright); }
 #qwen-log > div { padding: 4px 3px 7px 0; }
 #qwen-log > div + div { border-top: 1px solid var(--line); padding-top: 8px; }
 #qwen-log strong { display: block; color: var(--stream-gold); font-weight: normal; }

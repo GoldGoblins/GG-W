@@ -211,6 +211,15 @@ fe20c8e3 00100073</textarea>
                       <button id="qwen-stop" hidden>Stoppa</button>
                       <button id="qwen-clear" title="Rensa samtalet och modellens chatthistorik">Ny</button>
                     </div>
+                    <div id="stream-work" hidden>
+                      <div class="work-head">
+                        <button id="work-toggle" aria-expanded="true" aria-controls="work-log">▾ Arbete</button>
+                        <span id="work-count"></span>
+                        <button id="work-follow" hidden>Följ ↓</button>
+                        <button id="work-summary" title="Sammanfatta arbetet i chatten">Summera</button>
+                      </div>
+                      <div id="work-log" role="log" aria-live="off" tabindex="0" aria-label="Omnis arbetslogg"></div>
+                    </div>
                     <div id="stream-empty">Fråga GG eller skriv @strand</div>
                     <div id="qwen-log" role="log" aria-label="Samtal med Logiklabb" aria-live="polite" tabindex="0" hidden></div>
                     <small id="stream-edit" hidden></small>
@@ -291,7 +300,7 @@ fe20c8e3 00100073</textarea>
                           <p id="geom-student-sources">Förbereder den lilla modellen…</p>
                           <small>Exemplen tränar avgränsade uppgifter. Merkle kontrollerar modellens innehåll. Ett svar kan ändå vara fel.</small>
                         </details>
-                        <small>Qwen3 får upp till tre tidigare frågepar. Ny rensar samtalet. Endast /lär skickar chattens text till träning.</small>
+                        <small>Qwen3 får upp till tre tidigare frågepar. Ny rensar samtalet. Endast /lär skickar chattens text till träning. Under drift får Omni öva på sifferprov med facit från chatten.</small>
                       </div>
                     </details>
                     <details id="geom-context-options" class="tool-details">

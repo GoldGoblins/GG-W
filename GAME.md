@@ -1,8 +1,14 @@
 # Logiklabb · Den trettonde klangen
 
-> **GitHub · Desktop 217** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
+> **GitHub · Desktop 218** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
 
-**[Hämta bara Logiklabb.exe för Windows · 8,25 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-217/Logiklabb.exe)**. Öppna **Omni** eller skriv `/hjärna` i chatten. Den inbyggda CPU-vyn använder WebView2 och behåller träningen tills du stänger programmet. De fullständiga modellfilerna i GG sparar också framsteg mellan körningar.
+**[Hämta bara Logiklabb.exe för Windows · 8,26 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-218/Logiklabb.exe)**. Öppna **Omni** eller skriv `/hjärna` i chatten. Den inbyggda CPU-vyn använder WebView2 och behåller träningen tills du stänger programmet. De fullständiga modellfilerna i GG sparar också framsteg mellan körningar.
+
+**Arbetslogg i patch 218.** Tryck **Starta** och följ **Arbete** ovanför chatten. GG visar det aktuella provet, svaret, facit och varför vikterna ändrades eller behölls. **Visa underlag** ger fler mätvärden. Loggen visar exempel ungefär var tredje sekund, sammanfattar var trettionde sekund under arbete och summerar vid paus. De senaste 64 raderna finns i vyn. **Ny** rensar chatten, loggen och väntande svarsprov.
+
+- **Summera** eller `/sammanfatta` visar förändringen sedan starten, tid per Omni-försök och storleken på tritvikterna med etiketter. Kontrollresultatet gäller 16 återanvända kontrollfall per uppgift. Tiden gäller modellsteget och minnesmåttet gäller dess packade vikter.
+- `/områden` visar kontroller och senaste mätningar. I GG visar den också vilka parövningar som har använts. En övning tränar jämförelse av två värden för samma storhet. Scen, rörelse, kust och bildprov redovisar egna mått när de finns.
+- `/sök waterAt` söker i programindexet. Under drift får Omni repetera kontrollerbara sifferprov från till exempel `/omni vind 4 -2`. Då används de numeriska värdena med beräknat facit. Fritext blir bara träningsmaterial via `/lär`. GG visar bekräftad sparning av modellfilen. I fristående CPU-läge gäller träningen enbart den öppna sessionen.
 
 **Start i patch 217.** GG läser in kartor och kamera i textminnets arbetstråd när den första bildscenen behöver dem. De två hjälptrådarna för text slipper läsa in dem. I den fristående CPU-vyn öppnas stranden direkt och programmet skapar stjärnfält och planetkarta när du går till respektive vy. Tiden vid ”9/9 klot redo” gäller bygget av textminnet efter **Starta**. Bildtid i GG mäter JavaScript och WebGL-anrop. Tiden mellan två visade bilder kan vara längre.
 
@@ -40,7 +46,7 @@ Samma 16 ingångar går genom 96 dolda neuroner. De 48 svaren och 16 ingångarna
 
 **Starta** sätter igång Omni i modellhubben. Du kan låta vyn stå öppen utan att skriva i chatten eller öppna en scen. Varje slutfört språkförsök i GG ger Omni ett eget träningstillfälle även när grundmodellen behåller sina gamla vikter. Följ omgångar och kontrollresultat, katalogpar och filindex samt sparade och nya neuroner under **Modell**. `/omni` visar fördelningen per ämne. Grundmodellens räknare visar dess egna godkända ändringar.
 
-GG tar fram omgångar med sex delfrågor och varvar dem med uppgifter från enskilda källor. När det finns plats i språkpasset får modellen också jämföra värden ur de lokala katalogerna och förutsäga tecken i filnamn och exporterade namn. Hela atlasen ger 14 grupper av jämförelser. Under en öppen scen tillkommer observationer från vyn. Antalet möjliga omgångar beskriver hur många kombinationer som kan genereras. Räknaren visar hur många steg Omni har utfört.
+GG tar fram omgångar med sex delfrågor och varvar dem med uppgifter från enskilda källor. När det finns plats i språkpasset får modellen också jämföra värden ur de lokala katalogerna och förutsäga tecken i filnamn och exporterade namn. Med hela atlasen har GG 22 grupper av jämförelser. Åtta tillkom i patch 218 och omfattar stjärnstrålning, moln, havsvatten, vågor, tryck, gaser, vind med friktion samt kvarkar och gluoner. Under en öppen scen tillkommer observationer från vyn. Antalet möjliga omgångar beskriver hur många kombinationer som kan genereras. Räknaren visar hur många steg Omni har utfört.
 
 `python -B tools/world/build_omni_sources.py` bygger programindexet ur filkatalogens RelationCloud-filer. GitHub-utgåvan av patch 217 har 345 filnamn och 1 698 exporterade namn från den första MiB i respektive JavaScript-fil. Omni bygger upp sitt sökindex och räknar övergångar mellan tecken under träningen. Filkroppar, chattar och privata dokument ingår inte. Programkoden ändras inte av träningen.
 
@@ -401,7 +407,7 @@ Skriv **hej** i Logiklabbs chatt nere till vänster och tryck Enter. Du kan fort
 
 **Merkle · Laser** visar sex ämnesdelar när den lilla modellen är klar. Logiklabb läser tillbaka dem ur 3D-minnet, kontrollerar innehållet och återanvänder resultatet. Den sparade GG-modellen och Hyperspaces numeriska minne tillkommer när de finns. Då visas åtta delar. Kontrollen avser innehållet i modellen. Den bedömer inte om svaren är riktiga.
 
-Övriga frågor går till Qwen3 i Logiklabb. Chatten kan vara öppen medan GG tränar. Qwen3 avslutar pågående övning innan den svarar i chatten och kan sedan fortsätta undervisa. Dina chattmeddelanden används aldrig som övningar.
+Övriga frågor går till Qwen3 i Logiklabb. Chatten kan vara öppen medan GG tränar. Qwen3 avslutar pågående övning innan den svarar i chatten och kan sedan fortsätta undervisa. Fria frågor används inte som övningar. Kontrollerbara Omni-prov kan repeteras med facit under drift.
 
 ### Löpande inlärning i Logiklabb
 
