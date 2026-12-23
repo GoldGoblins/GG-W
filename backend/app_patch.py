@@ -13,11 +13,11 @@ class AppPatch:
 # One number per completed, coherent update. Keep the README patch ledger in
 # sync before refreshing FILE-CATALOG.json. Existing processes keep their copy.
 LOADED_PATCH = AppPatch(
-    number=220,
+    number=222,
     changes=(
-        'Omni tränar ett precisionslager för sex områden och förfinar vattnets fasgränser.',
-        'Chatten jämför separata prov med /prov och visar modulernas beroenden med /sök.',
-        'Paus frigör Qbit-data för jämförelser. Fortsätt återskapar dem från vikterna.',
+        'Omni prioriterar repetitioner med 40 projicerade Qwen4-lager.',
+        'Anslut lokala XYZ-vikter med /qwen4 öppna i GG och fristående Logiklabb.',
+        'Gles kontext med Qbit och Pbit. Använd /qwen4 spara och /qwen4 läs.',
     ),
 )
 

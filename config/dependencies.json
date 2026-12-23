@@ -1,5 +1,18 @@
 {
   "schema": "gg.ai-desktop.dependencies.v1",
+  "logiklabb_qwen4": {
+    "scope": "40 built-in projected gates for local training. The optional offline XYZ language runtime reads all language tensors including n-gram tables, without vision or speculative layers.",
+    "source": "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+    "revision": "c93e56b88723044caa5fb44d752795e41f7a0cc8",
+    "reference": "https://huggingface.co/merlin-numa/qwen4-35b-a3b-softspace-1t",
+    "reference_revision": "7dfd41a4751e29298027e4ed95617894cbff82ad",
+    "license": "Apache-2.0. Modified weights, adapted expert reuse, text decode and sparse RoPE mapping. Notices in RelationCloudQwen4Data.js and the local model folder.",
+    "rebuild": "python -m tools.world.build_qwen4_softspace",
+    "import_language": "python -m tools.world.import_qwen4_xyz",
+    "runtime": ".runtime/qwen4-xyz",
+    "source_bytes": 113646722552,
+    "check_language": "node tools/world/check_qwen4_xyz.mjs"
+  },
   "logiklabb_language": {
     "scope": "Optional Qwen3-1.7B Q4_K_M text chat inside the Logiklabb page. Private runtime assets, separate from GG training and the 32 MiB atlas.",
     "install": "python packaging/install_logiklabb_language.py",

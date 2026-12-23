@@ -391,8 +391,9 @@ export function createColonyTools(load,notices,readDigits,codec){
         model=omni;
         if(!ready)ready=Promise.all([
             load('pbitNext').then(api=>omni.installVolume(pbitVolume(api))).then(()=>true,()=>false),
+            load('pbitNext').then(api=>omni.router.installVolume(pbitVolume(api))).then(()=>true,()=>false),
             load('qbit').then(api=>omni.installRails(qbitRails(api))).then(()=>true,()=>false)
-        ]).then(([memory,rails])=>memory&&rails);
+        ]).then(parts=>parts.every(Boolean));
         return ready;
     };
     let book=null,places=null,audio=null;
@@ -650,5 +651,9 @@ export function createColonyTools(load,notices,readDigits,codec){
         vattenprov:['Simulera 2 048 partiklar · 1–64 steg',imageAction('droplets',
             (a,args)=>simulateWater(a,Number(natural(args[0]??'16',64n))),[1,8,32,64].map(i=>[i+' steg','/vattenprov '+i]))]
     };
-    return {start,commands,reset,visit};
+    async function languagePort(){
+        const [p,q]=await Promise.all([load('pbitNext'),load('qbit')]);
+        return {cube:pbitVolume(p),rails:qbitRails(q)};
+    }
+    return {start,commands,reset,visit,languagePort};
 }

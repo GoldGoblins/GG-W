@@ -372,6 +372,8 @@ Restart the desktop after installing the backend update.
 
 | Patch | Changes |
 | --- | --- |
+| 222 | [Logiklabb](GAME.md#qwen4-som-lokal-språkmodell) adds a local Qwen4 XYZ importer, CPU worker and sparse 1T token addressing. [Download Logiklabb.exe](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-222/Logiklabb.exe) for Windows. Full language weights are a separate import. |
+| 221 | [Logiklabb](GAME.md#omni-i-hyperspace) uses 40 projected Qwen4 gates to order Omni rehearsals. Try `/qwen4 vind 4 -2` and `/qwen4 prov` in the desktop or standalone chat. |
 | 220 | [Logiklabb](GAME.md#omni-i-hyperspace) adds a precision readout for six tasks, simulator-backed answers, module dependencies and a separate evaluation with `/prov`. |
 | 219 | [Logiklabb](GAME.md#omni-i-hyperspace) adds Qbit-compiled ternary comparisons, a verified Pbit register for Omni and six offline ColonyTech modules. |
 | 218 | [Logiklabb](GAME.md#omni-i-hyperspace) reports training decisions, checked answers and periodic summaries in chat. Desktop adds eight groups of physics comparisons. |

@@ -2,6 +2,7 @@ import {omni,topics,summarize} from './RelationCloudOmniBrain.js';
 import {omniSamples} from './RelationCloudOmniSamples.js';
 import {position,logical} from './RelationCloudTritMemory.js';
 import {createPulseFlow} from './RelationCloudOmniLight.js';
+import {createQwen4Language} from './RelationCloudQwen4Full.js';
 import {student512} from './RelationCloudBrainData.js';
 
 // Physical position is a bijection on the 16 x 16 x 8 page. A different
@@ -621,6 +622,7 @@ function createWorkLog(){
         if(s.quick?.total)words.push('Snabbsvar · '+s.quick.initialCorrect+' → '+s.quick.correct+' rätt av '+s.quick.total+'.');
         if(s.pairSample&&s.paired>from.paired)words.push('Senaste jämförelse · '+pair(s.pairSample));
         if(s.qbit)words.push('Qbit · tvåbitars tritkodning för '+s.neurons+' neuroner i Omni.');
+        if(s.routing?.served)words.push('Qwen4 · '+fmt(s.routing.ranked)+' av '+fmt(s.routing.served)+' repetitioner fick ny plats i träningsordningen.');
         if(s.volume)words.push('Softspace · '+s.volume.length+' byte i '+s.volume.words+' Hilbertceller · '+s.volume.writes+' verifierade skrivningar.');
         words.push(...measurements(s,from),storage(s));
         return words.filter(Boolean).join('\n');
@@ -666,6 +668,8 @@ function createWorkLog(){
             entry('Qbit · Omni','Grindarna gav rätt kod för alla tre tritvärden. Omni använder tabellen i hela nätet.','ok');
         if(s.volume&&!last?.volume)
             entry('Softspace · Pbit','Jag läste tillbaka Omnis '+s.volume.length+' byte i XYZ. Alla värden stämde.','ok');
+        if(s.routing?.served&&!last?.routing?.served)
+            entry('Qwen4 · Omni','Jag prioriterar nu svåra exempel i de sex områdena. Följ expertvalen med /qwen4.','ok');
         if(s.precision&&last?.precision&&s.precision.accepted>last.precision.accepted){
             const p=s.precision;
             entry('Precision · '+p.active+'/6 områden',p.water===3&&last.precision.water!==3?
@@ -709,6 +713,8 @@ function createWorkLog(){
 }
 
 export function attachOmni(running,catalogue=null,progress=null,colony=null){
+    const language=createQwen4Language(colony);
+    document.getElementById('scene-composer').addEventListener('lab-clear',language.close);
     const button=document.createElement('button');
     button.title='Öppna Omni i 3D · /hjärna';button.onclick=omniView;
     document.getElementById('stream-help').before(button);
@@ -753,6 +759,10 @@ export function attachOmni(running,catalogue=null,progress=null,colony=null){
     }
     const commands={
         hjärna:['Omni i 3D · #0 öppnar elevvikterna',showBrain],
+        qwen4:['XYZ · öppna · fråga · stopp · spara · läs · prov · licens',(value,turn)=>{
+            if(!language.handle(value,turn))turn.reply(omni.qwen4(value)+
+                (value.trim()?'':'\nSpråkmodell · /qwen4 öppna · /qwen4 fråga Hej · /qwen4 stopp'),'OMNI');
+        }],
         omni:['Modellstatus · vind 4 -2 · gaia 3 · här',(value,turn)=>{
             const q=value.trim().toLowerCase();
             if(q==='träna')return manual('',turn);
@@ -777,7 +787,9 @@ export function attachOmni(running,catalogue=null,progress=null,colony=null){
             const orbit=/^(?:visa )?bana ([0-7]) (\d{1,4})$/.exec(s);
             const request=cell?cell[1].slice(0,4)+' cell '+cell[2]:orbit?'bana '+orbit[1]+' '+orbit[2]:null;
             const a=request&&catalogue?catalogue(request):omni.answer(q,active());
-            return a?t.reply(a,'OMNI'):fallback(q,t);
+            if(a)return t.reply(a,'OMNI');
+            if(language.ready)return language.handle('fråga '+q,t);
+            return fallback(q,t);
         };
     }
     return {commands,ask};

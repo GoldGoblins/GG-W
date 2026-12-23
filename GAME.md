@@ -57,6 +57,36 @@ Det här är arbetsunderlaget för spelet i [den befintliga motorn](qml/componen
 
 ## Omni i Hyperspace
 
+### Qwen4 som lokal språkmodell
+
+GG och den fristående Windows-vyn har samma läsare. Den lilla EXE-filen innehåller körkoden och de 40 projicerade grindarna. Hela språkmodellen ligger separat i `.runtime/qwen4-xyz`. Både vikterna och chatten stannar lokalt under körning.
+
+1. Importera en gång från GG:s rot med `python -B -m tools.world.import_qwen4_xyz` i miljön med NumPy. Importen hämtar cirka 114 GB från [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B). Avsätt cirka 140 GB ledigt inklusive arbetsutrymme och reserv. Starta bara en import åt gången. Följ `progress.json` i modellmappen. En tom fil med namnet `STOP` där avbryter vid nästa kontroll. Ta bort stoppfilen och kör samma kommando för att fortsätta.
+2. Skriv `/qwen4 öppna` och välj mappen `qwen4-xyz`. Alla 33 filpar måste vara färdiga för att Qwen4 ska ta över fria frågor i Logiklabb. De lokala Omni-kommandona finns kvar. Vid en pågående import visar chatten hur många delar den kunde ansluta. Välj mappen igen efter importen.
+3. Skriv `/qwen4 fråga Hej`. Modellen körs i en egen arbetstråd på CPU. Den läser vikterna i delar, väljer åtta experter per lager och visar svaret efter hand, högst 64 nya token per tur. Prompten och tidigare svar i samma session ingår. `/qwen4 stopp` avbryter, kopplar från modellen och tömmer sessionsminnet. Även en ny chatt tömmer det.
+4. Prova `/qwen4 spara 999999999900 Stjärnan heter Vega.` följt av `/qwen4 läs 999999999900` och `/qwen4 fråga @999999999900 Vad heter stjärnan?`. Endast den sparade texten upptar utrymme. En läsning från en tom adress ger ett fel. Adresserna är tokenpositioner från 1 till 1 000 000 000 000. Sparade texter får inte överlappa.
+
+**Vad 1T betyder här.** [Merlin Numas Softspace](https://huggingface.co/merlin-numa/qwen4-35b-a3b-softspace-1t) använder en gles adressrymd. I GG återför en explicit adress text till modellens indata. Uppmärksamhetslagren använder en positionsmappning till 4 160 koordinater. De behåller 64 inledande och 2 048 närliggande positioner, samt upp till 32 äldre kvantiserade sidor om 64 positioner. Indexvikterna väljer högst fyra äldre sidor åt gången. Den fysiska kapaciteten beror på ledigt minne. Modellens [ordinarie konfiguration](https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json) anger 1 048 576 positioner. Adressrymden ger ingen garanti om svarskvalitet på stora avstånd eller samtidig uppmärksamhet över en biljon token.
+
+**Vad som lagras.** Importen kontrollerar varje källfil och jämför de återlästa BF16-bitarna med originalet. Varje godkänt värde har tio tritar i två byte. Värden utanför kodningen stoppar importen. XYZ ordnar 2 048 värden per sida. Qbit-grindarna bestämmer tritkoderna, Pbit verifierar inbäddningssidan för varje token och läser tillbaka de särskilt sparade texterna. Matrisprodukter görs i programvara. De 35 037 607 040 vanliga språkvikterna och 20 480 458 752 n-gramvärdena behåller sin ursprungliga BF16-storlek. Tre heltalstabeller följer med. Bildmodellen och den spekulativa extragrenen används inte.
+
+Prova med `node tools/world/check_qwen4_xyz.mjs --partial` efter första delen. Utan flaggan kräver provet alla filer och räknar ett helt språksteg. `--verify` kontrollerar även filerna mot importens lokala kontrollsummor. `--chat` kör ett fast svenskt meddelande fram till första svarstoken. Proven använder installerade Aquarius-kärnor.
+
+**Patch 221.** Efter 64 ordinarie träningsrader i ett område börjar Omni sortera repetitionerna med projicerade Qwen4-vikter. Nya observationer och frågor behåller sina egna platser. En sparad modell fortsätter från sin befintliga räknare.
+
+| Skriv i Logiklabb | Vad du ser |
+| --- | --- |
+| `/qwen4` | Senaste område, valt lager, expertindex, ändrad träningsordning och aktiv Qbit/Pbit-status. |
+| `/qwen4 vind 4 -2` | Jämför Omnis svar med en egen uppskattning från alla 40 projicerade lager. Även `/qwen4 vatten 293 101 0` och `/qwen4 gaia 3` fungerar. |
+| `/qwen4 prov` | Expertval och lokala röster på de sista 16 frågorna i varje område. Kör `/prov` för hela Omni. |
+| `/qwen4 licens` | Källnotis och Apache-licens. |
+
+GG hämtar vid bygge de 40 matriser som väljer experter i [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B). Varje matris har 256 rader med 2 048 BF16-vikter. Bygget summerar 128 kanaler i taget, normaliserar med √128 och väljer tritarna som ger högst cosinuslikhet med den 16-dimensionella projektionen. De 163 840 tritarna tar 80 × 512 byte, alltså 40 KiB packade. Sidornas XYZ-adresser är reversibla. Projektion och kvantisering förlorar information. Vid körning tillkommer bland annat Base64, kod, rösttabeller och WebAssembly.
+
+Varje repetitionsvarv använder ett lager per område. För varje rad väljs de åtta största svaren. GG använder återanvändningströskeln från [Merlin Numas Softspace](https://huggingface.co/merlin-numa/qwen4-35b-a3b-softspace-1t) och kräver minst två andra exempel per röst. Vid sortering utesluts radens egen röst. Fel och låg marginal får förtur. Varje varv innehåller fortfarande samtliga 64 rader exakt en gång. Modellen använder Qbit-koder och en separat Pbit-kub för återläsning, med samma urval i vanlig JavaScript när WebAssembly saknas. Textchatten har kvar sin befintliga språkmodell. Qwen4:s expertnät, CUDA-motorn, specialistarkiven och 1T-kontexten ingår inte i den här beräkningen.
+
+Återskapa vikterna från projektroten med `python -m tools.world.build_qwen4_softspace` med NumPy och internet. Körningen för patch 221 gav 0,871313 i genomsnittlig cosinuslikhet mellan flyttals- och tritsvar på 128 konstruerade indatavektorer per lager. Testa lokalt med `python -B -m unittest tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_qwen4_xyz_router_and_replay` med Node och installerade Aquarius-kärnor. På de 96 reserverade exemplen gav expertval med lokala röster 88 rätt. Efter 15 744 vanliga steg gav hela Omni 96 rätt med såväl ursprunglig som ändrad ordning. Resultaten gäller de sex lokala uppgifterna.
+
 **Patch 220.** Skriv när som helst i modellchatten. Samma precisionslager används i GG och den fristående Windows-vyn.
 
 | Skriv | Resultat |

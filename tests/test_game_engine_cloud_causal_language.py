@@ -781,7 +781,123 @@ for(const [title,rows] of guide.fieldGuide){
 assert.equal(labels.size,120);
 """)
 
+    def test_qwen4_full_trit_codec_and_sparse_window(self):
+        import importlib.util
+        if not importlib.util.find_spec('numpy'):
+            self.skipTest('NumPy required by the offline weight converter')
+        from tools.world.import_qwen4_xyz import encode, decode, np
+        # Exact bits including both signed zeros. Unsupported magnitudes
+        # must fail closed instead of silently turning into other values.
+        data=np.arange(65536,dtype="<u2")
+        words=data[((data.astype("u4") & 32767)*2+(data>>15)) < 243**2]
+        raw=words.tobytes()
+        packed=encode(raw)
+        self.assertEqual(decode(packed)[:len(words)].tobytes(),raw)
+        self.assertEqual(decode(packed[2048:4096],1).tobytes(),raw[4096:8192])
+        with self.assertRaises(ValueError):
+            encode(b"\xff\xff")
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const Q=await gg('Qwen4Full'),{position}=await gg('TritMemory');
+const stage=async b=>structuredClone(b,{transfer:[b]});
+const mem=Q.qwen4Vault([0,1,3],stage);
+const t=1_000_000_000_000,items=Array.from({length:3001},(_,i)=>i*191%248320);
+items[3000]=248319;
+await mem.save(t-3000,items);
+assert.deepEqual(await mem.recall(t-3000),items);
+assert.deepEqual(await mem.recall(t),[248319]);
+await assert.rejects(mem.save(t,[1]));
+await assert.rejects(mem.save(0,[1]));
+await assert.rejects(mem.save(t+1,[1]));
+await assert.rejects(mem.recall(12));
+const window=Q.qwen4Window();
+for(let i=0;i<5000;i++)window.append(i,i,i);
+assert.equal(window.active().length,2112);
+window.append(t-1,17,19);
+assert.equal(window.active().length,65);
+assert.equal(window.active().at(-1).value,19);
+assert.equal(window.coordinate(t-1),4159);
+assert.equal(window.coordinate(0),0);
+assert.throws(()=>window.append(t-1,0,0));
+const old=Q.qwen4Window(),key=new Float32Array(128).fill(1);
+old.append(77,new Float32Array([1]),new Float32Array([5]),key);
+old.append(t-1,key,key,key);
+assert.equal(old.active().length,1);
+assert.equal(old.active(new Float32Array(512).fill(1))[0].value[0],5);
+assert.ok(old.coordinate(77)>64&&old.coordinate(77)<2112);
+const buf=new Uint16Array(2048*17);
+for(let i=0;i<buf.length;i++){
+    const word=i%2===0?0x3f80:0xc000;
+    const u=(word&32767)*2+(word>>15);
+    buf[(i&~2047)+position(i&2047,i>>11)]=u%243+Math.floor(u/243)*256;
+}
+const part={format:'gg.xyz.qwen4.t10.v1',revision:'c93e56b88723044caa5fb44d752795e41f7a0cc8',
+    file:'1.xyz',size:buf.byteLength,weights:{tiny:{offset:0,shape:[17,2048],dtype:'BF16',bytes:buf.byteLength}}};
+const files={'1.json':new TextEncoder().encode(JSON.stringify(part)).buffer,'1.xyz':buf.buffer};
+const io=(name,at,size)=>files[name].slice(at,at+size);
+io.size=name=>files[name]?.byteLength||0;
+const book=Q.qwen4Reader(io,position,[0,1,3]);
+assert.deepEqual([...book.vector('tiny',32767,2)],[-2,1]);
+assert.deepEqual([...book.mul('tiny',new Float32Array(2048).fill(1))],Array(17).fill(-1024));
+assert.throws(()=>book.vector('tiny',buf.length-1,2));
+assert.throws(()=>Q.qwen4Reader(io,position,[0,1,2]));
+}
+""")
+
     @unittest.skipUnless(os.environ.get('GG_TEST_AQUARIUS')=='1', 'Optional pinned Aquarius installation')
+    def test_qwen4_xyz_router_and_replay(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const {createOmni}=await gg('OmniBrain'),{qwen4Layers}=await gg('Qwen4Data');
+const {position,logical}=await gg('TritMemory'),{omniSamples}=await gg('OmniSamples');
+const {wasm}=await gg('Kernels'),K=await gg('Colony');
+const ref=createOmni(),fast=createOmni();
+assert.ok(await K.createColonyTools(wasm,null,null,await gg('OmniBrain')).start(fast));
+assert.ok(fast.stats().routing.pbit&&fast.stats().routing.qbit);
+assert.equal(qwen4Layers.length,40);
+const original=fast.checkpoint(),volume=fast.checkVolume();
+for(let layer=0;layer<40;layer++){
+    const bytes=Uint8Array.from(atob(qwen4Layers[layer]),c=>c.charCodeAt(0));
+    assert.equal(bytes.length,1024);
+    for(let i=0;i<4096;i++){
+        const page=layer*2+(i>>11),j=position(i&2047,page);
+        assert.equal(logical(j,page),i&2047);
+        assert.notEqual((bytes[(i>>11)*512+(j>>2)]>>(2*(j&3)))&3,3);
+    }
+    for(let l=0;l<6;l++){
+        const start=64*(layer+1);
+        const order=m=>Array.from({length:64},(_,i)=>m.router.schedule(l,start+i));
+        const plan=order(fast);assert.deepEqual(plan,order(ref));
+        assert.equal(new Set(plan).size,64);
+        assert.ok(plan.every(i=>i>=0&&i<64));
+    }
+}
+assert.equal(fast.qwen4('prov'),ref.qwen4('prov'));
+assert.match(fast.qwen4('prov'),/88\/96 rätt/);
+assert.match(fast.qwen4('vind 4 -2'),/40 projicerade lager · Öst–väst/);
+assert.match(fast.qwen4('licens'),/Apache License/);
+assert.match(fast.answer('Vad gör Qwen4?'),/Pbit · Qbit/);
+assert.equal(fast.checkVolume().writes,volume.writes);
+assert.deepEqual(fast.checkpoint(),original);
+for(let i=0;i<817;i++)fast.step();
+const state=fast.checkpoint();ref.restore(state);
+for(let i=0;i<712;i++){fast.step();ref.step();assert.deepEqual(fast.activity,ref.activity);}
+assert.deepEqual(fast.checkpoint(),ref.checkpoint());
+assert.equal(fast.stats().routing.served,1529-384);
+assert.ok(fast.stats().routing.ranked>0);
+assert.equal(fast.audit(),ref.audit());
+const broken=createOmni();
+broken.restore(state);
+broken.router.installVolume({put:src=>src.slice(1),stats:()=>({bytes:0})});
+assert.throws(()=>broken.step(),/ROUTER_PBIT/);
+assert.deepEqual(broken.checkpoint(),state);
+const inputs=omniSamples.map(d=>d.slice(80).map(r=>[999,...r.slice(1)]));
+assert.deepEqual(fast.router.predict(inputs),ref.router.predict(omniSamples.map(d=>d.slice(80))));
+}
+""")
+
     def test_colony_omni_rails_softspace_and_instruments(self):
         self.run_js(r"""
 {

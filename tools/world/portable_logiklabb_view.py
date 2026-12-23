@@ -117,7 +117,7 @@ def omni_bundle(source):
     """Keep the self-contained model identical to the desktop source."""
     modules = {'Colony', 'Stream', 'TutorData', 'TritMemory', 'GateData', 'WeightPages', 'WeightView',
                'BrainData', 'PhiData', 'OmniSamples', 'Thermodynamics', 'OmniBrain', 'OmniPrecision',
-               'Brain', 'Motors', 'Coachwork', 'PaintSamples', 'VehicleFinish'}
+               'Brain', 'Motors', 'Coachwork', 'PaintSamples', 'VehicleFinish', 'Qwen4', 'Qwen4Data', 'Qwen4Full'}
     data = source('ProgramData.js')
     table, links = [json.loads(data.split('export const '+key+'=')[1].split(';')[0])
                     for key in ('programRows', 'programLinks')]
@@ -131,6 +131,9 @@ def omni_bundle(source):
     for key, rows in (('programRows', names), ('programLinks', graph)):
         result += '\nconst '+key+'='+json.dumps(rows, separators=(',', ':'))+';'
     result += '\n'+source('OmniPrecision.js')
+    result += '\n'+source('Qwen4Data.js')
+    result += '\n'+source('Qwen4.js').split("from './RelationCloudTritMemory.js';")[1]
+    result += '\n'+source('Qwen4Full.js').split("from './RelationCloudTritMemory.js';")[1]
     result += '\n'+source('OmniBrain.js').split("from './RelationCloudTritMemory.js';")[1]
     flow = source('OmniLight.js')
     result += '\n' + flow[flow.index('export function createPulseFlow'):flow.index('export function cloudMaterial')]

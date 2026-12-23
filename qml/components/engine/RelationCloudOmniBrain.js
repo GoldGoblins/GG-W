@@ -7,6 +7,7 @@ import {createPrecision} from './RelationCloudOmniPrecision.js';
 import {phi256} from './RelationCloudPhiData.js';
 import {omniSamples} from './RelationCloudOmniSamples.js';
 import {student512} from './RelationCloudBrainData.js';
+import {createRouter} from './RelationCloudQwen4.js';
 import {position} from './RelationCloudTritMemory.js';
 
 export const topics=['SMHI','Vatten','Banor','Gaia DR3','DESI DR1','Räkning'];
@@ -224,6 +225,7 @@ export function pageAddress(bytes){
 export function createOmni(){
     const units=[],guards=[],queue=[],views=new Map();
     const precision=createPrecision(omniSamples,base,truth,phaseDiagram);
+    const router=createRouter(omniSamples,encode,truth,base,topics);
     const replay=new Float64Array(6);
     const trials=new Float64Array(6),gains=new Uint32Array(6);
     let cursor=0,last=null,recent=null,playing=false,version=0,revision=0,clock=0;
@@ -375,6 +377,7 @@ export function createOmni(){
     function installRails(codes){
         if(rails)return;
         rails=railNetwork(codes,volume?unroll(checkedBytes()):fixed);
+        router.installRails(rails.codes);
         for(const u of units)u.rails=rails.pack(u.w);
         for(const deck of guards)for(const g of deck)g.rails=rails.pack(g.feature);
     }
@@ -551,6 +554,7 @@ export function createOmni(){
         units.splice(0,units.length,...next);
         trials.set(record.trials);replay.set(record.replay);gains.set(added);
         precision.restore(replay);
+        router.reset();
         cursor=trials.reduce((sum,n)=>sum+n,0);version=units.length-seeds.length;revision++;
         symbols.clear();prior=null;counts.fill(0);best.fill(-1);hits=transitions=0;
         // Recreate one full pass and the partial pass with bounded work.
@@ -591,7 +595,12 @@ export function createOmni(){
         const begin=performance.now(),n=cursor++;
         const review=n%4===3?reviews.shift():null;
         const live=queue.length&&n%2,lane=review?.lane??(live?queue.shift():Math.floor(n/2)%6);
-        const idx=review||live?-1:replay[lane]++%64;
+        let idx=-1;
+        if(!review&&!live){
+            try{idx=router.schedule(lane,replay[lane]);}
+            catch(error){cursor--;throw error;}
+            replay[lane]++;
+        }
         const row=review?.row??(live?views.get(lane):omniSamples[lane][idx]);
         const net=rails?features(lane,row):undefined;
         let outcome;
@@ -604,7 +613,10 @@ export function createOmni(){
             throw error;
         }
         studyFile(n);
-        if(idx>=0)precision.update(lane,replay[lane]);
+        if(idx>=0){
+            router.record(lane,replay[lane],idx);
+            precision.update(lane,replay[lane]);
+        }
         // A published centre ran guard rows through the field. Restore
         // this row in that case, otherwise reuse the live projection.
         const changed=outcome==='added'||outcome==='replaced';
@@ -654,13 +666,13 @@ export function createOmni(){
     function bytes(){
         const g=guards[0][0],vectors=96*(g.feature.byteLength+g.scores.byteLength);
         return precision.bytes+(rails?rails.bytes+(folded?0:16*(units.length+96)):0)+(volume?.stats().bytes??0)+(field?.bytes??0)+(prior?2:1)*(counts.byteLength+best.byteLength)+(store?.stats().bytes??0)+teachers.byteLength+pages.byteLength+(field?0:units.length*64)+fixed.byteLength+vectors+
-            gains.byteLength+trials.byteLength+replay.byteLength;
+            gains.byteLength+trials.byteLength+replay.byteLength+router.stats().bytes;
     }
     function stats(){
         const domains=topics.map((name,i)=>({name,added:gains[i],trials:trials[i],
             correct:guards[i].reduce((n,g)=>n+Number(g.pred===g.ref),0),total:guards[i].length}));
         return {neurons:160+units.length+labels.length,trits:3072+units.length*64,
-            qbit:!!rails,precision:precision.stats(),foldedBytes:folded?16*(units.length+96):0,
+            qbit:!!rails,precision:precision.stats(),routing:router.stats(),foldedBytes:folded?16*(units.length+96):0,
             volume:volume?.stats()??null,xyzBytes:pages.byteLength,cloudBytes:store?.stats().bytes??0,
             files:Math.min(cursor,programRows.length),fileCount:programRows.length,fileHits:hits,transitions,
             version,revision,initial,correct:domains.reduce((n,d)=>n+d.correct,0),total:96,trials:cursor,playing,recent,
@@ -700,9 +712,19 @@ export function createOmni(){
         if(i>=64)throw RangeError('Välj ett träningsprov från 0 till 63.');
         return forecast(lane,omniSamples[lane][i],null,feedback);
     }
+    function qwen4(value=''){
+        const q=value.trim().toLowerCase();
+        if(!/^(?:vind|wind|vatten|smhi|banor|planet|gaia|desi|räkning)\b/.test(q))return router.report(q);
+        const before=signal,result=query(q);
+        if(!result||before===signal)return result??router.report(q);
+        const {lane,row}=signal;
+        const prediction=router.predict(topics.map((_,i)=>i===lane?[row]:[]))[lane][0];
+        return result+'\nQwen4 · 40 projicerade lager · '+(labels[prediction]??'utan stöd');
+    }
     function answer(text,feedback=false){
         if(typeof text!=='string'||text.length>220)return null;
         const t=text.trim().toLowerCase().replace(/\s+/g,' ').replace(/[?.!]$/,'');
+        if(/^(?:vad gör |hur fungerar )?qwen4$/.test(t))return router.report();
         const fn=/^(?:vad gör|vilka (?:filer|moduler) (?:anropar|använder)|var finns|förklara funktionen) ([a-z_]\w*(?:\.js|\(\))?)$/.exec(t);
         if(fn)return programInfo(fn[1]);
         const w=/^(?:vilken vindkomponent är störst,? |vind(?:en)? (?:är )?)(-?\d{1,3}(?:[.,]\d{1,2})?) (?:m\/s )?öst(?:erut)?(?: eller | och |, )(-?\d{1,3}(?:[.,]\d{1,2})?) (?:m\/s )?nord(?:erut)?$/.exec(t);
@@ -749,9 +771,10 @@ export function createOmni(){
             'XYZ · '+s.xyzBytes+' byte för inlärda neuroner'+(s.cloudBytes?' · 3D-minne':' · tritsidor')+'\n'+
             'Tillväxt +'+version+' · '+cursor+' försök · kontroll '+initial+' → '+s.correct+'/96\n'+
             'Precision · '+s.precision.active+'/6 områden · /prov för separat mätning\n'+
+            'Qwen4 · '+s.routing.served+' prioriterade repetitioner · /qwen4\n'+
             'Program · '+s.files+'/'+s.fileCount+' filer · nästa tecken '+hits+'/'+transitions+'\n'+
             s.domains.map(d=>d.name+' +'+d.added).join(' · ');
     }
-    return {bind,links,installRails,installVolume,weightPage,checkVolume,clearReviews,findProgram,audit,get activity(){return activity;},get revision(){return revision;},get signal(){return signal;},get field(){return field;},stats,step,play,bytes,answer,attach,checkpoint,restore,train,observe,evaluate,query,forecast,current,report,units,views,fixed,labels};
+    return {bind,links,router,qwen4,installRails,installVolume,weightPage,checkVolume,clearReviews,findProgram,audit,get activity(){return activity;},get revision(){return revision;},get signal(){return signal;},get field(){return field;},stats,step,play,bytes,answer,attach,checkpoint,restore,train,observe,evaluate,query,forecast,current,report,units,views,fixed,labels};
 }
 export const omni=createOmni();
