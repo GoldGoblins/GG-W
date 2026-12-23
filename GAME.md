@@ -2,7 +2,7 @@
 
 > **GitHub · Desktop 219** Grundpaketet innehåller den bearbetade avståndsatlasen, växtmodeller och regionala vägar. För detaljerade vattenkartor, väderarkiv, lokala byggnader, marktäcke och interstellärt stoft kan du [hämta och bearbeta valfria datalager](tools/world/SURVEY-CREDITS.md#optional-data-for-desktop-194). Exemplen nedan omfattar även den fullständiga lokala datamängden.
 
-**[Hämta bara Logiklabb.exe för Windows · 8,48 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-219/Logiklabb.exe)**. Öppna **Omni** eller skriv `/hjärna` i chatten. Den inbyggda CPU-vyn använder WebView2 och behåller träningen tills du stänger programmet. De fullständiga modellfilerna i GG sparar också framsteg mellan körningar.
+**[Hämta bara Logiklabb.exe för Windows · 8,48 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-220/Logiklabb.exe)**. Öppna **Omni** eller skriv `/hjärna` i chatten. Den inbyggda CPU-vyn använder WebView2 och behåller träningen tills du stänger programmet. De fullständiga modellfilerna i GG sparar också framsteg mellan körningar.
 
 **Softspace i patch 219.** Tryck **Starta**. Arbetsloggen visar när Omni använder Qbits tritkodning och när Pbit har läst tillbaka vikterna. I den fristående Windows-vyn ingår modulerna. För GG med en äldre Aquarius-installation hämtar `node packaging/build_colony.mjs --fetch` de sex låsta WebAssembly-modulerna med licenstexter. Kör samma kommando utan `--fetch` för lokal kontroll. Om en modul saknas kan Omni fortsätta med den ordinarie XYZ-beräkningen.
 
@@ -56,6 +56,19 @@ python -B -m unittest -v tests.test_game_engine_cloud_causal_language.RelationCl
 Det här är arbetsunderlaget för spelet i [den befintliga motorn](qml/components/engine/RelationCloud.js). Filen läses av människor och utvecklingsverktyg. Själva spelreglerna körs i koden. [Spelbilder från 174](docs/LOGIKLABB-174.md) visar invånare, djur och växtlighet. [Merlin i spelmotorn och Cycles](docs/LOGIKLABB-173.md) visar vad 173 ändrar. [Provet för 172](docs/LOGIKLABB-172.md) visar nattvyn och rymdstyrningen. [Underlaget för 171](docs/LOGIKLABB-171.md) tar upp närbilder och väntetider mellan passen.
 
 ## Omni i Hyperspace
+
+**Patch 220.** Skriv när som helst i modellchatten. Samma precisionslager används i GG och den fristående Windows-vyn.
+
+| Skriv | Resultat |
+| --- | --- |
+| `/prov` | Jämför samma tritnät med och utan precisionslagret på de sista 16 frågorna i varje område. Visar också hur många tritmönster som skiljer sig från de första 64. Egen indata efter kommandot går fortfarande till det vanliga provet. |
+| `Är vattnet flytande vid 274 K och 101 kPa?` | Vattenmotorn ger svaret. På nästa rad syns Omnis uppskattning. Utelämnat tryck och salthalt ger 101 kPa respektive 0 g/kg och visas i svaret. |
+| `Vilken vindkomponent är störst, 4 öst eller 4,01 nord?` | Jämför komponenterna före avrundningen i tritnätet. |
+| `Vad gör waterAt?` | Visar modul, exporter, namngivna importer och möjliga direkta anrop. Indexet är statiskt. Dynamiska anrop kan saknas. |
+
+Efter 64 ordinarie träningsrader per område provas ett numeriskt precisionslager. Varje kandidat ska klara samtliga 16 kontrollrader i området. Vattenmodellen lär sig även fasgränser från Logiklabbs simulator. Efter 88 och 128 återspelade vattenrader prövar den 24 respektive 48 referenstillstånd. Båda använder 384 byte för tabellen. Den tätare varianten måste också sänka medelfelet på 22 kontrollvärden. Vid omladdning återskapas lagret från träningsräknarna och de inbyggda källorna. Paus frigör temporära Qbit-jämförelsedata. De byggs upp igen vid fortsatt körning.
+
+Regressionstest på Windows från projektroten med `.venv-windows\Scripts\python.exe -B -m unittest tests.test_game_engine_cloud_causal_language.RelationCloudCausalLanguageTests.test_omni_precision_replay_audit_and_failed_commit -v`. Efter 1 000 steg gav tritnätet 91/96 och hela läsningen 96/96. Av dessa hade 26 fall nya tritmönster. På 188 734 heltalskombinationer utanför övningskorten och 8 000 valda gränsfall stämde alla fasbesked med simulatorn. Ett efterföljande stickprov gav 19 989/20 000 inom ±0,01 K från en fasgräns. Stickprovet använde flyttal, växelvis kokning och frysning, jämnt fördelade tryck 5–200 kPa och salthalter 0–40 g/kg, med samma slumptalsgenerator som i build_omni_samples.mjs och startvärde 220. Mätningarna gäller sex avgränsade klassificeringsuppgifter och överensstämmelse med Logiklabbs fysik.
 
 Tryck **Starta** i **3D relationsmoln**. Omni använder samma 3D-punkter som den geometriska datorn. Ljusstyrkan hos en neuron följer dess värde i den senaste beräkningen. Indata är turkosa, det dolda lagret är gult, projektionerna är lila, inlärda mönster är mintgröna och svaren är korallröda. Klicka på en ljuspunkt för att se dess adress, värde och länkar. Klicka igen eller på en tom yta för att följa beräkningen. **Relationer** visar eller döljer länkarna.
 

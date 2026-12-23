@@ -166,6 +166,14 @@ SCRIPT = r"""
         assert(log.textContent.includes('Jorden · dag -15300'),'lab orbit');
         input.value='/omni gaia 3';key('Enter');
         assert(log.textContent.includes('Gaia DR3'),'omni query');
+        input.value='/prov';key('Enter');
+        assert(log.textContent.includes('Nya tritmönster'),'separate model audit');
+        input.value='Vad gör waterAt?';key('Enter');
+        assert(log.textContent.includes('Thermodynamics.js'),'program graph');
+        input.value='Är vattnet flytande vid 274 K och 101 kPa?';key('Enter');
+        assert(log.textContent.includes('Vattenfysik · Flytande vatten'),'physics');
+        input.value='Jämför Gaia-cell 123';key('Enter');
+        assert(log.textContent.includes('123 / 124'),'catalogue routing');
         input.value='/hjärna';key('Enter');
         const brain=document.querySelector('dialog.brain-xyz[open]');
         assert(brain&&brain.querySelector('canvas')&&brain.textContent.includes('OMNI'),'shared brain');

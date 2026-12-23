@@ -1,8 +1,9 @@
 // Shared feed-forward graph for the desktop and portable view.
 // All three sets of learned coefficients receive the same 16 inputs.
 // Each plastic neuron uses all 48 projected features, plus the 16 inputs.
-import {programRows} from './RelationCloudProgramData.js';
-import {waterAt} from './RelationCloudThermodynamics.js';
+import {programRows,programLinks} from './RelationCloudProgramData.js';
+import {waterAt,phaseDiagram} from './RelationCloudThermodynamics.js';
+import {createPrecision} from './RelationCloudOmniPrecision.js';
 import {phi256} from './RelationCloudPhiData.js';
 import {omniSamples} from './RelationCloudOmniSamples.js';
 import {student512} from './RelationCloudBrainData.js';
@@ -222,6 +223,7 @@ export function pageAddress(bytes){
 }
 export function createOmni(){
     const units=[],guards=[],queue=[],views=new Map();
+    const precision=createPrecision(omniSamples,base,truth,phaseDiagram);
     const replay=new Float64Array(6);
     const trials=new Float64Array(6),gains=new Uint32Array(6);
     let cursor=0,last=null,recent=null,playing=false,version=0,revision=0,clock=0;
@@ -240,6 +242,8 @@ export function createOmni(){
     function findProgram(term){
         const q=term.trim().toLowerCase().replace(/^relationcloud/,'');
         if(!q)return 'Skriv ett filnamn eller en funktion, till exempel /sök waterAt.';
+        const detail=programInfo(q);
+        if(detail)return detail;
         const matches=[];
         for(const row of programRows){
             const words=row.filter(word=>word.toLowerCase().includes(q));
@@ -248,6 +252,38 @@ export function createOmni(){
         }
         return [matches.length+' av '+programRows.length+' filer i programindexet',...matches.slice(0,10),
             ...(matches.length>10?['Precisera sökningen för fler träffar.']:[])].join('\n');
+    }
+    // The distributed graph contains public identifiers only. Distinguish
+    // static named calls from dependencies; neither proves a runtime path.
+    function programInfo(name){
+        const q=name.trim().toLowerCase().replace(/^relationcloud/,'').replace(/\(\)$/,'');
+        const id=programRows.findIndex(r=>r[0].toLowerCase()===q||r[0].toLowerCase()===q+'.js'||
+            r.slice(1).some(symbol=>symbol.toLowerCase()===q));
+        if(id<0)return null;
+        const row=programRows[id],part=row.findIndex(v=>v.toLowerCase()===q);
+        const module=i=>'RelationCloud'+programRows[i][0];
+        const from=[],to=[];
+        for(const [target,...calls] of programLinks[id]){
+            const names=calls.map(i=>programRows[target][i]);
+            to.push(module(target)+(names.length?' → '+names.slice(0,4).join(', '):''));
+        }
+        programLinks.forEach((edges,i)=>{
+            if(edges.some(([target,...calls])=>target===id&&(part<=0||calls.includes(part))))from.push(module(i));
+        });
+        const purpose={
+            waterat:'Beräknar vattnets tillstånd från temperatur i kelvin, tryck i pascal och salthalt i g/kg.',
+            phasediagram:'Beräknar fasgränser för vatten vid valt tryck och vald salthalt.',
+            createomni:'Kopplar tritvikter, mätvärden och kontrollprov till samma modell.',
+            createprecision:'Lär in gränser från de första 64 exemplen per område och kontrollerar dem före aktivering.',
+            tritanswer:'Slår upp räkneexempel i XYZ och provar sedan tritnätet.',
+            trainstudent:'Bygger elevens regler från lokala övningar.',
+            createlabstudio:'Fördelar övningar från Logiklabb och återupptar sparade träningspass.'
+        }[q];
+        return [module(id)+(part>0?' · '+row[part]:''),typeof purpose==='string'?purpose:'',
+            'Exporterar · '+(row.slice(1,9).join(', ')||'inga indexerade namn'),
+            'Modulens importer · '+(to.slice(0,5).join('\n')||'inga i indexet'),
+            (part>0?'Möjliga direkta anrop':'Importeras av')+' ('+from.length+') · '+(from.slice(0,8).join(', ')||'inga i indexet')
+        ].filter(Boolean).join('\n');
     }
     function studyFile(i){
         const index=i%programRows.length,row=programRows[index];
@@ -324,7 +360,18 @@ export function createOmni(){
             visit(160+j,352+u.label,1,-1);
         }
     }
-    let rails=null;
+    let rails=null,folded=false;
+    // Keep the XYZ register and the displayed neurons. Only the expendable
+    // packed distance operands sleep. A paused question uses scalar distance.
+    function play(value){
+        if(rails&&folded===!!value){
+            if(value)checkVolume();
+            for(const u of units)u.rails=value?rails.pack(u.w):null;
+            for(const deck of guards)for(const g of deck)g.rails=value?rails.pack(g.feature):null;
+            folded=!value;
+        }
+        playing=!!value;
+    }
     function installRails(codes){
         if(rails)return;
         rails=railNetwork(codes,volume?unroll(checkedBytes()):fixed);
@@ -335,30 +382,33 @@ export function createOmni(){
         const input=encode(lane,row);
         return rails?rails.project(input,field):fusion(input,field);
     }
-    function evaluate(lane,row,net=features(lane,row)){
+    function evaluate(lane,row,net=features(lane,row),visual=true){
+        const view=visual?field:null;
         if(rails&&!net.rails)net.rails=rails.pack(net.feature);
         const values=new Int16Array(units.length);
         const scores=new Int16Array(labels.length);
         let win=-1,best=0;
         for(let j=0;j<units.length;j++){
             const u=units[j],v=Math.max(0,129-distance(u,net));
-            values[j]=field?(field.values[field.ids[160+j]]=v):v;
+            values[j]=view?(view.values[view.ids[160+j]]=v):v;
             // Each task admits only its own labels. All share the same features.
             if(u.lane!==lane)continue;
-            const value=field?field.values[field.ids[160+j]]:v;
+            const value=values[j];
             scores[u.label]=Math.max(scores[u.label],value);
             if(value>best){best=value;win=j;}
         }
-        if(field)for(let k=0;k<scores.length;k++)field.values[field.ids[352+k]]=scores[k];
-        return {...net,values,scores,win,lane,row,pred:units[win]?.label,ref:truth(lane,row)};
+        const raw=units[win]?.label,head=precision.predict(lane,row),pred=head??raw;
+        // Scores and win always describe the underlying trit distances.
+        if(view)for(let k=0;k<scores.length;k++)view.values[view.ids[352+k]]=scores[k];
+        return {...net,values,scores,win,lane,row,raw,pred,calibrated:head!==null,ref:truth(lane,row)};
     }
     function candidate(lane,row,idx,net=features(lane,row)){
         if(rails)net.rails=rails.pack(net.feature);
         return {lane,label:truth(lane,row),w:net.feature,idx,rails:net.rails};
     }
     function guard(lane,row){
-        const {feature,scores,pred,ref,win,rails:packed}=evaluate(lane,row);
-        return {feature,scores,pred,ref,win,rails:packed};
+        const {feature,scores,raw,ref,win,rails:packed}=evaluate(lane,row);
+        return {feature,scores,pred:raw,ref,win,rails:folded?null:packed};
     }
     for(let l=0;l<6;l++){
         const deck=omniSamples[l];
@@ -433,15 +483,22 @@ export function createOmni(){
         }
         // Decode the register read back from Pbit. The ordinary XYZ
         // checkpoint remains portable across installations and versions.
-        if(volume)bytes=volume.put(packed(bytes),full=>commit(full.subarray(768))).slice(768);
-        else commit(bytes);
+        const before=bank?.read();
+        try{
+            if(volume)bytes=volume.put(packed(bytes),full=>commit(full.subarray(768))).slice(768);
+            else commit(bytes);
+        }catch(error){
+            if(before?.length)commit(before);
+            throw error;
+        }
         list.forEach((unit,i)=>{
             for(let k=0;k<64;k++){
                 const at=address(i,k);
                 unit.w[k]=((bytes[at>>2]>>((at&3)*2))&3)-1;
             }
             unit.label=bytes[offset+i];
-            if(rails&&!unit.rails)unit.rails=rails.pack(unit.w);
+            if(folded)unit.rails=null;
+            else if(rails&&!unit.rails)unit.rails=rails.pack(unit.w);
         });
         indexWeights(list);
         pages=bytes;store=bank;
@@ -493,6 +550,7 @@ export function createOmni(){
         publish(next);
         units.splice(0,units.length,...next);
         trials.set(record.trials);replay.set(record.replay);gains.set(added);
+        precision.restore(replay);
         cursor=trials.reduce((sum,n)=>sum+n,0);version=units.length-seeds.length;revision++;
         symbols.clear();prior=null;counts.fill(0);best.fill(-1);hits=transitions=0;
         // Recreate one full pass and the partial pass with bounded work.
@@ -531,13 +589,22 @@ export function createOmni(){
     function step(){
         // Half of the slots are reserved for all six source decks.
         const begin=performance.now(),n=cursor++;
-        studyFile(n);
         const review=n%4===3?reviews.shift():null;
         const live=queue.length&&n%2,lane=review?.lane??(live?queue.shift():Math.floor(n/2)%6);
         const idx=review||live?-1:replay[lane]++%64;
         const row=review?.row??(live?views.get(lane):omniSamples[lane][idx]);
         const net=rails?features(lane,row):undefined;
-        const outcome=learn(lane,idx,row,net);
+        let outcome;
+        try{outcome=learn(lane,idx,row,net);}
+        catch(error){
+            cursor--;trials[lane]--;
+            if(idx>=0)replay[lane]--;
+            if(review)reviews.unshift(review);
+            else if(live)queue.unshift(lane);
+            throw error;
+        }
+        studyFile(n);
+        if(idx>=0)precision.update(lane,replay[lane]);
         // A published centre ran guard rows through the field. Restore
         // this row in that case, otherwise reuse the live projection.
         const changed=outcome==='added'||outcome==='replaced';
@@ -568,7 +635,7 @@ export function createOmni(){
         return true;
     }
     function train(enabled,now=performance.now()){
-        playing=!!enabled;
+        play(enabled);
         if(!playing||now<clock)return;
         clock=now+320;
         // The small shell can generate fresh phase and arithmetic examples
@@ -586,14 +653,15 @@ export function createOmni(){
     }
     function bytes(){
         const g=guards[0][0],vectors=96*(g.feature.byteLength+g.scores.byteLength);
-        return (rails?rails.bytes+16*(units.length+96):0)+(volume?.stats().bytes??0)+(field?.bytes??0)+(prior?2:1)*(counts.byteLength+best.byteLength)+(store?.stats().bytes??0)+teachers.byteLength+pages.byteLength+(field?0:units.length*64)+fixed.byteLength+vectors+
+        return precision.bytes+(rails?rails.bytes+(folded?0:16*(units.length+96)):0)+(volume?.stats().bytes??0)+(field?.bytes??0)+(prior?2:1)*(counts.byteLength+best.byteLength)+(store?.stats().bytes??0)+teachers.byteLength+pages.byteLength+(field?0:units.length*64)+fixed.byteLength+vectors+
             gains.byteLength+trials.byteLength+replay.byteLength;
     }
     function stats(){
         const domains=topics.map((name,i)=>({name,added:gains[i],trials:trials[i],
             correct:guards[i].reduce((n,g)=>n+Number(g.pred===g.ref),0),total:guards[i].length}));
         return {neurons:160+units.length+labels.length,trits:3072+units.length*64,
-            qbit:!!rails,volume:volume?.stats()??null,xyzBytes:pages.byteLength,cloudBytes:store?.stats().bytes??0,
+            qbit:!!rails,precision:precision.stats(),foldedBytes:folded?16*(units.length+96):0,
+            volume:volume?.stats()??null,xyzBytes:pages.byteLength,cloudBytes:store?.stats().bytes??0,
             files:Math.min(cursor,programRows.length),fileCount:programRows.length,fileHits:hits,transitions,
             version,revision,initial,correct:domains.reduce((n,d)=>n+d.correct,0),total:96,trials:cursor,playing,recent,
             domains,elapsed,reviewed,misses,lastReview,pendingAnswers:reviews.length};
@@ -605,8 +673,9 @@ export function createOmni(){
         if(feedback&&admissible(lane,row)&&reviews.length<8&&
             !reviews.some(r=>r.lane===lane&&r.row.every((v,i)=>v===row[i])))
             reviews.push({lane,row:row.slice(),pred:g.pred});
-        return (description||summarize(lane,row))+'\n'+
-            (g.pred===g.ref?'Omni · '+labels[g.pred]+' ✓':'Omni · '+labels[g.pred]+' · referens '+labels[g.ref]);
+        const source=['Komponentjämförelse','Vattenfysik','Avstånd','Gaia DR3','DESI DR1','Summa'][lane];
+        return (description||summarize(lane,row))+'\n'+source+' · '+labels[g.ref]+'\n'+
+            (g.pred===g.ref?'Omni · '+labels[g.pred]+' ✓':'Omnis uppskattning avvek · '+labels[g.pred]);
     }
     function query(text,feedback=false){
         const t=text.toLowerCase().trim().replace(/\s+/g,' ').replace(/[?]$/,'');
@@ -632,7 +701,44 @@ export function createOmni(){
         return forecast(lane,omniSamples[lane][i],null,feedback);
     }
     function answer(text,feedback=false){
-        return /^(?:vind |wind |(?:smhi|vatten|banor|planet|gaia|desi|räkning) prov\b)/i.test(text)?query(text,feedback):null;
+        if(typeof text!=='string'||text.length>220)return null;
+        const t=text.trim().toLowerCase().replace(/\s+/g,' ').replace(/[?.!]$/,'');
+        const fn=/^(?:vad gör|vilka (?:filer|moduler) (?:anropar|använder)|var finns|förklara funktionen) ([a-z_]\w*(?:\.js|\(\))?)$/.exec(t);
+        if(fn)return programInfo(fn[1]);
+        const w=/^(?:vilken vindkomponent är störst,? |vind(?:en)? (?:är )?)(-?\d{1,3}(?:[.,]\d{1,2})?) (?:m\/s )?öst(?:erut)?(?: eller | och |, )(-?\d{1,3}(?:[.,]\d{1,2})?) (?:m\/s )?nord(?:erut)?$/.exec(t);
+        if(w)return query('vind '+w[1]+' '+w[2],feedback);
+        const v=/^(?:vatten|är vattnet (?:flytande|fruset)|vilken fas har (?:vatten|vattnet)|vad händer med (?:vatten|vattnet)) (?:vid )?(-?\d{1,3}(?:[.,]\d{1,2})?)\s*(k|kelvin|°c|celsius)(?:(?: och |, | )(\d{1,3})\s*kpa)?(?:(?: och |, | )(\d{1,2})\s*g\/kg)?$/.exec(t);
+        if(v){
+            const temp=Number(v[1].replace(',','.'))+(/c/.test(v[2])?273.15:0);
+            const p=Number(v[3]??101),s=Number(v[4]??0);
+            if(temp<150||temp>470||p<5||p>200||s>40)throw RangeError('Välj 150–470 K, 5–200 kPa och 0–40 g/kg.');
+            const state=waterAt(temp,p*1000,s);
+            return forecast(1,[state.ice?0:state.vapour?2:1,temp,p,s],
+                'Vatten · '+temp.toLocaleString('sv-SE')+' K · '+p+' kPa · '+s+' g/kg',feedback);
+        }
+        return /^(?:vind |wind |vatten \d{3} \d{1,3} \d{1,2}$|(?:smhi|vatten|banor|planet|gaia|desi|räkning) prov\b)/i.test(t)?query(t,feedback):null;
+    }
+    function audit(){
+        // Explicit read-only evaluation. No trace, retry, training or
+        // selection. Compare to the same centroids on precisely these rows.
+        let raw=0,total=0,gained=0,lost=0,novel=0,hits=0;
+        const results=omniSamples.map((rows,lane)=>{
+            const encodeRow=row=>fusion(encode(lane,row));
+            const known=new Set(rows.slice(0,64).map(row=>encodeRow(row).feature.join()));
+            let a=0,b=0;
+            for(const row of rows.slice(80)){
+                const r=evaluate(lane,row,encodeRow(row),false);
+                const before=r.raw===r.ref,after=r.pred===r.ref;
+                a+=Number(before);b+=Number(after);
+                gained+=Number(!before&&after);lost+=Number(before&&!after);
+                if(!known.has(r.feature.join())){novel++;hits+=Number(after);}
+            }
+            raw+=a;total+=b;
+            return topics[lane]+' · '+a+' → '+b+'/16';
+        });
+        return ['Separata prov · tritnät → Omni med precisionslager',
+            raw+' → '+total+' rätt av 96 · '+gained+' vunna · '+lost+' tappade',...results,
+            'Nya tritmönster jämfört med de 64 träningsraderna per område · '+hits+'/'+novel+' rätt'].join('\n');
     }
     function current(lane=last?.lane??recent??0){
         return evaluate(lane,last?.lane===lane?last.row:views.get(lane)??omniSamples[lane][0]);
@@ -642,9 +748,10 @@ export function createOmni(){
         return 'En hjärna · '+s.neurons+' neuroner · '+s.trits+' tritvikter\n'+
             'XYZ · '+s.xyzBytes+' byte för inlärda neuroner'+(s.cloudBytes?' · 3D-minne':' · tritsidor')+'\n'+
             'Tillväxt +'+version+' · '+cursor+' försök · kontroll '+initial+' → '+s.correct+'/96\n'+
+            'Precision · '+s.precision.active+'/6 områden · /prov för separat mätning\n'+
             'Program · '+s.files+'/'+s.fileCount+' filer · nästa tecken '+hits+'/'+transitions+'\n'+
             s.domains.map(d=>d.name+' +'+d.added).join(' · ');
     }
-    return {bind,links,installRails,installVolume,weightPage,checkVolume,clearReviews,findProgram,get activity(){return activity;},get revision(){return revision;},get signal(){return signal;},get field(){return field;},stats,step,play(value){playing=!!value;},bytes,answer,attach,checkpoint,restore,train,observe,evaluate,query,forecast,current,report,units,views,fixed,labels};
+    return {bind,links,installRails,installVolume,weightPage,checkVolume,clearReviews,findProgram,audit,get activity(){return activity;},get revision(){return revision;},get signal(){return signal;},get field(){return field;},stats,step,play,bytes,answer,attach,checkpoint,restore,train,observe,evaluate,query,forecast,current,report,units,views,fixed,labels};
 }
 export const omni=createOmni();

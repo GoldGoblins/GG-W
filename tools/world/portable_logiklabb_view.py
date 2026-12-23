@@ -1,5 +1,6 @@
 """Apply the model-hub and camera layout to the standalone Logiklabb 209 sources."""
 
+import json
 
 def _once(source, old, updated):
     if source.count(old) != 1:
@@ -112,6 +113,30 @@ def portable_view(html):
     return html
 
 
+def omni_bundle(source):
+    """Keep the self-contained model identical to the desktop source."""
+    modules = {'Colony', 'Stream', 'TutorData', 'TritMemory', 'GateData', 'WeightPages', 'WeightView',
+               'BrainData', 'PhiData', 'OmniSamples', 'Thermodynamics', 'OmniBrain', 'OmniPrecision',
+               'Brain', 'Motors', 'Coachwork', 'PaintSamples', 'VehicleFinish'}
+    data = source('ProgramData.js')
+    table, links = [json.loads(data.split('export const '+key+'=')[1].split(';')[0])
+                    for key in ('programRows', 'programLinks')]
+    ids = [i for i, row in enumerate(table) if row[0].removesuffix('.js') in modules]
+    names = [[word for word in table[i] if word != 'tutorQuiz'] for i in ids]
+    local = {old: new for new, old in enumerate(ids)}
+    graph = [[[local[t], *(names[local[t]].index(table[t][s]) for s in symbols
+                           if table[t][s] in names[local[t]])]
+              for t, *symbols in links[i] if t in local] for i in ids]
+    result = '\nconst {waterAt,phaseDiagram}=(()=>{\n'+source('Thermodynamics.js')+'\nreturn {waterAt,phaseDiagram};})();\n'
+    for key, rows in (('programRows', names), ('programLinks', graph)):
+        result += '\nconst '+key+'='+json.dumps(rows, separators=(',', ':'))+';'
+    result += '\n'+source('OmniPrecision.js')
+    result += '\n'+source('OmniBrain.js').split("from './RelationCloudTritMemory.js';")[1]
+    flow = source('OmniLight.js')
+    result += '\n' + flow[flow.index('export function createPulseFlow'):flow.index('export function cloudMaterial')]
+    return result + '\n'+source('Brain.js').split("from './RelationCloudBrainData.js';")[1]
+
+
 def terminal_view(html, engine):
     """Reuse the desktop terminal in the self-contained WebView2 document."""
     def source(name):
@@ -172,21 +197,7 @@ function panel(){
     memory = source('TritMemory.js').split("from './RelationCloudTutorData.js';")[1]
     memory += '\n'+source('GateData.js')+'\n'+source('WeightPages.js')+'\n'+source('WeightView.js').split("from './RelationCloudTritMemory.js';")[1]
     memory += '\n'+source('BrainData.js')+'\n'+source('PhiData.js')+'\n'+source('OmniSamples.js')
-    memory += '\nconst waterAt=(()=>{\n'+source('Thermodynamics.js')+'\nreturn waterAt;})();\n'
-    # Limit the file exercises to the modules actually bundled here.
-    import json
-    modules = {'Colony', 'Stream', 'TutorData', 'TritMemory', 'GateData', 'WeightPages', 'WeightView',
-               'BrainData', 'PhiData', 'OmniSamples', 'Thermodynamics', 'OmniBrain', 'Brain',
-               'Motors', 'Coachwork', 'PaintSamples', 'VehicleFinish'}
-    table = json.loads(source('ProgramData.js').split('export const programRows=')[1].strip().rstrip(';'))
-    names = [[row[0], *(word for word in row[1:] if word != 'tutorQuiz')]
-             for row in table if row[0].removesuffix('.js') in modules]
-    memory += '\nconst programRows='+json.dumps(names, separators=(',', ':'))+';'
-    memory += '\n'+source('OmniBrain.js').split("from './RelationCloudTritMemory.js';")[1]
-    # Include the same pulse timing as the main graph, without the WebGL renderer.
-    flow = source('OmniLight.js')
-    memory += '\n' + flow[flow.index('export function createPulseFlow'):flow.index('export function cloudMaterial')]
-    memory += '\n'+source('Brain.js').split("from './RelationCloudBrainData.js';")[1]
+    memory += omni_bundle(source)
     # Whitespace in these modules is not data. Keep newlines for JS ASI.
     if chr(96) not in memory:
         memory = '\n'.join(line.lstrip() for line in memory.splitlines() if not line.lstrip().startswith('//'))
@@ -375,7 +386,7 @@ const terminalUI=createLabStream({
   paus:['Pausa vyn',(_,t)=>{if(run)toggle();t.reply('Pausad · '+viewTitle())}],
   status:['Visa läge',(_,t)=>t.reply(viewTitle()+' · '+(run?'igång':'pausad')+' · '+$('meter').textContent)],
   fråga:['Fråga den inbyggda modellen',omniUI.ask(askLocal)],
-  prov:['Prova numerisk indata',askLocal],
+  prov:['96 separata prov, eller prova numerisk indata',(v,t)=>v?askLocal(v,t):omniUI.commands.prov[1](v,t)],
   scen:['Öppna en vy',(v,t)=>navigate(v.startsWith('@')?v:'@'+v,t)],
   adress:['Visa en XYZ-adress',(v,t)=>{
    if(!/^(?:\d{1,978}|max|min)$/.test(v))throw Error('Ange ett heltal, min eller max.');

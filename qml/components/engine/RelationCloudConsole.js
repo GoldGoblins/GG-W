@@ -69,9 +69,10 @@ export function connectLab({computer,computerView,model,qwen}){
                 result.status==='PASS'&&result.admission?.accepted?'Övningen är tillagd.':
                 'Ingen ny övning tillagd.','TRÄNING');
         }],
-        prov:['Skicka indata till modellen',async(value,turn)=>{
+        prov:['96 separata prov, eller skicka egen indata',async(value,turn)=>{
+            if(!value)return brain.commands.prov[1](value,turn);
             modelView();requireReady('geom-predict');
-            if(!value||value.length>512)throw Error('Skriv /prov följt av högst 512 tecken.');
+            if(value.length>512)throw Error('Skriv /prov följt av högst 512 tecken.');
             if(pendingProbe)throw Error('Ett prov pågår redan.');
             pendingProbe=turn;
             turn.reply('Väntar på modellens svar…','PROV');

@@ -1123,6 +1123,86 @@ assert.ok(caption.hidden);
 }
 """)
 
+    def test_omni_precision_replay_audit_and_failed_commit(self):
+        self.run_js(r"""
+{
+const gg=f=>import('./qml/components/engine/RelationCloud'+f+'.js');
+const {createOmni}=await gg('OmniBrain'),{omniSamples}=await gg('OmniSamples');
+const {waterAt,phaseDiagram}=await gg('Thermodynamics'),{programLinks,programRows}=await gg('ProgramData');
+assert.equal(programRows.length,programLinks.length);
+for(const edges of programLinks)for(const [to,...calls] of edges){
+    assert.ok(programRows[to]);for(const idx of calls)assert.ok(idx>0&&programRows[to][idx]);
+}
+const m=createOmni(),copy=createOmni();
+m.installRails([0,1,3]);
+assert.match(m.answer('Vad gör waterAt?'),/OmniBrain/);
+assert.match(m.answer('Är vattnet flytande vid 274 K och 101 kPa?'),/Vattenfysik · Flytande vatten/);
+assert.equal(m.answer('okänt meddelande'),null);
+for(let n=0;n<1000;n++){
+    m.step();
+    if(n===410){
+        const partial=m.checkpoint();
+        copy.restore(partial);
+        assert.deepEqual(copy.stats().precision,m.stats().precision);
+        assert.equal(copy.audit(),m.audit());
+    }else if(n>410)copy.step();
+}
+assert.equal(m.stats().precision.active,6);
+assert.equal(m.stats().precision.water,3);
+const pair=m.stats().precision.comparison;
+assert.ok(pair.after<pair.before);
+for(let i=0;i<1000;i++){
+    const p=5+i*73%196,s=i*17%41,d=phaseDiagram(p*1000,s);
+    for(const boundary of [d.freeze,d.boil])for(const offset of [-.01,-.001,.001,.01]){
+        const t=boundary+offset,st=waterAt(t,p*1000,s);
+        assert.equal(m.evaluate(1,[-1,t,p,s]).pred,st.ice?2:st.vapour?4:3);
+    }
+}
+const checkpoint=m.checkpoint(),signal=m.signal,stats=m.stats();
+assert.deepEqual(copy.checkpoint(),checkpoint);
+assert.equal(copy.audit(),m.audit());
+assert.match(m.audit(),/96 rätt av 96 .*0 tappade/);
+assert.deepEqual(m.stats(),stats);assert.equal(m.signal,signal);
+assert.deepEqual(m.checkpoint(),checkpoint);
+for(const [lane,rows] of omniSamples.entries())for(const row of rows.slice(80)){
+    const r=m.evaluate(lane,row);assert.equal(r.pred,r.ref);
+    if(lane===1)assert.equal(m.evaluate(1,[(row[0]+1)%3,...row.slice(1)]).pred,r.pred);
+}
+for(let i=100;i<=10000;i+=100){
+    assert.equal(m.evaluate(0,[-1,i,i+1]).pred,1);
+    assert.equal(m.evaluate(0,[-1,i+1,i]).pred,0);
+}
+assert.match(m.answer('Vilken vindkomponent är störst, 4 öst eller 4,01 nord?'),/Omni · Nord–syd/);
+const hot=m.bytes();m.play(false);
+assert.equal(hot-m.bytes(),m.stats().foldedBytes);assert.ok(m.bytes()<hot);
+assert.equal(copy.audit(),m.audit());m.play(true);assert.equal(m.bytes(),hot);
+assert.deepEqual(m.checkpoint(),checkpoint);
+let bad=0,total=0;
+const used=new Set(omniSamples[1].map(r=>r.slice(1).join()));
+for(const s of [0,20,40])for(let p=5;p<=200;p++)for(let t=150;t<=470;t++){
+    if(used.has([t,p,s].join()))continue;
+    const st=waterAt(t,p*1000,s),label=st.ice?0:st.vapour?2:1;
+    const r=m.evaluate(1,[label,t,p,s]);total++;
+    if(r.pred!==r.ref){
+        bad++;assert.ok(m.query('vatten '+t+' '+p+' '+s).includes('Vattenfysik · '+m.labels[r.ref]));
+    }
+}
+assert.equal(total,188734);assert.ok(bad<total*.001);
+const broken=createOmni();let bytes=new Uint8Array(),fail=false;
+broken.attach({read:()=>bytes.slice(),put:b=>{bytes=b.slice();if(fail){fail=false;bytes[0]^=1;}}});
+let caught=false;
+for(let i=0;i<100&&!caught;i++){
+    const old=bytes.slice(),record=broken.checkpoint();fail=true;
+    try{broken.step();}catch(e){
+        assert.match(e.message,/återläsning/);
+        assert.deepEqual(bytes,old);assert.deepEqual(broken.checkpoint(),record);
+        assert.ok(broken.step());caught=true;
+    }
+}
+assert.ok(caught);
+}
+""")
+
     def test_omni_keeps_learning_at_capacity(self):
         self.run_js(r"""
 {

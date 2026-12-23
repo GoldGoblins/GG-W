@@ -1,8 +1,12 @@
 # GG-W — GG AI Desktop for Windows
 
-**[Download Logiklabb.exe for Windows · 8.48 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-219/Logiklabb.exe)**
+**[Download Logiklabb.exe for Windows · 8.49 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-220/Logiklabb.exe)**
 
-Desktop 219 · One file for the standalone Logiklabb model. You can run it without cloning the repository or installing GG AI Desktop. The portable view uses Microsoft Edge WebView2.
+Desktop 220 · One file for the standalone Logiklabb model. You can run it without cloning the repository or installing GG AI Desktop. The portable view uses Microsoft Edge WebView2.
+
+**Desktop 220** · [Omni precision and separate evaluation](GAME.md#omni-i-hyperspace) · [Patch notes](https://github.com/GoldGoblins/GG-W/releases/tag/logiklabb-220)
+
+Use `/prov` for 96 separate examples and `/sök waterAt` to explore model dependencies. Water and wind answers now show the reference calculation alongside the model estimate.
 
 Press **Starta**. Enter `/softspace` to inspect the shared student weights, `/qbit paritet 7 1` to test reversibility or `/colony` for the instruments. The Windows executable includes all six local modules. For an existing desktop checkout with Node 24, run `node packaging/build_colony.mjs --fetch` from the root to install the pinned modules.
 
@@ -364,10 +368,11 @@ Restart the desktop after installing the backend update.
 
 ## Patch notes · 2026-12-22 · Desktop 219
 
-**[Download Logiklabb.exe for Windows · 8.48 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-219/Logiklabb.exe)** · [Guide](GAME.md#omni-i-hyperspace)
+**[Download Logiklabb.exe for Windows · 8.48 MiB](https://github.com/GoldGoblins/GG-W/releases/download/logiklabb-220/Logiklabb.exe)** · [Guide](GAME.md#omni-i-hyperspace)
 
 | Patch | Changes |
 | --- | --- |
+| 220 | [Logiklabb](GAME.md#omni-i-hyperspace) adds a precision readout for six tasks, simulator-backed answers, module dependencies and a separate evaluation with `/prov`. |
 | 219 | [Logiklabb](GAME.md#omni-i-hyperspace) adds Qbit-compiled ternary comparisons, a verified Pbit register for Omni and six offline ColonyTech modules. |
 | 218 | [Logiklabb](GAME.md#omni-i-hyperspace) reports training decisions, checked answers and periodic summaries in chat. Desktop adds eight groups of physics comparisons. |
 | 217 | Text workers load terrain and camera data on demand. The standalone app opens the lagoon before generating the star field and planet map. |

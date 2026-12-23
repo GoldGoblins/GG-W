@@ -452,9 +452,9 @@ function omniView(){
         layout(previous);
         meter.textContent=(spatial&&omni.field?omni.field.count.toLocaleString('sv-SE')+' punkter · ':'')+
             st.neurons+' neuroner · '+st.trits+' tritvikter';
-        score.textContent=(st.playing?'Tränar':'Vilar')+' · kontroll '+st.initial+' → '+st.correct+'/96';
+        score.textContent=(st.playing?'Tränar':'Vilar')+' · tritnät '+st.initial+' → '+st.correct+'/96';
         input.textContent=summarize(lane,row);
-        prediction.textContent='Omni · '+omni.labels[previous.pred]+'   /   Facit · '+omni.labels[previous.ref];
+        prediction.textContent=(previous.calibrated?'Omni + precision · ':'Omni · ')+omni.labels[previous.pred]+'   /   Facit · '+omni.labels[previous.ref];
         buttons.forEach((b,i)=>{b.style.borderColor=i===lane?'#f2c989':'';b.setAttribute('aria-pressed',String(i===lane));});
         live.style.borderColor=follow?'#96f1ca':'';
         draw();
@@ -598,10 +598,18 @@ function createWorkLog(){
         const n=s.trials-from.trials,changed=s.revision-from.revision;
         const changes=changed?'Godkända ändringar · '+fmt(changed)+' ('+fmt(s.neurons-from.neurons)+' nya neuroner).':'Jag behöll alla tidigare vikter i Omni.';
         const words=[n?'Jag gjorde '+fmt(n)+' försök. '+changes:'Inga nya avslutade försök.',
-            'Kontroll · '+from.correct+' → '+s.correct+' rätt av '+s.total+'.',
+            'Tritnätets kontroll · '+from.correct+' → '+s.correct+' rätt av '+s.total+'.',
             groups.join('\n'),'Programindex · '+s.files+'/'+s.fileCount+' filer.'];
         if(n>0)words.push('Omni · '+number((s.elapsed-from.elapsed)/n)+' ms/försök i snitt · inlärda tritvikter med etiketter '+fmt(from.xyzBytes)+' → '+fmt(s.xyzBytes)+' byte.');
         if(s.reviewed>from.reviewed)words.push('Jag kontrollerade '+fmt(s.reviewed-from.reviewed)+' egna provsvar. '+fmt(s.misses-from.misses)+' avvek från facit.');
+        if(s.precision){
+            const p=s.precision;
+            words.push('Precision · '+p.active+'/6 områden · '+p.accepted+' godkända försök · '+p.rejected+' stoppade.'+
+                (p.water>=2?' Vattnets fasgränser följer tryck och salthalt.':'')+' /prov visar separata resultat.');
+            if(p.comparison)words.push('Vattnets fasgränser · medelfel på 22 kontroller mot simulatorn · '+
+                number(p.comparison.before)+' → '+number(p.comparison.after)+' K · '+(p.water===3?'godkänt':'tidigare värden kvar'));
+        }
+        if(s.foldedBytes)words.push('Paus · '+fmt(s.foldedBytes)+' byte för jämförelser frigjorda.');
         if(s.pendingAnswers)words.push('Provsvar i kö · '+s.pendingAnswers);
         if(s.paired!=null)words.push('Övningar · '+fmt(s.paired-from.paired)+' datapar och '+fmt(s.fileRows-from.fileRows)+' filövningar.');
         if(s.passes)words.push('Grundmodell · '+fmt(s.accepted)+' godkända av '+fmt(s.passes)+' pass sedan start.');
@@ -623,7 +631,7 @@ function createWorkLog(){
         const d=s.domains[a.lane],old=first.domains[a.lane];
         const text=summarize(a.lane,a.row)+'\n'+a.pred+(a.pred===a.ref?' ✓':' · facit '+a.ref)+' · '+old.correct+' → '+d.correct+'/'+d.total+' rätt\n'+decisions[a.outcome];
         const facts=['Svar efter provet · '+a.pred+' / facit · '+a.ref,
-            'Filer · '+s.files+'/'+s.fileCount+' · filnamn och exporter'];
+            'Filer · '+s.files+'/'+s.fileCount+' · /sök visar exporter och beroenden'];
         if(s.accepted>batch.accepted&&s.comparison)facts.push(...s.comparison);
         if(s.passes&&reasons[s.reason])facts.push('Grundmodell · '+reasons[s.reason]+
             (s.protectedAreas.length?' ('+s.protectedAreas.join(', ')+')':''));
@@ -658,6 +666,13 @@ function createWorkLog(){
             entry('Qbit · Omni','Grindarna gav rätt kod för alla tre tritvärden. Omni använder tabellen i hela nätet.','ok');
         if(s.volume&&!last?.volume)
             entry('Softspace · Pbit','Jag läste tillbaka Omnis '+s.volume.length+' byte i XYZ. Alla värden stämde.','ok');
+        if(s.precision&&last?.precision&&s.precision.accepted>last.precision.accepted){
+            const p=s.precision;
+            entry('Precision · '+p.active+'/6 områden',p.water===3&&last.precision.water!==3?
+                'Jag förfinade vattnets fasgränser från 24 till 48 referenstillstånd på samma 384 byte. Medelfel på 22 kontroller · '+
+                number(p.comparison.before)+' → '+number(p.comparison.after)+' K.':
+                'Jag behåller små skillnader som tritnätet avrundar. /prov jämför svaren på separata frågor.','ok');
+        }
         if(last&&s.writes>last.writes)
             entry('Sparat · modellfil','Bekräftat av GG · '+fmt(s.savedTrials)+' försök · '+(s.writeBytes/1024).toFixed(1)+' KiB.','ok');
         if(last&&(s.writeErrors>last.writeErrors||s.uncertain&&!last.uncertain))
@@ -751,12 +766,17 @@ export function attachOmni(running,catalogue=null,progress=null,colony=null){
         }],
         områden:['Kontroller, datakällor och senaste mätningar',(_,turn)=>turn.reply(work.areas(),'ARBETE')],
         sammanfatta:['Summera det senaste arbetspasset',(_,turn)=>turn.reply(work.summary(),'ARBETE')],
-        sök:['Sök i filnamn och exporter · /sök waterAt',(value,turn)=>turn.reply(omni.findProgram(value),'PROGRAMINDEX')],
+        sök:['Sök i filnamn, exporter och beroenden · /sök waterAt',(value,turn)=>turn.reply(omni.findProgram(value),'PROGRAMINDEX')],
+        prov:['Jämför tritnätet med Omnis precisionslager på 96 separata prov',(_,turn)=>turn.reply(omni.audit(),'OMNI')],
         '/selfdev':['48 lokala träningsförsök',manual]
     };
     function ask(fallback){
         return (q,t)=>{
-            const a=omni.answer(q,active());
+            const s=q.trim().toLowerCase().replace(/\s+/g,' ').replace(/[?.!]$/,'');
+            const cell=/^(?:jämför |visa )?(gaia(?: dr3)?|desi(?: dr1)?)[- ]cell (\d{1,8})$/.exec(s);
+            const orbit=/^(?:visa )?bana ([0-7]) (\d{1,4})$/.exec(s);
+            const request=cell?cell[1].slice(0,4)+' cell '+cell[2]:orbit?'bana '+orbit[1]+' '+orbit[2]:null;
+            const a=request&&catalogue?catalogue(request):omni.answer(q,active());
             return a?t.reply(a,'OMNI'):fallback(q,t);
         };
     }
